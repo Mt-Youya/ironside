@@ -86,6 +86,20 @@ impl UiTestHarness {
             .collect()
     }
 
+    /// Collects all visible image draw calls (`image_id`, `alt_text`) in painter's order.
+    pub fn rendered_images(&self) -> Vec<(ironside_core::scene::ImageId, Option<String>)> {
+        self.scene()
+            .draw_calls
+            .into_iter()
+            .filter_map(|dc| match dc {
+                DrawCall::Image {
+                    image_id, alt_text, ..
+                } => Some((image_id, alt_text)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Projects the mounted `WidgetTree` into a [`SemanticTree`] for role/state assertions.
     pub fn semantic_tree(&self) -> Option<SemanticTree> {
         let tree = self.runtime.widget_tree()?;

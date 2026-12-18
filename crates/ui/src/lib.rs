@@ -14,7 +14,10 @@ pub use app_controller::{AppController, AppLifecycleState, RedrawCallback, Touch
 pub use application::{Application, ApplicationStep};
 pub use desktop_host::{CloseAction, DesktopApp, WindowEntry, WindowRegistry, WindowRegistryError};
 #[cfg(not(target_arch = "wasm32"))]
-pub use desktop_host::{DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, WinitHost};
+pub use desktop_host::{
+    DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, MultiWindowContext, WindowHostCommand,
+    WinitHost,
+};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use desktop_host::{WebHost, WebWakeEvent};
 pub use ironside_render_gpu::{
@@ -59,6 +62,12 @@ pub use ironside_core::style::{
 pub use ironside_core::text::{TextAlign, TextEditor, TextMetrics, TextStyle};
 pub use ironside_core::types::{ComponentId, Error, IdGenerator, WidgetId};
 pub use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
+pub use ironside_engine::bitmap::{
+    BitmapDecodeOptions, BitmapError, BitmapSyncDelta, BitmapSyncState, BitmapTextureRegistry,
+    DecodedBitmap,
+};
+#[cfg(feature = "bitmap")]
+pub use ironside_engine::bitmap::{decode_bitmap, decode_bitmap_with_options};
 pub use ironside_engine::layout::{
     ComputedGeometry, Constraints, LayoutTree, MonospaceTextMeasurer, Placement, PlacementAlign,
     PlacementSide, SceneBuilder, TextMeasurer, place,
@@ -81,7 +90,7 @@ pub use ironside_platform::{
     LifecycleEvent, MockAccessibilityHost, MockNativeViewHost, Modifiers, NativeHostCall,
     NativeIslandManager, NativeTextInputState, NativeViewHost, PlatformFileDrop, PlatformHost,
     PlatformImeEvent, PointerEvent as PlatformPointerEvent, WindowConfig,
-    WindowEvent as PlatformWindowEvent,
+    WindowEvent as PlatformWindowEvent, WindowHandle,
 };
 pub use ironside_plugins::api::{ExtensionPointId, PluginId, PluginMetadata, PluginVersion};
 pub use ironside_protocol as protocol;

@@ -1,6 +1,6 @@
 # ADM 桌面端完全迁移至 Ironside：框架能力缺口与补齐计划
 
-**Status:** ready-for-agent
+**Status:** done
 
 关联项目：`adownloadmanager`（`/Users/cyrus/codes/hubs/adownloadmanager`）的桌面端迁移计划（`.scratch/ironside-desktop/spec.md` 与 `docs/adr/0014-strangler-migration-desktop-to-ironside.md`）。
 

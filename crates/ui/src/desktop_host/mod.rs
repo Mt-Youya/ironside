@@ -6,6 +6,7 @@
 mod a11y;
 #[cfg(not(target_arch = "wasm32"))]
 mod extensions;
+mod key_map;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod web_host;
 pub mod window_registry;
@@ -19,28 +20,29 @@ use std::time::Duration;
 use ironside_core::component::Component;
 use ironside_core::geometry::{Point, Rect, Size};
 use ironside_core::scene::RenderScene;
-use ironside_core::types::WidgetId;
+use ironside_core::types::{Error, WidgetId};
+use ironside_engine::bitmap::{BitmapSyncState, BitmapTextureRegistry};
 use ironside_engine::layout::{LayoutTree, SceneBuilder};
 use ironside_engine::runtime::{
     ChangeSubscription, Event, ExternalDropEvent, ExternalDropKind, ImeEvent, ImeEventKind, Key,
     Modifiers as KeyModifiers, PointerButton, PointerEvent, PointerEventKind, PointerType, Runtime,
     ScrollDelta, UiProxy, UiTaskQueue, WheelEvent, WidgetChanges, ui_channel,
 };
-use ironside_render_gpu::CosmicTextMeasurer;
-use winit::event::{ElementState, KeyEvent};
-use winit::keyboard::{Key as WinitKey, NamedKey};
+use ironside_reactivity::{ReadSignal, Signal, split_signal};
+use ironside_render_gpu::{CosmicTextMeasurer, GpuRenderer};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use extensions::{DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks};
+pub use extensions::{DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, WindowHostCommand};
 pub use ironside_platform::{
-    TaskbarProgressState, WebWindowController, WindowControlError, WindowController,
+    TaskbarProgressState, WebWindowController, WindowControlError, WindowController, WindowHandle,
     WinitWindowController,
 };
+pub use key_map::map_winit_key_event;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use web_host::{WebHost, WebWakeEvent};
 pub use window_registry::{CloseAction, WindowEntry, WindowRegistry, WindowRegistryError};
 #[cfg(not(target_arch = "wasm32"))]
-pub use winit_host::WinitHost;
+pub use winit_host::{MultiWindowContext, WinitHost};
 
 use a11y::DesktopA11yBridge;
 
@@ -56,9 +58,12 @@ pub struct DesktopApp {
     ui_proxy: UiProxy,
     ui_queue: UiTaskQueue,
     logical_size: Size<f32>,
+    viewport_size: Signal<Size<f32>>,
     scale_factor: f32,
     needs_redraw: bool,
     a11y: Option<DesktopA11yBridge>,
+    bitmap_registry: BitmapTextureRegistry,
+    bitmap_sync: BitmapSyncState,
 }
 
 impl DesktopApp {
@@ -95,10 +100,56 @@ impl DesktopApp {
             ui_proxy,
             ui_queue,
             logical_size,
+            viewport_size: Signal::new(logical_size),
             scale_factor: scale,
             needs_redraw: true,
             a11y: None,
+            bitmap_registry: BitmapTextureRegistry::new(),
+            bitmap_sync: BitmapSyncState::new(),
         }
+    }
+
+    /// Returns a clone of this app's [`BitmapTextureRegistry`].
+    pub fn bitmap_registry(&self) -> BitmapTextureRegistry {
+        self.bitmap_registry.clone()
+    }
+
+    /// Replaces the [`BitmapTextureRegistry`] synchronized to GPU textures and marks a redraw.
+    pub fn set_bitmap_registry(&mut self, registry: BitmapTextureRegistry) {
+        self.bitmap_registry = registry;
+        self.bitmap_sync.invalidate();
+        self.needs_redraw = true;
+    }
+
+    /// Returns `true` when the attached [`BitmapTextureRegistry`] has pending uploads or removals.
+    pub fn has_pending_bitmap_sync(&self) -> bool {
+        self.bitmap_registry.has_pending_sync(&self.bitmap_sync)
+    }
+
+    /// Synchronizes pending bitmap texture uploads and removals into `renderer`.
+    ///
+    /// Pass `reupload_all = true` after GPU surface recreation to restore all live bitmaps.
+    pub fn sync_gpu_textures(
+        &mut self,
+        renderer: &mut GpuRenderer,
+        reupload_all: bool,
+    ) -> Result<usize, Error> {
+        let delta = self
+            .bitmap_registry
+            .sync_delta(&mut self.bitmap_sync, reupload_all);
+        let mut applied = 0;
+        for (id, bitmap) in delta.uploads {
+            renderer.upload_rgba_texture(id, bitmap.width(), bitmap.height(), bitmap.rgba())?;
+            applied += 1;
+        }
+        for id in delta.removals {
+            renderer.remove_rgba_texture(id);
+            applied += 1;
+        }
+        if applied > 0 {
+            self.needs_redraw = true;
+        }
+        Ok(applied)
     }
 
     /// Returns a `Send + Clone` proxy that posts closures onto this app's UI thread (issue 28).
@@ -320,6 +371,7 @@ impl DesktopApp {
             (physical_width as f32) / scale,
             (physical_height as f32) / scale,
         );
+        self.viewport_size.set(self.logical_size);
         self.runtime.update();
         let changes = std::mem::take(&mut *self.pending_changes.borrow_mut());
         if let Some(tree) = self.runtime.widget_tree() {
@@ -354,6 +406,11 @@ impl DesktopApp {
 
     pub fn logical_size(&self) -> Size<f32> {
         self.logical_size
+    }
+
+    /// Returns a reactive read-only signal tracking this window's logical viewport size.
+    pub fn viewport_size_signal(&self) -> ReadSignal<Size<f32>> {
+        split_signal(self.viewport_size.clone()).0
     }
 
     pub fn scale_factor(&self) -> f32 {
@@ -393,52 +450,6 @@ impl DesktopApp {
         }
         self.needs_redraw = true;
         true
-    }
-}
-
-/// Maps pressed `winit` key events to engine [`Key`] values, ignoring releases and control-only
-/// text.
-pub fn map_winit_key_event(event: &KeyEvent) -> Option<Key> {
-    if event.state != ElementState::Pressed {
-        return None;
-    }
-    match &event.logical_key {
-        WinitKey::Named(NamedKey::Enter) => Some(Key::Enter),
-        WinitKey::Named(NamedKey::Escape) => Some(Key::Escape),
-        WinitKey::Named(NamedKey::Backspace) => Some(Key::Backspace),
-        WinitKey::Named(NamedKey::Delete) => Some(Key::Delete),
-        WinitKey::Named(NamedKey::Home) => Some(Key::Home),
-        WinitKey::Named(NamedKey::End) => Some(Key::End),
-        WinitKey::Named(NamedKey::PageUp) => Some(Key::PageUp),
-        WinitKey::Named(NamedKey::PageDown) => Some(Key::PageDown),
-        WinitKey::Named(NamedKey::Insert) => Some(Key::Insert),
-        WinitKey::Named(NamedKey::Space) => Some(Key::Space),
-        WinitKey::Named(NamedKey::Tab) => Some(Key::Tab),
-        WinitKey::Named(NamedKey::ArrowUp) => Some(Key::ArrowUp),
-        WinitKey::Named(NamedKey::ArrowDown) => Some(Key::ArrowDown),
-        WinitKey::Named(NamedKey::ArrowLeft) => Some(Key::ArrowLeft),
-        WinitKey::Named(NamedKey::ArrowRight) => Some(Key::ArrowRight),
-        WinitKey::Named(NamedKey::F1) => Some(Key::F(1)),
-        WinitKey::Named(NamedKey::F2) => Some(Key::F(2)),
-        WinitKey::Named(NamedKey::F3) => Some(Key::F(3)),
-        WinitKey::Named(NamedKey::F4) => Some(Key::F(4)),
-        WinitKey::Named(NamedKey::F5) => Some(Key::F(5)),
-        WinitKey::Named(NamedKey::F6) => Some(Key::F(6)),
-        WinitKey::Named(NamedKey::F7) => Some(Key::F(7)),
-        WinitKey::Named(NamedKey::F8) => Some(Key::F(8)),
-        WinitKey::Named(NamedKey::F9) => Some(Key::F(9)),
-        WinitKey::Named(NamedKey::F10) => Some(Key::F(10)),
-        WinitKey::Named(NamedKey::F11) => Some(Key::F(11)),
-        WinitKey::Named(NamedKey::F12) => Some(Key::F(12)),
-        WinitKey::Character(text) => {
-            let s = text.as_str();
-            if s.is_empty() || s.chars().all(char::is_control) {
-                None
-            } else {
-                Some(Key::Character(s.to_string()))
-            }
-        }
-        _ => None,
     }
 }
 

@@ -122,14 +122,10 @@ pub fn run() -> ExitCode {
             app.flush_external_updates()
         })),
         on_close_requested: Some(Box::new(|_controller| CloseAction::Hide)),
+        ..HostExtensionHooks::default()
     };
 
-    let config = WindowConfig {
-        title: "Ironside Download Manager".to_string(),
-        width: 980,
-        height: 720,
-        resizable: true,
-    };
+    let config = WindowConfig::new("Ironside Download Manager", 980, 720);
     match WinitHost::run_with_extensions(config, root, None, hooks) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

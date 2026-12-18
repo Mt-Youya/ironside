@@ -1030,6 +1030,7 @@ fn scene_builder_emits_image_and_vector_graphic_draw_calls_with_hit_test() {
             DrawCall::Image {
                 rect: Rect::new(0.0, 0.0, 120.0, 60.0),
                 image_id: ImageId::new(7),
+                alt_text: Some("Video Frame".into()),
             },
             DrawCall::VectorGraphic {
                 rect: Rect::new(0.0, 60.0, 80.0, 40.0),

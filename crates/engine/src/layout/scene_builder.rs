@@ -306,7 +306,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 let resolved = self.effective_style(widget);
                 emit_rect_if_visible(self.scene, rect, resolved.as_deref());
             }
-            WidgetKind::Image { image_id, .. } => {
+            WidgetKind::Image { image_id, alt_text } => {
                 let Some(geom) = self.layout.geometry(widget.id()) else {
                     return;
                 };
@@ -316,6 +316,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 self.scene.add_draw_call(DrawCall::Image {
                     rect,
                     image_id: *image_id,
+                    alt_text: alt_text.clone(),
                 });
             }
             WidgetKind::VectorGraphic(data) => {

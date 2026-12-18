@@ -2,10 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use ironside_core::component::Component;
 use ironside_core::geometry::Size;
-use ironside_engine::runtime::{Key, Modifiers as KeyModifiers, PointerButton};
+use ironside_engine::runtime::{
+    ExternalDropKind, ImeEventKind, Key, Modifiers as KeyModifiers, PointerButton,
+    PointerEventKind, PointerType, ScrollDelta,
+};
 use ironside_platform::{WindowConfig, WindowHandle};
 
 use super::{DesktopApp, sanitize_scale};
@@ -216,5 +220,103 @@ impl WindowRegistry {
         Ok(entry
             .app
             .handle_resize(physical_width, physical_height, scale_factor))
+    }
+
+    pub fn route_pointer(
+        &mut self,
+        handle: WindowHandle,
+        kind: PointerEventKind,
+        physical_pos: (f64, f64),
+        button: PointerButton,
+        pointer_type: PointerType,
+        modifiers: KeyModifiers,
+    ) -> Result<bool, WindowRegistryError> {
+        let entry = self
+            .windows
+            .get_mut(&handle.0)
+            .ok_or(WindowRegistryError::UnknownWindow(handle))?;
+        Ok(entry.app.handle_physical_pointer(
+            kind,
+            physical_pos.0,
+            physical_pos.1,
+            button,
+            pointer_type,
+            modifiers,
+        ))
+    }
+
+    pub fn route_wheel(
+        &mut self,
+        handle: WindowHandle,
+        physical_x: f64,
+        physical_y: f64,
+        delta: ScrollDelta,
+        modifiers: KeyModifiers,
+    ) -> Result<bool, WindowRegistryError> {
+        let entry = self
+            .windows
+            .get_mut(&handle.0)
+            .ok_or(WindowRegistryError::UnknownWindow(handle))?;
+        Ok(entry
+            .app
+            .handle_physical_wheel(physical_x, physical_y, delta, modifiers))
+    }
+
+    pub fn route_ime(
+        &mut self,
+        handle: WindowHandle,
+        kind: ImeEventKind,
+    ) -> Result<bool, WindowRegistryError> {
+        let entry = self
+            .windows
+            .get_mut(&handle.0)
+            .ok_or(WindowRegistryError::UnknownWindow(handle))?;
+        Ok(entry.app.handle_ime(kind))
+    }
+
+    pub fn route_external_drop(
+        &mut self,
+        handle: WindowHandle,
+        physical_x: f64,
+        physical_y: f64,
+        kind: ExternalDropKind,
+    ) -> Result<bool, WindowRegistryError> {
+        let entry = self
+            .windows
+            .get_mut(&handle.0)
+            .ok_or(WindowRegistryError::UnknownWindow(handle))?;
+        Ok(entry.app.handle_external_drop(physical_x, physical_y, kind))
+    }
+
+    pub fn set_window_title(
+        &mut self,
+        handle: WindowHandle,
+        title: impl Into<String>,
+    ) -> Result<(), WindowRegistryError> {
+        let entry = self
+            .windows
+            .get_mut(&handle.0)
+            .ok_or(WindowRegistryError::UnknownWindow(handle))?;
+        entry.config.title = title.into();
+        Ok(())
+    }
+
+    /// Returns the earliest timer deadline across all open windows.
+    pub fn next_deadline(&self) -> Option<Duration> {
+        self.windows
+            .values()
+            .filter_map(|entry| entry.app.next_deadline())
+            .min()
+    }
+
+    /// Flushes external updates across all open windows and returns handles that require redraw.
+    pub fn flush_all(&mut self) -> Vec<WindowHandle> {
+        let mut redrawn = Vec::new();
+        for entry in self.windows.values_mut() {
+            if entry.app.flush_external_updates() {
+                redrawn.push(entry.handle);
+            }
+        }
+        redrawn
     }
 }

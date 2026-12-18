@@ -124,3 +124,43 @@ fn click_inside_modal_dialog_focuses_its_input_and_accepts_typing() {
     app.handle_keyboard(Key::Character("a".into()), KeyModifiers::default());
     assert_eq!(editor.get().text, "a");
 }
+
+struct ViewportLabel {
+    size: ironside_reactivity::ReadSignal<Size<f32>>,
+}
+
+impl Component for ViewportLabel {
+    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+        let s = self.size.get();
+        WidgetNode::text(format!("{}x{}", s.width as u32, s.height as u32))
+    }
+}
+
+#[test]
+fn handle_resize_updates_viewport_size_signal_and_rebuilds_subscribers() {
+    let mut app = DesktopApp::new(
+        ironside_core::component::VoidComponent,
+        Size::new(800.0, 600.0),
+        1.0,
+    );
+    let viewport = app.viewport_size_signal();
+    assert_eq!(viewport.get(), Size::new(800.0, 600.0));
+
+    // Mount a component subscribed directly to `viewport_size_signal`.
+    app.runtime_mut().mount(ViewportLabel {
+        size: viewport.clone(),
+    });
+    assert!(app.handle_resize(1600, 1000, 2.0));
+    assert_eq!(viewport.get(), Size::new(800.0, 500.0));
+
+    let scene = app.take_scene_if_needed().expect("resized scene");
+    let texts: Vec<String> = scene
+        .draw_calls
+        .into_iter()
+        .filter_map(|dc| match dc {
+            ironside_core::scene::DrawCall::Text { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.iter().any(|t| t == "800x500"), "texts={texts:?}");
+}

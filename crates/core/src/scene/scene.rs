@@ -52,6 +52,7 @@ pub enum DrawCall {
     Image {
         rect: Rect<f32>,
         image_id: ImageId,
+        alt_text: Option<String>,
     },
     Path {
         path: Vec<PathOp>,

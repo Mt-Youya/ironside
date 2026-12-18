@@ -46,10 +46,12 @@ fn headless_gpu_uploads_updates_and_evicts_rgba8_textures() {
     scene.add_draw_call(DrawCall::Image {
         rect: Rect::new(10.0, 10.0, 40.0, 40.0),
         image_id: ImageId::new(10),
+        alt_text: None,
     });
     scene.add_draw_call(DrawCall::Image {
         rect: Rect::new(60.0, 10.0, 20.0, 20.0),
         image_id: ImageId::new(999),
+        alt_text: None,
     });
 
     let frame1 = renderer

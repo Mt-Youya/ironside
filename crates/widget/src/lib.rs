@@ -41,6 +41,7 @@ pub use surface_app::{
 };
 pub use test_seam::UiTestHarness;
 pub use theme::{
-    SystemColorScheme, ThemeMode, ThemeState, ThemeTokens, current_theme_tokens, set_custom_theme,
+    SystemColorScheme, ThemeMode, ThemePalette, ThemeState, ThemeTokens,
+    clear_custom_theme_palette, current_theme_tokens, set_custom_theme, set_custom_theme_palette,
     set_system_color_scheme, set_theme_mode, theme_signal,
 };

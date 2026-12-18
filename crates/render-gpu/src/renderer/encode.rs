@@ -151,7 +151,7 @@ impl GpuRenderer {
                     );
                     push_glyph_batch(&mut batches, &mut glyph_instances, scissor, glyphs);
                 }
-                DrawCall::Image { rect, image_id } => {
+                DrawCall::Image { rect, image_id, .. } => {
                     let Some(scissor) = active_clip else {
                         continue;
                     };

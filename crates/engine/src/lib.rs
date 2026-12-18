@@ -9,6 +9,7 @@ use ironside_core::types::WidgetId;
 pub use ironside_kernel;
 pub use serde_json;
 
+pub mod bitmap;
 pub mod layout;
 pub mod media;
 pub mod memory_renderer;

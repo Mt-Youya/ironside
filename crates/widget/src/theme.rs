@@ -2,14 +2,16 @@
 
 use std::cell::RefCell;
 
-pub use ironside_core::theme::{SystemColorScheme, ThemeMode, ThemeTokens};
+pub use ironside_core::theme::{SystemColorScheme, ThemeMode, ThemePalette, ThemeTokens};
 use ironside_reactivity::Signal;
 
-/// Reactive theme state combining user mode, host OS scheme, and optional custom token override.
+/// Reactive theme state combining user mode, host OS scheme, optional paired custom palette, and
+/// optional explicit single-palette override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ThemeState {
     pub mode: ThemeMode,
     pub system: SystemColorScheme,
+    pub palette: Option<ThemePalette>,
     pub custom: Option<ThemeTokens>,
 }
 
@@ -17,6 +19,8 @@ impl ThemeState {
     pub const fn resolve(&self) -> ThemeTokens {
         if let Some(tokens) = self.custom {
             tokens
+        } else if let Some(palette) = self.palette {
+            palette.for_mode(self.mode, self.system)
         } else {
             ThemeTokens::for_mode(self.mode, self.system)
         }
@@ -52,6 +56,24 @@ pub fn set_system_color_scheme(scheme: SystemColorScheme) {
     let sig = theme_signal();
     let mut state = sig.get();
     state.system = scheme;
+    sig.set(state);
+}
+
+/// Registers a paired custom light/dark [`ThemePalette`] used across `Light`, `Dark`, and `System`
+/// modes, clearing any single-palette override set by [`set_custom_theme`].
+pub fn set_custom_theme_palette(palette: ThemePalette) {
+    let sig = theme_signal();
+    let mut state = sig.get();
+    state.palette = Some(palette);
+    state.custom = None;
+    sig.set(state);
+}
+
+/// Clears any registered custom [`ThemePalette`], falling back to the built-in light/dark tokens.
+pub fn clear_custom_theme_palette() {
+    let sig = theme_signal();
+    let mut state = sig.get();
+    state.palette = None;
     sig.set(state);
 }
 

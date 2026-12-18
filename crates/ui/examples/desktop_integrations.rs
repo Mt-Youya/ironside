@@ -223,12 +223,7 @@ mod desktop {
             proxy_slot,
             clipboard,
         };
-        let config = WindowConfig {
-            title: "Ironside Desktop Integrations".to_string(),
-            width: 480,
-            height: 260,
-            resizable: true,
-        };
+        let config = WindowConfig::new("Ironside Desktop Integrations", 480, 260);
         let _ = WinitHost::run_with_extensions(config, root, None, hooks);
     }
 }

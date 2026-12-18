@@ -106,3 +106,41 @@ impl Default for ThemeTokens {
         Self::dark()
     }
 }
+
+/// Paired light and dark [`ThemeTokens`] resolved dynamically across `Light`, `Dark`, and `System`
+/// theme modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThemePalette {
+    pub light: ThemeTokens,
+    pub dark: ThemeTokens,
+}
+
+impl ThemePalette {
+    pub const fn new(light: ThemeTokens, dark: ThemeTokens) -> Self {
+        Self { light, dark }
+    }
+
+    pub const fn builtin() -> Self {
+        Self {
+            light: ThemeTokens::light(),
+            dark: ThemeTokens::dark(),
+        }
+    }
+
+    pub const fn for_mode(&self, mode: ThemeMode, system: SystemColorScheme) -> ThemeTokens {
+        match mode {
+            ThemeMode::Light => self.light,
+            ThemeMode::Dark => self.dark,
+            ThemeMode::System => match system {
+                SystemColorScheme::Light => self.light,
+                SystemColorScheme::Dark => self.dark,
+            },
+        }
+    }
+}
+
+impl Default for ThemePalette {
+    fn default() -> Self {
+        Self::builtin()
+    }
+}

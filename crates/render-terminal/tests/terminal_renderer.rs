@@ -468,6 +468,7 @@ fn degradation_contract_records_diagnostics_in_dev_mode_and_stays_silent_in_prod
     scene.add_draw_call(DrawCall::Image {
         rect: Rect::new(0.0, 0.0, 4.0, 2.0),
         image_id: ImageId::new(42),
+        alt_text: None,
     });
     scene.add_draw_call(DrawCall::Path {
         path: vec![
@@ -781,4 +782,26 @@ fn terminal_renderer_records_vector_graphic_degradation_in_diagnostic_mode() {
     let mut prod = TerminalRenderer::new(10, 4);
     prod.render(&scene);
     assert!(prod.diagnostics().is_empty());
+}
+
+#[test]
+fn terminal_renderer_degrades_image_with_alt_text_to_readable_label() {
+    let mut scene = RenderScene::new();
+    scene.add_draw_call(DrawCall::Image {
+        rect: Rect::new(0.0, 0.0, 12.0, 2.0),
+        image_id: ImageId::new(9),
+        alt_text: Some("QR Code".into()),
+    });
+
+    let mut renderer = TerminalRenderer::new(12, 2).with_diagnostics(true);
+    renderer.render(&scene);
+    assert!(
+        renderer.to_plain_text().contains("[QR Code]"),
+        "expected alt-text fallback, got: {:?}",
+        renderer.to_plain_text()
+    );
+    assert!(
+        renderer.diagnostics().iter().any(|d| d.contains("Image")),
+        "expected Image degradation diagnostic"
+    );
 }

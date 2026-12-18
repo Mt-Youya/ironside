@@ -387,12 +387,28 @@ impl Renderer for TerminalRenderer {
                         self.render_text(*position, text, *color, clip);
                     }
                 }
-                DrawCall::Image { image_id, .. } => {
+                DrawCall::Image {
+                    rect,
+                    image_id,
+                    alt_text,
+                } => {
                     if self.diagnostic_mode {
                         self.diagnostics.push(format!(
-                            "TerminalRenderer does not support Image (image_id={}) and ignored it",
+                            "TerminalRenderer degraded Image (image_id={}) to text fallback",
                             image_id.0
                         ));
+                    }
+                    if let (Some(clip), Some(alt)) = (active_clip, alt_text.as_deref())
+                        && !alt.is_empty()
+                        && let Some(clipped) = LogicalRect::from_rect(*rect)
+                            .and_then(|logical| logical.intersect_cell_rect(clip))
+                    {
+                        self.render_text(
+                            Point::new(rect.x, rect.y),
+                            &format!("[{alt}]"),
+                            Color::white(),
+                            clipped,
+                        );
                     }
                 }
                 DrawCall::Path { path, .. } => {

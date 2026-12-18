@@ -86,6 +86,7 @@ fn headless_gpu_enforces_push_clip_and_restores_on_pop_clip() {
     scene.add_draw_call(DrawCall::Image {
         rect: Rect::new(0.0, 0.0, 10.0, 10.0),
         image_id: ImageId(1),
+        alt_text: None,
     });
     scene.add_draw_call(DrawCall::Path {
         path: vec![

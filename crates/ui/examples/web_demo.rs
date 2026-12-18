@@ -117,12 +117,7 @@ mod web_app {
             editor: Signal::new(TextEditor::with_text("输入中文或粘贴 URL...")),
             drop_status: Signal::new("Drag a file or URL onto the canvas".to_string()),
         };
-        let config = WindowConfig {
-            title: "Ironside Web Demo".to_string(),
-            width: 800,
-            height: 600,
-            resizable: true,
-        };
+        let config = WindowConfig::new("Ironside Web Demo", 800, 600);
         WebHost::run(canvas_id, config, root).map_err(|err| JsValue::from_str(&err.to_string()))
     }
 }

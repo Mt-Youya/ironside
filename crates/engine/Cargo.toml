@@ -10,9 +10,11 @@ readme = "README.md"
 
 [features]
 default = []
+bitmap = ["dep:image"]
 svg = ["dep:roxmltree", "dep:svgtypes"]
 
 [dependencies]
+image = { version = "0.25.9", optional = true, default-features = false, features = ["png", "jpeg"] }
 ironside-core.workspace = true
 ironside-kernel = { workspace = true, features = ["async-handle"] }
 ironside-reactivity.workspace = true

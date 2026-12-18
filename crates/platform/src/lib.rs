@@ -45,12 +45,54 @@ pub trait PlatformHost {
     fn request_redraw(&self);
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowConfig {
     pub title: String,
     pub width: u32,
     pub height: u32,
     pub resizable: bool,
+    pub min_width: Option<u32>,
+    pub min_height: Option<u32>,
+    pub always_on_top: bool,
+    pub decorations: bool,
+    pub start_minimized: bool,
+}
+
+impl WindowConfig {
+    pub fn new(title: impl Into<String>, width: u32, height: u32) -> Self {
+        Self {
+            title: title.into(),
+            width,
+            height,
+            ..Self::default()
+        }
+    }
+
+    pub fn with_resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
+        self
+    }
+
+    pub fn with_min_size(mut self, min_width: u32, min_height: u32) -> Self {
+        self.min_width = Some(min_width);
+        self.min_height = Some(min_height);
+        self
+    }
+
+    pub fn with_always_on_top(mut self, always_on_top: bool) -> Self {
+        self.always_on_top = always_on_top;
+        self
+    }
+
+    pub fn with_decorations(mut self, decorations: bool) -> Self {
+        self.decorations = decorations;
+        self
+    }
+
+    pub fn with_start_minimized(mut self, start_minimized: bool) -> Self {
+        self.start_minimized = start_minimized;
+        self
+    }
 }
 
 impl Default for WindowConfig {
@@ -60,6 +102,11 @@ impl Default for WindowConfig {
             width: 800,
             height: 600,
             resizable: true,
+            min_width: None,
+            min_height: None,
+            always_on_top: false,
+            decorations: true,
+            start_minimized: false,
         }
     }
 }
@@ -203,5 +250,32 @@ mod tests {
             winit::keyboard::ModifiersState::SHIFT | winit::keyboard::ModifiersState::CONTROL,
         );
         assert!(mods.shift && mods.ctrl && !mods.alt && !mods.meta);
+    }
+
+    #[test]
+    fn window_config_defaults_and_builders_cover_child_window_attributes() {
+        let def = WindowConfig::default();
+        assert!(def.resizable);
+        assert!(def.decorations);
+        assert!(!def.always_on_top);
+        assert!(!def.start_minimized);
+        assert_eq!(def.min_width, None);
+        assert_eq!(def.min_height, None);
+
+        let drop_target = WindowConfig::new("Drop Target", 220, 156)
+            .with_min_size(220, 156)
+            .with_resizable(false)
+            .with_decorations(false)
+            .with_always_on_top(true)
+            .with_start_minimized(true);
+        assert_eq!(drop_target.title, "Drop Target");
+        assert_eq!(drop_target.width, 220);
+        assert_eq!(drop_target.height, 156);
+        assert_eq!(drop_target.min_width, Some(220));
+        assert_eq!(drop_target.min_height, Some(156));
+        assert!(!drop_target.resizable);
+        assert!(!drop_target.decorations);
+        assert!(drop_target.always_on_top);
+        assert!(drop_target.start_minimized);
     }
 }

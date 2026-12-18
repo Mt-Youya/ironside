@@ -8,6 +8,8 @@ use raw_window_handle::{
     RawWindowHandle, WindowHandle,
 };
 use winit::window::Window;
+#[cfg(not(target_arch = "wasm32"))]
+use winit::window::WindowLevel;
 
 /// Cross-platform taskbar / dock progress bar state.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,6 +66,9 @@ pub trait WindowController {
     fn hide(&self) -> Result<(), WindowControlError>;
     fn focus(&self) -> Result<(), WindowControlError>;
     fn set_title(&self, title: &str) -> Result<(), WindowControlError>;
+    fn set_minimized(&self, minimized: bool) -> Result<(), WindowControlError>;
+    fn set_always_on_top(&self, always_on_top: bool) -> Result<(), WindowControlError>;
+    fn drag_window(&self) -> Result<(), WindowControlError>;
     fn set_taskbar_progress(&self, state: TaskbarProgressState) -> Result<(), WindowControlError>;
     fn raw_window_handle(&self) -> Result<RawWindowHandle, WindowControlError>;
     fn raw_display_handle(&self) -> Result<RawDisplayHandle, WindowControlError>;
@@ -160,6 +165,56 @@ impl WindowController for WinitWindowController {
         Ok(())
     }
 
+    fn set_minimized(&self, minimized: bool) -> Result<(), WindowControlError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = minimized;
+            Err(WindowControlError::Unsupported(
+                "window minimize is not supported on web host",
+            ))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.window.set_minimized(minimized);
+            Ok(())
+        }
+    }
+
+    fn set_always_on_top(&self, always_on_top: bool) -> Result<(), WindowControlError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = always_on_top;
+            Err(WindowControlError::Unsupported(
+                "always-on-top window level is not supported on web host",
+            ))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let level = if always_on_top {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            };
+            self.window.set_window_level(level);
+            Ok(())
+        }
+    }
+
+    fn drag_window(&self) -> Result<(), WindowControlError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Err(WindowControlError::Unsupported(
+                "window drag is not supported on web host",
+            ))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.window
+                .drag_window()
+                .map_err(|err| WindowControlError::Platform(err.to_string()))
+        }
+    }
+
     fn set_taskbar_progress(&self, state: TaskbarProgressState) -> Result<(), WindowControlError> {
         let _ = state.normalized();
         #[cfg(target_arch = "wasm32")]
@@ -231,6 +286,24 @@ impl WindowController for WebWindowController {
         ))
     }
 
+    fn set_minimized(&self, _minimized: bool) -> Result<(), WindowControlError> {
+        Err(WindowControlError::Unsupported(
+            "window minimize is not supported on browser host",
+        ))
+    }
+
+    fn set_always_on_top(&self, _always_on_top: bool) -> Result<(), WindowControlError> {
+        Err(WindowControlError::Unsupported(
+            "always-on-top window level is not supported on browser host",
+        ))
+    }
+
+    fn drag_window(&self) -> Result<(), WindowControlError> {
+        Err(WindowControlError::Unsupported(
+            "window drag is not supported on browser host",
+        ))
+    }
+
     fn set_taskbar_progress(&self, _state: TaskbarProgressState) -> Result<(), WindowControlError> {
         Err(WindowControlError::Unsupported(
             "taskbar progress is not supported on browser host",
@@ -287,6 +360,18 @@ mod tests {
         ));
         assert!(matches!(
             web.set_title("x"),
+            Err(WindowControlError::Unsupported(_))
+        ));
+        assert!(matches!(
+            web.set_minimized(true),
+            Err(WindowControlError::Unsupported(_))
+        ));
+        assert!(matches!(
+            web.set_always_on_top(true),
+            Err(WindowControlError::Unsupported(_))
+        ));
+        assert!(matches!(
+            web.drag_window(),
             Err(WindowControlError::Unsupported(_))
         ));
         assert!(matches!(
