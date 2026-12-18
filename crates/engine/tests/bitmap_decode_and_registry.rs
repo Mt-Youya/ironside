@@ -179,4 +179,27 @@ fn registry_isolates_external_ids_and_tracks_incremental_and_full_sync() {
     assert!(delta.uploads.is_empty());
     assert_eq!(delta.removals, vec![id]);
     assert!(!reg.has_pending_sync(&sync));
+
+    // Forced reupload alongside a removal still emits the removal without leaking stale GPU textures.
+    let id_keep = reg.insert(decode_bitmap(RED_PNG_2X2).unwrap());
+    let id_drop = reg.insert(decode_bitmap(GREEN_PNG_2X2).unwrap());
+    let _ = reg.sync_delta(&mut sync, false);
+    assert!(reg.remove(id_drop));
+    let combined = reg.sync_delta(&mut sync, true);
+    assert_eq!(combined.removals, vec![id_drop]);
+    assert_eq!(combined.uploads.len(), 1);
+    assert_eq!(combined.uploads[0].0, id_keep);
+
+    // Non-mutating plan_sync preserves unsynced cursor until explicitly marked uploaded.
+    let id_retry = reg.insert(decode_bitmap(RED_PNG_2X2).unwrap());
+    let plan1 = reg.plan_sync(&sync, false);
+    assert_eq!(plan1.uploads.len(), 1);
+    assert_eq!(plan1.uploads[0].0, id_retry);
+    // Simulate upload failure: cursor stays pending and retries on next plan.
+    assert!(reg.has_pending_sync(&sync));
+    let plan2 = reg.plan_sync(&sync, false);
+    assert_eq!(plan2.uploads.len(), 1);
+    sync.mark_uploaded(plan2.uploads[0].0, plan2.uploads[0].1);
+    sync.mark_synced(plan2.target_revision);
+    assert!(!reg.has_pending_sync(&sync));
 }

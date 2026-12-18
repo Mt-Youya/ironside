@@ -392,21 +392,30 @@ impl Renderer for TerminalRenderer {
                     image_id,
                     alt_text,
                 } => {
+                    let fallback = alt_text.as_deref().filter(|s| !s.is_empty());
                     if self.diagnostic_mode {
-                        self.diagnostics.push(format!(
-                            "TerminalRenderer degraded Image (image_id={}) to text fallback",
-                            image_id.0
-                        ));
+                        if fallback.is_some() {
+                            self.diagnostics.push(format!(
+                                "TerminalRenderer degraded Image (image_id={}) to text fallback",
+                                image_id.0
+                            ));
+                        } else {
+                            self.diagnostics.push(format!(
+                                "TerminalRenderer does not support Image (image_id={}) and ignored it",
+                                image_id.0
+                            ));
+                        }
                     }
-                    if let (Some(clip), Some(alt)) = (active_clip, alt_text.as_deref())
-                        && !alt.is_empty()
+                    if let (Some(clip), Some(alt)) = (active_clip, fallback)
                         && let Some(clipped) = LogicalRect::from_rect(*rect)
                             .and_then(|logical| logical.intersect_cell_rect(clip))
+                        && let Ok(row) = usize::try_from(rect.y.floor() as i64)
                     {
-                        self.render_text(
-                            Point::new(rect.x, rect.y),
+                        self.write_line_at(
+                            rect.x.floor() as i64,
+                            row,
                             &format!("[{alt}]"),
-                            Color::white(),
+                            None,
                             clipped,
                         );
                     }

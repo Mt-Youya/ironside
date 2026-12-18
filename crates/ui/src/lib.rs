@@ -63,8 +63,8 @@ pub use ironside_core::text::{TextAlign, TextEditor, TextMetrics, TextStyle};
 pub use ironside_core::types::{ComponentId, Error, IdGenerator, WidgetId};
 pub use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
 pub use ironside_engine::bitmap::{
-    BitmapDecodeOptions, BitmapError, BitmapSyncDelta, BitmapSyncState, BitmapTextureRegistry,
-    DecodedBitmap,
+    BitmapDecodeOptions, BitmapError, BitmapSyncDelta, BitmapSyncPlan, BitmapSyncState,
+    BitmapTextureRegistry, DecodedBitmap,
 };
 #[cfg(feature = "bitmap")]
 pub use ironside_engine::bitmap::{decode_bitmap, decode_bitmap_with_options};

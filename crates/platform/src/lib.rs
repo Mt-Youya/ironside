@@ -111,7 +111,7 @@ impl Default for WindowConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowHandle(pub u64);
 
 #[derive(Debug, Clone)]

@@ -3,7 +3,6 @@
 mod runner;
 mod window_state;
 
-use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use ironside_core::component::Component;
@@ -19,14 +18,14 @@ use winit::dpi::LogicalSize;
 #[cfg(feature = "a11y-accesskit")]
 use winit::event_loop::EventLoopProxy;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Theme, Window, WindowAttributes, WindowId, WindowLevel};
+use winit::window::{Theme, Window, WindowAttributes, WindowLevel};
 
 use super::DesktopApp;
 use super::extensions::{
     DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, WindowClosedHook,
 };
 use runner::WinitRunner;
-use window_state::HostWindow;
+use window_state::{CreateWindowParams, HostWindow, WindowTable};
 
 pub struct WinitHost;
 
@@ -80,10 +79,7 @@ impl WinitHost {
             hooks,
             #[cfg(feature = "a11y-accesskit")]
             a11y_proxy,
-            windows: HashMap::new(),
-            handle_to_id: BTreeMap::new(),
-            primary_handle: None,
-            next_handle: 1,
+            table: WindowTable::new(),
             modifiers: KeyModifiers::default(),
             started_at: Instant::now(),
             next_drop_handle: 1,
@@ -105,10 +101,7 @@ impl WinitHost {
 /// controlling, inspecting, and closing real OS windows while sharing `!Send` reactive `Signal`s.
 pub struct MultiWindowContext<'a, E: Send + 'static> {
     event_loop: &'a ActiveEventLoop,
-    windows: &'a mut HashMap<WindowId, HostWindow>,
-    handle_to_id: &'a mut BTreeMap<u64, WindowId>,
-    primary_handle: Option<WindowHandle>,
-    next_handle: &'a mut u64,
+    table: &'a mut WindowTable,
     proxy: &'a DesktopEventProxy<E>,
     shared_bitmaps: Option<&'a BitmapTextureRegistry>,
     on_window_closed: Option<&'a mut WindowClosedHook>,
@@ -123,99 +116,73 @@ impl<'a, E: Send + 'static> MultiWindowContext<'a, E> {
         config: WindowConfig,
         root: C,
     ) -> Result<WindowHandle, Error> {
-        let handle = WindowHandle(*self.next_handle);
-        *self.next_handle += 1;
+        let handle = self.table.allocate_handle();
         let host_window = HostWindow::create(
             self.event_loop,
-            handle,
-            false,
-            &config,
-            Box::new(root),
-            None,
-            self.shared_bitmaps.cloned(),
-            self.proxy,
-            #[cfg(feature = "a11y-accesskit")]
-            self.a11y_proxy,
+            CreateWindowParams {
+                handle,
+                is_primary: false,
+                config: &config,
+                root: Box::new(root),
+                sync: None,
+                shared_bitmaps: self.shared_bitmaps.cloned(),
+                proxy: self.proxy,
+                #[cfg(feature = "a11y-accesskit")]
+                a11y_proxy: self.a11y_proxy,
+            },
         )?;
-        let id = host_window.window.id();
-        self.handle_to_id.insert(handle.0, id);
-        self.windows.insert(id, host_window);
+        self.table.insert(host_window);
         Ok(handle)
     }
 
-    /// Closes a window by [`WindowHandle`], releasing its GPU surface and widget tree.
-    /// Closing the primary window destroys all windows and exits the event loop.
+    /// Closes a window by [`WindowHandle`], unmounting its component tree and releasing its GPU
+    /// surface. Closing the primary window destroys all windows and exits the event loop.
     pub fn close_window(&mut self, handle: WindowHandle) -> bool {
-        let Some(window_id) = self.handle_to_id.remove(&handle.0) else {
-            return false;
-        };
-        let Some(removed) = self.windows.remove(&window_id) else {
-            return false;
-        };
-        let was_primary = removed.is_primary;
-        drop(removed);
-        if was_primary {
-            self.windows.clear();
-            self.handle_to_id.clear();
-            self.event_loop.exit();
-        } else if let Some(cb) = self.on_window_closed.as_deref_mut() {
-            cb(handle);
-        }
-        true
+        self.table.close_window(
+            self.event_loop,
+            handle,
+            self.on_window_closed.as_deref_mut(),
+        )
     }
 
     pub fn primary_handle(&self) -> Option<WindowHandle> {
-        self.primary_handle
+        self.table.primary_handle()
     }
 
     pub fn window_handles(&self) -> Vec<WindowHandle> {
-        self.handle_to_id
-            .keys()
-            .copied()
-            .map(WindowHandle)
-            .collect()
+        self.table.handles()
     }
 
     pub fn controller(&self, handle: WindowHandle) -> Option<&WinitWindowController> {
-        let id = self.handle_to_id.get(&handle.0)?;
-        self.windows.get(id).map(|w| &w.controller)
+        self.table.get_by_handle(handle).map(|w| &w.controller)
     }
 
     pub fn app_mut(&mut self, handle: WindowHandle) -> Option<&mut DesktopApp> {
-        let id = self.handle_to_id.get(&handle.0)?;
-        self.windows.get_mut(id).map(|w| &mut w.app)
+        self.table.get_mut_by_handle(handle).map(|w| &mut w.app)
+    }
+
+    fn require_controller(
+        &self,
+        handle: WindowHandle,
+    ) -> Result<&WinitWindowController, WindowControlError> {
+        self.controller(handle).ok_or_else(|| {
+            WindowControlError::Platform(format!("unknown window handle {}", handle.0))
+        })
     }
 
     pub fn show_window(&self, handle: WindowHandle) -> Result<(), WindowControlError> {
-        let Some(ctrl) = self.controller(handle) else {
-            return Err(WindowControlError::Platform(format!(
-                "unknown window handle {}",
-                handle.0
-            )));
-        };
+        let ctrl = self.require_controller(handle)?;
         ctrl.show()?;
         ctrl.window().request_redraw();
         Ok(())
     }
 
     pub fn hide_window(&self, handle: WindowHandle) -> Result<(), WindowControlError> {
-        let Some(ctrl) = self.controller(handle) else {
-            return Err(WindowControlError::Platform(format!(
-                "unknown window handle {}",
-                handle.0
-            )));
-        };
-        ctrl.hide()
+        self.require_controller(handle)?.hide()
     }
 
     pub fn focus_window(&self, handle: WindowHandle) -> Result<(), WindowControlError> {
-        let Some(ctrl) = self.controller(handle) else {
-            return Err(WindowControlError::Platform(format!(
-                "unknown window handle {}",
-                handle.0
-            )));
-        };
-        ctrl.focus()
+        self.require_controller(handle)?.focus()
     }
 
     pub fn set_window_title(
@@ -223,35 +190,23 @@ impl<'a, E: Send + 'static> MultiWindowContext<'a, E> {
         handle: WindowHandle,
         title: &str,
     ) -> Result<(), WindowControlError> {
-        let Some(ctrl) = self.controller(handle) else {
-            return Err(WindowControlError::Platform(format!(
-                "unknown window handle {}",
-                handle.0
-            )));
-        };
-        ctrl.set_title(title)
+        self.require_controller(handle)?.set_title(title)
     }
 
     pub fn request_redraw(&self, handle: WindowHandle) {
-        if let Some(id) = self.handle_to_id.get(&handle.0)
-            && let Some(w) = self.windows.get(id)
-        {
+        if let Some(w) = self.table.get_by_handle(handle) {
             w.window.request_redraw();
         }
     }
 
     /// Flushes reactive updates and pending bitmap sync across all open windows.
     pub fn flush_all(&mut self) {
-        for win in self.windows.values_mut() {
-            win.flush_and_request_redraw();
-        }
+        self.table.flush_all();
     }
 
-    /// Destroys all open windows and exits the desktop event loop.
+    /// Destroys all open windows cleanly and exits the desktop event loop.
     pub fn exit(&mut self) {
-        self.windows.clear();
-        self.handle_to_id.clear();
-        self.event_loop.exit();
+        self.table.close_all(self.event_loop);
     }
 }
 
@@ -293,8 +248,7 @@ pub(crate) fn build_window_attributes(config: &WindowConfig) -> WindowAttributes
             f64::from(config.min_height.unwrap_or(0)),
         ));
     }
-    #[cfg(feature = "a11y-accesskit")]
-    {
+    if config.start_minimized || cfg!(feature = "a11y-accesskit") {
         attrs = attrs.with_visible(false);
     }
     attrs

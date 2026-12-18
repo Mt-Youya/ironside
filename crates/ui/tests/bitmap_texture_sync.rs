@@ -1,3 +1,5 @@
+#![cfg(feature = "bitmap")]
+
 use ironside_core::component::{BuildContext, Component, WidgetNode};
 use ironside_core::geometry::Size;
 use ironside_core::scene::ImageId;
@@ -84,6 +86,14 @@ fn desktop_app_syncs_decoded_bitmaps_to_gpu_and_handles_replace_rebuild_and_remo
 
     // Removal evicts texture from GPU cache.
     assert!(registry.remove(image_id));
+    assert_eq!(app.sync_gpu_textures(&mut gpu, false).unwrap(), 1);
+    assert_eq!(gpu.texture_cache_stats().0, 0);
+    // Switching to an empty registry evicts previously uploaded textures instead of leaking them.
+    let extra_id = registry.insert(decode_bitmap(RED_PNG_2X2).unwrap());
+    assert_eq!(app.sync_gpu_textures(&mut gpu, false).unwrap(), 1);
+    assert_eq!(gpu.texture_cache_stats().0, 1);
+    let _ = extra_id;
+    app.set_bitmap_registry(BitmapTextureRegistry::new());
     assert_eq!(app.sync_gpu_textures(&mut gpu, false).unwrap(), 1);
     assert_eq!(gpu.texture_cache_stats().0, 0);
 }

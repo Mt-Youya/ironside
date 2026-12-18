@@ -163,10 +163,25 @@ impl BitmapSyncDelta {
     }
 }
 
-/// Per-renderer synchronization cursor tracking which `(ImageId, version)` pairs have been uploaded.
+/// Non-mutating sync plan allowing callers to advance [`BitmapSyncState`] per item only after GPU
+/// upload/removal succeeds.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct BitmapSyncPlan {
+    pub uploads: Vec<(ImageId, u64, DecodedBitmap)>,
+    pub removals: Vec<ImageId>,
+    pub target_revision: u64,
+}
+
+impl BitmapSyncPlan {
+    pub fn is_empty(&self) -> bool {
+        self.uploads.is_empty() && self.removals.is_empty()
+    }
+}
+
+/// Per-renderer synchronization cursor tracking which `(ImageId, revision)` pairs are resident.
 #[derive(Debug, Default, Clone)]
 pub struct BitmapSyncState {
-    uploaded_versions: HashMap<ImageId, u64>,
+    uploaded_revisions: HashMap<ImageId, u64>,
     last_revision: u64,
     initialized: bool,
 }
@@ -176,16 +191,42 @@ impl BitmapSyncState {
         Self::default()
     }
 
-    /// Resets tracked versions so the next sync re-uploads every live bitmap (e.g. after Surface loss).
+    /// Resets tracked revisions so the next sync re-uploads every live bitmap (e.g. after Surface
+    /// recreation) while preserving known IDs so removed bitmaps are still evicted.
     pub fn invalidate(&mut self) {
-        self.uploaded_versions.clear();
+        for rev in self.uploaded_revisions.values_mut() {
+            *rev = 0;
+        }
         self.initialized = false;
+    }
+
+    /// Marks that the consumer switched to a different [`BitmapTextureRegistry`]; previously
+    /// uploaded IDs not in the new registry will be emitted in `removals`, and colliding IDs will
+    /// be re-uploaded with the new registry's pixel data.
+    pub fn mark_registry_switched(&mut self) {
+        self.invalidate();
+    }
+
+    /// Records that `id` at `revision` was uploaded to the renderer.
+    pub fn mark_uploaded(&mut self, id: ImageId, revision: u64) {
+        self.uploaded_revisions.insert(id, revision);
+    }
+
+    /// Records that `id` was evicted from the renderer.
+    pub fn mark_removed(&mut self, id: ImageId) {
+        self.uploaded_revisions.remove(&id);
+    }
+
+    /// Records that all operations in a [`BitmapSyncPlan`] up to `target_revision` succeeded.
+    pub fn mark_synced(&mut self, target_revision: u64) {
+        self.last_revision = target_revision;
+        self.initialized = true;
     }
 }
 
 #[derive(Debug, Clone)]
 struct BitmapEntry {
-    version: u64,
+    revision: u64,
     bitmap: DecodedBitmap,
 }
 
@@ -215,20 +256,20 @@ impl BitmapTextureRegistry {
         let mut inner = self.inner.lock().expect("bitmap texture registry lock");
         let id = allocate_id(&mut inner);
         inner.revision = inner.revision.wrapping_add(1).max(1);
-        let version = inner.revision;
-        inner.entries.insert(id.0, BitmapEntry { version, bitmap });
+        let revision = inner.revision;
+        inner.entries.insert(id.0, BitmapEntry { revision, bitmap });
         id
     }
 
-    /// Replaces pixel data for an existing [`ImageId`], bumping its version so renderers re-upload.
+    /// Replaces pixel data for an existing [`ImageId`], bumping its revision so renderers re-upload.
     pub fn replace(&self, id: ImageId, bitmap: DecodedBitmap) -> Result<(), BitmapError> {
         let mut inner = self.inner.lock().expect("bitmap texture registry lock");
         if !inner.entries.contains_key(&id.0) {
             return Err(BitmapError::UnknownImage(id));
         }
         inner.revision = inner.revision.wrapping_add(1).max(1);
-        let version = inner.revision;
-        inner.entries.insert(id.0, BitmapEntry { version, bitmap });
+        let revision = inner.revision;
+        inner.entries.insert(id.0, BitmapEntry { revision, bitmap });
         Ok(())
     }
 
@@ -265,47 +306,65 @@ impl BitmapTextureRegistry {
     pub fn has_pending_sync(&self, state: &BitmapSyncState) -> bool {
         let inner = self.inner.lock().expect("bitmap texture registry lock");
         if !state.initialized {
-            return !inner.entries.is_empty() || !state.uploaded_versions.is_empty();
+            return !inner.entries.is_empty() || !state.uploaded_revisions.is_empty();
         }
         state.last_revision != inner.revision
     }
 
-    /// Computes uploads and removals required to bring `state` up to date with this registry.
-    ///
-    /// Pass `reupload_all = true` after GPU surface recreation to re-emit all live bitmaps.
-    pub fn sync_delta(&self, state: &mut BitmapSyncState, reupload_all: bool) -> BitmapSyncDelta {
-        if reupload_all {
-            state.invalidate();
-        }
+    /// Computes uploads and removals without mutating `state`; callers commit each item via
+    /// [`BitmapSyncState::mark_uploaded`], [`BitmapSyncState::mark_removed`], and
+    /// [`BitmapSyncState::mark_synced`] after GPU operations succeed.
+    pub fn plan_sync(&self, state: &BitmapSyncState, reupload_all: bool) -> BitmapSyncPlan {
         let inner = self.inner.lock().expect("bitmap texture registry lock");
-        if state.initialized && state.last_revision == inner.revision {
-            return BitmapSyncDelta::default();
+        if !reupload_all && state.initialized && state.last_revision == inner.revision {
+            return BitmapSyncPlan {
+                uploads: Vec::new(),
+                removals: Vec::new(),
+                target_revision: inner.revision,
+            };
         }
 
-        let mut delta = BitmapSyncDelta::default();
+        let mut plan = BitmapSyncPlan {
+            uploads: Vec::new(),
+            removals: Vec::new(),
+            target_revision: inner.revision,
+        };
 
         for (&raw_id, entry) in &inner.entries {
             let id = ImageId::new(raw_id);
-            if state.uploaded_versions.get(&id) != Some(&entry.version) {
-                delta.uploads.push((id, entry.bitmap.clone()));
-                state.uploaded_versions.insert(id, entry.version);
+            if reupload_all || state.uploaded_revisions.get(&id) != Some(&entry.revision) {
+                plan.uploads
+                    .push((id, entry.revision, entry.bitmap.clone()));
             }
         }
 
         let mut stale: Vec<ImageId> = state
-            .uploaded_versions
+            .uploaded_revisions
             .keys()
             .copied()
             .filter(|id| !inner.entries.contains_key(&id.0))
             .collect();
         stale.sort_by_key(|id| id.0);
-        for id in stale {
-            state.uploaded_versions.remove(&id);
+        plan.removals = stale;
+        plan
+    }
+
+    /// Computes uploads and removals and immediately advances `state`.
+    ///
+    /// Pass `reupload_all = true` after GPU surface recreation to re-emit all live bitmaps while
+    /// still evicting removed entries.
+    pub fn sync_delta(&self, state: &mut BitmapSyncState, reupload_all: bool) -> BitmapSyncDelta {
+        let plan = self.plan_sync(state, reupload_all);
+        let mut delta = BitmapSyncDelta::default();
+        for (id, rev, bitmap) in plan.uploads {
+            state.mark_uploaded(id, rev);
+            delta.uploads.push((id, bitmap));
+        }
+        for id in plan.removals {
+            state.mark_removed(id);
             delta.removals.push(id);
         }
-
-        state.last_revision = inner.revision;
-        state.initialized = true;
+        state.mark_synced(plan.target_revision);
         delta
     }
 }

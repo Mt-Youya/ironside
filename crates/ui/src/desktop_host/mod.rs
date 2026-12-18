@@ -115,9 +115,10 @@ impl DesktopApp {
     }
 
     /// Replaces the [`BitmapTextureRegistry`] synchronized to GPU textures and marks a redraw.
+    /// Previously uploaded textures absent from `registry` are evicted on the next sync.
     pub fn set_bitmap_registry(&mut self, registry: BitmapTextureRegistry) {
         self.bitmap_registry = registry;
-        self.bitmap_sync.invalidate();
+        self.bitmap_sync.mark_registry_switched();
         self.needs_redraw = true;
     }
 
@@ -129,23 +130,28 @@ impl DesktopApp {
     /// Synchronizes pending bitmap texture uploads and removals into `renderer`.
     ///
     /// Pass `reupload_all = true` after GPU surface recreation to restore all live bitmaps.
+    /// Advances the sync cursor per item only after each GPU upload or removal succeeds so
+    /// transient failures are retried on the next frame.
     pub fn sync_gpu_textures(
         &mut self,
         renderer: &mut GpuRenderer,
         reupload_all: bool,
     ) -> Result<usize, Error> {
-        let delta = self
+        let plan = self
             .bitmap_registry
-            .sync_delta(&mut self.bitmap_sync, reupload_all);
+            .plan_sync(&self.bitmap_sync, reupload_all);
         let mut applied = 0;
-        for (id, bitmap) in delta.uploads {
-            renderer.upload_rgba_texture(id, bitmap.width(), bitmap.height(), bitmap.rgba())?;
-            applied += 1;
-        }
-        for id in delta.removals {
+        for id in plan.removals {
             renderer.remove_rgba_texture(id);
+            self.bitmap_sync.mark_removed(id);
             applied += 1;
         }
+        for (id, revision, bitmap) in plan.uploads {
+            renderer.upload_rgba_texture(id, bitmap.width(), bitmap.height(), bitmap.rgba())?;
+            self.bitmap_sync.mark_uploaded(id, revision);
+            applied += 1;
+        }
+        self.bitmap_sync.mark_synced(plan.target_revision);
         if applied > 0 {
             self.needs_redraw = true;
         }
@@ -367,11 +373,14 @@ impl DesktopApp {
     ) -> bool {
         let scale = sanitize_scale(scale_factor);
         self.scale_factor = scale;
+        let prev_size = self.logical_size;
         self.logical_size = Size::new(
             (physical_width as f32) / scale,
             (physical_height as f32) / scale,
         );
-        self.viewport_size.set(self.logical_size);
+        if physical_width > 0 && physical_height > 0 && self.logical_size != prev_size {
+            self.viewport_size.set(self.logical_size);
+        }
         self.runtime.update();
         let changes = std::mem::take(&mut *self.pending_changes.borrow_mut());
         if let Some(tree) = self.runtime.widget_tree() {

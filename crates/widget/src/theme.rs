@@ -52,9 +52,13 @@ pub fn set_theme_mode(mode: ThemeMode) {
 }
 
 /// Updates the host-reported [`SystemColorScheme`]; takes effect immediately when in `System` mode.
+/// Unchanged schemes are ignored so multi-window `ThemeChanged` bursts avoid redundant rebuilds.
 pub fn set_system_color_scheme(scheme: SystemColorScheme) {
     let sig = theme_signal();
     let mut state = sig.get();
+    if state.system == scheme {
+        return;
+    }
     state.system = scheme;
     sig.set(state);
 }

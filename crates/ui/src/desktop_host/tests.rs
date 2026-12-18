@@ -163,4 +163,8 @@ fn handle_resize_updates_viewport_size_signal_and_rebuilds_subscribers() {
         })
         .collect();
     assert!(texts.iter().any(|t| t == "800x500"), "texts={texts:?}");
+
+    // Minimized 0x0 resize preserves the last non-zero viewport signal value.
+    assert!(app.handle_resize(0, 0, 2.0));
+    assert_eq!(viewport.get(), Size::new(800.0, 500.0));
 }

@@ -1,6 +1,5 @@
 //! Multi-window `winit::application::ApplicationHandler` event routing and lifecycle runner.
 
-use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use ironside_core::component::Component;
@@ -16,7 +15,7 @@ use winit::event_loop::EventLoopProxy;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::WindowId;
 
-use super::window_state::HostWindow;
+use super::window_state::{CreateWindowParams, HostWindow, WindowTable};
 use super::{MultiWindowContext, map_winit_theme};
 use crate::desktop_host::CloseAction;
 use crate::desktop_host::extensions::{
@@ -31,66 +30,60 @@ pub(super) struct WinitRunner<E: Send + 'static> {
     pub(super) hooks: HostExtensionHooks<E>,
     #[cfg(feature = "a11y-accesskit")]
     pub(super) a11y_proxy: EventLoopProxy<DesktopWakeEvent<E>>,
-    pub(super) windows: HashMap<WindowId, HostWindow>,
-    pub(super) handle_to_id: BTreeMap<u64, WindowId>,
-    pub(super) primary_handle: Option<WindowHandle>,
-    pub(super) next_handle: u64,
+    pub(super) table: WindowTable,
     pub(super) modifiers: KeyModifiers,
     pub(super) started_at: Instant,
     pub(super) next_drop_handle: u64,
     pub(super) startup_error: Option<Error>,
 }
 
+/// Pure close-policy precedence resolver shared by `WinitRunner` and unit tests.
+pub(super) fn resolve_close_action_policy<FW, FP>(
+    handle: WindowHandle,
+    is_primary: bool,
+    on_window_close_requested: Option<FW>,
+    on_primary_close_requested: Option<FP>,
+) -> CloseAction
+where
+    FW: FnOnce(WindowHandle) -> CloseAction,
+    FP: FnOnce() -> CloseAction,
+{
+    if let Some(hook) = on_window_close_requested {
+        hook(handle)
+    } else if is_primary {
+        on_primary_close_requested.map_or(CloseAction::Close, |hook| hook())
+    } else {
+        CloseAction::Close
+    }
+}
+
 impl<E: Send + 'static> WinitRunner<E> {
     fn sync_control_flow(&self, event_loop: &ActiveEventLoop) {
-        let earliest = self
-            .windows
-            .values()
-            .filter_map(|w| w.app.next_deadline())
-            .min();
-        if let Some(deadline) = earliest {
+        if let Some(deadline) = self.table.earliest_deadline() {
             event_loop.set_control_flow(ControlFlow::WaitUntil(self.started_at + deadline));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
 
-    fn resolve_close_action(
-        &mut self,
-        window_id: WindowId,
-    ) -> Option<(WindowHandle, bool, CloseAction)> {
-        let win = self.windows.get(&window_id)?;
+    fn resolve_close_action(&mut self, window_id: WindowId) -> Option<(WindowHandle, CloseAction)> {
+        let win = self.table.get(window_id)?;
         let handle = win.handle;
         let is_primary = win.is_primary;
-        let action = if let Some(hook) = self.hooks.on_window_close_requested.as_mut() {
-            hook(handle, &win.controller)
-        } else if is_primary {
-            match self.hooks.on_close_requested.as_mut() {
-                Some(hook) => hook(&win.controller),
-                None => CloseAction::Close,
-            }
-        } else {
-            CloseAction::Close
-        };
-        Some((handle, is_primary, action))
-    }
-
-    fn close_window_by_handle(&mut self, event_loop: &ActiveEventLoop, handle: WindowHandle) {
-        let Some(window_id) = self.handle_to_id.remove(&handle.0) else {
-            return;
-        };
-        let Some(removed) = self.windows.remove(&window_id) else {
-            return;
-        };
-        let was_primary = removed.is_primary;
-        drop(removed);
-        if was_primary {
-            self.windows.clear();
-            self.handle_to_id.clear();
-            event_loop.exit();
-        } else if let Some(cb) = self.hooks.on_window_closed.as_mut() {
-            cb(handle);
-        }
+        let controller = &win.controller;
+        let action = resolve_close_action_policy(
+            handle,
+            is_primary,
+            self.hooks
+                .on_window_close_requested
+                .as_mut()
+                .map(|hook| move |h| hook(h, controller)),
+            self.hooks
+                .on_close_requested
+                .as_mut()
+                .map(|hook| move || hook(controller)),
+        );
+        Some((handle, action))
     }
 
     fn handle_window_resize(
@@ -100,99 +93,92 @@ impl<E: Send + 'static> WinitRunner<E> {
         physical_height: u32,
         scale: f32,
     ) {
-        let resized = if let Some(win) = self.windows.get_mut(&window_id) {
+        let resized = if let Some(win) = self.table.get_mut(window_id) {
             win.app
                 .handle_resize(physical_width, physical_height, scale);
-            win.renderer.resize(win.app.logical_size(), scale);
-            win.window.request_redraw();
-            Some((win.handle, win.app.logical_size(), scale))
+            let sanitized_scale = win.app.scale_factor();
+            let logical = win.app.logical_size();
+            win.renderer.resize(logical, sanitized_scale);
+            Some((win.handle, logical, sanitized_scale))
         } else {
             None
         };
-        if let (Some((handle, logical, scale)), Some(hook)) =
+        if let (Some((handle, logical, sanitized_scale)), Some(hook)) =
             (resized, self.hooks.on_window_resized.as_mut())
         {
-            hook(handle, logical, scale);
+            hook(handle, logical, sanitized_scale);
+        }
+        if let Some(win) = self.table.get_mut(window_id) {
+            let _ = win.app.flush_external_updates();
+            win.window.request_redraw();
         }
     }
 
     fn handle_window_command(&mut self, event_loop: &ActiveEventLoop, cmd: WindowHostCommand) {
         match cmd {
             WindowHostCommand::Show(handle) => {
-                if let Some(id) = self.handle_to_id.get(&handle.0)
-                    && let Some(win) = self.windows.get(id)
-                {
+                if let Some(win) = self.table.get_by_handle(handle) {
                     let _ = win.controller.show();
                     win.window.request_redraw();
                 }
             }
             WindowHostCommand::Hide(handle) => {
-                if let Some(id) = self.handle_to_id.get(&handle.0)
-                    && let Some(win) = self.windows.get(id)
-                {
+                if let Some(win) = self.table.get_by_handle(handle) {
                     let _ = win.controller.hide();
                 }
             }
             WindowHostCommand::Focus(handle) => {
-                if let Some(id) = self.handle_to_id.get(&handle.0)
-                    && let Some(win) = self.windows.get(id)
-                {
+                if let Some(win) = self.table.get_by_handle(handle) {
                     let _ = win.controller.focus();
                 }
             }
-            WindowHostCommand::Close(handle) => self.close_window_by_handle(event_loop, handle),
+            WindowHostCommand::Close(handle) => {
+                self.table
+                    .close_window(event_loop, handle, self.hooks.on_window_closed.as_mut());
+            }
             WindowHostCommand::SetTitle(handle, title) => {
-                if let Some(id) = self.handle_to_id.get(&handle.0)
-                    && let Some(win) = self.windows.get(id)
-                {
+                if let Some(win) = self.table.get_by_handle(handle) {
                     let _ = win.controller.set_title(&title);
                 }
             }
             WindowHostCommand::SetMinimized(handle, minimized) => {
-                if let Some(id) = self.handle_to_id.get(&handle.0)
-                    && let Some(win) = self.windows.get(id)
-                {
+                if let Some(win) = self.table.get_by_handle(handle) {
                     let _ = win.controller.set_minimized(minimized);
                 }
             }
             WindowHostCommand::SetAlwaysOnTop(handle, always_on_top) => {
-                if let Some(id) = self.handle_to_id.get(&handle.0)
-                    && let Some(win) = self.windows.get(id)
-                {
+                if let Some(win) = self.table.get_by_handle(handle) {
                     let _ = win.controller.set_always_on_top(always_on_top);
                 }
             }
-            WindowHostCommand::ExitApp => {
-                self.windows.clear();
-                self.handle_to_id.clear();
-                event_loop.exit();
-            }
+            WindowHostCommand::ExitApp => self.table.close_all(event_loop),
         }
     }
 }
 
 impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<E> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.primary_handle.is_some() {
+        if self.table.primary_handle().is_some() {
             return;
         }
         let Some(root) = self.pending_root.take() else {
             return;
         };
-        let handle = WindowHandle(self.next_handle);
-        self.next_handle += 1;
+        let handle = self.table.allocate_handle();
 
-        let mut host_window = match HostWindow::create(
+        let host_window = match HostWindow::create(
             event_loop,
-            handle,
-            true,
-            &self.primary_config,
-            root,
-            self.sync.clone(),
-            self.hooks.bitmap_registry.clone(),
-            &self.proxy,
-            #[cfg(feature = "a11y-accesskit")]
-            &self.a11y_proxy,
+            CreateWindowParams {
+                handle,
+                is_primary: true,
+                config: &self.primary_config,
+                root,
+                sync: self.sync.clone(),
+                shared_bitmaps: self.hooks.bitmap_registry.clone(),
+                proxy: &self.proxy,
+                #[cfg(feature = "a11y-accesskit")]
+                a11y_proxy: &self.a11y_proxy,
+            },
         ) {
             Ok(w) => w,
             Err(err) => {
@@ -202,19 +188,11 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
             }
         };
 
-        if let Some(theme) = host_window.window.theme() {
-            set_system_color_scheme(map_winit_theme(theme));
-            let _ = host_window.app.flush_external_updates();
-        }
-
         if let Some(hook) = self.hooks.on_window_ready.as_mut() {
             hook(&host_window.controller, self.proxy.clone());
         }
 
-        let id = host_window.window.id();
-        self.primary_handle = Some(handle);
-        self.handle_to_id.insert(handle.0, id);
-        self.windows.insert(id, host_window);
+        self.table.insert(host_window);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: DesktopWakeEvent<E>) {
@@ -223,7 +201,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 if let Some(sync) = self.sync.as_ref()
                     && sync.sync_if_dirty()
                 {
-                    for win in self.windows.values_mut() {
+                    for win in self.table.values_mut() {
                         if win.flush_and_request_redraw() {
                             win.sync_a11y_if_active();
                         }
@@ -231,7 +209,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 }
             }
             DesktopWakeEvent::UiTasksPending => {
-                for win in self.windows.values_mut() {
+                for win in self.table.values_mut() {
                     if win.app.drain_ui_tasks() || win.app.has_pending_bitmap_sync() {
                         win.window.request_redraw();
                     }
@@ -244,10 +222,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 if let Some(mut hook) = self.hooks.on_multi_window_event.take() {
                     let mut ctx = MultiWindowContext {
                         event_loop,
-                        windows: &mut self.windows,
-                        handle_to_id: &mut self.handle_to_id,
-                        primary_handle: self.primary_handle,
-                        next_handle: &mut self.next_handle,
+                        table: &mut self.table,
                         proxy: &self.proxy,
                         shared_bitmaps: self.hooks.bitmap_registry.as_ref(),
                         on_window_closed: self.hooks.on_window_closed.as_mut(),
@@ -258,9 +233,8 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                     ctx.flush_all();
                     self.hooks.on_multi_window_event = Some(hook);
                 } else if let Some(hook) = self.hooks.on_custom_event.as_mut()
-                    && let Some(primary) = self.primary_handle
-                    && let Some(id) = self.handle_to_id.get(&primary.0).copied()
-                    && let Some(win) = self.windows.get_mut(&id)
+                    && let Some(primary) = self.table.primary_handle()
+                    && let Some(win) = self.table.get_mut_by_handle(primary)
                     && (hook(custom, &win.controller, &mut win.app)
                         || win.app.has_pending_bitmap_sync())
                 {
@@ -269,7 +243,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
             }
             #[cfg(feature = "a11y-accesskit")]
             DesktopWakeEvent::AccessKit(ak_event) => {
-                if let Some(win) = self.windows.get_mut(&ak_event.window_id) {
+                if let Some(win) = self.table.get_mut(ak_event.window_id) {
                     win.handle_accesskit_event(ak_event);
                 }
             }
@@ -284,7 +258,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
         event: WindowEvent,
     ) {
         #[cfg(feature = "a11y-accesskit")]
-        if let Some(win) = self.windows.get_mut(&window_id)
+        if let Some(win) = self.table.get_mut(window_id)
             && let Some(adapter) = win.a11y_adapter.as_mut()
         {
             adapter.process_window_event(&win.window, &event);
@@ -292,19 +266,17 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
 
         match event {
             WindowEvent::CloseRequested => {
-                if let Some((handle, is_primary, action)) = self.resolve_close_action(window_id) {
+                if let Some((handle, action)) = self.resolve_close_action(window_id) {
                     match action {
                         CloseAction::Close => {
-                            if is_primary {
-                                self.windows.clear();
-                                self.handle_to_id.clear();
-                                event_loop.exit();
-                            } else {
-                                self.close_window_by_handle(event_loop, handle);
-                            }
+                            self.table.close_window(
+                                event_loop,
+                                handle,
+                                self.hooks.on_window_closed.as_mut(),
+                            );
                         }
                         CloseAction::Hide => {
-                            if let Some(win) = self.windows.get(&window_id) {
+                            if let Some(win) = self.table.get(window_id) {
                                 let _ = win.controller.hide();
                             }
                         }
@@ -314,9 +286,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
             }
             WindowEvent::ThemeChanged(theme) => {
                 set_system_color_scheme(map_winit_theme(theme));
-                for win in self.windows.values_mut() {
-                    let _ = win.flush_and_request_redraw();
-                }
+                self.table.flush_all();
             }
             WindowEvent::ModifiersChanged(mods) => {
                 let mapped = map_winit_modifiers(mods.state());
@@ -329,47 +299,47 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let elapsed = self.started_at.elapsed();
-                if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(win) = self.table.get_mut(window_id) {
                     win.handle_cursor_moved(position.x, position.y, elapsed, self.modifiers);
                 }
             }
             WindowEvent::CursorLeft { .. } => {
-                if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(win) = self.table.get_mut(window_id) {
                     win.handle_cursor_left(self.modifiers);
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let elapsed = self.started_at.elapsed();
-                if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(win) = self.table.get_mut(window_id) {
                     win.handle_mouse_input(state, button, elapsed, self.modifiers);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(win) = self.table.get_mut(window_id) {
                     win.handle_mouse_wheel(delta, self.modifiers);
                 }
             }
             WindowEvent::Ime(ime) => {
-                if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(win) = self.table.get_mut(window_id) {
                     win.handle_ime(ime);
                 }
             }
             WindowEvent::HoveredFile(path) => {
                 let drop_handle = self.next_drop_handle;
                 self.next_drop_handle += 1;
-                if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(win) = self.table.get_mut(window_id) {
                     win.dispatch_file_drop(path, false, drop_handle);
                 }
             }
             WindowEvent::DroppedFile(path) => {
                 let drop_handle = self.next_drop_handle;
                 self.next_drop_handle += 1;
-                if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(win) = self.table.get_mut(window_id) {
                     win.dispatch_file_drop(path, true, drop_handle);
                 }
             }
             WindowEvent::HoveredFileCancelled => {
-                if let Some(win) = self.windows.get_mut(&window_id)
+                if let Some(win) = self.table.get_mut(window_id)
                     && win.app.handle_external_drop(
                         win.cursor_pos.0,
                         win.cursor_pos.1,
@@ -380,21 +350,21 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(win) = self.table.get_mut(window_id) {
                     win.handle_keyboard(&event, self.modifiers);
                 }
             }
             WindowEvent::Resized(new_size) => {
                 if let Some(scale) = self
-                    .windows
-                    .get(&window_id)
+                    .table
+                    .get(window_id)
                     .map(|w| w.window.scale_factor() as f32)
                 {
                     self.handle_window_resize(window_id, new_size.width, new_size.height, scale);
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                if let Some(phys) = self.windows.get(&window_id).map(|w| w.window.inner_size()) {
+                if let Some(phys) = self.table.get(window_id).map(|w| w.window.inner_size()) {
                     self.handle_window_resize(
                         window_id,
                         phys.width,
@@ -404,7 +374,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Some(win) = self.windows.get_mut(&window_id) {
+                if let Some(win) = self.table.get_mut(window_id) {
                     win.render_if_needed();
                 }
             }
@@ -415,7 +385,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let elapsed = self.started_at.elapsed();
-        for win in self.windows.values_mut() {
+        for win in self.table.values_mut() {
             win.advance_time_and_redraw(elapsed);
         }
         self.sync_control_flow(event_loop);

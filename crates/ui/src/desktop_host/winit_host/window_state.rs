@@ -1,5 +1,6 @@
-//! Per-window GPU surface, `DesktopApp`, cursor/IME, AccessKit, and ExternalDrop state.
+//! Per-window GPU surface, `DesktopApp`, input handling, and multi-window lifecycle table.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,18 +20,148 @@ use ironside_platform::{
 };
 use ironside_render_gpu::GpuRenderer;
 use ironside_widget::semantic_surface::KernelSurfaceSync;
+use ironside_widget::set_system_color_scheme;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
 #[cfg(feature = "a11y-accesskit")]
 use winit::event_loop::EventLoopProxy;
-use winit::window::Window;
+use winit::window::{Window, WindowId};
 
-use super::{BoxedRoot, build_window_attributes};
+use super::{BoxedRoot, build_window_attributes, map_winit_theme};
 #[cfg(feature = "a11y-accesskit")]
 use crate::desktop_host::extensions::DesktopWakeEvent;
-use crate::desktop_host::extensions::{DesktopEventProxy, map_cursor_icon};
+use crate::desktop_host::extensions::{DesktopEventProxy, WindowClosedHook, map_cursor_icon};
 use crate::desktop_host::{DesktopApp, map_winit_key_event, sanitize_scale};
+
+pub(super) struct CreateWindowParams<'a, E: Send + 'static> {
+    pub(super) handle: WindowHandle,
+    pub(super) is_primary: bool,
+    pub(super) config: &'a WindowConfig,
+    pub(super) root: Box<dyn Component>,
+    pub(super) sync: Option<KernelSurfaceSync>,
+    pub(super) shared_bitmaps: Option<BitmapTextureRegistry>,
+    pub(super) proxy: &'a DesktopEventProxy<E>,
+    #[cfg(feature = "a11y-accesskit")]
+    pub(super) a11y_proxy: &'a EventLoopProxy<DesktopWakeEvent<E>>,
+}
+
+/// Cohesive bidirectional table owning all live OS windows and their logical [`WindowHandle`]s.
+pub(super) struct WindowTable {
+    windows: HashMap<WindowId, HostWindow>,
+    handle_to_id: BTreeMap<WindowHandle, WindowId>,
+    primary_handle: Option<WindowHandle>,
+    next_handle: u64,
+}
+
+impl WindowTable {
+    pub(super) fn new() -> Self {
+        Self {
+            windows: HashMap::new(),
+            handle_to_id: BTreeMap::new(),
+            primary_handle: None,
+            next_handle: 1,
+        }
+    }
+
+    pub(super) fn allocate_handle(&mut self) -> WindowHandle {
+        let handle = WindowHandle(self.next_handle);
+        self.next_handle += 1;
+        handle
+    }
+
+    pub(super) fn insert(&mut self, win: HostWindow) {
+        let id = win.window.id();
+        let handle = win.handle;
+        if win.is_primary {
+            self.primary_handle = Some(handle);
+        }
+        self.handle_to_id.insert(handle, id);
+        self.windows.insert(id, win);
+    }
+
+    pub(super) fn primary_handle(&self) -> Option<WindowHandle> {
+        self.primary_handle
+    }
+
+    pub(super) fn handles(&self) -> Vec<WindowHandle> {
+        self.handle_to_id.keys().copied().collect()
+    }
+
+    pub(super) fn get(&self, id: WindowId) -> Option<&HostWindow> {
+        self.windows.get(&id)
+    }
+
+    pub(super) fn get_mut(&mut self, id: WindowId) -> Option<&mut HostWindow> {
+        self.windows.get_mut(&id)
+    }
+
+    pub(super) fn get_by_handle(&self, handle: WindowHandle) -> Option<&HostWindow> {
+        let id = self.handle_to_id.get(&handle)?;
+        self.windows.get(id)
+    }
+
+    pub(super) fn get_mut_by_handle(&mut self, handle: WindowHandle) -> Option<&mut HostWindow> {
+        let id = self.handle_to_id.get(&handle).copied()?;
+        self.windows.get_mut(&id)
+    }
+
+    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut HostWindow> {
+        self.windows.values_mut()
+    }
+
+    pub(super) fn earliest_deadline(&self) -> Option<Duration> {
+        self.windows
+            .values()
+            .filter_map(|w| w.app.next_deadline())
+            .min()
+    }
+
+    pub(super) fn flush_all(&mut self) {
+        for win in self.windows.values_mut() {
+            let _ = win.flush_and_request_redraw();
+        }
+    }
+
+    /// Unmounts every mounted window cleanly, releases all GPU surfaces, and exits the loop.
+    pub(super) fn close_all(&mut self, event_loop: &ActiveEventLoop) {
+        for (_, mut win) in self.windows.drain() {
+            win.app.runtime_mut().unmount();
+        }
+        self.handle_to_id.clear();
+        self.primary_handle = None;
+        event_loop.exit();
+    }
+
+    /// Closes a single window by [`WindowHandle`]. Primary window closure destroys all windows and
+    /// exits the loop; child window closure unmounts and frees only that window, notifies
+    /// `on_window_closed`, and flushes remaining windows so reactive updates paint immediately.
+    pub(super) fn close_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        handle: WindowHandle,
+        on_window_closed: Option<&mut WindowClosedHook>,
+    ) -> bool {
+        let Some(window_id) = self.handle_to_id.remove(&handle) else {
+            return false;
+        };
+        let Some(mut removed) = self.windows.remove(&window_id) else {
+            return false;
+        };
+        let was_primary = removed.is_primary;
+        removed.app.runtime_mut().unmount();
+        drop(removed);
+        if was_primary {
+            self.close_all(event_loop);
+        } else {
+            if let Some(cb) = on_window_closed {
+                cb(handle);
+            }
+            self.flush_all();
+        }
+        true
+    }
+}
 
 pub(super) struct HostWindow {
     pub(super) handle: WindowHandle,
@@ -45,23 +176,21 @@ pub(super) struct HostWindow {
 }
 
 impl HostWindow {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn create<E: Send + 'static>(
         event_loop: &ActiveEventLoop,
-        handle: WindowHandle,
-        is_primary: bool,
-        config: &WindowConfig,
-        root: Box<dyn Component>,
-        sync: Option<KernelSurfaceSync>,
-        shared_bitmaps: Option<BitmapTextureRegistry>,
-        proxy: &DesktopEventProxy<E>,
-        #[cfg(feature = "a11y-accesskit")] a11y_proxy: &EventLoopProxy<DesktopWakeEvent<E>>,
+        params: CreateWindowParams<'_, E>,
     ) -> Result<Self, Error> {
-        let attrs = build_window_attributes(config);
+        let attrs = build_window_attributes(params.config);
         let window = event_loop
             .create_window(attrs)
             .map(Arc::new)
             .map_err(|err| Error::PlatformError(format!("failed to create window: {err}")))?;
+
+        // Sync host OS color scheme before mounting the root component so the first frame uses
+        // the active system palette without a redundant initial rebuild.
+        if let Some(theme) = window.theme() {
+            set_system_color_scheme(map_winit_theme(theme));
+        }
 
         let scale = window.scale_factor() as f32;
         let phys = window.inner_size();
@@ -72,36 +201,42 @@ impl HostWindow {
 
         let renderer = GpuRenderer::new_with_surface(Arc::clone(&window), logical, scale)?;
 
-        let mut app = match sync {
-            Some(sync) => DesktopApp::with_kernel_sync(BoxedRoot(root), sync, logical, scale),
-            None => DesktopApp::new(BoxedRoot(root), logical, scale),
+        let mut app = match params.sync {
+            Some(sync) => {
+                DesktopApp::with_kernel_sync(BoxedRoot(params.root), sync, logical, scale)
+            }
+            None => DesktopApp::new(BoxedRoot(params.root), logical, scale),
         };
-        if let Some(registry) = shared_bitmaps {
+        if let Some(registry) = params.shared_bitmaps {
             app.set_bitmap_registry(registry);
         }
-        let wake = proxy.clone();
+        let wake = params.proxy.clone();
         app.ui_proxy().set_wakeup(move || {
             let _ = wake.wake_ui_tasks();
         });
         app.focus_next();
 
         #[cfg(feature = "a11y-accesskit")]
-        let a11y_adapter = {
-            let adapter = WinitAccessKitAdapter::new(event_loop, &window, a11y_proxy.clone());
-            window.set_visible(true);
-            Some(adapter)
-        };
+        let a11y_adapter = Some(WinitAccessKitAdapter::new(
+            event_loop,
+            &window,
+            params.a11y_proxy.clone(),
+        ));
 
-        if config.start_minimized {
+        if params.config.start_minimized {
             window.set_minimized(true);
+            window.set_visible(true);
+        } else {
+            #[cfg(feature = "a11y-accesskit")]
+            window.set_visible(true);
+            window.request_redraw();
         }
 
         let controller = WinitWindowController::new(Arc::clone(&window));
-        window.request_redraw();
 
         Ok(Self {
-            handle,
-            is_primary,
+            handle: params.handle,
+            is_primary: params.is_primary,
             window,
             controller,
             renderer,
@@ -180,13 +315,19 @@ impl HostWindow {
     }
 
     pub(super) fn render_if_needed(&mut self) {
-        let force_reupload = self.renderer.surface_lifecycle().needs_full_redraw();
-        if force_reupload {
+        if self.renderer.surface_lifecycle().needs_full_redraw() {
             self.app.request_redraw();
         }
-        let _ = self
+        let cache_empty =
+            self.renderer.texture_cache_stats().0 == 0 && !self.app.bitmap_registry().is_empty();
+        if self
             .app
-            .sync_gpu_textures(&mut self.renderer, force_reupload);
+            .sync_gpu_textures(&mut self.renderer, cache_empty)
+            .is_err()
+        {
+            // Keep dirty so transient upload errors retry on the next redraw.
+            self.app.request_redraw();
+        }
         if let Some(scene) = self.app.take_scene_if_needed() {
             let _ = self.renderer.render_to_surface(&scene);
         }

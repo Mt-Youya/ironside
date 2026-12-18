@@ -90,14 +90,7 @@ impl ThemeTokens {
 
     /// Resolves the active palette for `mode` and host `system` scheme.
     pub const fn for_mode(mode: ThemeMode, system: SystemColorScheme) -> Self {
-        match mode {
-            ThemeMode::Light => Self::light(),
-            ThemeMode::Dark => Self::dark(),
-            ThemeMode::System => match system {
-                SystemColorScheme::Light => Self::light(),
-                SystemColorScheme::Dark => Self::dark(),
-            },
-        }
+        ThemePalette::builtin().for_mode(mode, system)
     }
 }
 
