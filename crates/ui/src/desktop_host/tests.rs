@@ -1,0 +1,126 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use ironside_core::component::{
+    BuildContext, Component, Event, EventPropagation, OverlaySpec, WidgetNode,
+};
+use ironside_core::geometry::Size;
+use ironside_core::style::{FlexDirection, FlexLayout, LayoutMode, Style};
+use ironside_core::text::TextEditor;
+use ironside_core::widget::WidgetKind;
+use ironside_reactivity::Signal;
+use ironside_widget::{Button, TextInput};
+
+use super::*;
+
+/// A window with a focusable control behind a modal dialog that holds a text input.
+struct DialogOverButton {
+    editor: Signal<TextEditor>,
+    clicks: std::sync::Arc<AtomicU32>,
+}
+
+impl Component for DialogOverButton {
+    fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+        // The content behind the dialog must be focusable, otherwise a click that falls
+        // through the overlay has nothing to steal focus with.
+        let clicks = self.clicks.clone();
+        ctx.on_event(move |event| {
+            if matches!(event, Event::Focus(f) if f.focused) {
+                clicks.fetch_add(1, Ordering::Relaxed);
+            }
+            EventPropagation::Continue
+        });
+        ctx.set_focusable(true);
+
+        let behind = WidgetNode::component(Button::new("behind").on_click(|| {}));
+        let input = WidgetNode::component(
+            TextInput::new(self.editor.clone())
+                .placeholder("type here")
+                .width(200.0)
+                .height(36.0),
+        );
+        let panel = WidgetNode::container(vec![input]).with_style(Style {
+            layout: Some(LayoutMode::Flex(FlexLayout {
+                direction: FlexDirection::Column,
+                gap: 8.0,
+                ..FlexLayout::default()
+            })),
+            width: Some(240.0),
+            ..Style::default()
+        });
+        WidgetNode::container(vec![
+            behind,
+            WidgetNode::overlay(OverlaySpec::modal(), panel),
+        ])
+    }
+}
+
+/// Physical-pixel center of the laid-out widget showing `needle`.
+fn center_of(app: &DesktopApp, needle: &str) -> (f64, f64) {
+    let tree = app.runtime().widget_tree().expect("tree");
+    let scale = f64::from(app.scale_factor());
+    let mut stack = vec![tree.root_id()];
+    while let Some(id) = stack.pop() {
+        let widget = tree.get(id).expect("widget");
+        if let WidgetKind::Text(text) = widget.kind()
+            && text.contains(needle)
+            && let Some(rect) = widget
+                .parent()
+                .and_then(|p| app.layout().geometry(p))
+                .map(|g| g.rect)
+                .filter(|r| r.width > 0.0 && r.height > 0.0)
+        {
+            return (
+                f64::from(rect.x + rect.width * 0.5) * scale,
+                f64::from(rect.y + rect.height * 0.5) * scale,
+            );
+        }
+        stack.extend(widget.children().iter().rev().copied());
+    }
+    panic!("no widget text contains {needle:?}");
+}
+
+#[test]
+fn click_inside_modal_dialog_focuses_its_input_and_accepts_typing() {
+    let editor = Signal::new(TextEditor::new());
+    let clicks = std::sync::Arc::new(AtomicU32::new(0));
+    let mut app = DesktopApp::new(
+        DialogOverButton {
+            editor: editor.clone(),
+            clicks: clicks.clone(),
+        },
+        Size::new(800.0, 600.0),
+        2.0,
+    );
+
+    let (x, y) = center_of(&app, "type here");
+    app.handle_physical_pointer(
+        PointerEventKind::Down,
+        x,
+        y,
+        PointerButton::Left,
+        PointerType::Mouse,
+        KeyModifiers::default(),
+    );
+    app.handle_physical_pointer(
+        PointerEventKind::Up,
+        x,
+        y,
+        PointerButton::Left,
+        PointerType::Mouse,
+        KeyModifiers::default(),
+    );
+
+    // The click must not fall through the modal overlay onto the content behind it.
+    assert_eq!(
+        clicks.load(Ordering::Relaxed),
+        0,
+        "click fell through the modal dialog"
+    );
+    assert!(
+        app.runtime().focused_widget().is_some(),
+        "dialog input did not take focus"
+    );
+
+    app.handle_keyboard(Key::Character("a".into()), KeyModifiers::default());
+    assert_eq!(editor.get().text, "a");
+}

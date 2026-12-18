@@ -1,9 +1,11 @@
 //! Reactive UI runtime: component reconciliation, lifecycle hooks, focus management, and event dispatch.
 
 mod adapter;
+mod caret;
 mod change;
 mod clock;
 mod dispatch;
+mod focus;
 mod keymap;
 mod overlay;
 mod pointer;
@@ -15,6 +17,7 @@ mod semantic_projection;
 mod transition;
 mod ui_proxy;
 
+pub use caret::CARET_BLINK_INTERVAL;
 pub use change::{ChangeSubscription, WidgetChanges};
 pub use clock::{DoubleClickConfig, TimerId};
 pub use ironside_core::component::{

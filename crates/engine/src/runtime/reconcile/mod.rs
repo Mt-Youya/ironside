@@ -1,3 +1,4 @@
+mod build;
 mod leaf;
 
 use std::any::TypeId;
@@ -5,7 +6,7 @@ use std::any::TypeId;
 use leaf::{build_leaf_widget, inline_kind_matches, merge_styles};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use ironside_core::component::{BuildContext, Component, EventHandler, WidgetNode};
+use ironside_core::component::{Component, EventHandler, WidgetNode};
 use ironside_core::semantic::SemanticKey;
 use ironside_core::style::Style;
 use ironside_core::types::{IdGenerator, WidgetId};
@@ -14,6 +15,7 @@ use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
 use crate::{WidgetMap, WidgetSet};
 
 use super::adapter::{ReactiveAdapter, TrackedDependencies};
+use super::caret::CaretBlink;
 
 pub(crate) struct MountedEntry {
     pub(crate) component: Box<dyn Component>,
@@ -97,6 +99,8 @@ pub(crate) struct Reconciler<'a> {
     adapter: &'a ReactiveAdapter,
     widget_tree: Option<&'a WidgetTree>,
     mounted: &'a WidgetMap<MountedEntry>,
+    focused: Option<WidgetId>,
+    caret: &'a CaretBlink,
 }
 
 impl<'a> Reconciler<'a> {
@@ -105,12 +109,16 @@ impl<'a> Reconciler<'a> {
         adapter: &'a ReactiveAdapter,
         widget_tree: Option<&'a WidgetTree>,
         mounted: &'a WidgetMap<MountedEntry>,
+        focused: Option<WidgetId>,
+        caret: &'a CaretBlink,
     ) -> Self {
         Self {
             id_generator,
             adapter,
             widget_tree,
             mounted,
+            focused,
+            caret,
         }
     }
 
@@ -118,17 +126,6 @@ impl<'a> Reconciler<'a> {
         let mut plan = ReconcilePlan::new(false);
         let root_id = self.build_new_component(root, None, None, OuterMeta::default(), &mut plan);
         (root_id, plan)
-    }
-
-    fn run_build(
-        &self,
-        id: WidgetId,
-        component: &dyn Component,
-    ) -> (WidgetNode, TrackedDependencies, Vec<EventHandler>, bool) {
-        let mut ctx = BuildContext::new(id);
-        let (node, deps) = self.adapter.track_build(id, || component.build(&mut ctx));
-        let (event_handlers, focusable) = ctx.into_parts();
-        (node, deps, event_handlers, focusable)
     }
 
     pub(crate) fn plan_rebuild(&self, id: WidgetId) -> Option<RebuildPlan> {

@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use ironside_core::component::PointerButton;
 
+use super::caret::CaretBlink;
+
 /// Opaque identifier for a timer scheduled on the Sans-I/O runtime clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TimerId(u64);
@@ -39,6 +41,7 @@ pub(crate) struct RuntimeClock {
     timers: BTreeMap<(Duration, TimerId), Box<dyn FnOnce()>>,
     double_click: DoubleClickConfig,
     last_clicks: HashMap<u64, ClickRecord>,
+    pub(crate) caret: CaretBlink,
 }
 
 impl Default for RuntimeClock {
@@ -49,6 +52,7 @@ impl Default for RuntimeClock {
             timers: BTreeMap::new(),
             double_click: DoubleClickConfig::default(),
             last_clicks: HashMap::new(),
+            caret: CaretBlink::default(),
         }
     }
 }
@@ -171,20 +175,26 @@ impl super::Runtime {
     }
 
     pub fn next_deadline(&self) -> Option<Duration> {
-        let timer_dl = self.clock.next_deadline();
-        let trans_dl = self.transitions.next_deadline(self.clock.now());
-        match (timer_dl, trans_dl) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
+        let now = self.clock.now();
+        let caret = self
+            .focused_widget()
+            .and_then(|_| self.clock.caret.next_deadline(now));
+        [
+            self.clock.next_deadline(),
+            self.transitions.next_deadline(now),
+            caret,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
+    /// Advances to `now`, firing timers and transitions and toggling the caret blink phase.
     pub fn advance_time(&mut self, now: Duration) -> usize {
         let timers = self.clock.advance_to(now);
         let transitions = self.transitions.advance_to(self.clock.now());
-        timers + transitions
+        let caret = usize::from(self.clock.caret.advance(self.clock.now()));
+        timers + transitions + caret
     }
 
     pub fn schedule_timer(

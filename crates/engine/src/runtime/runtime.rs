@@ -2,8 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use ironside_core::component::{
-    Clipboard, Component, Event, FocusEvent, Key, KeyboardEvent, Modifiers, PointerEvent,
-    PointerEventKind,
+    Clipboard, Component, Event, Key, KeyboardEvent, Modifiers, PointerEvent, PointerEventKind,
 };
 use ironside_core::style::WidgetInteractionState;
 use ironside_core::types::{Error, IdGenerator, WidgetId};
@@ -29,7 +28,7 @@ pub struct Runtime {
     pending_changes: WidgetChanges,
     widget_tree: Option<WidgetTree>,
     mounted: WidgetMap<MountedEntry>,
-    focused_widget: Option<WidgetId>,
+    pub(super) focused_widget: Option<WidgetId>,
     pointer: PointerTracker,
     pub(super) clock: RuntimeClock,
     pub(super) clipboard: Arc<dyn Clipboard>,
@@ -62,9 +61,15 @@ impl Runtime {
     /// Mounts a root component, unmounting any existing tree first, and returns its `WidgetId`.
     pub fn mount<C: Component>(&mut self, root: C) -> WidgetId {
         self.unmount();
-        let (root_id, plan) =
-            Reconciler::new(&self.id_generator, &self.adapter, None, &self.mounted)
-                .plan_mount(Box::new(root));
+        let (root_id, plan) = Reconciler::new(
+            &self.id_generator,
+            &self.adapter,
+            None,
+            &self.mounted,
+            None,
+            &self.clock.caret,
+        )
+        .plan_mount(Box::new(root));
 
         self.widget_tree = Some(WidgetTree::new(root_id, plan.nodes));
         let mount_order = self.register_mounted(plan.new_components);
@@ -194,6 +199,7 @@ impl Runtime {
     /// Dispatches an event to its target widget and bubbles up the ancestor chain (`WindowEvent`,
     /// `PointerEventKind::Enter`, and `PointerEventKind::Leave` do not bubble).
     pub fn dispatch_event(&self, event: Event) -> Result<(), Error> {
+        self.restart_caret_on_input(&event);
         dispatch::dispatch_event(self.widget_tree.as_ref(), &self.mounted, event)
     }
 
@@ -275,38 +281,6 @@ impl Runtime {
             current = widget.parent();
         }
         None
-    }
-
-    /// Moves focus to `target`, dispatching a blur `FocusEvent` to the previous target and a focus event to the new one.
-    pub fn set_focus(&mut self, target: Option<WidgetId>) -> Result<(), Error> {
-        if let Some(id) = target {
-            if self.get_widget(id).is_none() {
-                return Err(Error::WidgetError(format!("widget {:?} not found", id)));
-            }
-        }
-
-        if target == self.focused_widget {
-            return Ok(());
-        }
-
-        let prev = self.focused_widget;
-        self.focused_widget = target;
-
-        if let Some(old_id) = prev {
-            if self.get_widget(old_id).is_some() {
-                self.dispatch_event(Event::Focus(FocusEvent {
-                    widget_id: old_id,
-                    focused: false,
-                }))?;
-            }
-        }
-        if let Some(new_id) = target {
-            self.dispatch_event(Event::Focus(FocusEvent {
-                widget_id: new_id,
-                focused: true,
-            }))?;
-        }
-        Ok(())
     }
 
     /// Advances focus to the next focusable widget in pre-order traversal, wrapping from last to first.
@@ -431,6 +405,8 @@ impl Runtime {
             &self.adapter,
             self.widget_tree.as_ref(),
             &self.mounted,
+            self.focused_widget,
+            &self.clock.caret,
         )
         .plan_rebuild(id) else {
             return;

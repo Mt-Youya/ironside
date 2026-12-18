@@ -10,7 +10,7 @@ use ironside_core::component::{
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{ActionBinding, SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
-    Border, BorderStyle, Color, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
+    Border, BorderStyle, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
 };
 use ironside_core::text::TextEditor;
 use ironside_engine::runtime::{EditCommand, Keymap, MemoryClipboard};
@@ -263,25 +263,29 @@ impl Component for TextInput {
         });
 
         let ed = self.editor.get();
-        let is_focused = self.focused.get();
+        // Read the signal so focus changes rebuild this input, but take the answer from the
+        // runtime: the signal is recreated whenever an ancestor rebuilds this component.
+        let _ = self.focused.get();
+        let is_focused = ctx.is_focused();
         let is_password = self.mode == TextInputMode::Password;
         let display = ed.display_text(is_password);
         let is_empty = display.is_empty();
-        let shown = if is_empty {
-            self.placeholder.clone()
-        } else {
-            display.clone()
-        };
+        let placeholder = (is_empty && !self.placeholder.is_empty()).then_some(&*self.placeholder);
 
-        let mut children = vec![WidgetNode::text(shown).with_style(Style {
-            color: Some(if is_empty {
-                Color::rgb(130, 140, 155)
-            } else {
-                Color::rgb(235, 240, 248)
-            }),
-            font_size: Some(self.font_size),
-            ..Style::default()
-        })];
+        let mut children = if is_focused {
+            let caret = Caret {
+                // HTML: the placeholder stays visible while the focused value is empty.
+                visible: ctx.caret_visible(),
+                font_size: self.font_size,
+            };
+            caret.lines(&display, display_cursor(&ed, is_password), placeholder)
+        } else {
+            vec![text_node(
+                placeholder.unwrap_or(&display),
+                placeholder.is_some(),
+                self.font_size,
+            )]
+        };
 
         // Visual underline bar when IME preedit composition is active.
         if let Some(preedit) = &ed.preedit {
@@ -347,6 +351,120 @@ impl Component for TextInput {
         }
         node
     }
+}
+
+/// Text colour of the input's value; the caret uses it too (CSS `caret-color: auto` resolves to
+/// `currentColor`).
+pub(crate) const TEXT_COLOR: Color = Color::rgb(235, 240, 248);
+const PLACEHOLDER_COLOR: Color = Color::rgb(130, 140, 155);
+/// Caret thickness in logical pixels: the 1 CSS px bar Chromium and WebKit draw by default
+/// (`caret-shape: auto`).
+pub(crate) const CARET_WIDTH: f32 = 1.0;
+/// Line box height as a multiple of the font size, matching the GPU text measurer.
+const LINE_HEIGHT_RATIO: f32 = 1.4;
+
+fn text_node(text: &str, placeholder: bool, font_size: f32) -> WidgetNode {
+    WidgetNode::text(text).with_style(Style {
+        color: Some(if placeholder {
+            PLACEHOLDER_COLOR
+        } else {
+            TEXT_COLOR
+        }),
+        font_size: Some(font_size),
+        ..Style::default()
+    })
+}
+
+/// Byte offset of the caret inside [`TextEditor::display_text`] (bullets for passwords, after any
+/// IME preedit).
+fn display_cursor(ed: &TextEditor, masked: bool) -> usize {
+    let mut idx = ed.cursor_position.min(ed.text.len());
+    while !ed.text.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    let idx = if masked {
+        ed.text[..idx].chars().count() * '•'.len_utf8()
+    } else {
+        idx
+    };
+    idx + ed.preedit.as_ref().map_or(0, String::len)
+}
+
+/// Text caret of a focused input, painted the way a browser paints one.
+struct Caret {
+    /// Current blink phase from the runtime.
+    visible: bool,
+    font_size: f32,
+}
+
+impl Caret {
+    /// A full-line-height bar. Its negative right margin cancels its own width, so it overlays
+    /// the glyphs instead of pushing the text after it aside; in the hidden blink phase it keeps
+    /// its box, so the text never shifts.
+    fn bar(&self) -> WidgetNode {
+        WidgetNode::container(vec![]).with_style(Style {
+            width: Some(CARET_WIDTH),
+            min_height: Some((self.font_size * LINE_HEIGHT_RATIO).ceil()),
+            margin: Some(Insets::new(0.0, -CARET_WIDTH, 0.0, 0.0)),
+            background_color: Some(if self.visible {
+                TEXT_COLOR
+            } else {
+                Color::rgba(0, 0, 0, 0)
+            }),
+            ..Style::default()
+        })
+    }
+
+    /// Lays out `display` with the caret at byte `cursor`. Lines before and after the caret line
+    /// stay single text nodes; the caret line is a row `[before, caret, after]` whose items stretch
+    /// to its line box. An empty value shows the caret at the start of the placeholder line.
+    fn lines(&self, display: &str, cursor: usize, placeholder: Option<&str>) -> Vec<WidgetNode> {
+        let cursor = cursor.min(display.len());
+        let line_start = display[..cursor].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = display[cursor..]
+            .find('\n')
+            .map_or(display.len(), |i| cursor + i);
+        let text = |t: &str| text_node(t, false, self.font_size);
+
+        let mut out = Vec::new();
+        if line_start > 0 {
+            out.push(text(&display[..line_start - 1]));
+        }
+        let mut row = Vec::new();
+        if cursor > line_start {
+            row.push(text(&display[line_start..cursor]));
+        }
+        row.push(self.bar());
+        if line_end > cursor {
+            row.push(text(&display[cursor..line_end]));
+        } else if let Some(hint) = placeholder {
+            row.push(text_node(hint, true, self.font_size));
+        }
+        out.push(WidgetNode::container(row).with_style(Style {
+            layout: Some(LayoutMode::Flex(FlexLayout {
+                direction: FlexDirection::Row,
+                main_align: FlexAlign::Start,
+                cross_align: FlexAlign::Stretch,
+                gap: 0.0,
+            })),
+            ..Style::default()
+        }));
+        if line_end < display.len() {
+            out.push(text(&display[line_end + 1..]));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn caret_lines_for_test(ed: &TextEditor) -> usize {
+    let caret = Caret {
+        visible: true,
+        font_size: 14.0,
+    };
+    caret
+        .lines(&ed.display_text(false), display_cursor(ed, false), None)
+        .len()
 }
 
 fn filter_for_mode(input: &str, mode: TextInputMode) -> String {

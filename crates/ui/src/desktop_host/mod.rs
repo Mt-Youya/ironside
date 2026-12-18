@@ -165,12 +165,13 @@ impl DesktopApp {
             (physical_x as f32) / self.scale_factor,
             (physical_y as f32) / self.scale_factor,
         );
+        // Overlay-aware: a modal dialog must capture clicks that land on it and swallow clicks
+        // on the dimmed content behind it. The plain layout hit test ignores the overlay stack,
+        // so those clicks fell through and stole focus from the dialog (e.g. a text input).
         let hit = if kind == PointerEventKind::Leave {
             None
         } else {
-            self.runtime
-                .widget_tree()
-                .and_then(|tree| self.layout.hit_test(tree, logical))
+            self.runtime.hit_test_with_overlays(&self.layout, logical)
         };
         if kind == PointerEventKind::Down {
             let focus_target = hit.and_then(|id| self.runtime.nearest_focusable(id));
@@ -213,11 +214,7 @@ impl DesktopApp {
             (physical_y as f32) / self.scale_factor,
         );
         let mut scrolled = false;
-        if let Some(hit_id) = self
-            .runtime
-            .widget_tree()
-            .and_then(|tree| self.layout.hit_test(tree, logical))
-        {
+        if let Some(hit_id) = self.runtime.hit_test_with_overlays(&self.layout, logical) {
             let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
                 widget_id: hit_id,
                 delta,
@@ -254,8 +251,7 @@ impl DesktopApp {
         );
         let target_id = self
             .runtime
-            .widget_tree()
-            .and_then(|tree| self.layout.hit_test(tree, logical))
+            .hit_test_with_overlays(&self.layout, logical)
             .or_else(|| self.runtime.focused_widget())
             .or_else(|| self.runtime.widget_tree().map(|t| t.root().id()));
         if let Some(widget_id) = target_id {
@@ -453,3 +449,6 @@ pub(super) fn sanitize_scale(scale: f32) -> f32 {
         1.0
     }
 }
+
+#[cfg(test)]
+mod tests;

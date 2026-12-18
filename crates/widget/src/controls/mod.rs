@@ -23,3 +23,6 @@ pub use tabs::{TabItem, Tabs};
 pub use text_input::{TextInput, TextInputMode};
 pub use tree::{CheckState, FlatTreeRow, TreeNode, TreeState, TreeView};
 pub use virtual_list::{VirtualList, VirtualListSource, max_scroll_offset, visible_row_range};
+
+#[cfg(test)]
+mod text_input_tests;
