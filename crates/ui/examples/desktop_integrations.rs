@@ -214,6 +214,7 @@ mod desktop {
                     app.flush_external_updates()
                 }
             })),
+            ..HostExtensionHooks::default()
         };
 
         let root = DesktopIntegrationApp {

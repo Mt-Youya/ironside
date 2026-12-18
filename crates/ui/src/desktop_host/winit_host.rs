@@ -13,7 +13,8 @@ use ironside_kernel::KernelSubscription;
 #[cfg(feature = "a11y-accesskit")]
 use ironside_platform::{AccessKitAdapterEvent, WinitAccessKitAdapter, from_accesskit_action};
 use ironside_platform::{
-    WindowConfig, WinitWindowController, map_winit_modifiers, map_winit_mouse_button,
+    WindowConfig, WindowController, WinitWindowController, map_winit_modifiers,
+    map_winit_mouse_button,
 };
 use ironside_render_gpu::GpuRenderer;
 use ironside_widget::semantic_surface::KernelSurfaceSync;
@@ -26,7 +27,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
 use super::extensions::{DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, map_cursor_icon};
-use super::{DesktopApp, map_winit_key_event, sanitize_scale};
+use super::{CloseAction, DesktopApp, map_winit_key_event, sanitize_scale};
 
 pub struct WinitHost;
 
@@ -374,7 +375,24 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
         }
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                let action = match (
+                    self.hooks.on_close_requested.as_mut(),
+                    self.controller.as_ref(),
+                ) {
+                    (Some(hook), Some(controller)) => hook(controller),
+                    _ => CloseAction::Close,
+                };
+                match action {
+                    CloseAction::Close => event_loop.exit(),
+                    CloseAction::Hide => {
+                        if let Some(controller) = self.controller.as_ref() {
+                            let _ = controller.hide();
+                        }
+                    }
+                    CloseAction::Ignore => {}
+                }
+            }
             WindowEvent::ModifiersChanged(mods) => {
                 let mapped = map_winit_modifiers(mods.state());
                 self.modifiers = KeyModifiers {

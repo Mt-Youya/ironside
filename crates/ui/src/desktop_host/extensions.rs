@@ -8,7 +8,7 @@ use ironside_platform::a11y::accesskit_winit;
 use winit::event_loop::EventLoopProxy;
 use winit::window::CursorIcon;
 
-use super::DesktopApp;
+use super::{CloseAction, DesktopApp};
 
 /// User event used to wake the desktop event loop from background threads, AccessKit handlers, or
 /// host extensions (tray icon clicks, native menu commands, external IPC).
@@ -62,6 +62,7 @@ impl<E: Send + 'static> DesktopEventProxy<E> {
 }
 
 pub type WindowReadyHook<E> = Box<dyn FnMut(&WinitWindowController, DesktopEventProxy<E>)>;
+pub type CloseRequestHook = Box<dyn FnMut(&WinitWindowController) -> CloseAction>;
 pub type CustomEventHook<E> = Box<dyn FnMut(E, &WinitWindowController, &mut DesktopApp) -> bool>;
 
 /// Extension hooks exposed to desktop applications for raw window handles, window control, and
@@ -69,6 +70,8 @@ pub type CustomEventHook<E> = Box<dyn FnMut(E, &WinitWindowController, &mut Desk
 pub struct HostExtensionHooks<E: Send + 'static = ()> {
     pub on_window_ready: Option<WindowReadyHook<E>>,
     pub on_custom_event: Option<CustomEventHook<E>>,
+    /// Decides what happens when the OS requests closing the window (default: exit the loop).
+    pub on_close_requested: Option<CloseRequestHook>,
 }
 
 impl<E: Send + 'static> Default for HostExtensionHooks<E> {
@@ -76,6 +79,7 @@ impl<E: Send + 'static> Default for HostExtensionHooks<E> {
         Self {
             on_window_ready: None,
             on_custom_event: None,
+            on_close_requested: None,
         }
     }
 }

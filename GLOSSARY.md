@@ -197,3 +197,21 @@ _Avoid_: 插件配置、plugin.toml（格式名不是概念名）
 **Extension Point**：
 宿主应用显式开放、供 **Plugin** 注册贡献的受控挂接位置（如 `app.sidebar`、`app.command`）。**Plugin** 只能向已声明的 **Extension Point** 贡献，无法修改 **Widget Tree** 内部状态。
 _Avoid_: 钩子（hook，不严格区分权限边界）、插槽（slot，前端语义污染）
+
+### 调试与可观测层
+
+**Debug Mode**：
+开发构建中按层开启的调试运行状态，启用后各层上报 **Debug Event** 并可被 **Inspector** 附着；正式发布构建中不存在。
+_Avoid_: 调试开关、verbose 模式
+
+**Debug Event**：
+任一层在关键环节（如 **Signal** 写入、差分重建、布局计算、**Hit Test**、帧渲染）上报的结构化调试记录，携带所属层、环节、帧序号与 **Revision**，可展示未脱敏的本地细节。
+_Avoid_: Diagnostic（已专指 Trace Context 校验告警）、日志行、Span（专指 OpenTelemetry 概念）
+
+**Debug Sink**：
+接收并消费 **Debug Event** 的终点，如终端格式化输出、**Inspector** 推送通道或 OpenTelemetry 桥接。
+_Avoid_: Logger、Observer（已用于内核 Trace 观测钩子）
+
+**Inspector**：
+作为只读 **Actor** 通过 **Protocol Adapter** 附着到运行中应用的外部调试工具，用于查看 **Widget Tree**、**Semantic Tree**、**Debug Event** 流、帧性能与 **Action Log**。
+_Avoid_: DevTools（可作产品口语名，但不是概念名）、调试器（Debugger，暗示断点单步）

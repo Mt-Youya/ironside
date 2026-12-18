@@ -58,3 +58,7 @@ tray-icon = "0.21"
 
 [lints]
 workspace = true
+
+[[example]]
+name = "download-manager"
+path = "examples/download-manager/main.rs"
