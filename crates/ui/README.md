@@ -39,6 +39,22 @@ cargo run -p ironside-ui --example todo-list-gpu --locked
 
 # macOS hybrid rendering demo (wgpu + AppKit NSTextField Native View Island)
 cargo run -p ironside-ui --example native-island-macos --locked
+
+# Full-featured multi-surface applications (GPU multi-window + Terminal TUI + CLI + MCP)
+# 1. Workspace Pilot: real codebase scanner, >500-line auditor, full-text search, Agent approval console
+cargo run -p ironside-ui --example workspace-pilot --locked -- --root .
+cargo run -p ironside-ui --example workspace-pilot --locked -- --json observe
+cargo run -p ironside-ui --example workspace-pilot --locked -- --mcp-stdio
+
+# 2. Task Runner: concurrent local subprocess pipeline orchestrator, streaming logs, HUD & recipe JSON
+cargo run -p ironside-ui --example task-runner --locked -- --dir .
+cargo run -p ironside-ui --example task-runner --locked -- --run-batch --concurrency 3
+cargo run -p ironside-ui --example task-runner --locked -- --terminal
+
+# 3. Log Studio: real log & Ironside Action Log NDJSON analyzer, Live Tail, JSON tree & postmortem export
+cargo run -p ironside-ui --example log-studio --locked
+cargo run -p ironside-ui --example log-studio --locked -- --stats
+cargo run -p ironside-ui --example log-studio --locked -- --json observe
 ```
 
 ## Usage

@@ -39,6 +39,22 @@ cargo run -p ironside-ui --example todo-list-gpu --locked
 
 # macOS 混合渲染示例（wgpu + AppKit NSTextField Native View Island）
 cargo run -p ironside-ui --example native-island-macos --locked
+
+# 完整实用级多端应用（多窗口 GPU 桌面 + 终端 TUI + 无头 CLI + MCP 协作 + 审批闭环）
+# 1. Workspace Pilot：真实代码库扫描、语言体量占比、>500行规范巡检、全文检索与 Agent 审批工作台
+cargo run -p ironside-ui --example workspace-pilot --locked -- --root .
+cargo run -p ironside-ui --example workspace-pilot --locked -- --json observe
+cargo run -p ironside-ui --example workspace-pilot --locked -- --mcp-stdio
+
+# 2. Task Runner：多并发真实子进程流水线编排器、实时流式日志、独立日志/悬浮进度子窗与配方导入导出
+cargo run -p ironside-ui --example task-runner --locked -- --dir .
+cargo run -p ironside-ui --example task-runner --locked -- --run-batch --concurrency 3
+cargo run -p ironside-ui --example task-runner --locked -- --terminal
+
+# 3. Log Studio：真实日志与 Ironside Action Log NDJSON 解析、Live Tail 跟踪、JSON 字段树与事故复盘报告
+cargo run -p ironside-ui --example log-studio --locked
+cargo run -p ironside-ui --example log-studio --locked -- --stats
+cargo run -p ironside-ui --example log-studio --locked -- --json observe
 ```
 
 ## 使用示例

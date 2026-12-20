@@ -63,3 +63,15 @@ workspace = true
 [[example]]
 name = "download-manager"
 path = "examples/download-manager/main.rs"
+
+[[example]]
+name = "workspace-pilot"
+path = "examples/workspace-pilot/main.rs"
+
+[[example]]
+name = "task-runner"
+path = "examples/task-runner/main.rs"
+
+[[example]]
+name = "log-studio"
+path = "examples/log-studio/main.rs"

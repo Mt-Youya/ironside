@@ -82,6 +82,11 @@ cargo run -p ironside-ui --example todo-list-gpu
 
 # macOS 混合渲染示例（GPU + AppKit Native View Island）
 cargo run -p ironside-ui --example native-island-macos
+
+# 完整实用级多端应用（多窗口 GPU 桌面 + 终端 TUI + 无头 CLI + MCP 协作）
+cargo run -p ironside-ui --example workspace-pilot -- --root .
+cargo run -p ironside-ui --example task-runner -- --dir .
+cargo run -p ironside-ui --example log-studio
 ```
 
 ## 开发
