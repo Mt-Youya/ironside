@@ -2,7 +2,7 @@
 
 > 这一类坑的共同点：**升级的破坏不在版本号，而在类型体系、平台 API 和本机残留缓存**。每一条都能让 `cargo check` 报出一个与真实原因相距很远的位置。
 
-`topic` deps-toolchain · `pitfalls` 8 · `batch` 2026-12-15
+`topic` deps-toolchain · `pitfalls` 9 · `batch` 2026-12-20
 
 ---
 
@@ -53,13 +53,14 @@
 
 ### TOOL-04 · 本机 cargo registry 里的旧包会伪装成"你的代码报错"
 
-`batch` 2026-12-14 · `severity` 中 · `status` 已修 · `source` `antigravity/ab4803f4` step 090、109 · `magent/01a278a7`（export:14114-14138,14178-14210,14250-14275；Original line 636–644）
+`batch` 2026-12-14 · `severity` 中 · `status` 已修 · `source` `antigravity/ab4803f4` step 090、109 · `magent/01a278a7`（export:14114-14138,14178-14210,14250-14275；Original line 636–644）· `magent/01a279ba`（export:25362-25382）· `magent/01a2887c`（export:290-313）
 
 - **怎么出现**：用户贴回来的终端报错是 `error[E0308]: mismatched types --> ~/.cargo/registry/src/-8ebad6d05e147368/ironside-layout-0.3.0/src/taffy_map.rs:35:20`，看起来像工作区源码坏了。但工作区里 `taffy_map.rs` 的对应行并不是这个内容。
 - **根因**：`cargo publish --dry-run` 会把待发布 crate 打成包、解压到本地虚拟 registry 的缓存目录再编译。这个 `-8ebad6d05e147368/ironside-layout-0.3.0` 是 14:34 一次 dry-run 留下的旧快照，不是当前代码。
 - **怎么定位与修**：先看报错路径是不是在仓库里——不在，就是打包副本；`rm -rf` 这个解压目录后重跑 `cargo release 0.3.0 --dry-run`，`exit 0`。
 - **2026-12-15 升级复发（连 `rm -rf target/package` 也清不掉）**：在 `magent/01a278a7` 中，工作区版本号保持 `0.3.1` 不变，先跑过一次 `cargo publish --workspace --dry-run --locked --allow-dirty`；审查修复阶段给 `ironside-core` 新增 `CapabilityPolicy::may_invoke_action` 后再跑同一条命令，`ironside-kernel` 校验直接报 `error[E0599]: no method named \`may_invoke_action\` found for struct \`CapabilityPolicy\``，甚至先 `rm -rf target/package`再重跑也报同样的错——Cargo 按默认`<target-dir>/package/tmp-registry`路径与`(name, version)`键控缓存，跳过了重新解包`ironside-core v0.3.1`。改传 `--target-dir /tmp/ironside-publish-verify`更换临时注册表路径后，日志重新出现`Unpacking ironside-core v0.3.1` 并全部 8 个可发布 crate 验证通过。
-- **可复用结论**：报错路径落在 `~/.cargo/registry/src/<hash>/` 或同版本号重跑 `publish --dry-run` 报“刚加的方法找不到”时，直接怀疑本地缓存副本；验证打包时使用全新的 `--target-dir`（并在正式发版前递增版本号）。
+- **2026-12-16 & 2026-12-19 再次复发**：`01a279ba`（`0.4.0` 未递增时校验报 `unresolved imports ParsedTraceParent` / `no variant StorageFailed`）与 `01a2887c`（`0.5.0` 已发布、工作区未递增直接校验打包 tarball 报 `DrawCall::Image has no field named alt_text` 与 `no method named with_focused found for BuildContext`）先后重演同一现象；通过 `cargo release 0.6.0 --dry-run` 同步递增版本后，10 个可发布 crate 打包校验全部通过。
+- **可复用结论**：报错路径落在 `~/.cargo/registry/src/<hash>/` 或同版本号重跑 `publish --dry-run` 报“刚加的方法找不到”时，直接怀疑本地缓存副本或已发布的旧版索引；验证打包时使用全新的版本号（`cargo release <new-ver> --dry-run`）或全新 `--target-dir`。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → TOOL-04
 
 ---
@@ -82,9 +83,9 @@
 
 ### TOOL-06 · macOS `zsh` 中 `for path in ...` 覆写 `$PATH`，`curl` 全部 `command not found` 却仍 `exit 0`
 
-`batch` 2026-12-15 · `severity` 高 · `status` 已修 · `source` `magent/01a27888`（export:9282-9310；Original line 401–402）
+`batch` 2026-12-15 · `severity` 高 · `status` 已修 · `source` `magent/01a27888`（export:9282-9310；Original line 401–402）· `magent/01a27c87`（export:6320-6329；Original line 118）
 
-- **怎么出现**：接入品牌图标后，agent 在 macOS `/bin/zsh` 下运行 `for path in /favicon.svg /favicon.ico ...; do code=$(curl ...); echo "${path} -> ${code}"; done` 校验 8 个静态资源。循环每轮都输出 `(eval):9: command not found: curl`，所有资源的状态码均为空，命令最终退出码却为 `0`。
+- **怎么出现**：接入品牌图标后，agent 在 macOS `/bin/zsh` 下运行 `for path in /favicon.svg /favicon.ico ...; do code=$(curl ...); echo "${path} -> ${code}"; done` 校验 8 个静态资源。循环每轮都输出 `(eval):9: command not found: curl`，所有资源的状态码均为空，命令最终退出码却为 `0`。次日在 `01a27c87` 部署 Cloudflare 校验线上 5 个路由时再次复发（`/ -> (eval):2: command not found: curl`，同样 `exit: 0`）。
 - **怎么定位**：`zsh` 里小写 `path` 是与环境变量 `$PATH` 双向绑定的特殊数组变量（tied parameter）。循环把 `path` 依次赋成 `/favicon.svg` 等 URL 路径，直接覆写了可执行文件搜索路径 `$PATH`，导致循环体内找不到 `curl`；同时脚本未设 `set -euo pipefail`，命令替换失败被吞掉。
 - **方案与取舍**：在 zsh 脚本里改用 `url_path` 等非保留变量名，或改用脚本语言的原生 HTTP 客户端检查状态码与响应字节数。该会话选择在 Node 验证脚本 `/tmp/ironside-e2e-verify.mjs` 中用 `fetch()` 校验。
 - **怎么修与验证到哪一步**：改用 Node `fetch()` 后，8 个静态图标与 `site.webmanifest` 均实测返回 HTTP `200` 且内容非空。
@@ -111,10 +112,24 @@
 
 ### TOOL-08 · `apps/web` 的 `oxlint` 门禁实为空转：`package.json` 漏装依赖，且 `.oxlintrc.json` 引用不存在的本地 JS 插件
 
-`batch` 2026-12-15 · `severity` 高 · `status` 未修 · `source` `magent/01a27785`（Original line 212, 486）· `magent/01a27856`（export:8038-8052,10918-10925）· `magent/01a27888`（export:8783-8808；Original line 382–387）
+`batch` 2026-12-15 · `severity` 高 · `status` 已修 · `source` `magent/01a27785`（Original line 212, 486）· `magent/01a27856`（export:8038-8052,10918-10925）· `magent/01a27888`（export:8783-8808；Original line 382–387）· `magent/01a27ca0`（export:15236-15241）
 
 - **怎么出现**：`apps/web` 根目录同时放着 `.oxlintrc.json`、`.oxfmtrc.json` 和 `.agents/rules/web-architecture.md` 门禁规范，但在三场前端会话里 `oxlint` 一次都没有跑通。在 `01a27856` 中执行检查报 `oxlint not found` / `oxfmt not found`；在 `01a27888` 中运行 `pnpm exec oxlint` 直接 `exit 1`，报错 `Failed to load JS plugin: ./scripts/oxlint-plugin-arrow-to-function.mjs`。
 - **怎么定位**：回溯两处配置发现双重断层：① `01a27785` 搭建脚手架时把 `oxlint` / `oxfmt` 留在 `pnpm-workspace.yaml` 的 `catalog:` 里，却漏写进 `apps/web/package.json` 的 `devDependencies` 与 `scripts`；② `.oxlintrc.json` 第 17 行硬编码 `"jsPlugins": ["./scripts/oxlint-plugin-arrow-to-function.mjs"]`，该脚本文件是从其他项目复制来的残留，在 `ironside` 仓库根本不存在（同期 `.agents/rules/web-architecture.md` 也残留了外部仓库的 `make gate-fe`、`apps/agents`、`@yundu/ui/base/select` 路径，`.claude/rules/` 下也缺 `web-architecture.md` 软链）。
-- **方案与取舍**：应补齐 `apps/web/package.json` 中的 `oxlint`/`oxfmt` 依赖与脚本，移除或补齐 `.oxlintrc.json` 的本地 JS 插件，并清理规则文件里的跨仓残留；三场会话因不想擅改未提交的配置文件而全部跳过了 `oxlint`。
-- **怎么修与验证到哪一步**：截至 2026-12-15 仍**未修复**；核查当前工作区 `apps/web/.oxlintrc.json:17` 依然写着缺失插件路径，所有 `apps/web` 变更均处于零 lint 门禁状态。
+- **方案与取舍**：补齐 `apps/web/package.json` 中的 `oxlint`/`oxfmt` 依赖与脚本，移除 `.oxlintrc.json` 中不存在的本地 JS 插件，并同步清理规则文件里的跨仓残留与补齐 `.claude/rules/web-architecture.md` 软链。
+- **怎么修与验证到哪一步**：后续提交 `c926164` 与 `37e411c` 已补齐 `apps/web/package.json` 的 `"oxlint": "catalog:"`、移除缺失本地 JS 插件并校准规则软链与 CI 前端门禁；`01a27ca0` 与后续多场前端会话实测 `pnpm exec oxlint` 恢复真实执行并稳定通过（0 error）。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → TOOL-08
+
+---
+
+<a id="tool-09"></a>
+
+### TOOL-09 · `clippy.toml` 禁 `Instant::now` 拦住原生 `benches/`，裸跑 `rustfmt` 不识别 Rust 2024 `let-chains`
+
+`batch` 2026-12-20 · `severity` 中 · `status` 已修 · `source` `magent/01a27d8c`（export:28118-28139；Original line 1248–1250）· `magent/01a281b6`（export:12400-12430；Original line 179–180）
+
+- **怎么出现**：① 在 `01a27d8c` 为 `crates/widget` 编写性能基线 `benches/table_refresh_baseline.rs` 后跑全量门禁，`cargo clippy --workspace --all-targets --locked -- -D warnings` 报错：`error: use of a disallowed method 'std::time::Instant::now' --> crates/widget/benches/table_refresh_baseline.rs:112:17`。② 在 `01a281b6` 修改 `crates/engine/src/semantic_surface/a11y/{actions,mod}.rs` 后直接运行 `rustfmt crates/engine/src/semantic_surface/a11y/*.rs`，工具立即 `exit 1` 报错 `error: let chains are only allowed in Rust 2024 or later`。
+- **怎么定位**：① 按 ADR-0018 无头/WASM 规范，`crates/widget/clippy.toml` 通过 `disallowed-methods` 禁止调用 `Instant::now`；该规则作用于整个 crate 的 `--all-targets`，连仅在原生宿主运行的 `benches/` 也被一并拦截（同会话及 `01a292be` 另在 `ironside-widget` 与 `log-studio` 示例中再度撞中 MSRV 1.85 vs 1.87 稳定项的 `clippy::incompatible-msrv`）。② 裸调 `rustfmt <files>` 不解析 `Cargo.toml` 的 `edition = "2024"`，默认按旧 edition 解析合法的 `if ... && let Some(...)` 链式绑定。
+- **方案与取舍**：`clippy.toml` 保留库代码对 `Instant::now` 的硬禁令，仅在原生基准文件顶部显式加 `#![allow(clippy::disallowed_methods)]`；格式化代码统一使用 `cargo fmt`（由 Cargo 自动传入 `--edition 2024`），避免直接裸调 `rustfmt` 遗漏 edition 参数。
+- **怎么修与验证到哪一步**：在 `table_refresh_baseline.rs` 顶部加入 lint 豁免后，全目标 `clippy`（含 `wasm32-unknown-unknown` / `wasm32-wasip2`）与 `cargo fmt --all -- --check` 均零告警通过。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → TOOL-09

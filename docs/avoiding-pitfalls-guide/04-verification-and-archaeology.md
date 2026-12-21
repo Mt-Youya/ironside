@@ -2,7 +2,7 @@
 
 > 这一类坑的共同点：**结论的质量取决于观测工具的边界**。覆盖率没测就结项、基准断言被编译器裁掉、导出文件缺了半边的消息——它们都不报错，只生产"看起来有证据"的结论。
 
-`topic` verification-archaeology · `pitfalls` 7 · `batch` 2026-12-15
+`topic` verification-archaeology · `pitfalls` 8 · `batch` 2026-12-20
 
 ---
 
@@ -106,3 +106,17 @@
 - **方案与取舍**：长连接推送测试必须保持客户端写端打开并断言在下一条请求前收到服务端通知；带可选 feature 的 crate 必须把 `cargo test -p <crate> --no-default-features` 纳入独立门禁；手写字段 diff 使用完整结构体解构保证新增字段必报编译错；测试报告把"有界随机测试"与"形式化证明"分开写。
 - **验证到哪一步**：截至 2026-12-15 上述四项盲区均未补齐（且 `todo-agent` 仅跑过 `--json observe`，真实 TTY、Winit 窗口唤醒与 Unix Domain Socket IPC 均未实机运行）。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → VER-07
+
+---
+
+<a id="ver-08"></a>
+
+### VER-08 · 离线单元测试与 `UiTestHarness` 全绿，真机首开弹窗仍暴露三项 UI 交互硬故障（浮层穿透冻结、无光标、焦点重建丢失）
+
+`batch` 2026-12-20 · `severity` 高 · `status` 部分修复 · `source` `claude-code/d31ab7ed`（export:7810-7814,12191-12212,12895-12912,12963-12971,13961-13998；Original line 1250, 1835, 1840, 1995, 2019, 2269）· `magent/01a289ff-eead`（export:9278-9283）
+
+- **怎么出现**：Ironside `v0.5.0` 的 45 张 `adm-adoption` 工单与 ADM 试点壳 11 项 `UiTestHarness` 测试全部通过后，用户首次拉起真实窗口 `adm-desktop-ironside` 点击「新建下载」对话框，立刻连撞三个硬故障：① 点击弹窗输入框后"整个软件内部的画面全部都动不了了"；② 修好穿透后用户反馈"能输入，但是没有光标 focus"；③ 补画 2px 蓝色光标后被用户截图打回："你这个光标能看吗？这是对的吗？能不能按照 w3c 规范来啊？"
+- **怎么定位**：① 离线测试直接向 `Runtime` 或目标控件喂事件，绕过了 `DesktopHost` 的坐标命中链路；而 `crates/ui/src/desktop_host/mod.rs` 对指针点击、滚轮和拖放全走普通 `hit_test`，未走 `hit_test_with_overlays`，导致点击弹窗输入框穿透到底层任务表把焦点抢走、弹窗关不掉形同卡死。② `TextInput` 从未绘制光标，且聚焦状态保存在控件内部局部 `Signal` 中，父界面一收到 daemon 进度推送重建就把蓝色焦点边框冲回灰色。③ 首版 2px 蓝色光标单独占一行把 `placeholder` 挤到下一行且不闪烁，不符合 HTML / CSS UI 4 规范。
+- **方案与取舍**：在 `DesktopHost` 将点击、滚轮与拖放统一改为 `hit_test_with_overlays` 并补回归测试；把聚焦状态收敛到 `Runtime` 通过 `BuildContext::is_focused()` 注入；在引擎新增 `runtime/caret.rs` 统一驱动 `currentColor` 1px 行内 500ms 闪烁光标，并在撤掉修复后做红灯反向验证确认回归测试真能拦下。
+- **怎么修与验证到哪一步**：三项故障均已在提交 `3b9dae0` 修复并回归通过；但仍有四处未闭合缺口：`TextInput` 尚未绘制选区高亮、窗口失焦时不会停闪、单行超长文本不会横向滚动跟随光标，且 `01a289ff-eead` 审查指出 `WinitHost` 的多窗口 `WindowId` 路由与回调仍缺直接单元测试。教训：**离线控件单测绝不能替代真实宿主端到端点击与人工目视验收**。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → VER-08

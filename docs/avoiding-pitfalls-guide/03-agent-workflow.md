@@ -2,7 +2,7 @@
 
 > 这一类坑的共同点：**它们不是代码错误，而是"做事方式"的错误**——漏掉收尾动作、把另一个会话的工作当成自己的判断依据、给 subagent 一个需要猜的任务。它们不报错，只留下错误的结论和脏的状态。
 
-`topic` agent-workflow · `pitfalls` 8 · `batch` 2026-12-15
+`topic` agent-workflow · `pitfalls` 9 · `batch` 2026-12-20
 
 ---
 
@@ -38,13 +38,14 @@
 
 ### AGENT-03 · 两个会话共用同一工作区：后启动的 agent 把前者的提交当成"用户已修好"
 
-`batch` 2026-12-14 · `severity` 高 · `status` 未修 · `source` `claude-code/b1ac3248` CC:216-220 · `dsh/session-f23ae609` DSH:2188-2196,3174-3179 · `agy/ab4803f4` export:10170-10225 · `magent/01a2794a` export:12540-12940 · `magent/01a26b10` export:49530-49580 · `magent/01a27785` export:16658-16750
+`batch` 2026-12-14 · `severity` 高 · `status` 未修 · `source` `claude-code/b1ac3248` CC:216-220 · `dsh/session-f23ae609` DSH:2188-2196,3174-3179 · `agy/ab4803f4` export:10170-10225 · `magent/01a2794a` export:12540-12940 · `magent/01a26b10` export:49530-49580 · `magent/01a27785` export:16658-16750 · `magent/01a27d86-3cfc` export:5625-5641 · `magent/01a27d8c` export:17260-17271 · `claude-code/d31ab7ed` export:14942-14961
 
 - **怎么出现**：Claude Code 会话在 08:42 说"你本地和远端都已经有这两个修复了"；但 `9dda39b`（08:37:09）与 `4643bae`（08:40:46）是 DSH 会话在同一工作区里 `apply_patch` + `git commit` + `git push` 造出来的，用户并没有动手。
 - **2026-12-15 四次同类并发漂移**：
   - `agy/ab4803f4`（export:10170-10225）在暂存区已有 20 个无关文件（`apps/web/*`、`docs/avoiding-pitfalls-guide/*`）时直接执行 `git add crates/xtask/src/main.rs ... && git commit`，误把这 20 个无关文件连同 `apps/web/package copy.json` 打包进提交 `cbae790`，发现后才 `git reset --soft HEAD~1` 拆开重提为 `8c89930`；
   - `magent/01a2794a`（export:12540-12940）等待用户回答 `ask_user_question` 期间，磁盘上 `approval_ops.rs`、`dispatch.rs`、`kernel/mod.rs`、`governance.rs` 等 6 个文件被另一会话改写，原盘点结论立即过时，`Cargo.toml` 的 `search_replace` 直接失败；
   - `magent/01a26b10` 次日 `continue` 续写时沿用旧目录记忆读 `crates/render/ironside-render-gpu/src/renderer.rs` 撞 `does not exist`；`magent/01a27785` 则因用户并发将 `monolith.frag.glsl` 改名为 `monolith.frag` 并新建拼写错误的 `pages/home/bakends/` 目录，导致编辑报错并把错拼目录延续到后续会话。
+- **2026-12-16~18 再次连续复发**：Wave 1（`01a27cd0-*`）与 3A/3B（`01a27d86-*`）并行子代理共享主工作区改代码，3B 测试中途撞上 3A 拆模块瞬间的 `error[E0583]: file not found for module 'windows'/'linux'`；`01a27d8c` 把 worktree 迁回 `main` 时因并发合入 2 个提交触发 9 文件合并冲突并产生分叉合并气泡，被用户截图要求立即 `/linearize-git-history`；`claude-code/d31ab7ed` 准备发 `v0.5.1` 时，另一并发会话 `3c7698b6` 写入未跟踪的 `.scratch/devtools/` 与 `docs/adr/0019`，直接把 `cargo release` 拦停在第 1 步。
 - **根因**：多个会话或人与 agent 共用同一个 working tree 与 git 暂存区，彼此缺少锁或工作区隔离，暂停后再继续时也未重新校验磁盘状态。
 - **后果**：归因错位、把无关暂存文件卷进提交、基于过期快照覆盖他人修改。
 - **怎么避免**：共用工作区时先查 `git status -s` 与 `git log --format='%h %ad %s' --date=iso`；暂存区已有他人文件时改用 `git commit --only <paths>`；任何停顿（如 `ask_user_question` 或跨日 `continue`）恢复施工前必须重读目标文件。
@@ -122,3 +123,17 @@
 - **方案与取舍**：当自动化启发式门禁与用户明确指定的产品形态冲突时，必须向用户汇报冲突并决定豁免（waiver）或更换校验基准，绝不能为了清零机器报错而降级产品体验。
 - **怎么修与验证到哪一步**：agent 随后加载 5 个 `gsap-*` Skill，移除框线 SVG 与 `100svh` 硬锁，重写全屏双 Pass WebGL + GSAP `ScrollTrigger` 首页并通过 `pnpm build`、`tsc --noEmit` 与滚动截图目检。但本轮大重构后未重跑 `perf.mjs`、`oxlint`/`oxfmt`、`prefers-reduced-motion` 与无 WebGL 降级回归，状态记为部分修复。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → AGENT-08
+
+---
+
+<a id="agent-09"></a>
+
+### AGENT-09 · 阶段 2C–2E 首轮 Spec 子代理无精炼边界与错猜路径中断，长任务撞日额度归零放大漂移
+
+`batch` 2026-12-20 · `severity` 中 · `status` 已修 · `source` `magent/01a27ca1-a451`（export:1681-1686,8355-8364）· `magent/01a27ca1-a462` · `magent/01a27ca1-a477` · `magent/01a27cab-f3e6`（export:252-268）· `magent/01a27d8c`（export:29505-29510）
+
+- **怎么出现**：① 主会话 `01a279ba` 并发派发 5 个阶段 2A–2E Spec 起草子代理时，2C/2D/2E 三个子代理（`01a27ca1-a451`、`a462`、`a477`）全盘遍历大量源码并多次撞上旧扁平路径（如 `crates/core/src/scene.rs does not exist`、`desktop_host/app.rs does not exist`），在尚未产出最终汇总前耗尽回合/中途退出，迫使主会话整批重派 `01a27cab-f3e6` 与 `01a27cb6-*`；② 在 `01a27d8c`、`01a279ba` 与 `01a27785` 等大型长会话推进至收尾提交阶段时，连续遇到"当日剩余额度为 0"被迫中断至次日 `continue`，并在 `01a27785` 中引发会话压缩裁剪，放大了跨日工作区状态漂移风险。
+- **怎么定位**：对照同批成功的 2A/2B 与失败重派的 2C–2E 提示词，失败批次缺少目标文件精确清单与单次写入粒度约束；额度归零则表现为助手末轮直接返回额度重置提示，导致当轮"提交代码"动作未执行。
+- **方案与取舍**：重派子代理时不再做整仓遍历，改为显式列出精读文件清单，并约定"每次工具调用只写 1–2 个文件、`spec.md` 250–380 行、每个 Issue 45–80 行"的结构粒度（与 `AGENT-05` 的死字数硬限区分：控单步粒度，不裁剪缺陷条目）；对大型多阶段任务按里程碑尽早提交干净检查点，避免整日改动堆到额度耗尽仍未落盘。
+- **怎么修与验证到哪一步**：二次派发的 `01a27cab-f3e6`、`01a27cb6-0a68` 与 `01a27cb6-0a69` 全部在 10 分钟内一次性完整交付 3 份 `spec.md` 与 15 份 Issue；跨日额度归零属宿主外部约束，仍需靠任务切分与阶段性 commit 规避。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → AGENT-09
