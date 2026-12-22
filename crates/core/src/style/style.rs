@@ -25,10 +25,12 @@ pub struct Style {
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
     pub font_weight: Option<FontWeight>,
+    pub text_modifiers: Option<TextModifiers>,
     pub line_height: Option<f32>,
     pub letter_spacing: Option<f32>,
     pub text_overflow: Option<TextOverflow>,
     pub cursor: Option<CursorShape>,
+    pub caret_shape: Option<CaretShape>,
     pub border: Option<Border>,
     pub border_sides: Option<BorderSides>,
     pub corner_radius: Option<f32>,
@@ -76,10 +78,17 @@ impl Style {
                 .or_else(|| self.font_family.clone()),
             font_size: source.font_size.or(self.font_size),
             font_weight: source.font_weight.or(self.font_weight),
+            text_modifiers: match (self.text_modifiers, source.text_modifiers) {
+                (Some(a), Some(b)) => Some(a.union(b)),
+                (None, Some(b)) => Some(b),
+                (Some(a), None) => Some(a),
+                (None, None) => None,
+            },
             line_height: source.line_height.or(self.line_height),
             letter_spacing: source.letter_spacing.or(self.letter_spacing),
             text_overflow: source.text_overflow.or(self.text_overflow),
             cursor: source.cursor.or(self.cursor),
+            caret_shape: source.caret_shape.or(self.caret_shape),
             border: source.border.or(self.border),
             border_sides: source.border_sides.or(self.border_sides),
             corner_radius: source.corner_radius.or(self.corner_radius),
@@ -134,6 +143,90 @@ pub enum CursorShape {
     Grabbing,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CaretShape {
+    #[default]
+    Bar,
+    Block,
+    Underline,
+}
+
+/// Typographic style modifiers rendered as SGR attributes in terminal backends and font styles in GPU backends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct TextModifiers {
+    pub bold: bool,
+    pub dim: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub reverse: bool,
+}
+
+impl TextModifiers {
+    pub const NONE: Self = Self {
+        bold: false,
+        dim: false,
+        italic: false,
+        underline: false,
+        strikethrough: false,
+        reverse: false,
+    };
+    pub const BOLD: Self = Self {
+        bold: true,
+        ..Self::NONE
+    };
+    pub const DIM: Self = Self {
+        dim: true,
+        ..Self::NONE
+    };
+    pub const ITALIC: Self = Self {
+        italic: true,
+        ..Self::NONE
+    };
+    pub const UNDERLINE: Self = Self {
+        underline: true,
+        ..Self::NONE
+    };
+    pub const STRIKETHROUGH: Self = Self {
+        strikethrough: true,
+        ..Self::NONE
+    };
+    pub const REVERSE: Self = Self {
+        reverse: true,
+        ..Self::NONE
+    };
+
+    pub const fn is_empty(self) -> bool {
+        !self.bold
+            && !self.dim
+            && !self.italic
+            && !self.underline
+            && !self.strikethrough
+            && !self.reverse
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self {
+            bold: self.bold || other.bold,
+            dim: self.dim || other.dim,
+            italic: self.italic || other.italic,
+            underline: self.underline || other.underline,
+            strikethrough: self.strikethrough || other.strikethrough,
+            reverse: self.reverse || other.reverse,
+        }
+    }
+
+    pub const fn from_font_weight(weight: FontWeight) -> Self {
+        match weight {
+            FontWeight::Thin | FontWeight::ExtraLight | FontWeight::Light => Self::DIM,
+            FontWeight::Normal | FontWeight::Medium => Self::NONE,
+            FontWeight::SemiBold | FontWeight::Bold | FontWeight::ExtraBold | FontWeight::Black => {
+                Self::BOLD
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontWeight {
     Thin,
@@ -159,6 +252,9 @@ pub enum BorderStyle {
     Solid,
     Dashed,
     Dotted,
+    Rounded,
+    Double,
+    Thick,
 }
 
 /// Independent per-side border definitions (`top`, `right`, `bottom`, `left`).

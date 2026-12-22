@@ -1,94 +1,15 @@
-//! TTY-free 2D terminal cell buffer with wide-character integrity invariants.
+//! TTY-free 2D terminal cell buffer with wide-character integrity invariants, SGR modifiers,
+//! Porter-Duff alpha compositing, and minimal cell-diff computation.
 
-use ironside_core::style::Color;
+mod types;
+
+use ironside_core::style::{Color, TextModifiers};
 use unicode_width::UnicodeWidthChar;
 
-/// Rectangle in terminal cell coordinates with top-left origin `(x, y)` and cell-unit dimensions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CellRect {
-    pub x: usize,
-    pub y: usize,
-    pub width: usize,
-    pub height: usize,
-}
+pub use types::{Cell, CellPatch, CellRect};
 
-impl CellRect {
-    pub const fn new(x: usize, y: usize, width: usize, height: usize) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-
-    /// Exclusive right column index (half-open bound).
-    pub const fn right(&self) -> usize {
-        self.x.saturating_add(self.width)
-    }
-
-    /// Exclusive bottom row index (half-open bound).
-    pub const fn bottom(&self) -> usize {
-        self.y.saturating_add(self.height)
-    }
-
-    pub const fn contains(&self, col: usize, row: usize) -> bool {
-        col >= self.x && col < self.right() && row >= self.y && row < self.bottom()
-    }
-
-    /// Returns the overlapping rectangle, or `None` when disjoint or zero-area.
-    pub const fn intersect(&self, other: &Self) -> Option<Self> {
-        let left = if self.x > other.x { self.x } else { other.x };
-        let top = if self.y > other.y { self.y } else { other.y };
-        let right = if self.right() < other.right() {
-            self.right()
-        } else {
-            other.right()
-        };
-        let bottom = if self.bottom() < other.bottom() {
-            self.bottom()
-        } else {
-            other.bottom()
-        };
-
-        if left < right && top < bottom {
-            Some(Self {
-                x: left,
-                y: top,
-                width: right - left,
-                height: bottom - top,
-            })
-        } else {
-            None
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cell {
-    pub ch: char,
-    pub fg: Option<Color>,
-    pub bg: Option<Color>,
-    /// Marks the trailing half of a 2-column wide character.
-    pub continuation: bool,
-}
-
-impl Cell {
-    pub const fn blank() -> Self {
-        Self {
-            ch: ' ',
-            fg: None,
-            bg: None,
-            continuation: false,
-        }
-    }
-}
-
-impl Default for Cell {
-    fn default() -> Self {
-        Self::blank()
-    }
-}
+/// Default dark fallback canvas used when alpha-compositing over an unset terminal cell background.
+const DEFAULT_CANVAS_BG: Color = Color::rgb(12, 16, 22);
 
 /// In-memory 2D terminal cell grid maintaining wide-character pairing invariants.
 ///
@@ -148,10 +69,7 @@ impl CellBuffer {
         }
     }
 
-    /// Writes a single character at `(col, row)`, ignoring out-of-bounds or zero-width input.
-    ///
-    /// Overwriting either half of an existing wide character clears its partner; a wide character
-    /// that cannot fit before the right edge is dropped rather than written partially.
+    /// Writes a single unstyled character at `(col, row)`, ignoring out-of-bounds or zero-width input.
     pub fn set_cell(
         &mut self,
         col: usize,
@@ -159,6 +77,19 @@ impl CellBuffer {
         ch: char,
         fg: Option<Color>,
         bg: Option<Color>,
+    ) {
+        self.set_cell_styled(col, row, ch, fg, bg, TextModifiers::NONE);
+    }
+
+    /// Writes a single styled character at `(col, row)`, maintaining wide-character pairing invariants.
+    pub fn set_cell_styled(
+        &mut self,
+        col: usize,
+        row: usize,
+        ch: char,
+        fg: Option<Color>,
+        bg: Option<Color>,
+        modifiers: TextModifiers,
     ) {
         if col >= self.width || row >= self.height {
             return;
@@ -170,10 +101,13 @@ impl CellBuffer {
             1 => {
                 self.clear_wide_partner(col, row);
                 let idx = self.index(col, row);
+                let effective_bg = resolve_overlay_bg(bg, self.cells[idx].bg);
+                let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
                 self.cells[idx] = Cell {
                     ch,
-                    fg,
-                    bg,
+                    fg: effective_fg,
+                    bg: effective_bg,
+                    modifiers,
                     continuation: false,
                 };
             }
@@ -182,16 +116,20 @@ impl CellBuffer {
                     self.clear_wide_partner(col, row);
                     self.clear_wide_partner(next_col, row);
                     let idx = self.index(col, row);
+                    let effective_bg = resolve_overlay_bg(bg, self.cells[idx].bg);
+                    let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
                     self.cells[idx] = Cell {
                         ch,
-                        fg,
-                        bg,
+                        fg: effective_fg,
+                        bg: effective_bg,
+                        modifiers,
                         continuation: false,
                     };
                     self.cells[idx + 1] = Cell {
                         ch: ' ',
                         fg: None,
-                        bg,
+                        bg: effective_bg,
+                        modifiers: TextModifiers::NONE,
                         continuation: true,
                     };
                 }
@@ -203,8 +141,15 @@ impl CellBuffer {
         }
     }
 
-    /// Fills `rect` intersected with buffer bounds and `clip`, clearing orphaned wide-char halves on both edges.
+    /// Fills `rect` intersected with buffer bounds and `clip`.
+    ///
+    /// Opaque colors (`bg.a == 255`) clear cells to spaces and clean orphaned wide-char halves on
+    /// both edges. Translucent colors (`0 < bg.a < 255`) alpha-blend over existing cell backgrounds
+    /// and tint foreground colors so dimmed backdrops and translucent highlights preserve content.
     pub fn fill_rect(&mut self, rect: CellRect, bg: Color, clip: Option<CellRect>) {
+        if bg.a == 0 {
+            return;
+        }
         let Some(mut area) = rect.intersect(&self.bounds()) else {
             return;
         };
@@ -215,27 +160,41 @@ impl CellBuffer {
             area = clipped;
         }
 
-        let fill_cell = Cell {
-            ch: ' ',
-            fg: None,
-            bg: Some(bg),
-            continuation: false,
-        };
-        let last_col = area.right() - 1;
+        if bg.a == 255 {
+            let fill_cell = Cell {
+                ch: ' ',
+                fg: None,
+                bg: Some(bg),
+                modifiers: TextModifiers::NONE,
+                continuation: false,
+            };
+            let last_col = area.right() - 1;
+
+            for row in area.y..area.bottom() {
+                self.clear_wide_partner(area.x, row);
+                self.clear_wide_partner(last_col, row);
+                let row_start = self.index(area.x, row);
+                let row_end = row_start + area.width;
+                self.cells[row_start..row_end].fill(fill_cell);
+            }
+            return;
+        }
 
         for row in area.y..area.bottom() {
-            self.clear_wide_partner(area.x, row);
-            self.clear_wide_partner(last_col, row);
             let row_start = self.index(area.x, row);
             let row_end = row_start + area.width;
-            self.cells[row_start..row_end].fill(fill_cell);
+            for cell in &mut self.cells[row_start..row_end] {
+                let base_bg = cell.bg.unwrap_or(DEFAULT_CANVAS_BG);
+                let blended_bg = bg.blend_over(base_bg);
+                cell.bg = Some(blended_bg);
+                if let Some(fg) = cell.fg {
+                    cell.fg = Some(bg.blend_over(fg));
+                }
+            }
         }
     }
 
-    /// Writes `text` on a single row starting at `(col, row)` and returns columns advanced.
-    ///
-    /// Skips zero-width characters, preserves existing cell backgrounds when `bg` is `None`, and
-    /// stops cleanly when a 2-column wide character cannot fit completely within bounds and `clip`.
+    /// Writes unstyled `text` on a single row starting at `(col, row)` and returns columns advanced.
     pub fn write_str(
         &mut self,
         col: usize,
@@ -243,6 +202,24 @@ impl CellBuffer {
         text: &str,
         fg: Option<Color>,
         bg: Option<Color>,
+        clip: Option<CellRect>,
+    ) -> usize {
+        self.write_str_styled(col, row, text, fg, bg, TextModifiers::NONE, clip)
+    }
+
+    /// Writes styled `text` on a single row starting at `(col, row)` and returns columns advanced.
+    ///
+    /// Skips zero-width characters, preserves existing cell backgrounds when `bg` is `None`, and
+    /// stops cleanly when a 2-column wide character cannot fit completely within bounds and `clip`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_str_styled(
+        &mut self,
+        col: usize,
+        row: usize,
+        text: &str,
+        fg: Option<Color>,
+        bg: Option<Color>,
+        modifiers: TextModifiers,
         clip: Option<CellRect>,
     ) -> usize {
         let bounds = self.bounds();
@@ -279,11 +256,13 @@ impl CellBuffer {
                     if cursor >= effective_clip.x {
                         self.clear_wide_partner(cursor, row);
                         let idx = self.index(cursor, row);
-                        let effective_bg = bg.or(self.cells[idx].bg);
+                        let effective_bg = resolve_overlay_bg(bg, self.cells[idx].bg);
+                        let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
                         self.cells[idx] = Cell {
                             ch,
-                            fg,
+                            fg: effective_fg,
                             bg: effective_bg,
+                            modifiers,
                             continuation: false,
                         };
                     }
@@ -304,17 +283,20 @@ impl CellBuffer {
                         self.clear_wide_partner(cursor, row);
                         self.clear_wide_partner(next_col, row);
                         let idx = self.index(cursor, row);
-                        let effective_bg = bg.or(self.cells[idx].bg);
+                        let effective_bg = resolve_overlay_bg(bg, self.cells[idx].bg);
+                        let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
                         self.cells[idx] = Cell {
                             ch,
-                            fg,
+                            fg: effective_fg,
                             bg: effective_bg,
+                            modifiers,
                             continuation: false,
                         };
                         self.cells[idx + 1] = Cell {
                             ch: ' ',
                             fg: None,
                             bg: effective_bg,
+                            modifiers: TextModifiers::NONE,
                             continuation: true,
                         };
                     } else if next_col == effective_clip.x {
@@ -328,6 +310,49 @@ impl CellBuffer {
         }
 
         cursor - col
+    }
+
+    /// Computes minimal cell patches transitioning `previous` into `self`.
+    ///
+    /// Returns every non-continuation cell when dimensions differ, and safely includes wide-char
+    /// leading cells whenever either half changes so incremental terminal updates never tear glyphs.
+    pub fn diff(&self, previous: &Self) -> Vec<CellPatch> {
+        let same_size = self.width == previous.width && self.height == previous.height;
+        let mut patches = Vec::new();
+
+        for row in 0..self.height {
+            let mut col = 0;
+            while col < self.width {
+                let idx = self.index(col, row);
+                let curr = self.cells[idx];
+                if curr.continuation {
+                    col += 1;
+                    continue;
+                }
+
+                let is_wide = col + 1 < self.width && self.cells[idx + 1].continuation;
+                let changed = if !same_size {
+                    true
+                } else {
+                    let prev_curr = previous.cells[idx];
+                    let curr_diff = curr != prev_curr;
+                    let partner_diff = is_wide && (self.cells[idx + 1] != previous.cells[idx + 1]);
+                    curr_diff || partner_diff
+                };
+
+                if changed {
+                    patches.push(CellPatch {
+                        col,
+                        row,
+                        cell: curr,
+                    });
+                }
+
+                col += if is_wide { 2 } else { 1 };
+            }
+        }
+
+        patches
     }
 
     /// Exports lines joined by `'\n'`, omitting wide-character continuation cells.
@@ -358,12 +383,14 @@ impl CellBuffer {
             let prev = &mut self.cells[idx - 1];
             prev.ch = ' ';
             prev.fg = None;
+            prev.modifiers = TextModifiers::NONE;
             prev.continuation = false;
         }
         if col + 1 < self.width && self.cells[idx + 1].continuation {
             let next = &mut self.cells[idx + 1];
             next.ch = ' ';
             next.fg = None;
+            next.modifiers = TextModifiers::NONE;
             next.continuation = false;
         }
     }
@@ -374,6 +401,7 @@ impl CellBuffer {
         let cell = &mut self.cells[idx];
         cell.ch = ' ';
         cell.fg = None;
+        cell.modifiers = TextModifiers::NONE;
         cell.continuation = false;
     }
 
@@ -384,6 +412,23 @@ impl CellBuffer {
         if is_continuation || is_leading {
             self.clear_cell_preserving_bg(col, row);
         }
+    }
+}
+
+fn resolve_overlay_bg(incoming: Option<Color>, existing: Option<Color>) -> Option<Color> {
+    match incoming {
+        None => existing,
+        Some(c) if c.a == 0 => existing,
+        Some(c) if c.a == 255 => Some(c),
+        Some(c) => Some(c.blend_over(existing.unwrap_or(DEFAULT_CANVAS_BG))),
+    }
+}
+
+fn resolve_fg_color(fg: Color, effective_bg: Option<Color>) -> Color {
+    if fg.a == 255 {
+        fg
+    } else {
+        fg.blend_over(effective_bg.unwrap_or(DEFAULT_CANVAS_BG))
     }
 }
 

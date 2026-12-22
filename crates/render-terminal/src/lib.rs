@@ -1,8 +1,10 @@
 //! Terminal cell renderer and host for Ironside.
 //!
-//! Provides an in-memory, TTY-free [`CellBuffer`] with wide-character invariants,
-//! 16/256/TrueColor ANSI SGR encoding, [`TerminalTextMeasurer`], [`TerminalRenderer`],
-//! the offline [`TerminalApp`] coordinator, and the `crossterm`-backed [`TerminalHost`].
+//! Provides an in-memory, TTY-free [`CellBuffer`] with wide-character invariants, SGR text
+//! modifiers, Porter-Duff alpha compositing, 16/256/TrueColor ANSI encoding, DEC Mode 2026
+//! synchronized double-buffered diff flushes, hardware cursor placement, [`TerminalTextMeasurer`],
+//! [`TerminalRenderer`], the offline [`TerminalApp`] coordinator, and the `crossterm`-backed
+//! [`TerminalHost`] (supporting both alternate-screen and inline viewport modes).
 
 mod cell;
 mod color;
@@ -10,10 +12,16 @@ mod host;
 mod measurer;
 mod renderer;
 
-pub use cell::{Cell, CellBuffer, CellRect};
-pub use color::{ANSI_RESET, TerminalColorMode, encode_bg, encode_fg};
-pub use host::{TerminalApp, TerminalInput};
+pub use cell::{Cell, CellBuffer, CellPatch, CellRect};
+pub use color::{
+    ANSI_BSU, ANSI_CURSOR_STYLE_RESET, ANSI_ESU, ANSI_RESET, TerminalColorMode, encode_bg,
+    encode_cursor_shape, encode_fg, encode_modifiers,
+};
+pub use host::{
+    InputOutcome, TerminalApp, TerminalExitPolicy, TerminalHostConfig, TerminalInput,
+    TerminalViewportMode,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::{TerminalHost, map_crossterm_event};
 pub use measurer::TerminalTextMeasurer;
-pub use renderer::TerminalRenderer;
+pub use renderer::{TerminalCursor, TerminalRenderer};

@@ -4,7 +4,7 @@
 mod scene;
 
 pub use crate::style::Color;
-pub use scene::{Clip, DrawCall, ImageId, PathOp, RenderScene, TransformOp};
+pub use scene::{Clip, DrawCall, ImageId, PathOp, RenderScene, SceneCursor, TransformOp};
 
 #[cfg(test)]
 mod tests {

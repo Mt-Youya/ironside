@@ -465,6 +465,12 @@ fn degradation_contract_records_diagnostics_in_dev_mode_and_stays_silent_in_prod
     scene
         .transforms
         .push(TransformOp::Translate { x: 2.0, y: 1.0 });
+    scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(0.0, 3.0, 4.0, 1.0),
+        color: Color::rgb(40, 40, 60),
+        corner_radius: 4.0,
+        border: None,
+    });
     scene.add_draw_call(DrawCall::Image {
         rect: Rect::new(0.0, 0.0, 4.0, 2.0),
         image_id: ImageId::new(42),
@@ -480,7 +486,7 @@ fn degradation_contract_records_diagnostics_in_dev_mode_and_stays_silent_in_prod
         stroke_width: 1.0,
     });
 
-    let expected_frame = ["┌──────┐  ", "│Card  │  ", "└──────┘  ", "          "].join("\n");
+    let expected_frame = ["╭──────╮  ", "│Card  │  ", "╰──────╯  ", "          "].join("\n");
 
     let mut dev_renderer = TerminalRenderer::new(10, 4).with_diagnostics(true);
     dev_renderer.render(&scene);
@@ -804,4 +810,96 @@ fn terminal_renderer_degrades_image_with_alt_text_to_readable_label() {
         renderer.diagnostics().iter().any(|d| d.contains("Image")),
         "expected Image degradation diagnostic"
     );
+}
+
+#[test]
+fn renders_rounded_double_thick_borders_thin_rules_gradients_and_sgr_modifiers() {
+    use ironside_core::style::{LinearGradient, TextModifiers};
+
+    let mut scene = RenderScene::new();
+    scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(0.0, 0.0, 4.0, 3.0),
+        color: Color::transparent(),
+        corner_radius: 0.0,
+        border: Some(Border {
+            width: 1.0,
+            color: Color::white(),
+            style: BorderStyle::Rounded,
+        }),
+    });
+    scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(4.0, 0.0, 4.0, 3.0),
+        color: Color::transparent(),
+        corner_radius: 0.0,
+        border: Some(Border {
+            width: 1.0,
+            color: Color::white(),
+            style: BorderStyle::Double,
+        }),
+    });
+    scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(8.0, 0.0, 4.0, 3.0),
+        color: Color::transparent(),
+        corner_radius: 0.0,
+        border: Some(Border {
+            width: 1.0,
+            color: Color::white(),
+            style: BorderStyle::Thick,
+        }),
+    });
+    // Left vertical accent stripe (width < 1.0) and horizontal divider (height < 1.0).
+    scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(0.0, 3.0, 0.5, 2.0),
+        color: Color::rgb(96, 210, 255),
+        corner_radius: 0.0,
+        border: None,
+    });
+    scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(1.0, 3.0, 4.0, 0.5),
+        color: Color::rgb(120, 130, 150),
+        corner_radius: 0.0,
+        border: None,
+    });
+    scene.add_draw_call(DrawCall::GradientRect {
+        rect: Rect::new(6.0, 3.0, 6.0, 1.0),
+        gradient: LinearGradient {
+            angle_deg: 90.0,
+            start: Color::rgb(0, 0, 0),
+            end: Color::rgb(240, 120, 60),
+        },
+        corner_radius: 0.0,
+    });
+    scene.add_styled_text(
+        Point::new(1.0, 4.0),
+        "Bold",
+        Color::white(),
+        14.0,
+        TextModifiers::BOLD.union(TextModifiers::ITALIC),
+    );
+
+    let mut renderer = TerminalRenderer::new(12, 5);
+    renderer.render(&scene);
+
+    let plain = renderer.to_plain_text();
+    let lines: Vec<&str> = plain.lines().collect();
+    assert_eq!(lines[0], "╭──╮╔══╗┏━━┓");
+    assert_eq!(lines[1], "│  │║  ║┃  ┃");
+    assert_eq!(lines[2], "╰──╯╚══╝┗━━┛");
+    assert!(lines[3].starts_with("▌──── "));
+    assert!(lines[4].starts_with("▌Bold"));
+
+    // Gradient increases monotonically across columns 6..12.
+    let g_left = renderer.buffer().get(6, 3).unwrap().bg.unwrap().r;
+    let g_right = renderer.buffer().get(11, 3).unwrap().bg.unwrap().r;
+    assert!(
+        g_right > g_left + 120,
+        "expected gradient ramp, got {g_left} -> {g_right}"
+    );
+
+    let ansi = renderer.to_ansi_string();
+    assert!(
+        ansi.contains("\x1b[1;3m"),
+        "expected bold+italic SGR in {ansi:?}"
+    );
+    assert_eq!(strip_ansi_sgr(&ansi), renderer.to_plain_text());
 }

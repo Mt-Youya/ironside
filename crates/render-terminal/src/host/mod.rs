@@ -1,12 +1,14 @@
-//! Terminal input types and offline [`TerminalApp`] coordinator.
+//! Terminal input types, configuration, and offline [`TerminalApp`] coordinator.
 //!
 //! Live `crossterm` TTY hosting lives in [`tty`] behind `cfg(not(target_arch = "wasm32"))`.
 
+mod config;
 #[cfg(not(target_arch = "wasm32"))]
 mod tty;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use ironside_core::component::Component;
 use ironside_core::geometry::{Point, Size};
@@ -21,8 +23,9 @@ use ironside_engine::runtime::{
 
 use crate::color::TerminalColorMode;
 use crate::measurer::TerminalTextMeasurer;
-use crate::renderer::TerminalRenderer;
+use crate::renderer::{TerminalCursor, TerminalRenderer};
 
+pub use config::{InputOutcome, TerminalExitPolicy, TerminalHostConfig, TerminalViewportMode};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tty::{TerminalHost, map_crossterm_event};
 
@@ -98,8 +101,8 @@ impl TerminalApp {
         if let Some(tree) = runtime.widget_tree() {
             layout.sync_widget_tree(tree);
             layout.compute(viewport, &measurer);
-            let scene = SceneBuilder::build_for_runtime(&runtime, &layout)
-                .unwrap_or_else(|| SceneBuilder::build(tree, &layout));
+            let scene = SceneBuilder::build_for_runtime_with_measurer(&runtime, &layout, &measurer)
+                .unwrap_or_else(|| SceneBuilder::build_with_measurer(tree, &layout, &measurer));
             renderer.render(&scene);
         }
 
@@ -129,13 +132,25 @@ impl TerminalApp {
         if ran > 0 && !flushed {
             if let Some(tree) = self.runtime.widget_tree() {
                 self.layout.sync_widget_tree(tree);
-                self.layout.compute(self.viewport, &self.measurer);
-                let scene = SceneBuilder::build_for_runtime(&self.runtime, &self.layout)
-                    .unwrap_or_else(|| SceneBuilder::build(tree, &self.layout));
-                self.renderer.render(&scene);
+                self.recompute_and_render();
             }
         }
         ran > 0 || flushed
+    }
+
+    /// Advances the Sans-I/O runtime clock to `elapsed`, firing timers, transitions, and caret
+    /// blinks, and returns `true` when the cell buffer was re-rendered.
+    pub fn advance_time(&mut self, elapsed: Duration) -> bool {
+        let fired = self.runtime.advance_time(elapsed);
+        if fired == 0 {
+            return false;
+        }
+        self.flush_frame()
+    }
+
+    /// Returns the next runtime deadline (timers, transitions, or caret blink), if any.
+    pub fn next_deadline(&self) -> Option<Duration> {
+        self.runtime.next_deadline()
     }
 
     pub fn focus_next(&mut self) -> Option<WidgetId> {
@@ -146,6 +161,11 @@ impl TerminalApp {
 
     /// Dispatches a terminal input event; returns `true` when the cell buffer was re-rendered.
     pub fn handle_input(&mut self, input: TerminalInput) -> bool {
+        self.handle_input_with_outcome(input).rendered
+    }
+
+    /// Dispatches a terminal input event and reports both propagation handling and render status.
+    pub fn handle_input_with_outcome(&mut self, input: TerminalInput) -> InputOutcome {
         match input {
             TerminalInput::Resize { cols, rows } => {
                 self.viewport = Size::new(f32::from(cols), f32::from(rows));
@@ -158,7 +178,10 @@ impl TerminalApp {
                     }
                     self.recompute_and_render();
                 }
-                true
+                InputOutcome {
+                    handled: true,
+                    rendered: true,
+                }
             }
             TerminalInput::Click { col, row, button } => {
                 let hit = self.hit_test_cell(col, row);
@@ -169,7 +192,10 @@ impl TerminalApp {
                     hit,
                     PointerEvent::down(target_id, (f32::from(col), f32::from(row)), button),
                 );
-                self.flush_frame()
+                InputOutcome {
+                    handled: hit.is_some(),
+                    rendered: self.flush_frame(),
+                }
             }
             TerminalInput::PointerUp { col, row, button } => {
                 let hit = self.hit_test_cell(col, row);
@@ -181,7 +207,10 @@ impl TerminalApp {
                         ..PointerEvent::down(target_id, (f32::from(col), f32::from(row)), button)
                     },
                 );
-                self.flush_frame()
+                InputOutcome {
+                    handled: hit.is_some(),
+                    rendered: self.flush_frame(),
+                }
             }
             TerminalInput::PointerMove { col, row } => {
                 let hit = self.hit_test_cell(col, row);
@@ -198,10 +227,14 @@ impl TerminalApp {
                         )
                     },
                 );
-                self.flush_frame()
+                InputOutcome {
+                    handled: hit.is_some(),
+                    rendered: self.flush_frame(),
+                }
             }
             TerminalInput::Scroll { col, row, delta_y } => {
-                if let Some(hit_id) = self.hit_test_cell(col, row) {
+                let hit = self.hit_test_cell(col, row);
+                if let Some(hit_id) = hit {
                     let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
                         widget_id: hit_id,
                         delta: ScrollDelta::Lines(0.0, f32::from(delta_y)),
@@ -209,20 +242,33 @@ impl TerminalApp {
                         modifiers: Modifiers::default(),
                     }));
                 }
-                self.flush_frame()
+                InputOutcome {
+                    handled: hit.is_some(),
+                    rendered: self.flush_frame(),
+                }
             }
             TerminalInput::Paste(text) => {
-                if let Some(focused) = self.runtime.focused_widget() {
+                let focused = self.runtime.focused_widget();
+                if let Some(focused_id) = focused {
                     let _ = self.runtime.dispatch_event(Event::Ime(ImeEvent {
-                        widget_id: focused,
+                        widget_id: focused_id,
                         kind: ImeEventKind::Commit(text),
                     }));
                 }
-                self.flush_frame()
+                InputOutcome {
+                    handled: focused.is_some(),
+                    rendered: self.flush_frame(),
+                }
             }
             TerminalInput::Key { key, modifiers } => {
-                let _ = self.runtime.dispatch_keyboard(key, modifiers);
-                self.flush_frame()
+                let handled = self
+                    .runtime
+                    .dispatch_keyboard_handled(key, modifiers)
+                    .unwrap_or(false);
+                InputOutcome {
+                    handled,
+                    rendered: self.flush_frame(),
+                }
             }
         }
     }
@@ -258,10 +304,27 @@ impl TerminalApp {
     fn recompute_and_render(&mut self) {
         if let Some(tree) = self.runtime.widget_tree() {
             self.layout.compute(self.viewport, &self.measurer);
-            let scene = SceneBuilder::build_for_runtime(&self.runtime, &self.layout)
-                .unwrap_or_else(|| SceneBuilder::build(tree, &self.layout));
+            let scene = SceneBuilder::build_for_runtime_with_measurer(
+                &self.runtime,
+                &self.layout,
+                &self.measurer,
+            )
+            .unwrap_or_else(|| {
+                SceneBuilder::build_with_measurer(tree, &self.layout, &self.measurer)
+            });
             self.renderer.render(&scene);
         }
+    }
+
+    /// Computes and commits the minimal ANSI diff from the previously flushed frame.
+    pub fn flush_ansi_diff(&mut self, synchronized: bool) -> String {
+        self.renderer.flush_ansi_diff(synchronized)
+    }
+
+    /// Computes and commits the minimal ANSI diff anchored at `origin_row` (inline viewports).
+    pub fn flush_ansi_diff_at_origin(&mut self, origin_row: u16, synchronized: bool) -> String {
+        self.renderer
+            .flush_ansi_diff_at_origin(origin_row, synchronized)
     }
 
     pub fn runtime(&self) -> &Runtime {
@@ -274,6 +337,14 @@ impl TerminalApp {
 
     pub fn renderer(&self) -> &TerminalRenderer {
         &self.renderer
+    }
+
+    pub fn renderer_mut(&mut self) -> &mut TerminalRenderer {
+        &mut self.renderer
+    }
+
+    pub const fn cursor(&self) -> Option<TerminalCursor> {
+        self.renderer.cursor()
     }
 
     pub fn viewport(&self) -> Size<f32> {

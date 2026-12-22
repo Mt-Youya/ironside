@@ -1,8 +1,17 @@
-//! Terminal color capability detection (16 / 256 / TrueColor) and ANSI SGR encoding.
+//! Terminal color capability detection (16 / 256 / TrueColor), ANSI SGR style encoding,
+//! DEC Mode 2026 synchronized output framing, and DECSCUSR hardware cursor shapes.
 
-use ironside_core::style::Color;
+use std::fmt::Write as _;
+
+use ironside_core::style::{CaretShape, Color, TextModifiers};
 
 pub const ANSI_RESET: &str = "\x1b[0m";
+/// DEC Mode 2026: Begin Synchronized Update (prevents mid-frame tearing on modern terminals).
+pub const ANSI_BSU: &str = "\x1b[?2026h";
+/// DEC Mode 2026: End Synchronized Update.
+pub const ANSI_ESU: &str = "\x1b[?2026l";
+/// DECSCUSR reset to terminal's default cursor style.
+pub const ANSI_CURSOR_STYLE_RESET: &str = "\x1b[0 q";
 
 /// Terminal color capability tier (ADR-005).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,20 +59,129 @@ pub fn encode_bg(color: Color, mode: TerminalColorMode) -> String {
     encode_sgr(color, mode, true)
 }
 
+/// Encodes non-empty [`TextModifiers`] as an ANSI SGR sequence (empty string when none active).
+pub fn encode_modifiers(modifiers: TextModifiers) -> String {
+    if modifiers.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(16);
+    write_modifiers(&mut out, modifiers);
+    out
+}
+
+/// Encodes a DECSCUSR escape sequence for a hardware terminal caret shape.
+pub const fn encode_cursor_shape(shape: CaretShape) -> &'static str {
+    match shape {
+        CaretShape::Bar => "\x1b[5 q",
+        CaretShape::Block => "\x1b[1 q",
+        CaretShape::Underline => "\x1b[3 q",
+    }
+}
+
+/// Writes minimal ANSI SGR transitions from `(active_fg, active_bg, active_mods)` to target style.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_sgr_transition(
+    out: &mut String,
+    active_fg: &mut Option<Color>,
+    active_bg: &mut Option<Color>,
+    active_mods: &mut TextModifiers,
+    target_fg: Option<Color>,
+    target_bg: Option<Color>,
+    target_mods: TextModifiers,
+    mode: TerminalColorMode,
+) {
+    if target_fg == *active_fg && target_bg == *active_bg && target_mods == *active_mods {
+        return;
+    }
+
+    let fg_cleared = active_fg.is_some() && target_fg.is_none();
+    let bg_cleared = active_bg.is_some() && target_bg.is_none();
+    let mod_cleared = (active_mods.bold && !target_mods.bold)
+        || (active_mods.dim && !target_mods.dim)
+        || (active_mods.italic && !target_mods.italic)
+        || (active_mods.underline && !target_mods.underline)
+        || (active_mods.strikethrough && !target_mods.strikethrough)
+        || (active_mods.reverse && !target_mods.reverse);
+
+    if fg_cleared || bg_cleared || mod_cleared {
+        out.push_str(ANSI_RESET);
+        *active_fg = None;
+        *active_bg = None;
+        *active_mods = TextModifiers::NONE;
+    }
+
+    if target_mods != *active_mods {
+        let added = TextModifiers {
+            bold: target_mods.bold && !active_mods.bold,
+            dim: target_mods.dim && !active_mods.dim,
+            italic: target_mods.italic && !active_mods.italic,
+            underline: target_mods.underline && !active_mods.underline,
+            strikethrough: target_mods.strikethrough && !active_mods.strikethrough,
+            reverse: target_mods.reverse && !active_mods.reverse,
+        };
+        write_modifiers(out, added);
+        *active_mods = target_mods;
+    }
+
+    if target_fg != *active_fg {
+        if let Some(fg) = target_fg {
+            write_sgr_color(out, fg, mode, false);
+        }
+        *active_fg = target_fg;
+    }
+    if target_bg != *active_bg {
+        if let Some(bg) = target_bg {
+            write_sgr_color(out, bg, mode, true);
+        }
+        *active_bg = target_bg;
+    }
+}
+
+fn write_modifiers(out: &mut String, modifiers: TextModifiers) {
+    if modifiers.is_empty() {
+        return;
+    }
+    out.push_str("\x1b[");
+    let mut first = true;
+    for (flag, code) in [
+        (modifiers.bold, "1"),
+        (modifiers.dim, "2"),
+        (modifiers.italic, "3"),
+        (modifiers.underline, "4"),
+        (modifiers.reverse, "7"),
+        (modifiers.strikethrough, "9"),
+    ] {
+        if flag {
+            if !first {
+                out.push(';');
+            }
+            out.push_str(code);
+            first = false;
+        }
+    }
+    out.push('m');
+}
+
 fn encode_sgr(color: Color, mode: TerminalColorMode, bg: bool) -> String {
+    let mut out = String::with_capacity(20);
+    write_sgr_color(&mut out, color, mode, bg);
+    out
+}
+
+fn write_sgr_color(out: &mut String, color: Color, mode: TerminalColorMode, bg: bool) {
     let prefix = if bg { 48 } else { 38 };
     match mode {
         TerminalColorMode::TrueColor => {
-            format!("\x1b[{prefix};2;{};{};{}m", color.r, color.g, color.b)
+            let _ = write!(out, "\x1b[{prefix};2;{};{};{}m", color.r, color.g, color.b);
         }
         TerminalColorMode::Ansi256 => {
             let idx = rgb_to_ansi256(color.r, color.g, color.b);
-            format!("\x1b[{prefix};5;{idx}m")
+            let _ = write!(out, "\x1b[{prefix};5;{idx}m");
         }
         TerminalColorMode::Ansi16 => {
             // ANSI 16 background SGR codes are always fg + 10 (40..=47, 100..=107).
             let code = rgb_to_ansi16_fg(color.r, color.g, color.b) + if bg { 10 } else { 0 };
-            format!("\x1b[{code}m")
+            let _ = write!(out, "\x1b[{code}m");
         }
     }
 }
@@ -210,6 +328,31 @@ mod tests {
     }
 
     #[test]
+    fn encode_modifiers_and_cursor_shapes() {
+        assert_eq!(encode_modifiers(TextModifiers::NONE), "");
+        assert_eq!(encode_modifiers(TextModifiers::BOLD), "\x1b[1m");
+        assert_eq!(
+            encode_modifiers(
+                TextModifiers::BOLD
+                    .union(TextModifiers::ITALIC)
+                    .union(TextModifiers::UNDERLINE)
+            ),
+            "\x1b[1;3;4m"
+        );
+        assert_eq!(
+            encode_modifiers(
+                TextModifiers::DIM
+                    .union(TextModifiers::REVERSE)
+                    .union(TextModifiers::STRIKETHROUGH)
+            ),
+            "\x1b[2;7;9m"
+        );
+        assert_eq!(encode_cursor_shape(CaretShape::Bar), "\x1b[5 q");
+        assert_eq!(encode_cursor_shape(CaretShape::Block), "\x1b[1 q");
+        assert_eq!(encode_cursor_shape(CaretShape::Underline), "\x1b[3 q");
+    }
+
+    #[test]
     fn encode_ansi256_grayscale_and_color_cube() {
         assert_eq!(
             encode_fg(Color::black(), TerminalColorMode::Ansi256),
@@ -231,7 +374,6 @@ mod tests {
             encode_bg(Color::rgb(238, 238, 238), TerminalColorMode::Ansi256),
             "\x1b[48;5;255m"
         );
-
         assert_eq!(
             encode_fg(Color::rgb(255, 0, 0), TerminalColorMode::Ansi256),
             "\x1b[38;5;196m"

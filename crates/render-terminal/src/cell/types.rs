@@ -1,0 +1,100 @@
+//! Fundamental cell geometry and styled cell value types for [`super::CellBuffer`].
+
+use ironside_core::style::{Color, TextModifiers};
+
+/// Rectangle in terminal cell coordinates with top-left origin `(x, y)` and cell-unit dimensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellRect {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl CellRect {
+    pub const fn new(x: usize, y: usize, width: usize, height: usize) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Exclusive right column index (half-open bound).
+    pub const fn right(&self) -> usize {
+        self.x.saturating_add(self.width)
+    }
+
+    /// Exclusive bottom row index (half-open bound).
+    pub const fn bottom(&self) -> usize {
+        self.y.saturating_add(self.height)
+    }
+
+    pub const fn contains(&self, col: usize, row: usize) -> bool {
+        col >= self.x && col < self.right() && row >= self.y && row < self.bottom()
+    }
+
+    /// Returns the overlapping rectangle, or `None` when disjoint or zero-area.
+    pub const fn intersect(&self, other: &Self) -> Option<Self> {
+        let left = if self.x > other.x { self.x } else { other.x };
+        let top = if self.y > other.y { self.y } else { other.y };
+        let right = if self.right() < other.right() {
+            self.right()
+        } else {
+            other.right()
+        };
+        let bottom = if self.bottom() < other.bottom() {
+            self.bottom()
+        } else {
+            other.bottom()
+        };
+
+        if left < right && top < bottom {
+            Some(Self {
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cell {
+    pub ch: char,
+    pub fg: Option<Color>,
+    pub bg: Option<Color>,
+    pub modifiers: TextModifiers,
+    /// Marks the trailing half of a 2-column wide character.
+    pub continuation: bool,
+}
+
+impl Cell {
+    pub const fn blank() -> Self {
+        Self {
+            ch: ' ',
+            fg: None,
+            bg: None,
+            modifiers: TextModifiers::NONE,
+            continuation: false,
+        }
+    }
+}
+
+impl Default for Cell {
+    fn default() -> Self {
+        Self::blank()
+    }
+}
+
+/// A single changed cell emitted by [`super::CellBuffer::diff`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellPatch {
+    pub col: usize,
+    pub row: usize,
+    pub cell: Cell,
+}

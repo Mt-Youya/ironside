@@ -10,7 +10,8 @@ use ironside_core::component::{
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{ActionBinding, SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
-    Border, BorderStyle, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
+    Border, BorderStyle, CaretShape, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode,
+    Overflow, Style,
 };
 use ironside_core::text::TextEditor;
 use ironside_engine::runtime::{EditCommand, Keymap, MemoryClipboard};
@@ -406,6 +407,7 @@ impl Caret {
             width: Some(CARET_WIDTH),
             min_height: Some((self.font_size * LINE_HEIGHT_RATIO).ceil()),
             margin: Some(Insets::new(0.0, -CARET_WIDTH, 0.0, 0.0)),
+            caret_shape: Some(CaretShape::Bar),
             background_color: Some(if self.visible {
                 TEXT_COLOR
             } else {

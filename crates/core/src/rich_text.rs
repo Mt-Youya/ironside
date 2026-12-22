@@ -1,6 +1,6 @@
 //! Rich text span types for inline mixed styling (bold, color, monospace) (issue 34).
 
-use crate::style::Color;
+use crate::style::{Color, TextModifiers};
 
 /// Inline style overrides for a single [`TextSpan`].
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -8,9 +8,25 @@ pub struct TextSpanStyle {
     pub color: Option<Color>,
     pub background_color: Option<Color>,
     pub bold: bool,
+    pub dim: bool,
     pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
     pub monospace: bool,
     pub font_size: Option<f32>,
+}
+
+impl TextSpanStyle {
+    pub const fn modifiers(&self) -> TextModifiers {
+        TextModifiers {
+            bold: self.bold,
+            dim: self.dim,
+            italic: self.italic,
+            underline: self.underline,
+            strikethrough: self.strikethrough,
+            reverse: false,
+        }
+    }
 }
 
 /// A styled segment inside a rich text paragraph.
@@ -33,8 +49,23 @@ impl TextSpan {
         self
     }
 
+    pub fn dim(mut self) -> Self {
+        self.style.dim = true;
+        self
+    }
+
     pub fn italic(mut self) -> Self {
         self.style.italic = true;
+        self
+    }
+
+    pub fn underline(mut self) -> Self {
+        self.style.underline = true;
+        self
+    }
+
+    pub fn strikethrough(mut self) -> Self {
+        self.style.strikethrough = true;
         self
     }
 

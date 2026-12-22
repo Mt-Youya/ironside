@@ -5,10 +5,20 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 
 use ironside_core::agent::Actor;
+use ironside_core::component::WidgetNode;
+use ironside_core::geometry::Insets;
+use ironside_core::rich_text::TextSpan;
+use ironside_core::semantic::SemanticKey;
+use ironside_core::style::{
+    Border, BorderSides, BorderStyle, Color, FlexAlign, FlexDirection, FlexLayout, FontWeight,
+    LayoutMode, Style,
+};
 use ironside_kernel::{KernelHandle, parse_action_log_ndjson, replay_action_log_ndjson};
 use ironside_protocol::cli::{CliReplaySummary, execute_cli};
 use ironside_protocol::mcp::{McpServerAdapter, serve_stdio};
-use ironside_ui::{KernelSurface, SemanticRenderMetrics, TerminalHost, ViewOverrideRegistry};
+use ironside_ui::{
+    KernelSurface, SemanticRenderMetrics, TerminalHost, TerminalHostConfig, ViewOverrideRegistry,
+};
 
 use crate::kernel_app::{LogStudioKernelApp, studio_default_kernel_config};
 use crate::parser::{ParsedEntry, compute_stats};
@@ -37,18 +47,100 @@ pub fn run_mcp_stdio(handle: KernelHandle) -> ExitCode {
     }
 }
 
+fn terminal_view_overrides() -> ViewOverrideRegistry {
+    let mut reg = ViewOverrideRegistry::new();
+    reg.register(
+        SemanticKey::new("logstudio/header").expect("valid key"),
+        |node, ctx| {
+            let snap = ctx.snapshot();
+            let mut spans = vec![
+                TextSpan::plain("◈ LOG STUDIO ")
+                    .bold()
+                    .color(Color::rgb(255, 196, 92)),
+            ];
+            for child_id in &node.children {
+                if let Some(child) = snap.semantic_tree.get(*child_id) {
+                    let val = child.value.as_deref().unwrap_or("");
+                    if !val.is_empty() {
+                        spans.push(
+                            TextSpan::plain(" · ")
+                                .dim()
+                                .color(Color::rgb(120, 134, 158)),
+                        );
+                        spans.push(TextSpan::plain(val).color(Color::rgb(228, 236, 248)));
+                    }
+                }
+            }
+            WidgetNode::container(vec![WidgetNode::rich_text(spans).with_style(Style {
+                color: Some(Color::rgb(228, 236, 248)),
+                height: Some(1.0),
+                ..Style::empty()
+            })])
+            .with_style(Style {
+                padding: Some(Insets::new(0.0, 1.0, 0.0, 1.0)),
+                background_color: Some(Color::rgb(38, 30, 20)),
+                border_sides: Some(BorderSides {
+                    left: Some(Border {
+                        width: 0.5,
+                        color: Color::rgb(255, 196, 92),
+                        style: BorderStyle::Solid,
+                    }),
+                    ..BorderSides::default()
+                }),
+                height: Some(1.0),
+                ..Style::empty()
+            })
+        },
+    );
+    reg.register(
+        SemanticKey::new("logstudio/actions").expect("valid key"),
+        |node, ctx| {
+            let snap = ctx.snapshot();
+            let mut items: Vec<WidgetNode> = node
+                .children
+                .iter()
+                .filter_map(|id| snap.semantic_tree.get(*id))
+                .map(|child| ctx.render_node(child))
+                .collect();
+            items.push(
+                WidgetNode::text("Tab 切焦点 · Enter/Space 执行 · Ctrl+C 退出").with_style(Style {
+                    color: Some(Color::rgb(140, 152, 174)),
+                    font_weight: Some(FontWeight::Light),
+                    ..Style::empty()
+                }),
+            );
+            WidgetNode::container(items).with_style(Style {
+                layout: Some(LayoutMode::Flex(FlexLayout {
+                    direction: FlexDirection::Row,
+                    main_align: FlexAlign::SpaceBetween,
+                    cross_align: FlexAlign::Center,
+                    gap: 1.0,
+                })),
+                height: Some(1.0),
+                ..Style::empty()
+            })
+        },
+    );
+    reg
+}
+
 pub fn run_terminal(handle: KernelHandle) -> ExitCode {
     let (surface, sync) = KernelSurface::attach(
         handle,
         Actor::human("local-analyst").with_session("terminal"),
         SemanticRenderMetrics::terminal(),
-        ViewOverrideRegistry::new(),
+        terminal_view_overrides(),
     );
     let (tx, rx) = mpsc::channel();
     let _sub = sync.bind_wakeup(move |_| {
         let _ = tx.send(());
     });
-    match TerminalHost::run_with_wakeup(surface, rx, move || sync.sync_if_dirty()) {
+    match TerminalHost::run_with_wakeup_and_config(
+        surface,
+        rx,
+        move || sync.sync_if_dirty(),
+        TerminalHostConfig::default(),
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("Terminal host error: {err}");

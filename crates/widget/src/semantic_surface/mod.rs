@@ -17,11 +17,13 @@ use ironside_core::component::{BuildContext, Component, WidgetNode};
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{MediaCapabilityMatrix, SemanticKey};
 use ironside_core::style::{
-    Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
+    Color, FlexAlign, FlexDirection, FlexLayout, FontWeight, LayoutMode, Overflow, Style,
 };
 use ironside_kernel::KernelHandle;
 
 use ironside_engine::media::MediaTextureRegistry;
+
+use crate::theme::current_theme_tokens;
 
 pub use a11y::{
     A11yActionError, A11yActionResult, A11yDispatchError, A11yDispatchResult,
@@ -46,6 +48,11 @@ pub struct SemanticRenderMetrics {
 }
 
 impl SemanticRenderMetrics {
+    /// Returns `true` when metrics target a cell-grid terminal surface (`1.0` = 1 cell).
+    pub const fn is_terminal(&self) -> bool {
+        self.row_height <= 2.0
+    }
+
     pub const fn terminal() -> Self {
         Self {
             padding: 1.0,
@@ -142,7 +149,6 @@ impl KernelSurface {
     }
 }
 
-pub(super) const BG_APP: Color = Color::rgb(18, 22, 30);
 pub(super) const BG_PANEL: Color = Color::rgb(26, 32, 44);
 pub(super) const BG_BUTTON: Color = Color::rgb(42, 86, 160);
 pub(super) const BG_APPROVE: Color = Color::rgb(35, 130, 80);
@@ -179,12 +185,15 @@ impl Component for KernelSurface {
             );
         }
 
+        let tokens = current_theme_tokens();
+
         if let Some(msg) = notice {
             sections.push(
                 WidgetNode::text(msg)
                     .with_style(Style {
-                        color: Some(FG_WARN),
+                        color: Some(tokens.status_warning),
                         font_size: Some(m.font_size),
+                        font_weight: Some(FontWeight::Bold),
                         height: Some(m.row_height),
                         ..Style::empty()
                     })
@@ -203,7 +212,7 @@ impl Component for KernelSurface {
             })),
             padding: Some(Insets::all(m.padding)),
             overflow: Some(Overflow::Clip),
-            background_color: Some(BG_APP),
+            background_color: Some(tokens.surface_canvas),
             ..Style::empty()
         })
     }

@@ -1,16 +1,22 @@
+mod helpers;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use ironside_core::geometry::{Point, Rect};
 use ironside_core::scene::{Clip, DrawCall, RenderScene};
-use ironside_core::style::{Border, Color, Overflow, Style, TextOverflow, WidgetInteractionState};
+use ironside_core::style::{Color, Overflow, Style, TextOverflow, WidgetInteractionState};
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
 
 use crate::runtime::{OverlayEntry, Runtime};
 
-use super::text::{DEFAULT_FONT_SIZE, MonospaceTextMeasurer, TextMeasurer, truncate_with_ellipsis};
+use super::text::{MonospaceTextMeasurer, TextMeasurer, truncate_with_ellipsis};
 use super::tree::LayoutTree;
+use helpers::{
+    emit_rect_if_visible, record_caret_if_present, resolve_text_modifiers, sanitize_corner_radius,
+    sanitize_font_size,
+};
 
 /// Translates a `WidgetTree` and computed `LayoutTree` into a backend-agnostic `RenderScene`.
 pub struct SceneBuilder;
@@ -18,6 +24,24 @@ pub struct SceneBuilder;
 impl SceneBuilder {
     pub fn build(tree: &WidgetTree, layout: &LayoutTree) -> RenderScene {
         Self::build_with_state(tree, layout, |_| WidgetInteractionState::default())
+    }
+
+    /// Builds a `RenderScene` using `measurer` for inline text span advances, ellipsis truncation,
+    /// and coordinate-aware scrollbars (cell grid vs. logical pixels).
+    pub fn build_with_measurer(
+        tree: &WidgetTree,
+        layout: &LayoutTree,
+        measurer: &dyn TextMeasurer,
+    ) -> RenderScene {
+        let overlay_ids: Vec<WidgetId> = layout.overlay_roots.iter().map(|o| o.widget_id).collect();
+        Self::build_with_state_scroll_overlays_and_measurer(
+            tree,
+            layout,
+            |_| WidgetInteractionState::default(),
+            |_| (0.0, 0.0),
+            &overlay_ids,
+            measurer,
+        )
     }
 
     /// Builds a `RenderScene` resolving each widget's `StateStyle` against `state_for(widget_id)`.
@@ -38,12 +62,14 @@ impl SceneBuilder {
         scroll_for: impl Fn(WidgetId) -> (f32, f32),
     ) -> RenderScene {
         let overlay_ids: Vec<WidgetId> = layout.overlay_roots.iter().map(|o| o.widget_id).collect();
-        Self::build_with_state_scroll_and_overlay_ids(
+        let measurer = MonospaceTextMeasurer::default();
+        Self::build_with_state_scroll_overlays_and_measurer(
             tree,
             layout,
             state_for,
             scroll_for,
             &overlay_ids,
+            &measurer,
         )
     }
 
@@ -56,29 +82,38 @@ impl SceneBuilder {
         overlays: &[OverlayEntry],
     ) -> RenderScene {
         let overlay_ids: Vec<WidgetId> = overlays.iter().map(|o| o.widget_id).collect();
-        Self::build_with_state_scroll_and_overlay_ids(
+        let measurer = MonospaceTextMeasurer::default();
+        Self::build_with_state_scroll_overlays_and_measurer(
             tree,
             layout,
             state_for,
             scroll_for,
             &overlay_ids,
+            &measurer,
         )
     }
 
-    fn build_with_state_scroll_and_overlay_ids(
+    fn build_with_state_scroll_overlays_and_measurer(
         tree: &WidgetTree,
         layout: &LayoutTree,
         state_for: impl Fn(WidgetId) -> WidgetInteractionState,
         scroll_for: impl Fn(WidgetId) -> (f32, f32),
         overlay_ids: &[WidgetId],
+        measurer: &dyn TextMeasurer,
     ) -> RenderScene {
+        let cell_width = measurer.measure("M", None, None).width;
+        let is_cell_grid = cell_width > 0.0 && cell_width <= 1.5;
+
         let mut scene = RenderScene::new();
         let mut ctx = BuildCtx {
             tree,
             layout,
             state_for: &state_for,
             scroll_for: &scroll_for,
+            measurer,
+            is_cell_grid,
             scroll_offset: (0.0, 0.0),
+            clip_stack: Vec::new(),
             scene: &mut scene,
         };
         ctx.visit(tree.root());
@@ -98,8 +133,24 @@ impl SceneBuilder {
     /// Convenience helper building a `RenderScene` with interaction flags, scroll offsets, and
     /// overlay stack order from `runtime`.
     pub fn build_for_runtime(runtime: &Runtime, layout: &LayoutTree) -> Option<RenderScene> {
+        let measurer = MonospaceTextMeasurer::default();
+        Self::build_for_runtime_with_measurer(runtime, layout, &measurer)
+    }
+
+    /// Builds a runtime `RenderScene` using `measurer` for text span layout, ellipsis truncation,
+    /// and coordinate-aware scrollbar metrics.
+    pub fn build_for_runtime_with_measurer(
+        runtime: &Runtime,
+        layout: &LayoutTree,
+        measurer: &dyn TextMeasurer,
+    ) -> Option<RenderScene> {
         let tree = runtime.widget_tree()?;
-        Some(Self::build_with_state_scroll_and_overlays(
+        let overlay_ids: Vec<WidgetId> = runtime
+            .overlay_stack()
+            .iter()
+            .map(|o| o.widget_id)
+            .collect();
+        Some(Self::build_with_state_scroll_overlays_and_measurer(
             tree,
             layout,
             |id| runtime.widget_state(id),
@@ -107,7 +158,8 @@ impl SceneBuilder {
                 let off = runtime.scroll_offset(id);
                 (off.x, off.y)
             },
-            runtime.overlay_stack(),
+            &overlay_ids,
+            measurer,
         ))
     }
 }
@@ -117,7 +169,10 @@ struct BuildCtx<'a, F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -
     layout: &'a LayoutTree,
     state_for: &'a F,
     scroll_for: &'a S,
+    measurer: &'a dyn TextMeasurer,
+    is_cell_grid: bool,
     scroll_offset: (f32, f32),
+    clip_stack: Vec<Rect<f32>>,
     scene: &'a mut RenderScene,
 }
 
@@ -163,6 +218,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
         if let Some(geom) = self.layout.geometry(widget.id()) {
             let resolved = self.effective_style(widget);
             emit_rect_if_visible(self.scene, geom.rect, resolved.as_deref());
+            record_caret_if_present(self.scene, geom.rect, resolved.as_deref(), &self.clip_stack);
         }
         self.visit_children(widget);
         self.scroll_offset = prev_offset;
@@ -182,6 +238,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 let resolved = self.effective_style(widget);
                 let style = resolved.as_deref();
                 emit_rect_if_visible(self.scene, rect, style);
+                record_caret_if_present(self.scene, rect, style, &self.clip_stack);
 
                 let overflow = style.and_then(|s| s.overflow).unwrap_or_default();
                 if overflow.clips_children() {
@@ -190,6 +247,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                         rect,
                         corner_radius: sanitize_corner_radius(style),
                     }));
+                    self.clip_stack.push(rect);
                     let prev_offset = self.scroll_offset;
                     if overflow.is_scrollable() {
                         let (sx, sy) = (self.scroll_for)(widget.id());
@@ -197,6 +255,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     }
                     self.visit_children(widget);
                     self.scroll_offset = prev_offset;
+                    self.clip_stack.pop();
                     if self.scene.draw_calls.len() == len_before + 1 {
                         self.scene.draw_calls.pop();
                     } else {
@@ -217,13 +276,14 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 let resolved = self.effective_style(widget);
                 let style = resolved.as_deref();
                 emit_rect_if_visible(self.scene, rect, style);
+                record_caret_if_present(self.scene, rect, style, &self.clip_stack);
 
                 let base_color = style.and_then(|s| s.color).unwrap_or(Color::black());
                 let base_font_size = sanitize_font_size(style);
+                let base_modifiers = resolve_text_modifiers(style);
                 let padding = style.and_then(|s| s.padding);
                 let mut cursor_x = rect.x + padding.map_or(0.0, |p| p.left);
                 let text_y = rect.y + padding.map_or(0.0, |p| p.top);
-                let measurer = MonospaceTextMeasurer::default();
 
                 for span in spans {
                     if span.text.is_empty() {
@@ -242,8 +302,12 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     if span.style.monospace {
                         span_style.font_family = Some("monospace".to_string());
                     }
-                    let span_size = measurer.measure(&span.text, Some(&span_style), None);
-                    let bold_factor = if span.style.bold { 1.05 } else { 1.0 };
+                    let span_size = self.measurer.measure(&span.text, Some(&span_style), None);
+                    let bold_factor = if !self.is_cell_grid && span.style.bold {
+                        1.05
+                    } else {
+                        1.0
+                    };
                     let advance = span_size.width * bold_factor;
 
                     if let Some(bg) = span.style.background_color
@@ -252,16 +316,18 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                         self.scene.add_draw_call(DrawCall::Rectangle {
                             rect: Rect::new(cursor_x, text_y, advance, span_size.height),
                             color: bg,
-                            corner_radius: 2.0,
+                            corner_radius: if self.is_cell_grid { 0.0 } else { 2.0 },
                             border: None,
                         });
                     }
-                    self.scene.add_draw_call(DrawCall::Text {
-                        text: span.text.clone(),
-                        position: Point::new(cursor_x, text_y),
+                    let modifiers = base_modifiers.union(span.style.modifiers());
+                    self.scene.add_styled_text(
+                        Point::new(cursor_x, text_y),
+                        span.text.clone(),
                         color,
                         font_size,
-                    });
+                        modifiers,
+                    );
                     cursor_x += advance;
                 }
             }
@@ -273,16 +339,17 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 let resolved = self.effective_style(widget);
                 let style = resolved.as_deref();
                 emit_rect_if_visible(self.scene, rect, style);
+                record_caret_if_present(self.scene, rect, style, &self.clip_stack);
                 if !text.is_empty() {
                     let color = style.and_then(|s| s.color).unwrap_or(Color::black());
                     let font_size = sanitize_font_size(style);
+                    let modifiers = resolve_text_modifiers(style);
                     let padding = style.and_then(|s| s.padding);
                     let inner_w = (rect.width - padding.map_or(0.0, |p| p.left + p.right)).max(0.0);
                     let rendered_text =
                         if style.and_then(|s| s.text_overflow) == Some(TextOverflow::Ellipsis) {
                             let spacing = style.and_then(|s| s.letter_spacing).unwrap_or(0.0);
-                            let measurer = MonospaceTextMeasurer::default();
-                            truncate_with_ellipsis(text, inner_w, font_size, spacing, &measurer)
+                            truncate_with_ellipsis(text, inner_w, font_size, spacing, self.measurer)
                         } else {
                             text.clone()
                         };
@@ -290,12 +357,13 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                         rect.x + padding.map_or(0.0, |p| p.left),
                         rect.y + padding.map_or(0.0, |p| p.top),
                     );
-                    self.scene.add_draw_call(DrawCall::Text {
+                    self.scene.add_styled_text(
                         position,
-                        text: rendered_text,
+                        rendered_text,
                         color,
                         font_size,
-                    });
+                        modifiers,
+                    );
                 }
             }
             WidgetKind::Placeholder { .. } => {
@@ -305,6 +373,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 let rect = self.shifted_rect(geom.rect);
                 let resolved = self.effective_style(widget);
                 emit_rect_if_visible(self.scene, rect, resolved.as_deref());
+                record_caret_if_present(self.scene, rect, resolved.as_deref(), &self.clip_stack);
             }
             WidgetKind::Image { image_id, alt_text } => {
                 let Some(geom) = self.layout.geometry(widget.id()) else {
@@ -342,31 +411,38 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
         else {
             return;
         };
-        if rect.height <= 0.0 || rect.width < 6.0 {
+        let min_width = if self.is_cell_grid { 3.0 } else { 6.0 };
+        if rect.height <= 0.0 || rect.width < min_width {
             return;
         }
         let overflows = content_h > rect.height + 0.5;
         if !overflows && overflow != Overflow::Scroll {
             return;
         }
-        let bar_w = 6.0_f32.min(rect.width * 0.25);
+        let bar_w = if self.is_cell_grid {
+            1.0
+        } else {
+            6.0_f32.min(rect.width * 0.25)
+        };
+        let radius = if self.is_cell_grid { 0.0 } else { bar_w * 0.5 };
         let track_x = rect.x + rect.width - bar_w;
         self.scene.add_draw_call(DrawCall::Rectangle {
             rect: Rect::new(track_x, rect.y, bar_w, rect.height),
             color: Color::rgba(120, 130, 145, 50),
-            corner_radius: bar_w * 0.5,
+            corner_radius: radius,
             border: None,
         });
         if overflows {
             let ratio = (rect.height / content_h).clamp(0.1, 1.0);
-            let thumb_h = (rect.height * ratio).max(12.0).min(rect.height);
+            let min_thumb = if self.is_cell_grid { 1.0 } else { 12.0 };
+            let thumb_h = (rect.height * ratio).max(min_thumb).min(rect.height);
             let max_scroll = (content_h - rect.height).max(1.0);
             let (_, sy) = (self.scroll_for)(id);
             let thumb_y = rect.y + (sy / max_scroll).clamp(0.0, 1.0) * (rect.height - thumb_h);
             self.scene.add_draw_call(DrawCall::Rectangle {
                 rect: Rect::new(track_x, thumb_y, bar_w, thumb_h),
                 color: Color::rgba(160, 170, 185, 160),
-                corner_radius: bar_w * 0.5,
+                corner_radius: radius,
                 border: None,
             });
         }
@@ -377,97 +453,6 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
             if let Some(child) = self.tree.get(child_id) {
                 self.visit(child);
             }
-        }
-    }
-}
-
-fn sanitize_corner_radius(style: Option<&Style>) -> f32 {
-    style
-        .and_then(|s| s.corner_radii.map(|r| r.max_radius()).or(s.corner_radius))
-        .filter(|r| r.is_finite() && *r > 0.0)
-        .unwrap_or(0.0)
-}
-
-fn sanitize_font_size(style: Option<&Style>) -> f32 {
-    style
-        .and_then(|s| s.font_size)
-        .filter(|fs| fs.is_finite() && *fs > 0.0)
-        .unwrap_or(DEFAULT_FONT_SIZE)
-}
-
-fn visible_border(style: &Style) -> Option<Border> {
-    style
-        .border
-        .filter(|b| b.width.is_finite() && b.width > 0.0 && b.color.a > 0)
-}
-
-fn emit_rect_if_visible(scene: &mut RenderScene, rect: Rect<f32>, style: Option<&Style>) {
-    let Some(style) = style else {
-        return;
-    };
-    let corner_radius = sanitize_corner_radius(Some(style));
-
-    if let Some(shadow) = style.box_shadow
-        && shadow.color.a > 0
-    {
-        scene.add_draw_call(DrawCall::BoxShadow {
-            rect,
-            shadow,
-            corner_radius,
-        });
-    }
-
-    if let Some(gradient) = style.background_gradient {
-        scene.add_draw_call(DrawCall::GradientRect {
-            rect,
-            gradient,
-            corner_radius,
-        });
-    }
-
-    let bg = style.background_color.filter(|c| c.a > 0);
-    let border = visible_border(style);
-    if bg.is_some() || border.is_some() {
-        scene.add_draw_call(DrawCall::Rectangle {
-            rect,
-            color: bg.unwrap_or(Color::transparent()),
-            corner_radius,
-            border,
-        });
-    }
-
-    if let Some(sides) = style.border_sides {
-        if let Some(b) = sides.top.filter(|b| b.width > 0.0 && b.color.a > 0) {
-            scene.add_draw_call(DrawCall::Rectangle {
-                rect: Rect::new(rect.x, rect.y, rect.width, b.width),
-                color: b.color,
-                corner_radius: 0.0,
-                border: None,
-            });
-        }
-        if let Some(b) = sides.bottom.filter(|b| b.width > 0.0 && b.color.a > 0) {
-            scene.add_draw_call(DrawCall::Rectangle {
-                rect: Rect::new(rect.x, rect.y + rect.height - b.width, rect.width, b.width),
-                color: b.color,
-                corner_radius: 0.0,
-                border: None,
-            });
-        }
-        if let Some(b) = sides.left.filter(|b| b.width > 0.0 && b.color.a > 0) {
-            scene.add_draw_call(DrawCall::Rectangle {
-                rect: Rect::new(rect.x, rect.y, b.width, rect.height),
-                color: b.color,
-                corner_radius: 0.0,
-                border: None,
-            });
-        }
-        if let Some(b) = sides.right.filter(|b| b.width > 0.0 && b.color.a > 0) {
-            scene.add_draw_call(DrawCall::Rectangle {
-                rect: Rect::new(rect.x + rect.width - b.width, rect.y, b.width, rect.height),
-                color: b.color,
-                corner_radius: 0.0,
-                border: None,
-            });
         }
     }
 }

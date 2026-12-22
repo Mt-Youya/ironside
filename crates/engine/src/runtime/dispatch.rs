@@ -11,6 +11,14 @@ pub(crate) fn dispatch_event(
     mounted: &WidgetMap<MountedEntry>,
     event: Event,
 ) -> Result<(), Error> {
+    dispatch_event_with_handled(widget_tree, mounted, event).map(|_| ())
+}
+
+pub(crate) fn dispatch_event_with_handled(
+    widget_tree: Option<&WidgetTree>,
+    mounted: &WidgetMap<MountedEntry>,
+    event: Event,
+) -> Result<bool, Error> {
     let bubbles = !matches!(
         &event,
         Event::Pointer(p) if matches!(p.kind, PointerEventKind::Enter | PointerEventKind::Leave)
@@ -23,7 +31,7 @@ pub(crate) fn dispatch_event_direct(
     mounted: &WidgetMap<MountedEntry>,
     event: Event,
 ) -> Result<(), Error> {
-    dispatch_event_inner(widget_tree, mounted, event, false)
+    dispatch_event_inner(widget_tree, mounted, event, false).map(|_| ())
 }
 
 fn dispatch_event_inner(
@@ -31,9 +39,9 @@ fn dispatch_event_inner(
     mounted: &WidgetMap<MountedEntry>,
     event: Event,
     bubbles: bool,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let Some(target_id) = event.target_widget_id() else {
-        return Ok(());
+        return Ok(false);
     };
 
     let Some(tree) = widget_tree.filter(|tree| tree.get(target_id).is_some()) else {
@@ -53,7 +61,7 @@ fn dispatch_event_inner(
                 }
             }
             if stopped {
-                break;
+                return Ok(true);
             }
         }
         if !bubbles {
@@ -62,5 +70,5 @@ fn dispatch_event_inner(
         current = tree.get(widget_id).and_then(Widget::parent);
     }
 
-    Ok(())
+    Ok(false)
 }

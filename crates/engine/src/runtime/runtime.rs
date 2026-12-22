@@ -1,9 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ironside_core::component::{
-    Clipboard, Component, Event, Key, KeyboardEvent, Modifiers, PointerEvent, PointerEventKind,
-};
+use ironside_core::component::{Clipboard, Component, Event, PointerEvent, PointerEventKind};
 use ironside_core::style::WidgetInteractionState;
 use ironside_core::types::{Error, IdGenerator, WidgetId};
 use ironside_core::widget::{Widget, WidgetTree};
@@ -199,8 +197,12 @@ impl Runtime {
     /// Dispatches an event to its target widget and bubbles up the ancestor chain (`WindowEvent`,
     /// `PointerEventKind::Enter`, and `PointerEventKind::Leave` do not bubble).
     pub fn dispatch_event(&self, event: Event) -> Result<(), Error> {
+        self.dispatch_event_with_handled(event).map(|_| ())
+    }
+
+    pub(super) fn dispatch_event_with_handled(&self, event: Event) -> Result<bool, Error> {
         self.restart_caret_on_input(&event);
-        dispatch::dispatch_event(self.widget_tree.as_ref(), &self.mounted, event)
+        dispatch::dispatch_event_with_handled(self.widget_tree.as_ref(), &self.mounted, event)
     }
 
     /// Dispatches a full-lifecycle pointer event, updating hover path (`Enter`/`Leave`), pressed
@@ -293,7 +295,7 @@ impl Runtime {
         self.cycle_focus(false)
     }
 
-    fn cycle_focus(&mut self, forward: bool) -> Option<WidgetId> {
+    pub(super) fn cycle_focus(&mut self, forward: bool) -> Option<WidgetId> {
         let focusables = self.collect_focusable_preorder();
         if focusables.is_empty() {
             let _ = self.set_focus(None);
@@ -310,30 +312,6 @@ impl Runtime {
         };
         let _ = self.set_focus(Some(next));
         Some(next)
-    }
-
-    /// Routes untargeted keyboard input: `Escape` dismisses the topmost overlay when allowed,
-    /// `Tab`/`Shift+Tab` cycle focus (trapped inside any active modal overlay), and other keys
-    /// dispatch to the focused widget (returning `Ok(false)` if none).
-    pub fn dispatch_keyboard(&mut self, key: Key, modifiers: Modifiers) -> Result<bool, Error> {
-        if matches!(key, Key::Escape) && self.try_dismiss_on_escape()? {
-            return Ok(true);
-        }
-        if matches!(key, Key::Tab) {
-            self.cycle_focus(!modifiers.shift);
-            return Ok(true);
-        }
-
-        if let Some(widget_id) = self.focused_widget {
-            self.dispatch_event(Event::Keyboard(KeyboardEvent {
-                widget_id,
-                key,
-                modifiers,
-            }))?;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
     }
 
     fn collect_focusable_preorder(&self) -> Vec<WidgetId> {

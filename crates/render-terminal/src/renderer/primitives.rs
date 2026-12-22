@@ -1,5 +1,5 @@
 use ironside_core::geometry::Rect;
-use ironside_core::style::BorderStyle;
+use ironside_core::style::{Border, BorderStyle, Color, LinearGradient};
 
 use crate::cell::CellRect;
 
@@ -77,8 +77,51 @@ pub(super) struct BorderGlyphs {
 }
 
 impl BorderGlyphs {
-    pub(super) const fn for_style(style: BorderStyle) -> Self {
-        match style {
+    pub(super) fn for_border(border: Border, corner_radius: f32) -> Self {
+        let rounded = corner_radius.is_finite() && corner_radius > 0.0;
+        let thick = border.width.is_finite() && border.width >= 2.0;
+
+        match border.style {
+            BorderStyle::Rounded => Self {
+                top_left: '╭',
+                top_right: '╮',
+                bottom_left: '╰',
+                bottom_right: '╯',
+                horizontal: '─',
+                vertical: '│',
+            },
+            BorderStyle::Double => Self {
+                top_left: '╔',
+                top_right: '╗',
+                bottom_left: '╚',
+                bottom_right: '╝',
+                horizontal: '═',
+                vertical: '║',
+            },
+            BorderStyle::Thick => Self {
+                top_left: '┏',
+                top_right: '┓',
+                bottom_left: '┗',
+                bottom_right: '┛',
+                horizontal: '━',
+                vertical: '┃',
+            },
+            BorderStyle::Solid if rounded => Self {
+                top_left: '╭',
+                top_right: '╮',
+                bottom_left: '╰',
+                bottom_right: '╯',
+                horizontal: '─',
+                vertical: '│',
+            },
+            BorderStyle::Solid if thick => Self {
+                top_left: '┏',
+                top_right: '┓',
+                bottom_left: '┗',
+                bottom_right: '┛',
+                horizontal: '━',
+                vertical: '┃',
+            },
             BorderStyle::Solid => Self {
                 top_left: '┌',
                 top_right: '┐',
@@ -88,21 +131,51 @@ impl BorderGlyphs {
                 vertical: '│',
             },
             BorderStyle::Dashed => Self {
-                top_left: '┌',
-                top_right: '┐',
-                bottom_left: '└',
-                bottom_right: '┘',
+                top_left: if rounded { '╭' } else { '┌' },
+                top_right: if rounded { '╮' } else { '┐' },
+                bottom_left: if rounded { '╰' } else { '└' },
+                bottom_right: if rounded { '╯' } else { '┘' },
                 horizontal: '┄',
                 vertical: '┆',
             },
             BorderStyle::Dotted => Self {
-                top_left: '┌',
-                top_right: '┐',
-                bottom_left: '└',
-                bottom_right: '┘',
+                top_left: if rounded { '╭' } else { '┌' },
+                top_right: if rounded { '╮' } else { '┐' },
+                bottom_left: if rounded { '╰' } else { '└' },
+                bottom_right: if rounded { '╯' } else { '┘' },
                 horizontal: '┈',
                 vertical: '┊',
             },
         }
     }
+}
+
+/// Samples a two-stop linear gradient at normalized cell coordinates `u, v in [0.0, 1.0]`.
+///
+/// Follows the CSS/Ironside `angle_deg` convention: `0°` bottom-to-top, `90°` left-to-right,
+/// `180°` top-to-bottom.
+pub(super) fn sample_linear_gradient(gradient: LinearGradient, u: f32, v: f32) -> Color {
+    let angle = if gradient.angle_deg.is_finite() {
+        gradient.angle_deg.to_radians()
+    } else {
+        std::f32::consts::FRAC_PI_2
+    };
+    let dx = angle.sin();
+    let dy = -angle.cos();
+    let t = (0.5 + (u - 0.5) * dx + (v - 0.5) * dy).clamp(0.0, 1.0);
+    lerp_color(gradient.start, gradient.end, t)
+}
+
+fn lerp_color(a: Color, b: Color, t: f32) -> Color {
+    let lerp_u8 = |x: u8, y: u8| -> u8 {
+        let xf = f32::from(x);
+        let yf = f32::from(y);
+        (xf + (yf - xf) * t).round().clamp(0.0, 255.0) as u8
+    };
+    Color::rgba(
+        lerp_u8(a.r, b.r),
+        lerp_u8(a.g, b.g),
+        lerp_u8(a.b, b.b),
+        lerp_u8(a.a, b.a),
+    )
 }

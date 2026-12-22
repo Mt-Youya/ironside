@@ -1,6 +1,6 @@
 //! Focus changes and the caret-blink restarts they drive.
 
-use ironside_core::component::{Event, FocusEvent};
+use ironside_core::component::{Event, FocusEvent, Key, KeyboardEvent, Modifiers};
 use ironside_core::types::{Error, WidgetId};
 
 impl super::Runtime {
@@ -47,6 +47,57 @@ impl super::Runtime {
         };
         if self.focused_widget == Some(target) {
             self.clock.caret.restart(true);
+        }
+    }
+
+    /// Routes untargeted keyboard input: `Escape` dismisses the topmost overlay when allowed,
+    /// `Tab`/`Shift+Tab` cycle focus (trapped inside any active modal overlay), and other keys
+    /// dispatch to the focused widget (returning `Ok(false)` if none).
+    pub fn dispatch_keyboard(&mut self, key: Key, modifiers: Modifiers) -> Result<bool, Error> {
+        if matches!(key, Key::Escape) && self.try_dismiss_on_escape()? {
+            return Ok(true);
+        }
+        if matches!(key, Key::Tab) {
+            self.cycle_focus(!modifiers.shift);
+            return Ok(true);
+        }
+
+        if let Some(widget_id) = self.focused_widget {
+            self.dispatch_event(Event::Keyboard(KeyboardEvent {
+                widget_id,
+                key,
+                modifiers,
+            }))?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Routes untargeted keyboard input like [`Self::dispatch_keyboard`], returning `Ok(true)`
+    /// only when an overlay dismissed, focus cycled, or a widget handler explicitly stopped
+    /// propagation (`EventPropagation::Stop`).
+    pub fn dispatch_keyboard_handled(
+        &mut self,
+        key: Key,
+        modifiers: Modifiers,
+    ) -> Result<bool, Error> {
+        if matches!(key, Key::Escape) && self.try_dismiss_on_escape()? {
+            return Ok(true);
+        }
+        if matches!(key, Key::Tab) {
+            self.cycle_focus(!modifiers.shift);
+            return Ok(true);
+        }
+
+        if let Some(widget_id) = self.focused_widget {
+            self.dispatch_event_with_handled(Event::Keyboard(KeyboardEvent {
+                widget_id,
+                key,
+                modifiers,
+            }))
+        } else {
+            Ok(false)
         }
     }
 }

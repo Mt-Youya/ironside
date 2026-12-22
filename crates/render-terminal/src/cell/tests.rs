@@ -49,6 +49,7 @@ fn buffer_creation_clear_resize_and_oob_safety() {
             ch: 'h',
             fg,
             bg,
+            modifiers: TextModifiers::NONE,
             continuation: false,
         })
     );
@@ -256,4 +257,60 @@ fn write_str_skips_zero_width_and_handles_left_clip_wide_char() {
     assert_eq!(buf.get(4, 0).unwrap().ch, ' ');
     assert_eq!(buf.get(5, 0).unwrap().ch, '5');
     assert_eq!(buf.to_plain_text(), "0 牛 5");
+}
+
+#[test]
+fn translucent_fill_rect_blends_over_existing_cells_and_preserves_glyphs() {
+    let mut buf = CellBuffer::new(4, 1);
+    buf.fill_rect(CellRect::new(0, 0, 4, 1), Color::rgb(100, 100, 100), None);
+    buf.write_str_styled(
+        0,
+        0,
+        "Hi",
+        Some(Color::rgb(200, 200, 200)),
+        None,
+        TextModifiers::BOLD,
+        None,
+    );
+
+    // 50% black scrim darkens background & foreground while keeping glyphs intact.
+    buf.fill_rect(CellRect::new(0, 0, 4, 1), Color::rgba(0, 0, 0, 128), None);
+    let cell = buf.get(0, 0).unwrap();
+    assert_eq!(cell.ch, 'H');
+    assert_eq!(cell.modifiers, TextModifiers::BOLD);
+    assert!(cell.bg.unwrap().r < 60 && cell.bg.unwrap().r > 40);
+    assert!(cell.fg.unwrap().r < 110 && cell.fg.unwrap().r > 90);
+}
+
+#[test]
+fn cell_diff_emits_only_changed_cells_and_handles_wide_char_transitions() {
+    let mut a = CellBuffer::new(6, 2);
+    a.write_str(0, 0, "买牛奶", Some(Color::white()), None, None);
+    a.write_str(0, 1, "abcdef", Some(Color::white()), None, None);
+
+    let mut b = a.clone();
+    assert!(b.diff(&a).is_empty());
+
+    // Replace middle wide char '牛' (cols 2..4) with two narrow chars "XY".
+    b.write_str(2, 0, "XY", Some(Color::white()), None, None);
+    let patches = b.diff(&a);
+    assert_eq!(patches.len(), 2);
+    assert_eq!(
+        (patches[0].col, patches[0].row, patches[0].cell.ch),
+        (2, 0, 'X')
+    );
+    assert_eq!(
+        (patches[1].col, patches[1].row, patches[1].cell.ch),
+        (3, 0, 'Y')
+    );
+
+    // Replace narrow "bc" on row 1 with wide '中'.
+    let mut c = b.clone();
+    c.write_str(1, 1, "中", Some(Color::white()), None, None);
+    let patches_c = c.diff(&b);
+    assert_eq!(patches_c.len(), 1);
+    assert_eq!(
+        (patches_c[0].col, patches_c[0].row, patches_c[0].cell.ch),
+        (1, 1, '中')
+    );
 }

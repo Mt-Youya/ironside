@@ -48,16 +48,18 @@ pub use ironside_core::component::{
 };
 pub use ironside_core::geometry::{Insets, Point, Rect, Size, Transform};
 pub use ironside_core::render::Renderer;
-pub use ironside_core::scene::{Clip, DrawCall, ImageId, PathOp, RenderScene, TransformOp};
+pub use ironside_core::scene::{
+    Clip, DrawCall, ImageId, PathOp, RenderScene, SceneCursor, TransformOp,
+};
 pub use ironside_core::semantic::{
     ActionBinding, NodeId, SemanticKey, SemanticKeyError, SemanticNode, SemanticNodeDraft,
     SemanticRole, SemanticState, SemanticTree, SemanticTreeBuilder, SemanticTreeError,
 };
 pub use ironside_core::style::{
-    Border, BorderSides, BorderStyle, BoxShadow, Color, CornerRadii, CursorShape, FlexAlign,
-    FlexDirection, FlexLayout, FontWeight, GridLayout, GridTrack, LayoutMode, LinearGradient,
-    Overflow, Position, StackAlign, StackLayout, StateStyle, Style, TextOverflow,
-    WidgetInteractionState,
+    Border, BorderSides, BorderStyle, BoxShadow, CaretShape, Color, CornerRadii, CursorShape,
+    FlexAlign, FlexDirection, FlexLayout, FontWeight, GridLayout, GridTrack, LayoutMode,
+    LinearGradient, Overflow, Position, StackAlign, StackLayout, StateStyle, Style, TextModifiers,
+    TextOverflow, WidgetInteractionState,
 };
 pub use ironside_core::text::{TextAlign, TextEditor, TextMetrics, TextStyle};
 pub use ironside_core::types::{ComponentId, Error, IdGenerator, WidgetId};
@@ -98,8 +100,10 @@ pub use ironside_reactivity::{
     ReadSignal, Signal, Subscription, WriteSignal, signal, split_signal, with_observer,
 };
 pub use ironside_render_terminal::{
-    Cell, CellBuffer, CellRect, TerminalApp, TerminalColorMode, TerminalInput, TerminalRenderer,
-    TerminalTextMeasurer,
+    ANSI_BSU, ANSI_CURSOR_STYLE_RESET, ANSI_ESU, ANSI_RESET, Cell, CellBuffer, CellPatch, CellRect,
+    InputOutcome, TerminalApp, TerminalColorMode, TerminalCursor, TerminalExitPolicy,
+    TerminalHostConfig, TerminalInput, TerminalRenderer, TerminalTextMeasurer,
+    TerminalViewportMode, encode_cursor_shape, encode_modifiers,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use ironside_render_terminal::{TerminalHost, map_crossterm_event};

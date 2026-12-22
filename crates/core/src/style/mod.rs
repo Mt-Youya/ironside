@@ -12,8 +12,8 @@ pub use layout::{
     StackAlign, StackLayout,
 };
 pub use style::{
-    Border, BorderSides, BorderStyle, BoxShadow, CornerRadii, CursorShape, FontWeight,
-    LinearGradient, StateStyle, Style, TextOverflow, WidgetInteractionState,
+    Border, BorderSides, BorderStyle, BoxShadow, CaretShape, CornerRadii, CursorShape, FontWeight,
+    LinearGradient, StateStyle, Style, TextModifiers, TextOverflow, WidgetInteractionState,
 };
 
 #[cfg(test)]
@@ -45,10 +45,12 @@ mod tests {
             font_family: None,
             font_size: Some(14.0),
             font_weight: Some(FontWeight::Normal),
+            text_modifiers: Some(TextModifiers::UNDERLINE),
             line_height: None,
             letter_spacing: None,
             text_overflow: None,
             cursor: None,
+            caret_shape: None,
             border: Some(Border {
                 width: 1.0,
                 color: Color::black(),
@@ -86,10 +88,12 @@ mod tests {
             font_family: Some("monospace".into()),
             font_size: None,
             font_weight: Some(FontWeight::Bold),
+            text_modifiers: Some(TextModifiers::ITALIC),
             line_height: Some(1.4),
             letter_spacing: Some(0.5),
             text_overflow: Some(TextOverflow::Ellipsis),
             cursor: Some(CursorShape::Pointer),
+            caret_shape: Some(CaretShape::Bar),
             border: None,
             border_sides: None,
             corner_radius: Some(8.0),
@@ -122,6 +126,11 @@ mod tests {
         assert_eq!(merged.color, Some(Color::black()));
         assert_eq!(merged.font_size, Some(14.0));
         assert_eq!(merged.font_weight, Some(FontWeight::Bold));
+        assert_eq!(
+            merged.text_modifiers,
+            Some(TextModifiers::UNDERLINE.union(TextModifiers::ITALIC))
+        );
+        assert_eq!(merged.caret_shape, Some(CaretShape::Bar));
         assert_eq!(merged.border, base.border);
         assert_eq!(merged.corner_radius, Some(8.0));
         assert_eq!(merged.opacity, Some(0.5));
