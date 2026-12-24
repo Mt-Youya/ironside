@@ -6,12 +6,12 @@
 
 | Layer | Directory | Crate | Responsibilities & Dependency Boundaries |
 | --- | --- | --- | --- |
-| **Layer 1** | `crates/reactivity` | `ironside-reactivity` | Standalone reactive kernel (`Signal`, `ReadSignal`, `WriteSignal`, `Observer`); **zero external/internal dependencies by default** (optional `debug` feature depends only on `ironside-debug`). |
+| **Layer 1** | `crates/reactivity` | `ironside-reactivity` | Standalone reactive kernel (`Signal`, `ReadSignal`, `WriteSignal`, `Memo`, `Effect`, `Scope`, `batch`, `untrack`); **zero external/internal dependencies by default** (optional `debug` feature depends only on `ironside-debug`). |
 | **Layer 1** | `crates/debug` | `ironside-debug` | Zero-dependency `Debug Event` primitives, `Debug Sink` trait, thread-local ring buffer, and zero-residue release stripping macros. |
 | **Layer 2** | `crates/core` | `ironside-core` | Shared pure-data & protocol layer (`types`, `geometry`, `style`, `component`, `widget`, `scene`, `render`, `text`, `a11y`, `semantic`, `agent`); `schemars` isolated behind optional `schema` feature. Never depends on `taffy`, `wgpu`, `winit`, `crossterm`, or async runtimes. |
 | **Layer 3** | `crates/kernel` | `ironside-kernel` | Sans-I/O headless deterministic `Agent Kernel`, `KernelApp`, `Semantic Tree` observation/patches, `Action` pipeline, `Revision` concurrency, `EditLease`, `Capability`, `Approval`, and `Action Log`. Zero graphics/window/terminal/network dependencies. |
 | **Layer 3** | `crates/engine` | `ironside-engine` | Unidirectionally depends on `core`, `reactivity`, `kernel`, `debug` (optional), and `taffy`; owns `runtime/`, `layout/` (Taffy mapping, half-open `Hit Test`, shared `SceneBuilder`), and `memory_renderer.rs`. |
-| **Layer 4** | `crates/platform` | `ironside-platform` | `Platform Host`: window events, `Surface`, and `Native View Island` hosting (`winit` and platform bindings). |
+| **Layer 4** | `crates/platform` | `ironside-platform` | `Platform Host`: window events, `Surface`, `Native View Island`, desktop services, and visual preferences (`winit-host` is optional so mobile/embedded builds carry zero `winit` dependency). |
 | **Layer 4** | `crates/render-gpu` | `ironside-render-gpu` | `GPU Renderer` (`wgpu` + `cosmic-text`). |
 | **Layer 4** | `crates/render-terminal` | `ironside-render-terminal` | `Terminal Renderer` (`crossterm` + `unicode-width`, `CellBuffer`). |
 | **Layer 4** | `crates/widget` | `ironside-widget` | Standard UI controls (`controls/`) and `Semantic Tree` default projection (`semantic_surface/`); exempt under ADR-0015 to depend on its compile-time proc-macro companion `ironside-widget-macros`. |
@@ -23,12 +23,14 @@
 | **Layer 5** | `crates/cli` | `ironside-cli` | Publishable pure-Rust unified CLI (`is`) and MCP `2026-07-28` developer server (`is mcp`, ADR-0020). |
 | **Layer 5** | `crates/xtask` | `ironside-xtask` | Zero-external-dependency release & packaging orchestrator (`cargo release`). |
 
-## 2. Four Non-Negotiable Architecture Red Lines
+## 2. Architecture & Module Organization Red Lines
 
 1. **Strict Unidirectional Layering**: Only higher layers may depend on lower layers (Layer 5 -> Layer 4 -> Layer 3 -> Layer 2 -> Layer 1).
-2. **Zero Lateral Dependencies in Layer 4**: `platform`, `render-gpu`, `render-terminal`, `widget`, `plugins`, and `protocol` must never depend on one another (only exemption: `ironside-widget` -> `ironside-widget-macros`).
+2. **Zero Lateral Dependencies in Layer 4**: `platform`, `render-gpu`, `render-terminal`, `widget`, `plugins`, and `protocol` must never depend on one another (only exemption: `ironside-widget` -> `ironside-widget-macros`), enforced automatically by `crates/xtask/src/release/layering.rs`.
 3. **Publishable Crates Never Depend on `ironside-ui`**: All Layer 1–4 crates plus publishable Layer 5 crates (`ironside-devtools`, `ironside-cli`) must never depend on `ironside-ui` (`publish = false`).
-4. **Hard 500-Line Limit per Production Source File**:
-   - Any handwritten file under `crates/*/src/**/*.rs` must be `<= 500` lines.
-   - Split multi-file responsibilities into a dedicated subdirectory (`<module>/mod.rs` + submodules); never scatter same-prefix files in the parent directory.
-   - Place unit tests in sibling `tests.rs` (`#[cfg(test)] mod tests;`) or `<file>_tests.rs`; never use `#[path = "..."]`.
+4. **Hard 500-Line Limit & Cohesive Directory Naming (`crates/*/src/**/*.rs`)**:
+   - Every handwritten production source file must be `<= 500` lines.
+   - **No `A/A.rs` module inception**: never name a file after its parent directory or use `#[allow(clippy::module_inception)]` (keep core code in `mod.rs` or use role names like `component/traits.rs`, `scene/types.rs`, `style/properties.rs`, `widget/model.rs`, `runtime/state.rs`, `kernel/src/pipeline/`).
+   - **No repeated parent-directory prefixes/suffixes**: files describe their role within the directory namespace (e.g., `pickers/{color,date}.rs` instead of `color_picker.rs`, `mobile_bridge/{input,kernel,lifecycle}.rs` instead of `*_ffi.rs`, `controls/layout/panels.rs` instead of `layout_controls.rs`).
+   - **Group by domain subdirectory**: collapse same-prefix siblings into dedicated subdirectories (e.g., `app_controller/mobile/{mod,input,physics}.rs`, `semantic/media/{mod,provider}.rs`, `controls/{app_chrome,charts,code_editor,data,feedback,forms,layout,navigation,overlay,pickers,rich_content,table,text_input}/`) and re-export publicly from parent `mod.rs`.
+   - **Co-located unit tests, no `#[path = "..."]`**: place tests for a subdirectory module inside `<module>/tests.rs` (`#[cfg(test)] mod tests;`), never outside the subdirectory; use `<file>_tests.rs` only for standalone single-file modules.

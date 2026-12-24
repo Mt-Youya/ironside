@@ -2,10 +2,12 @@
 
 Run these gates before committing or releasing. All `clippy` commands enforce `-D warnings` and `--locked`.
 
-## 1. Formatting & Host Clippy
+## 1. Formatting, Structure Hygiene & Host Clippy
 
 ```bash
 cargo fmt --all -- --check
+python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in sorted(pathlib.Path("crates").glob("*/src/**/*.rs"))]; assert not [x for x in bad if x[0]>500], bad'
+! grep -rn "module_inception\|#\[path" crates/*/src/
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
@@ -23,8 +25,8 @@ cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc 
 `wasm32-wasip2` unit tests require `wasmtime` CLI installed locally:
 
 ```bash
-cargo clippy -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
-cargo clippy -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
+cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
+cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
 cargo clippy -p ironside-render-terminal --target wasm32-unknown-unknown --locked -- -D warnings
 cargo clippy -p ironside-render-terminal --target wasm32-wasip2 --locked -- -D warnings
 cargo clippy -p ironside-ui --target wasm32-unknown-unknown --locked -- -D warnings
@@ -32,10 +34,13 @@ cargo test -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironsid
 cargo test -p ironside-kernel --features async-handle --target wasm32-wasip2 --locked
 ```
 
-## 4. Full Tests & Cross-Platform Example Builds
+## 4. Minimal Features, Full Tests & Cross-Platform Example Builds
 
 ```bash
+cargo check -p ironside-platform --no-default-features --locked
+cargo check -p ironside-ui --no-default-features --features bitmap --locked
 cargo test --workspace --locked
+cargo test -p ironside-ui --features debug --locked
 cargo build -p ironside-ui --examples --locked
 ```
 

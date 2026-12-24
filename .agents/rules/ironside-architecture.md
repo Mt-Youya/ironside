@@ -32,15 +32,28 @@ description: Ironside 十六包扁平 Cargo Workspace 的五层单向依赖架�
    - `crates/cli`（`ironside-cli`，二进制名 `is`）：可发布的纯 Rust 统一 CLI（`clig.dev`）与 MCP `2026-07-28` 开发者服务端（`is mcp`，ADR-0020）；仅依赖已发布 crate，严禁依赖 `ironside-ui`。
    - `crates/xtask`（`ironside-xtask`）：零外部依赖的发布与门禁 CLI（`cargo release`）。
 
-## 2. 文件组织与模块化规范
+## 2. 文件组织、命名与模块化硬规范
 
-- **生产源文件行数硬红线（严格 ≤ 500 行）**：`crates/*/src/**/*.rs` 中任何手写生产源文件严禁超过 500 行；超过时必须按「高内聚、低耦合」原则拆分为同功能子目录模块（例如 `renderer/{mod,pipeline,encode}.rs`、`text/{mod,measurer}.rs`、`cell/{mod,tests}.rs`、`todo_app/{mod,state,widgets}.rs`）。
-- **子目录与测试命名**：
-  - 同一职责的多文件模块放入独立子目录（`<module>/mod.rs` + 子文件），不要在父目录平铺多个带相同前缀的文件。
-  - 子目录内针对主模块的单元测试拆分为同级 `tests.rs`（在 `mod.rs` 中声明 `#[cfg(test)] mod tests;`）；针对特定 `<file>.rs` 的测试命名为 `<file>_tests.rs`，严禁使用 `#[path = "..."]` 属性。
-- **规则与技能真源**：
-  - 仓库级 Agent 规则统一放在 `.agents/rules/*.md`，并通过相对路径软链接（`../../.agents/rules/<name>.md`）挂载到 `.claude/rules/`。
-  - 公开 Agent Skills 统一放在根目录 `skills/<name>/`（遵循 `agentskills.io/specification`），并通过相对路径软链接（`../skills`）挂载到 `.agents/skills` 与 `.claude/skills`。
+文件夹名称已经确立了模块与领域的命名空间，所有 `crates/*/src/**/*.rs` 必须遵守以下硬性规则（与 `web-architecture.md` 保持一致）：
+
+1. **生产源文件行数硬红线（严格 ≤ 500 行）**：
+   - `crates/*/src/**/*.rs` 中任何手写生产源文件严禁超过 500 行；超过时必须按「高内聚、低耦合」原则拆分为同功能子目录模块（例如 `renderer/{mod,pipeline,encode,present}.rs`、`text/{mod,measurer,shaping_cache,atlas}.rs`、`cell/{mod,tests}.rs`、`todo_app/{mod,state,widgets}.rs`）。
+2. **禁止 `A/A.rs` 模块套娃（零 `clippy::module_inception`）**：
+   - 子目录内的文件严禁与父目录同名或使用 `#[allow(clippy::module_inception)]`（同时避免 crate 根目录下再套同名子目录，如 `crates/kernel/src/pipeline/` 而非 `crates/kernel/src/kernel/`）。
+   - 核心实现直接置于 `<module>/mod.rs`，或按职责命名为具象角色名（如 `component/traits.rs`、`scene/types.rs`、`style/properties.rs`、`widget/model.rs`、`runtime/state.rs`）。
+3. **禁止重复父目录前缀或后缀**：
+   - 子文件只描述当前目录上下文中的职责角色，严禁重复父目录名作为前缀或后缀：
+     - 正例：`pickers/{color,date}.rs`、`mobile_bridge/{input,kernel,lifecycle}.rs`、`controls/layout/panels.rs`、`controls/overlay/modals.rs`
+     - 反例：`pickers/color_picker.rs`、`mobile_bridge/input_ffi.rs`、`controls/layout_controls.rs`、`controls/overlay_controls.rs`
+4. **领域子目录收敛与禁止同前缀平铺**：
+   - 同一职责的多文件必须收敛进独立子目录（`<module>/mod.rs` + 子文件），禁止在父目录平铺多个带相同前缀的文件（如已收敛的 `app_controller/mobile/{mod,input,physics}.rs`、`semantic/media/{mod,provider}.rs`、`semantic_surface/widgets/media.rs`）。
+   - 控件库等大型集合目录（如 `crates/widget/src/controls/`）按高内聚功能域分目录组织（`app_chrome/`、`charts/`、`code_editor/`、`data/`、`feedback/`、`forms/`、`layout/`、`navigation/`、`overlay/`、`pickers/`、`rich_content/`、`table/`、`text_input/`），并通过父级 `mod.rs` 统一 `pub use` 保持对外扁平 API 稳定。
+5. **测试文件归位与严禁 `#[path = "..."]`**：
+   - 子目录模块的单元测试必须放进该子目录内部的 `tests.rs`（在 `mod.rs` 中声明 `#[cfg(test)] mod tests;`），严禁将已有子目录的测试文件留在父目录（如 `controls/text_input/tests.rs`、`window_control/tests.rs`）。
+   - 仅单文件模块的伴生测试命名为同级 `<file>_tests.rs`，全仓严禁使用 `#[path = "..."]` 属性。
+6. **规则与技能真源**：
+   - 仓库级 Agent 规则统一放在 `.agents/rules/*.md`，并通过相对路径软链接（`../../.agents/rules/<name>.md`）挂载到 `.claude/rules/`。
+   - 公开 Agent Skills 统一放在根目录 `skills/<name>/`（遵循 `agentskills.io/specification`），并通过相对路径软链接（`../skills`）挂载到 `.agents/skills` 与 `.claude/skills`。
 
 ## 3. 提交前必跑质量门禁
 
@@ -50,15 +63,22 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 # 平台门控代码（Linux/Win32 Native Island 等）在 macOS 本机不参与编译，必须交叉检查：
 cargo clippy --workspace --all-targets --locked --target x86_64-unknown-linux-gnu -- -D warnings
 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
+# 结构与红线自检（≤ 500 行、零 module_inception、零 #[path]）
+python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in sorted(pathlib.Path("crates").glob("*/src/**/*.rs"))]; assert not [x for x in bad if x[0]>500], bad'
+! grep -rn "module_inception\|#\[path" crates/*/src/
 # WebAssembly 门禁（ADR-0018 决策 7；wasm32-wasip2 单元测试需要本机已安装 wasmtime CLI）：
-cargo clippy -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
-cargo clippy -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
+cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
+cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
 cargo clippy -p ironside-render-terminal --target wasm32-unknown-unknown --locked -- -D warnings
 cargo clippy -p ironside-render-terminal --target wasm32-wasip2 --locked -- -D warnings
 cargo clippy -p ironside-ui --target wasm32-unknown-unknown --locked -- -D warnings
 cargo test -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-protocol --target wasm32-wasip2 --locked
 cargo test -p ironside-kernel --features async-handle --target wasm32-wasip2 --locked
+# 最小无 winit 特性与 Debug Mode 门禁：
+cargo check -p ironside-platform --no-default-features --locked
+cargo check -p ironside-ui --no-default-features --features bitmap --locked
 cargo test --workspace --locked
+cargo test -p ironside-ui --features debug --locked
 cargo build -p ironside-ui --examples --locked
 ```
 

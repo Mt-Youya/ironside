@@ -19,7 +19,7 @@ Ironside is a Rust-first, zero-Web-runtime cross-platform application and hybrid
 
 1. **Semantic-First**: Define application state, JSON Schema Draft 2020-12 typed `Action` handlers, and `Semantic Tree` projection inside a UI-free `KernelApp`. Both human surface interactions and AI Agent calls converge on `Action`.
 2. **Five-Layer Unidirectional Dependencies**: All 16 workspace crates follow strict top-down layering (Layer 5 -> Layer 1). Cycles are forbidden, and Layer 4 crates have zero lateral dependencies (except `ironside-widget` -> `ironside-widget-macros` per ADR-0015).
-3. **Strict 500-Line Source Limit**: Any handwritten production source file under `crates/*/src/**/*.rs` must remain `<= 500` lines. Split larger modules into cohesive subdirectories (`<module>/mod.rs` + focused submodules) with sibling `tests.rs` or `<file>_tests.rs`—never use `#[path = "..."]`.
+3. **Strict 500-Line & Cohesive Directory Rules**: Any handwritten production source file under `crates/*/src/**/*.rs` must remain `<= 500` lines. Split larger modules into domain subdirectories (`<module>/mod.rs` + role-named submodules) with zero `A/A.rs` module inception, zero repeated parent-directory prefixes/suffixes, and subdirectory unit tests inside `<module>/tests.rs`—never use `#[path = "..."]`.
 4. **Clean Publish Boundaries**: Publishable crates must never depend on the Layer 5 facade `ironside-ui`. Layer 1 crates (`ironside-reactivity` default, `ironside-debug`) remain zero-dependency.
 5. **Domain Terminology**: Follow `GLOSSARY.md` consistently (`Agent Kernel`, `Semantic Tree`, `SemanticKey`, `Action`, `Revision`, `EditLease`, `Capability`, `Approval`, `KernelApp`, `Action Log`, `Debug Mode`, `Inspector`).
 
