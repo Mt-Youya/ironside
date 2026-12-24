@@ -44,11 +44,17 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
-          cargo clippy -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
-          cargo clippy -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
+          cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
+          cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
           cargo clippy -p ironside-render-terminal --target wasm32-unknown-unknown --locked -- -D warnings
           cargo clippy -p ironside-render-terminal --target wasm32-wasip2 --locked -- -D warnings
           cargo clippy -p ironside-ui --target wasm32-unknown-unknown --locked -- -D warnings
+
+      - name: Verify minimal no-default-features builds (zero winit-host)
+        run: |
+          cargo check -p ironside-platform --no-default-features --locked
+          cargo check -p ironside-ui --no-default-features --features bitmap --locked
+          ! cargo tree -p ironside-ui --no-default-features --features bitmap --locked | grep -q "winit "
 
       # Headless GPU tests require a wgpu adapter; runners have no GPU, so install Mesa's software Vulkan driver.
       - name: Install software Vulkan driver (lavapipe)
@@ -57,6 +63,8 @@ jobs:
       - name: Run test suites (workspace + wasm32-wasip2 + optional features)
         run: |
           cargo test --workspace --locked
+          cargo test -p ironside-reactivity --features debug --locked
+          cargo test -p ironside-ui --features debug --locked
           cargo test -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-protocol --target wasm32-wasip2 --locked
           cargo test -p ironside-kernel --features async-handle --target wasm32-wasip2 --locked
           cargo test -p ironside-kernel --features "sqlite-store,async-handle" --locked
@@ -101,18 +109,13 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Verify crates.io credentials are configured
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          if [ -z "${CARGO_REGISTRY_TOKEN}" ]; then
-            echo "::error::Missing CARGO_REGISTRY_TOKEN secret in GitHub Environment 'release'."
-            exit 1
-          fi
+      - name: Authenticate with crates.io (OIDC Trusted Publishing)
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
 
       - name: Publish publishable workspace crates to crates.io
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --workspace --locked
 
       - name: Create GitHub Release
