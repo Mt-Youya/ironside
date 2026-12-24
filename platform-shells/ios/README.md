@@ -13,7 +13,7 @@
 
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-cargo check -p ironside-ui --target aarch64-apple-ios-sim
+cargo build -p ironside-ui --release --target aarch64-apple-ios-sim --no-default-features --features bitmap
 ```
 
-> 说明：当前阶段 `crates/ui/Cargo.toml` 保持默认 `rlib`（真机链接 `.a` / `.xcframework` 与原生裸指针 `CAMetalLayer` `SurfaceTargetUnsafe` 导出留待独立真机打包阶段补齐）。在 Xcode 工程中引入 `IronsideBridge.h` 作为 Bridging Header，使用 `IronsideViewController.swift` 作为根视图控制器即可对接。
+> 说明：`crates/ui/Cargo.toml` 已配置 `crate-type = ["rlib", "staticlib", "cdylib"]`，构建后直接生成 `libironside_ui.a` 与 `libironside_ui.dylib`。在 Xcode 工程或 SwiftPM（`Package.swift`）中引入 `IronsideBridge.h`、`IronsideAccessibility.swift` 与 `IronsideViewController.swift` 即可获得完整的 `CAMetalLayer`、`UITextInput`、VoiceOver `UIAccessibility` 与 UIKit Haptics 桥接。

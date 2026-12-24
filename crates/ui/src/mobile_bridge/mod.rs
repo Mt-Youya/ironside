@@ -13,19 +13,28 @@ use ironside_kernel::KernelHandle;
 use crate::app_controller::{AppController, TouchPhase};
 
 pub use input_ffi::{
-    ironside_app_backspace, ironside_app_on_key_special, ironside_app_on_key_utf8,
-    ironside_app_on_touch, ironside_app_submit, ironside_app_text_input,
+    IronsideHapticCallback, ironside_app_advance_time, ironside_app_backspace,
+    ironside_app_next_deadline_ms, ironside_app_on_ime_preedit, ironside_app_on_key_special,
+    ironside_app_on_key_utf8, ironside_app_on_multi_touch, ironside_app_on_touch,
+    ironside_app_on_touch_at, ironside_app_orientation, ironside_app_overscroll_y,
+    ironside_app_set_haptic_callback, ironside_app_set_safe_area_insets,
+    ironside_app_set_soft_keyboard_height, ironside_app_set_system_color_scheme,
+    ironside_app_soft_keyboard_visible, ironside_app_submit, ironside_app_text_input,
+    ironside_app_trigger_haptic,
 };
 pub use kernel_ffi::{
-    IronsideRedrawCallback, IronsideUserDataRelease, ironside_app_decide_approval,
-    ironside_app_pending_approval_count, ironside_app_pending_approvals_json,
-    ironside_app_revision, ironside_app_set_redraw_callback, ironside_string_free,
+    IronsideRedrawCallback, IronsideUserDataRelease, ironside_app_debug_snapshot_json,
+    ironside_app_decide_approval, ironside_app_dispatch_a11y_action_json,
+    ironside_app_export_a11y_snapshot_json, ironside_app_pending_approval_count,
+    ironside_app_pending_approvals_json, ironside_app_revision, ironside_app_set_redraw_callback,
+    ironside_string_free,
 };
 pub use lifecycle_ffi::{
-    ironside_app_attach_headless, ironside_app_create_todo, ironside_app_create_todo_kernel,
-    ironside_app_destroy, ironside_app_detach_surface, ironside_app_on_background,
-    ironside_app_render_frame, ironside_app_resize, ironside_app_resume_headless,
-    ironside_app_state, ironside_app_sync_if_dirty, ironside_app_sync_kernel,
+    ironside_app_attach_headless, ironside_app_attach_native_surface, ironside_app_create_todo,
+    ironside_app_create_todo_kernel, ironside_app_destroy, ironside_app_detach_surface,
+    ironside_app_on_background, ironside_app_render_frame, ironside_app_resize,
+    ironside_app_resume_headless, ironside_app_resume_native_surface, ironside_app_state,
+    ironside_app_sync_if_dirty, ironside_app_sync_kernel,
 };
 
 /// Opaque UI-thread-affine handle exposed to iOS/Swift, Android JNI, HarmonyOS N-API, and C hosts.

@@ -13,7 +13,7 @@
 
 ```bash
 rustup target add aarch64-linux-android
-cargo ndk -t arm64-v8a -o app/src/main/jniLibs build -p ironside-ui --release
+cargo ndk -t arm64-v8a -o jniLibs build -p ironside-ui --release --no-default-features --features bitmap
 ```
 
-> 说明：当前阶段 `crates/ui/Cargo.toml` 保持默认 `rlib`；真机产出 `.so` 时需在打包阶段开启 `cdylib`（或通过独立 JNI 包装 crate 引入 `ironside-ui` 并导出上述 JNI 符号）。
+> 说明：`crates/ui/Cargo.toml` 已配置 `crate-type = ["rlib", "staticlib", "cdylib"]`，可直接产出 `libironside_ui.so` 与 `libironside_ui.a` 供 `jni/CMakeLists.txt` 链接；`IronsideActivity.kt`（含自定义 `IronsideSurfaceView` / `BaseInputConnection`）与 `IronsideAccessibilityProvider.kt` 提供完整的 Android IME 与 TalkBack 桥接。

@@ -21,7 +21,8 @@ mod real_host {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     use super::super::super::{
-        NativeIslandCapability, NativeIslandError, NativeIslandEvent, NativeViewHost,
+        NativeCustomViewState, NativeIslandCapability, NativeIslandError, NativeIslandEvent,
+        NativeViewHost,
     };
     use super::ffi::RealWin32Backend;
     use super::model::Win32HostCore;
@@ -95,6 +96,21 @@ mod real_host {
 
         fn destroy(&mut self, id: WidgetId) {
             self.core.destroy(id);
+        }
+
+        fn create_custom_view(
+            &mut self,
+            state: &NativeCustomViewState,
+        ) -> Result<(), NativeIslandError> {
+            self.core.create_custom_view(state)
+        }
+
+        fn update_custom_view(&mut self, id: WidgetId, frame: Rect<f32>, visible: bool) {
+            self.core.update_custom_view(id, frame, visible);
+        }
+
+        fn destroy_custom_view(&mut self, id: WidgetId) {
+            self.core.destroy_custom_view(id);
         }
 
         fn update_viewport(&mut self, logical_size: Size<f32>, scale_factor: f32) {

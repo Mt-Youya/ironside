@@ -168,3 +168,20 @@ fn handle_resize_updates_viewport_size_signal_and_rebuilds_subscribers() {
     assert!(app.handle_resize(0, 0, 2.0));
     assert_eq!(viewport.get(), Size::new(800.0, 500.0));
 }
+
+#[test]
+fn f12_toggles_debug_overlay_hud_on_render_scene() {
+    let mut app = DesktopApp::new(Button::new("Hello"), Size::new(640.0, 480.0), 1.0);
+    assert!(!app.debug_overlay_enabled());
+    assert!(app.handle_keyboard(Key::F(12), KeyModifiers::default()));
+    assert!(app.debug_overlay_enabled());
+
+    let scene = app.take_scene_if_needed().expect("debug overlay scene");
+    assert!(scene.draw_calls.iter().any(|dc| matches!(
+        dc,
+        ironside_core::scene::DrawCall::Text { text, .. } if text.contains("IRONSIDE INSPECTOR (F12)")
+    )));
+
+    assert!(app.handle_keyboard(Key::F(12), KeyModifiers::default()));
+    assert!(!app.debug_overlay_enabled());
+}

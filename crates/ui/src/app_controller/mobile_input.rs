@@ -1,17 +1,23 @@
-//! Mobile touch-drag scrolling, clock-driven inertia, safe-area/soft-keyboard insets, keyboard
-//! avoidance, focus-driven soft-keyboard visibility, and IME preedit (issue 39).
+//! Mobile touch-drag scrolling, multi-touch gestures, clock-driven inertia, safe-area/soft-keyboard
+//! viewport offsets, focus-driven soft-keyboard visibility, dark-mode sync, and IME preedit.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use ironside_engine::runtime::{ImeEventKind, Modifiers as KeyModifiers, ScrollDelta};
+use ironside_core::component::{Event, GestureEvent};
+use ironside_core::geometry::Point;
+use ironside_core::theme::SystemColorScheme;
+use ironside_engine::runtime::{
+    GestureRecognizer, ImeEventKind, Modifiers as KeyModifiers, ScrollDelta,
+};
+use ironside_widget::set_system_color_scheme;
 
+use super::mobile_physics::{
+    HapticCallback, INERTIA_FRAME_INTERVAL, OrientationCallback, ScrollPhysicsState,
+};
 use super::{AppController, AppLifecycleState, TouchPhase};
 
 const DRAG_SLOP_LOGICAL_PX: f32 = 4.0;
-const INERTIA_FRICTION_PER_SEC: f32 = 5.0;
-const INERTIA_MIN_VELOCITY_PX_PER_SEC: f32 = 25.0;
-const INERTIA_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// Physical/logical safe-area insets reported by iOS, Android, or HarmonyOS shells.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -50,41 +56,76 @@ pub(super) struct MobileInputState {
     pub(super) soft_keyboard_height: f32,
     pub(super) soft_keyboard_visible: bool,
     pub(super) soft_keyboard_callback: Option<SoftKeyboardCallback>,
+    pub(super) orientation_callback: Option<OrientationCallback>,
+    pub(super) haptic_callback: Option<HapticCallback>,
     pub(super) touch_down_pos: Option<(f32, f32)>,
     pub(super) last_touch_pos: Option<(f32, f32)>,
     pub(super) last_touch_time: Option<Duration>,
     pub(super) dragging: bool,
-    pub(super) velocity_px_per_sec: (f32, f32),
-    pub(super) inertia_anchor_pos: (f64, f64),
+    pub(super) physics: ScrollPhysicsState,
     pub(super) last_clock: Duration,
+    pub(super) gestures: GestureRecognizer,
 }
 
 impl MobileInputState {
-    pub(super) fn has_active_inertia(&self) -> bool {
-        self.velocity_px_per_sec.0.hypot(self.velocity_px_per_sec.1)
-            >= INERTIA_MIN_VELOCITY_PX_PER_SEC
+    pub(super) fn reset_interaction(&mut self) {
+        self.touch_down_pos = None;
+        self.last_touch_pos = None;
+        self.last_touch_time = None;
+        self.dragging = false;
+        self.physics.reset();
     }
 }
 
 impl AppController {
-    /// Updates safe-area insets (notch, home indicator, status bar) in logical pixels.
+    /// Updates safe-area insets (notch, home indicator, status bar) in logical pixels and applies
+    /// the resulting viewport offset to `Runtime`.
     pub fn set_safe_area_insets(&mut self, insets: SafeAreaInsets) {
         self.mobile.safe_area = insets.sanitized();
+        self.apply_mobile_viewport_offset();
     }
 
     pub fn safe_area_insets(&self) -> SafeAreaInsets {
         self.mobile.safe_area
     }
 
-    /// Updates the currently visible soft-keyboard height in logical pixels and returns the
-    /// computed vertical avoidance offset required to keep the focused input visible.
+    /// Updates the currently visible soft-keyboard height in logical pixels, applies viewport
+    /// avoidance translation to `Runtime`, and returns the computed vertical offset.
     pub fn set_soft_keyboard_height(&mut self, logical_height: f32) -> f32 {
         self.mobile.soft_keyboard_height = sanitize_non_negative(logical_height);
-        self.keyboard_avoidance_offset()
+        self.apply_mobile_viewport_offset()
     }
 
     pub fn soft_keyboard_height(&self) -> f32 {
         self.mobile.soft_keyboard_height
+    }
+
+    /// Syncs mobile OS dark/light mode into `ironside_widget` theme resolution and flushes redraw.
+    pub fn set_system_color_scheme(&mut self, is_dark: bool) -> bool {
+        set_system_color_scheme(if is_dark {
+            SystemColorScheme::Dark
+        } else {
+            SystemColorScheme::Light
+        });
+        self.app
+            .as_mut()
+            .is_some_and(crate::desktop_host::DesktopApp::flush_external_updates)
+    }
+
+    pub(super) fn apply_mobile_viewport_offset(&mut self) -> f32 {
+        let avoidance = self.keyboard_avoidance_offset();
+        let (ox, oy) = self.mobile.physics.overscroll_offset;
+        let offset = (
+            self.mobile.safe_area.left + ox,
+            self.mobile.safe_area.top - avoidance + oy,
+        );
+        if let Some(app) = self.app.as_mut() {
+            if app.runtime().viewport_offset() != offset {
+                app.runtime_mut().set_viewport_offset(offset);
+                app.request_redraw();
+            }
+        }
+        avoidance
     }
 
     /// Computes how many logical pixels the viewport should shift upward so the currently focused
@@ -151,8 +192,77 @@ impl AppController {
         changed
     }
 
+    /// Injects a multi-touch pointer event (`pointer_id`), running [`GestureRecognizer`] to emit
+    /// Pinch / Rotate / Pan / Swipe [`GestureEvent`]s alongside primary single-touch drag/inertia.
+    pub fn on_multi_touch(
+        &mut self,
+        pointer_id: u64,
+        phase: TouchPhase,
+        physical_x: f32,
+        physical_y: f32,
+        timestamp: Duration,
+    ) -> bool {
+        if self.state != AppLifecycleState::Active {
+            return false;
+        }
+        let scale = self
+            .app
+            .as_ref()
+            .map(|a| a.scale_factor().max(0.01))
+            .unwrap_or(1.0);
+        let logical = (physical_x / scale, physical_y / scale);
+
+        let gestures = match phase {
+            TouchPhase::Down => {
+                self.mobile
+                    .gestures
+                    .on_touch_down(pointer_id, logical, timestamp);
+                Vec::new()
+            }
+            TouchPhase::Move => self
+                .mobile
+                .gestures
+                .on_touch_move(pointer_id, logical, timestamp),
+            TouchPhase::Up => self
+                .mobile
+                .gestures
+                .on_touch_up(pointer_id, logical, timestamp),
+            TouchPhase::Cancel => {
+                self.mobile.gestures.on_touch_cancel(pointer_id);
+                Vec::new()
+            }
+        };
+
+        let mut gesture_changed = false;
+        if !gestures.is_empty()
+            && let Some(app) = self.app.as_mut()
+        {
+            let target = app
+                .runtime()
+                .hit_test_with_overlays(app.layout(), Point::new(logical.0, logical.1))
+                .or_else(|| app.runtime().widget_tree().map(|t| t.root().id()));
+            if let Some(widget_id) = target {
+                for kind in gestures {
+                    let _ = app.runtime().dispatch_event(Event::Gesture(GestureEvent {
+                        widget_id,
+                        kind,
+                        modifiers: KeyModifiers::default(),
+                    }));
+                }
+                gesture_changed = app.flush_external_updates();
+            }
+        }
+
+        let single_changed = if self.mobile.gestures.active_touch_count() <= 1 && pointer_id == 0 {
+            self.on_touch_at(phase, physical_x, physical_y, timestamp)
+        } else {
+            false
+        };
+        gesture_changed || single_changed
+    }
+
     /// Injects a timestamped single-touch event supporting touch-drag scrolling and clock-driven
-    /// inertial fling on release (issue 39).
+    /// inertial fling on release (issue 39). Suppresses spurious child clicks while dragging.
     pub fn on_touch_at(
         &mut self,
         phase: TouchPhase,
@@ -174,14 +284,18 @@ impl AppController {
         let ly = physical_y / scale;
 
         let mut scrolled = false;
+        let mut entered_drag = false;
+        let mut was_dragging_on_up = false;
+
         match phase {
             TouchPhase::Down => {
                 self.mobile.touch_down_pos = Some((lx, ly));
                 self.mobile.last_touch_pos = Some((lx, ly));
                 self.mobile.last_touch_time = Some(timestamp);
                 self.mobile.dragging = false;
-                self.mobile.velocity_px_per_sec = (0.0, 0.0);
-                self.mobile.inertia_anchor_pos = (f64::from(physical_x), f64::from(physical_y));
+                self.mobile.physics.velocity_px_per_sec = (0.0, 0.0);
+                self.mobile.physics.inertia_anchor_pos =
+                    (f64::from(physical_x), f64::from(physical_y));
             }
             TouchPhase::Move => {
                 if let Some((start_x, start_y)) = self.mobile.touch_down_pos {
@@ -189,6 +303,7 @@ impl AppController {
                         && (lx - start_x).hypot(ly - start_y) >= DRAG_SLOP_LOGICAL_PX
                     {
                         self.mobile.dragging = true;
+                        entered_drag = true;
                     }
                 }
                 if self.mobile.dragging
@@ -202,47 +317,80 @@ impl AppController {
                         .and_then(|t| timestamp.checked_sub(t))
                         .map(|d| d.as_secs_f32())
                         .unwrap_or(0.0);
-                    if dt > 1e-4 {
-                        // Scroll delta is opposite finger movement direction.
-                        self.mobile.velocity_px_per_sec = (-dx / dt, -dy / dt);
+                    self.mobile.physics.inertia_anchor_pos =
+                        (f64::from(physical_x), f64::from(physical_y));
+
+                    let (rem_x, rem_y, retracted) = self.mobile.physics.retract_overscroll(dx, dy);
+                    if retracted {
+                        let _ = self.apply_mobile_viewport_offset();
+                        scrolled = true;
                     }
-                    self.mobile.inertia_anchor_pos = (f64::from(physical_x), f64::from(physical_y));
-                    if let Some(app) = self.app.as_mut() {
-                        scrolled = app.handle_physical_wheel(
-                            f64::from(physical_x),
-                            f64::from(physical_y),
-                            ScrollDelta::Pixels(-dx, -dy),
-                            KeyModifiers::default(),
-                        );
+                    if rem_x != 0.0 || rem_y != 0.0 {
+                        let wheel_scrolled = self.app.as_mut().is_some_and(|app| {
+                            app.handle_physical_wheel(
+                                f64::from(physical_x),
+                                f64::from(physical_y),
+                                ScrollDelta::Pixels(-rem_x, -rem_y),
+                                KeyModifiers::default(),
+                            )
+                        });
+                        if wheel_scrolled {
+                            scrolled = true;
+                            if dt > 1e-4 {
+                                self.mobile.physics.velocity_px_per_sec =
+                                    (-rem_x / dt, -rem_y / dt);
+                            }
+                        } else {
+                            self.mobile.physics.velocity_px_per_sec = (0.0, 0.0);
+                            if self.mobile.physics.accumulate_overscroll(rem_x, rem_y) {
+                                let _ = self.apply_mobile_viewport_offset();
+                                scrolled = true;
+                            }
+                        }
                     }
                 }
                 self.mobile.last_touch_pos = Some((lx, ly));
                 self.mobile.last_touch_time = Some(timestamp);
             }
             TouchPhase::Up => {
-                if !self.mobile.dragging {
-                    self.mobile.velocity_px_per_sec = (0.0, 0.0);
+                was_dragging_on_up = self.mobile.dragging;
+                if !self.mobile.dragging || self.mobile.physics.has_active_overscroll() {
+                    self.mobile.physics.velocity_px_per_sec = (0.0, 0.0);
                 }
                 self.mobile.touch_down_pos = None;
                 self.mobile.last_touch_pos = None;
                 self.mobile.last_touch_time = None;
                 self.mobile.dragging = false;
+                if self.mobile.physics.settle_small_overscroll() {
+                    let _ = self.apply_mobile_viewport_offset();
+                    scrolled = true;
+                }
             }
             TouchPhase::Cancel => {
                 self.mobile.touch_down_pos = None;
                 self.mobile.last_touch_pos = None;
                 self.mobile.last_touch_time = None;
                 self.mobile.dragging = false;
-                self.mobile.velocity_px_per_sec = (0.0, 0.0);
+                self.mobile.physics.velocity_px_per_sec = (0.0, 0.0);
+                if self.mobile.physics.settle_small_overscroll() {
+                    let _ = self.apply_mobile_viewport_offset();
+                    scrolled = true;
+                }
             }
         }
 
-        let pointer_changed = self.on_touch(phase, physical_x, physical_y);
+        let pointer_changed = if entered_drag {
+            self.on_touch(TouchPhase::Cancel, physical_x, physical_y)
+        } else if self.mobile.dragging || was_dragging_on_up {
+            false
+        } else {
+            self.on_touch(phase, physical_x, physical_y)
+        };
         self.sync_soft_keyboard_visibility();
         scrolled || pointer_changed
     }
 
-    /// Advances the Sans-I/O runtime clock and steps any active touch-scroll inertia animation.
+    /// Advances the Sans-I/O runtime clock, long-press gesture timers, and touch-scroll inertia.
     pub fn advance_time(&mut self, now: Duration) -> bool {
         let dt = now
             .checked_sub(self.mobile.last_clock)
@@ -252,50 +400,69 @@ impl AppController {
 
         let mut changed = self.app.as_mut().is_some_and(|app| app.advance_time(now));
 
-        if dt > 0.0 && self.mobile.has_active_inertia() {
-            let (vx, vy) = self.mobile.velocity_px_per_sec;
-            let decay = (-INERTIA_FRICTION_PER_SEC * dt).exp();
-            let avg_vx = vx * (1.0 + decay) * 0.5;
-            let avg_vy = vy * (1.0 + decay) * 0.5;
-            let step_x = avg_vx * dt;
-            let step_y = avg_vy * dt;
-            self.mobile.velocity_px_per_sec = (vx * decay, vy * decay);
-            if !self.mobile.has_active_inertia() {
-                self.mobile.velocity_px_per_sec = (0.0, 0.0);
+        let timed_gestures = self.mobile.gestures.poll_time(now);
+        if !timed_gestures.is_empty()
+            && let Some(app) = self.app.as_mut()
+            && let Some(root_id) = app.runtime().widget_tree().map(|t| t.root().id())
+        {
+            for kind in timed_gestures {
+                let _ = app.runtime().dispatch_event(Event::Gesture(GestureEvent {
+                    widget_id: root_id,
+                    kind,
+                    modifiers: KeyModifiers::default(),
+                }));
             }
-            if let Some(app) = self.app.as_mut() {
-                let (ax, ay) = self.mobile.inertia_anchor_pos;
-                if app.handle_physical_wheel(
+            changed |= app.flush_external_updates();
+        }
+
+        let mut inertia_bounced = false;
+        if let Some((step_x, step_y)) = self.mobile.physics.step_inertia(dt) {
+            let (ax, ay) = self.mobile.physics.inertia_anchor_pos;
+            let wheel_scrolled = self.app.as_mut().is_some_and(|app| {
+                app.handle_physical_wheel(
                     ax,
                     ay,
                     ScrollDelta::Pixels(step_x, step_y),
                     KeyModifiers::default(),
-                ) {
+                )
+            });
+            if wheel_scrolled {
+                changed = true;
+            } else {
+                self.mobile.physics.velocity_px_per_sec = (0.0, 0.0);
+                if self.mobile.physics.accumulate_overscroll(-step_x, -step_y) {
+                    let _ = self.apply_mobile_viewport_offset();
                     changed = true;
-                } else {
-                    // Hit scroll boundary; halt remaining inertia cleanly.
-                    self.mobile.velocity_px_per_sec = (0.0, 0.0);
+                    inertia_bounced = true;
                 }
             }
+        }
+
+        if !inertia_bounced
+            && self.mobile.touch_down_pos.is_none()
+            && self.mobile.physics.step_overscroll_spring(dt)
+        {
+            let _ = self.apply_mobile_viewport_offset();
+            changed = true;
         }
 
         changed
     }
 
-    /// Returns the next wakeup deadline (merging runtime timers/transitions and active touch
-    /// inertia frames).
+    /// Returns the next wakeup deadline (merging runtime timers/transitions, long-press, inertia,
+    /// and overscroll spring return).
     pub fn next_deadline(&self) -> Option<Duration> {
         let runtime_deadline = self.app.as_ref().and_then(|app| app.next_deadline());
-        let inertia_deadline = self
-            .mobile
-            .has_active_inertia()
-            .then(|| self.mobile.last_clock + INERTIA_FRAME_INTERVAL);
-        match (runtime_deadline, inertia_deadline) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
+        let physics_active = self.mobile.physics.has_active_inertia()
+            || (self.mobile.touch_down_pos.is_none()
+                && self.mobile.physics.has_active_overscroll());
+        let physics_deadline =
+            physics_active.then(|| self.mobile.last_clock + INERTIA_FRAME_INTERVAL);
+        let gesture_deadline = self.mobile.gestures.next_deadline();
+        [runtime_deadline, physics_deadline, gesture_deadline]
+            .into_iter()
+            .flatten()
+            .min()
     }
 }
 

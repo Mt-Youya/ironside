@@ -8,8 +8,13 @@ repository.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 
+[features]
+default = []
+debug = ["dep:ironside-debug", "ironside-debug/debug", "ironside-engine/debug"]
+
 [dependencies]
 ironside-core.workspace = true
+ironside-debug = { workspace = true, optional = true }
 ironside-engine.workspace = true
 ironside-kernel = { workspace = true, features = ["async-handle"] }
 ironside-reactivity.workspace = true

@@ -1,0 +1,419 @@
+//! Pure-Rust Markdown subset parser and themed [`MarkdownView`] renderer.
+
+use ironside_core::component::{BuildContext, Component, WidgetNode, WidgetSemantics};
+use ironside_core::geometry::Insets;
+use ironside_core::rich_text::{TextSpan, rich_text_plain};
+use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
+use ironside_core::style::{
+    Border, BorderSides, BorderStyle, FlexAlign, FlexDirection, FlexLayout, FontWeight, LayoutMode,
+    Style,
+};
+
+use crate::theme::{ThemeTokens, current_theme_tokens};
+
+use super::code_view::{CodeLanguage, CodeView};
+
+/// Parsed block element emitted by [`parse_markdown_blocks`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkdownBlock {
+    Heading {
+        level: u8,
+        text: String,
+    },
+    HorizontalRule,
+    Blockquote(String),
+    ListItem {
+        ordered: bool,
+        marker: String,
+        text: String,
+    },
+    CodeBlock {
+        lang: Option<String>,
+        code: String,
+    },
+    Paragraph(String),
+}
+
+fn is_horizontal_rule(trimmed: &str) -> bool {
+    if trimmed.len() < 3 {
+        return false;
+    }
+    let first = trimmed.as_bytes()[0];
+    if !matches!(first, b'-' | b'*' | b'_') {
+        return false;
+    }
+    let count = trimmed.bytes().filter(|&b| b == first).count();
+    count >= 3 && trimmed.bytes().all(|b| b == first || b == b' ')
+}
+
+fn parse_ordered_item(trimmed: &str) -> Option<(String, &str)> {
+    let dot = trimmed.find(". ")?;
+    let digits = &trimmed[..dot];
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        Some((format!("{digits}."), trimmed[dot + 2..].trim()))
+    } else {
+        None
+    }
+}
+
+/// Parses a subset of Markdown into [`MarkdownBlock`]s (headings, rules, blockquotes, lists,
+/// fenced code blocks, and paragraphs).
+pub fn parse_markdown_blocks(source: &str) -> Vec<MarkdownBlock> {
+    let mut blocks = Vec::new();
+    let mut lines = source.lines().peekable();
+
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            let lang = rest.trim();
+            let lang = (!lang.is_empty()).then(|| lang.to_string());
+            let mut code_lines = Vec::new();
+            for code_line in lines.by_ref() {
+                if code_line.trim().starts_with("```") {
+                    break;
+                }
+                code_lines.push(code_line);
+            }
+            blocks.push(MarkdownBlock::CodeBlock {
+                lang,
+                code: code_lines.join("\n"),
+            });
+            continue;
+        }
+
+        if let Some(text) = trimmed.strip_prefix("### ") {
+            blocks.push(MarkdownBlock::Heading {
+                level: 3,
+                text: text.trim().into(),
+            });
+        } else if let Some(text) = trimmed.strip_prefix("## ") {
+            blocks.push(MarkdownBlock::Heading {
+                level: 2,
+                text: text.trim().into(),
+            });
+        } else if let Some(text) = trimmed.strip_prefix("# ") {
+            blocks.push(MarkdownBlock::Heading {
+                level: 1,
+                text: text.trim().into(),
+            });
+        } else if is_horizontal_rule(trimmed) {
+            blocks.push(MarkdownBlock::HorizontalRule);
+        } else if let Some(quote) = trimmed
+            .strip_prefix("> ")
+            .or_else(|| trimmed.strip_prefix('>'))
+        {
+            let mut parts = vec![quote.trim().to_string()];
+            while let Some(&next) = lines.peek() {
+                let nt = next.trim();
+                if let Some(q) = nt.strip_prefix("> ").or_else(|| nt.strip_prefix('>')) {
+                    parts.push(q.trim().to_string());
+                    lines.next();
+                } else {
+                    break;
+                }
+            }
+            blocks.push(MarkdownBlock::Blockquote(parts.join(" ")));
+        } else if let Some(item) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+            .or_else(|| trimmed.strip_prefix("+ "))
+        {
+            blocks.push(MarkdownBlock::ListItem {
+                ordered: false,
+                marker: "•".into(),
+                text: item.trim().into(),
+            });
+        } else if let Some((marker, text)) = parse_ordered_item(trimmed) {
+            blocks.push(MarkdownBlock::ListItem {
+                ordered: true,
+                marker,
+                text: text.into(),
+            });
+        } else {
+            let mut parts = vec![trimmed.to_string()];
+            while let Some(&next) = lines.peek() {
+                let nt = next.trim();
+                if nt.is_empty()
+                    || nt.starts_with("```")
+                    || nt.starts_with("# ")
+                    || nt.starts_with("## ")
+                    || nt.starts_with("### ")
+                    || nt.starts_with('>')
+                    || nt.starts_with("- ")
+                    || nt.starts_with("* ")
+                    || nt.starts_with("+ ")
+                    || is_horizontal_rule(nt)
+                    || parse_ordered_item(nt).is_some()
+                {
+                    break;
+                }
+                parts.push(nt.to_string());
+                lines.next();
+            }
+            blocks.push(MarkdownBlock::Paragraph(parts.join(" ")));
+        }
+    }
+
+    blocks
+}
+
+/// Parses inline Markdown spans (`**bold**`, `*italic*`, `` `code` ``) into themed [`TextSpan`]s.
+pub fn parse_inline_spans(text: &str, tokens: ThemeTokens) -> Vec<TextSpan> {
+    let mut spans = Vec::new();
+    let mut plain = String::new();
+    let mut i = 0;
+
+    let flush = |buf: &mut String, out: &mut Vec<TextSpan>| {
+        if !buf.is_empty() {
+            out.push(TextSpan::plain(std::mem::take(buf)).color(tokens.text_primary));
+        }
+    };
+
+    while i < text.len() {
+        let rest = &text[i..];
+        if let Some(after) = rest.strip_prefix('`')
+            && let Some(end) = after.find('`')
+            && end > 0
+        {
+            flush(&mut plain, &mut spans);
+            spans.push(
+                TextSpan::plain(&after[..end])
+                    .monospace()
+                    .color(tokens.accent_primary)
+                    .background(tokens.surface_control),
+            );
+            i += 1 + end + 1;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("**")
+            && let Some(end) = after.find("**")
+            && end > 0
+        {
+            flush(&mut plain, &mut spans);
+            spans.push(
+                TextSpan::plain(&after[..end])
+                    .bold()
+                    .color(tokens.text_primary),
+            );
+            i += 2 + end + 2;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix('*')
+            && !after.starts_with('*')
+            && let Some(end) = after.find('*')
+            && end > 0
+        {
+            flush(&mut plain, &mut spans);
+            spans.push(
+                TextSpan::plain(&after[..end])
+                    .italic()
+                    .color(tokens.text_primary),
+            );
+            i += 1 + end + 1;
+            continue;
+        }
+        let ch = rest.chars().next().unwrap();
+        plain.push(ch);
+        i += ch.len_utf8();
+    }
+
+    flush(&mut plain, &mut spans);
+    if spans.is_empty() {
+        spans.push(TextSpan::plain("").color(tokens.text_primary));
+    }
+    spans
+}
+
+/// Pure-Rust Markdown subset viewer rendering headings, rules, quotes, lists, code blocks,
+/// and inline formatting via `WidgetNode::rich_text` + [`ThemeTokens`].
+pub struct MarkdownView {
+    source: String,
+    max_width: Option<f32>,
+    semantic_key: Option<SemanticKey>,
+}
+
+impl MarkdownView {
+    pub fn new(source: impl Into<String>) -> Self {
+        Self {
+            source: source.into(),
+            max_width: None,
+            semantic_key: None,
+        }
+    }
+
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = Some(width.max(80.0));
+        self
+    }
+
+    pub fn semantic_key(mut self, key: SemanticKey) -> Self {
+        self.semantic_key = Some(key);
+        self
+    }
+}
+
+impl Component for MarkdownView {
+    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+        let tokens = current_theme_tokens();
+        let blocks = parse_markdown_blocks(&self.source);
+
+        let mut children = Vec::with_capacity(blocks.len());
+        for (idx, block) in blocks.into_iter().enumerate() {
+            let sub_key = self
+                .semantic_key
+                .as_ref()
+                .and_then(|k| SemanticKey::new(format!("{}/block-{idx}", k.as_str())).ok());
+
+            let node = match block {
+                MarkdownBlock::Heading { level, text } => {
+                    let size = match level {
+                        1 => 22.0,
+                        2 => 18.0,
+                        _ => 15.0,
+                    };
+                    let spans: Vec<TextSpan> = parse_inline_spans(&text, tokens)
+                        .into_iter()
+                        .map(|s| s.bold().color(tokens.text_title).font_size(size))
+                        .collect();
+                    let plain = rich_text_plain(&spans);
+                    let mut n = WidgetNode::rich_text(spans).with_style(Style {
+                        font_size: Some(size),
+                        font_weight: Some(FontWeight::Bold),
+                        color: Some(tokens.text_title),
+                        ..Style::empty()
+                    });
+                    if let Some(k) = sub_key {
+                        n = n.semantics(
+                            WidgetSemantics::new(k, SemanticRole::Heading)
+                                .with_label(plain)
+                                .with_state(SemanticState {
+                                    heading_level: Some(level),
+                                    ..SemanticState::default()
+                                }),
+                        );
+                    }
+                    n
+                }
+                MarkdownBlock::HorizontalRule => {
+                    let mut n = WidgetNode::container(Vec::new()).with_style(Style {
+                        height: Some(1.0),
+                        background_color: Some(tokens.border_normal),
+                        ..Style::default()
+                    });
+                    if let Some(k) = sub_key {
+                        n = n.semantics(WidgetSemantics::new(k, SemanticRole::Separator));
+                    }
+                    n
+                }
+                MarkdownBlock::Blockquote(text) => {
+                    let spans: Vec<TextSpan> = parse_inline_spans(&text, tokens)
+                        .into_iter()
+                        .map(|s| s.italic().color(tokens.text_muted))
+                        .collect();
+                    let plain = rich_text_plain(&spans);
+                    let mut n = WidgetNode::container(vec![WidgetNode::rich_text(spans)])
+                        .with_style(Style {
+                            padding: Some(Insets::new(6.0, 10.0, 6.0, 12.0)),
+                            background_color: Some(tokens.surface_panel),
+                            border_sides: Some(BorderSides {
+                                left: Some(Border {
+                                    width: 3.0,
+                                    color: tokens.accent_primary,
+                                    style: BorderStyle::Solid,
+                                }),
+                                ..BorderSides::default()
+                            }),
+                            corner_radius: Some(4.0),
+                            ..Style::default()
+                        });
+                    if let Some(k) = sub_key {
+                        n = n.semantics(
+                            WidgetSemantics::new(k, SemanticRole::Quote).with_label(plain),
+                        );
+                    }
+                    n
+                }
+                MarkdownBlock::ListItem { marker, text, .. } => {
+                    let spans = parse_inline_spans(&text, tokens);
+                    let plain = rich_text_plain(&spans);
+                    let mut n = WidgetNode::container(vec![
+                        WidgetNode::text(marker).with_style(Style {
+                            color: Some(tokens.accent_primary),
+                            font_weight: Some(FontWeight::Bold),
+                            ..Style::empty()
+                        }),
+                        WidgetNode::rich_text(spans).with_style(Style {
+                            font_size: Some(14.0),
+                            color: Some(tokens.text_primary),
+                            ..Style::empty()
+                        }),
+                    ])
+                    .with_style(Style {
+                        layout: Some(LayoutMode::Flex(FlexLayout {
+                            direction: FlexDirection::Row,
+                            main_align: FlexAlign::Start,
+                            cross_align: FlexAlign::Start,
+                            gap: 8.0,
+                        })),
+                        padding: Some(Insets::new(0.0, 0.0, 0.0, 8.0)),
+                        ..Style::default()
+                    });
+                    if let Some(k) = sub_key {
+                        n = n.semantics(
+                            WidgetSemantics::new(k, SemanticRole::ListItem).with_label(plain),
+                        );
+                    }
+                    n
+                }
+                MarkdownBlock::CodeBlock { lang, code } => {
+                    let language = lang
+                        .as_deref()
+                        .map(CodeLanguage::from_fence)
+                        .unwrap_or(CodeLanguage::Plain);
+                    let mut view = CodeView::new(code.clone())
+                        .language(language)
+                        .show_line_numbers(false);
+                    if let Some(k) = sub_key {
+                        view = view.semantic_key(k);
+                    }
+                    WidgetNode::component(view)
+                }
+                MarkdownBlock::Paragraph(text) => {
+                    let spans = parse_inline_spans(&text, tokens);
+                    let plain = rich_text_plain(&spans);
+                    let mut n = WidgetNode::rich_text(spans).with_style(Style {
+                        font_size: Some(14.0),
+                        color: Some(tokens.text_primary),
+                        ..Style::empty()
+                    });
+                    if let Some(k) = sub_key {
+                        n = n.semantics(
+                            WidgetSemantics::new(k, SemanticRole::Paragraph).with_label(plain),
+                        );
+                    }
+                    n
+                }
+            };
+            children.push(node);
+        }
+
+        let mut root = WidgetNode::container(children).with_style(Style {
+            layout: Some(LayoutMode::Flex(FlexLayout {
+                direction: FlexDirection::Column,
+                main_align: FlexAlign::Start,
+                cross_align: FlexAlign::Stretch,
+                gap: 8.0,
+            })),
+            max_width: self.max_width,
+            ..Style::default()
+        });
+        if let Some(key) = &self.semantic_key {
+            root = root.semantics(WidgetSemantics::new(key.clone(), SemanticRole::Article));
+        }
+        root
+    }
+}

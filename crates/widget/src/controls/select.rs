@@ -9,15 +9,11 @@ use ironside_core::component::{
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
-    Border, BorderStyle, Color, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode,
-    Style,
+    Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
 };
 use ironside_reactivity::Signal;
 
-const BG_TRIGGER: Color = Color::rgb(30, 41, 59);
-const BG_POPUP: Color = Color::rgb(15, 23, 42);
-const BG_HIGHLIGHT: Color = Color::rgb(59, 130, 246);
-const BORDER_COLOR: Color = Color::rgb(100, 116, 139);
+use crate::theme::current_theme_tokens;
 
 type SelectCallback = Rc<dyn Fn(String)>;
 
@@ -122,18 +118,23 @@ impl Component for SelectOptionRow {
             }
         });
 
+        let tokens = current_theme_tokens();
         WidgetNode::container(vec![
             WidgetNode::text(self.option.label.clone()).with_style(Style {
-                color: Some(Color::white()),
+                color: Some(if self.is_highlighted {
+                    tokens.text_on_accent
+                } else {
+                    tokens.text_primary
+                }),
                 ..Style::empty()
             }),
         ])
         .with_style(Style {
             padding: Some(Insets::new(4.0, 8.0, 4.0, 8.0)),
             background_color: Some(if self.is_highlighted {
-                BG_HIGHLIGHT
+                tokens.accent_primary
             } else {
-                BG_POPUP
+                tokens.surface_popup
             }),
             cursor: Some(CursorShape::Pointer),
             ..Style::default()
@@ -212,6 +213,10 @@ impl Component for Select {
                         open.set(false);
                         EventPropagation::Stop
                     }
+                    Key::Space => {
+                        open.set(!open.get());
+                        EventPropagation::Stop
+                    }
                     Key::Character(ch) if ch == " " => {
                         open.set(!open.get());
                         EventPropagation::Stop
@@ -241,6 +246,7 @@ impl Component for Select {
             _ => EventPropagation::Continue,
         });
 
+        let tokens = current_theme_tokens();
         let cur_val = self.selected.get();
         let display_label = self
             .options
@@ -250,13 +256,29 @@ impl Component for Select {
             .unwrap_or_else(|| self.placeholder.clone());
         let is_open = self.open.get();
         let hi_idx = self.highlighted.get();
+        let chevron = if is_open { "▴" } else { "▾" };
 
-        let mut children = vec![
-            WidgetNode::text(format!("{display_label} v")).with_style(Style {
-                color: Some(Color::white()),
+        let trigger_row = WidgetNode::container(vec![
+            WidgetNode::text(display_label.clone()).with_style(Style {
+                color: Some(tokens.text_primary),
                 ..Style::empty()
             }),
-        ];
+            WidgetNode::text(chevron).with_style(Style {
+                color: Some(tokens.text_muted),
+                ..Style::empty()
+            }),
+        ])
+        .with_style(Style {
+            layout: Some(LayoutMode::Flex(FlexLayout {
+                direction: FlexDirection::Row,
+                main_align: FlexAlign::SpaceBetween,
+                cross_align: FlexAlign::Center,
+                gap: 8.0,
+            })),
+            ..Style::default()
+        });
+
+        let mut children = vec![trigger_row];
 
         if is_open {
             let mut popup_rows = Vec::with_capacity(self.options.len());
@@ -280,10 +302,10 @@ impl Component for Select {
                     cross_align: FlexAlign::Stretch,
                     gap: 2.0,
                 })),
-                background_color: Some(BG_POPUP),
+                background_color: Some(tokens.surface_popup),
                 border: Some(Border {
                     width: 1.0,
-                    color: BORDER_COLOR,
+                    color: tokens.border_normal,
                     style: BorderStyle::Solid,
                 }),
                 corner_radius: Some(6.0),
@@ -295,10 +317,14 @@ impl Component for Select {
         let mut node = WidgetNode::container(children).with_style(Style {
             width: Some(self.width),
             padding: Some(Insets::new(6.0, 10.0, 6.0, 10.0)),
-            background_color: Some(BG_TRIGGER),
+            background_color: Some(tokens.surface_control),
             border: Some(Border {
                 width: 1.0,
-                color: BORDER_COLOR,
+                color: if is_open || ctx.is_focused() {
+                    tokens.border_focus
+                } else {
+                    tokens.border_normal
+                },
                 style: BorderStyle::Solid,
             }),
             corner_radius: Some(6.0),

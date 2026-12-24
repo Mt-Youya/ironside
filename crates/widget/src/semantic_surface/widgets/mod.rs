@@ -1,4 +1,5 @@
 mod approval;
+mod stepper;
 mod text_input;
 
 use ironside_core::component::{
@@ -13,6 +14,7 @@ use serde_json::json;
 use super::{BG_APPROVE, BG_BUTTON, BORDER_FOCUSED, FG_MUTED, FG_PRIMARY, SemanticViewContext};
 
 pub(super) use approval::ApprovalPanel;
+pub(super) use stepper::SemanticStepperControl;
 pub(super) use text_input::{SemanticTextInput, build_submit_params};
 
 pub(super) fn bind_activation_handler(ctx: &mut BuildContext, on_activate: impl Fn() + 'static) {

@@ -9,8 +9,9 @@ use ironside_core::widget::WidgetTree;
 use ironside_engine::runtime::CARET_BLINK_INTERVAL;
 use ironside_reactivity::Signal;
 
-use super::text_input::{CARET_WIDTH, TEXT_COLOR, TextInput};
+use super::text_input::{CARET_WIDTH, TextInput};
 use crate::UiTestHarness;
+use crate::theme::current_theme_tokens;
 
 /// Parent that rebuilds (and so recreates its `TextInput`) whenever `tick` changes.
 struct Host {
@@ -53,7 +54,7 @@ fn caret(h: &UiTestHarness) -> Option<(WidgetId, Style)> {
 
 /// A caret exists and is in its visible blink phase.
 fn has_caret(h: &UiTestHarness) -> bool {
-    caret(h).is_some_and(|(_, s)| s.background_color == Some(TEXT_COLOR))
+    caret(h).is_some_and(|(_, s)| s.background_color == Some(current_theme_tokens().text_primary))
 }
 
 fn mount_focused(editor: &Signal<TextEditor>) -> UiTestHarness {
@@ -83,7 +84,7 @@ fn focused_border_is_blue(h: &UiTestHarness) -> bool {
     while let Some(id) = cur {
         let w = tree.get(id).expect("widget");
         if let Some(border) = w.style().and_then(|s| s.border) {
-            return border.color == ironside_core::style::Color::rgb(59, 130, 246);
+            return border.color == current_theme_tokens().border_focus;
         }
         cur = w.children().first().copied();
     }
@@ -110,7 +111,10 @@ fn focused_input_shows_caret_and_keeps_focus_style_across_parent_rebuild() {
         "click did not focus the input"
     );
     assert!(has_caret(&h), "focused empty input must draw a caret");
-    assert_eq!(caret(&h).unwrap().1.background_color, Some(TEXT_COLOR));
+    assert_eq!(
+        caret(&h).unwrap().1.background_color,
+        Some(current_theme_tokens().text_primary)
+    );
     assert!(focused_border_is_blue(&h));
 
     h.press_key(Key::Character("x".into()), Modifiers::default())

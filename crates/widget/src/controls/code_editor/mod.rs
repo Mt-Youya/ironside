@@ -1,0 +1,406 @@
+//! Editable multi-line [`CodeEditor`] backed by `Signal<TextEditor>` with line-number gutter,
+//! Tab 2/4-space indent, auto-indent on Enter, undo/redo, mouse selection, and syntax highlighting.
+
+mod render;
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use ironside_core::component::{
+    BuildContext, Clipboard, ClipboardText, Component, Event, EventPropagation, ImeEventKind, Key,
+    Modifiers, PointerButton, PointerEventKind, WidgetNode, WidgetSemantics,
+};
+use ironside_core::geometry::Insets;
+use ironside_core::semantic::{ActionBinding, SemanticKey, SemanticRole, SemanticState};
+use ironside_core::style::{
+    Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow,
+    Style,
+};
+use ironside_core::text::TextEditor;
+use ironside_engine::runtime::{EditCommand, Keymap, MemoryClipboard};
+use ironside_reactivity::{Signal, signal};
+
+use crate::ACTION_SET_VALUE;
+use crate::theme::current_theme_tokens;
+
+use super::rich_content::CodeLanguage;
+
+pub(super) const PADDING: f32 = 10.0;
+pub(super) const ROW_GAP: f32 = 8.0;
+pub(super) const LINE_GAP: f32 = 2.0;
+
+type ChangeCallback = Rc<dyn Fn(&str)>;
+
+/// Editable multi-line code editor with line numbers, Tab indent, auto-indent, undo/redo,
+/// mouse drag selection, and syntax highlighting (`Rust`, `Json`, `Plain`).
+#[derive(Clone)]
+pub struct CodeEditor {
+    editor: Signal<TextEditor>,
+    focused: Signal<bool>,
+    dragging: Signal<bool>,
+    language: CodeLanguage,
+    tab_size: usize,
+    show_line_numbers: bool,
+    width: Option<f32>,
+    height: Option<f32>,
+    font_size: f32,
+    keymap: Keymap,
+    clipboard: Arc<dyn Clipboard>,
+    semantic_key: Option<SemanticKey>,
+    label: Option<String>,
+    on_change: Option<ChangeCallback>,
+}
+
+impl CodeEditor {
+    pub fn new(editor: Signal<TextEditor>) -> Self {
+        Self {
+            editor,
+            focused: signal(false),
+            dragging: signal(false),
+            language: CodeLanguage::Plain,
+            tab_size: 4,
+            show_line_numbers: true,
+            width: None,
+            height: Some(240.0),
+            font_size: 13.0,
+            keymap: Keymap::default(),
+            clipboard: Arc::new(MemoryClipboard::new()),
+            semantic_key: None,
+            label: None,
+            on_change: None,
+        }
+    }
+
+    pub fn language(mut self, language: CodeLanguage) -> Self {
+        self.language = language;
+        self
+    }
+
+    pub fn tab_size(mut self, spaces: usize) -> Self {
+        self.tab_size = spaces.clamp(1, 8);
+        self
+    }
+
+    pub fn show_line_numbers(mut self, show: bool) -> Self {
+        self.show_line_numbers = show;
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width.max(80.0));
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height.max(48.0));
+        self
+    }
+
+    pub fn font_size(mut self, font_size: f32) -> Self {
+        if font_size.is_finite() && font_size >= 8.0 {
+            self.font_size = font_size;
+        }
+        self
+    }
+
+    pub fn keymap(mut self, keymap: Keymap) -> Self {
+        self.keymap = keymap;
+        self
+    }
+
+    pub fn clipboard(mut self, clipboard: Arc<dyn Clipboard>) -> Self {
+        self.clipboard = clipboard;
+        self
+    }
+
+    pub fn semantic_key(mut self, key: SemanticKey) -> Self {
+        self.semantic_key = Some(key);
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn on_change(mut self, callback: impl Fn(&str) + 'static) -> Self {
+        self.on_change = Some(Rc::new(callback));
+        self
+    }
+}
+
+impl Component for CodeEditor {
+    fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+        ctx.set_focusable(true);
+
+        let editor_sig = self.editor.clone();
+        let focused_sig = self.focused.clone();
+        let dragging_sig = self.dragging.clone();
+        let tab_size = self.tab_size;
+        let show_nums = self.show_line_numbers;
+        let font_size = self.font_size;
+        let keymap = self.keymap.clone();
+        let clipboard = Arc::clone(&self.clipboard);
+        let on_change = self.on_change.clone();
+
+        ctx.on_event(move |event| match event {
+            Event::Pointer(p) => match p.kind {
+                PointerEventKind::Down if p.button == PointerButton::Left => {
+                    let mut ed = editor_sig.get();
+                    let pos = render::hit_byte(&ed.text, p.local_position(), font_size, show_nums);
+                    if p.click_count >= 3 {
+                        ed.select_all();
+                        dragging_sig.set(false);
+                    } else if p.click_count == 2 {
+                        ed.select_word_at_byte(pos);
+                        dragging_sig.set(false);
+                    } else {
+                        ed.set_cursor_at_byte(pos, p.modifiers.shift);
+                        dragging_sig.set(true);
+                    }
+                    editor_sig.set(ed);
+                    EventPropagation::Stop
+                }
+                PointerEventKind::Move if dragging_sig.get() => {
+                    let mut ed = editor_sig.get();
+                    let pos = render::hit_byte(&ed.text, p.local_position(), font_size, show_nums);
+                    ed.set_cursor_at_byte(pos, true);
+                    editor_sig.set(ed);
+                    EventPropagation::Stop
+                }
+                PointerEventKind::Up | PointerEventKind::Cancel if dragging_sig.get() => {
+                    dragging_sig.set(false);
+                    EventPropagation::Stop
+                }
+                _ => EventPropagation::Continue,
+            },
+            Event::Focus(f) => {
+                focused_sig.set(f.focused);
+                if !f.focused {
+                    dragging_sig.set(false);
+                    let mut ed = editor_sig.get();
+                    if ed.preedit.is_some() {
+                        ed.clear_preedit();
+                        editor_sig.set(ed);
+                    }
+                }
+                EventPropagation::Stop
+            }
+            Event::Ime(ime) => {
+                let mut ed = editor_sig.get();
+                match &ime.kind {
+                    ImeEventKind::Preedit { text, cursor } => {
+                        ed.set_preedit(text.clone(), *cursor);
+                        editor_sig.set(ed);
+                    }
+                    ImeEventKind::Commit(text) => {
+                        ed.commit_ime(text);
+                        let after = ed.text.clone();
+                        editor_sig.set(ed);
+                        if let Some(cb) = &on_change {
+                            cb(&after);
+                        }
+                    }
+                    ImeEventKind::Disabled => {
+                        ed.clear_preedit();
+                        editor_sig.set(ed);
+                    }
+                    _ => {}
+                }
+                EventPropagation::Stop
+            }
+            Event::Keyboard(kb) => {
+                let mut ed = editor_sig.get();
+                let before = ed.text.clone();
+                if !handle_code_key(
+                    &mut ed,
+                    &kb.key,
+                    kb.modifiers,
+                    &keymap,
+                    &*clipboard,
+                    tab_size,
+                ) {
+                    return EventPropagation::Continue;
+                }
+                let after = ed.text.clone();
+                editor_sig.set(ed);
+                if after != before
+                    && let Some(cb) = &on_change
+                {
+                    cb(&after);
+                }
+                EventPropagation::Stop
+            }
+            _ => EventPropagation::Continue,
+        });
+
+        let tokens = current_theme_tokens();
+        let ed = self.editor.get();
+        let _ = self.focused.get();
+        let is_focused = ctx.is_focused();
+        let display = ed.display_text(false);
+        let cursor = (ed.cursor_position.min(ed.text.len())
+            + ed.preedit.as_ref().map_or(0, String::len))
+        .min(display.len());
+        let sel = (is_focused && ed.has_selection()).then(|| ed.selection_range());
+        let rows = render::build_code_rows(
+            &display,
+            cursor,
+            sel,
+            is_focused,
+            ctx.caret_visible(),
+            self.language,
+            self.show_line_numbers,
+            self.font_size,
+            tokens,
+        );
+
+        let mut node = WidgetNode::container(rows).with_style(Style {
+            layout: Some(LayoutMode::Flex(FlexLayout {
+                direction: FlexDirection::Column,
+                cross_align: FlexAlign::Stretch,
+                gap: LINE_GAP,
+                ..FlexLayout::default()
+            })),
+            width: self.width,
+            height: self.height,
+            padding: Some(Insets::all(PADDING)),
+            overflow: Some(Overflow::Auto),
+            background_color: Some(tokens.surface_panel),
+            border: Some(Border {
+                width: 1.0,
+                color: if is_focused {
+                    tokens.border_focus
+                } else {
+                    tokens.border_normal
+                },
+                style: BorderStyle::Solid,
+            }),
+            corner_radius: Some(6.0),
+            cursor: Some(CursorShape::Text),
+            ..Style::default()
+        });
+
+        if let Some(key) = &self.semantic_key {
+            let mut sem = WidgetSemantics::new(key.clone(), SemanticRole::TextArea)
+                .with_value(ed.text)
+                .with_state(SemanticState {
+                    focused: is_focused,
+                    ..SemanticState::default()
+                })
+                .with_action(ActionBinding::new(ACTION_SET_VALUE));
+            if let Some(label) = &self.label {
+                sem = sem.with_label(label.clone());
+            }
+            node = node.semantics(sem);
+        }
+        node
+    }
+}
+
+fn handle_code_key(
+    ed: &mut TextEditor,
+    key: &Key,
+    modifiers: Modifiers,
+    keymap: &Keymap,
+    clipboard: &dyn Clipboard,
+    tab_size: usize,
+) -> bool {
+    let no_cmd = !modifiers.ctrl && !modifiers.alt && !modifiers.meta;
+    if matches!(key, Key::Tab) && no_cmd {
+        if modifiers.shift {
+            unindent_current_line(ed, tab_size);
+        } else {
+            ed.insert(&" ".repeat(tab_size));
+        }
+        return true;
+    }
+    if let Some(cmd) = keymap.resolve(key, modifiers) {
+        match cmd {
+            EditCommand::SelectAll => ed.select_all(),
+            EditCommand::Copy => {
+                if let Some(sel) = ed.selected_text() {
+                    clipboard.write_text(sel);
+                }
+            }
+            EditCommand::Cut => {
+                if let Some(sel) = ed.selected_text() {
+                    clipboard.write_text(sel);
+                    ed.delete_backward();
+                }
+            }
+            EditCommand::Paste => {
+                if let ClipboardText::Ready(Some(p)) = clipboard.read_text() {
+                    ed.insert(&p);
+                }
+            }
+            EditCommand::Undo => {
+                ed.undo();
+            }
+            EditCommand::Redo => {
+                ed.redo();
+            }
+            EditCommand::MoveLeft => ed.move_left(false),
+            EditCommand::MoveRight => ed.move_right(false),
+            EditCommand::SelectLeft => ed.move_left(true),
+            EditCommand::SelectRight => ed.move_right(true),
+            EditCommand::MoveWordLeft => ed.move_word_left(false),
+            EditCommand::MoveWordRight => ed.move_word_right(false),
+            EditCommand::SelectWordLeft => ed.move_word_left(true),
+            EditCommand::SelectWordRight => ed.move_word_right(true),
+            EditCommand::MoveLineStart => ed.move_line_start(false),
+            EditCommand::MoveLineEnd => ed.move_line_end(false),
+            EditCommand::SelectLineStart => ed.move_line_start(true),
+            EditCommand::SelectLineEnd => ed.move_line_end(true),
+            EditCommand::DeleteBackward => ed.delete_backward(),
+            EditCommand::DeleteForward => ed.delete_forward(),
+            EditCommand::DeleteWordBackward => ed.delete_word_backward(),
+            EditCommand::DeleteWordForward => ed.delete_word_forward(),
+            EditCommand::NewLine | EditCommand::Submit => {
+                insert_auto_indented_newline(ed, tab_size)
+            }
+            _ => return false,
+        }
+        return true;
+    }
+    match key {
+        Key::ArrowUp => ed.move_up(modifiers.shift),
+        Key::ArrowDown => ed.move_down(modifiers.shift),
+        Key::Space if no_cmd => ed.insert(" "),
+        Key::Character(ch) if no_cmd => ed.insert(ch),
+        _ => return false,
+    }
+    true
+}
+
+fn insert_auto_indented_newline(ed: &mut TextEditor, tab_size: usize) {
+    let pos = ed.cursor_position.min(ed.text.len());
+    let line_start = ed.text[..pos].rfind('\n').map_or(0, |i| i + 1);
+    let prefix = &ed.text[line_start..pos];
+    let mut indent: String = prefix
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect();
+    if prefix.trim_end().ends_with(['{', '[']) {
+        indent.push_str(&" ".repeat(tab_size));
+    }
+    ed.insert(&format!("\n{indent}"));
+}
+
+fn unindent_current_line(ed: &mut TextEditor, tab_size: usize) {
+    let pos = ed.cursor_position.min(ed.text.len());
+    let line_start = ed.text[..pos].rfind('\n').map_or(0, |i| i + 1);
+    let remove = ed.text[line_start..]
+        .bytes()
+        .take(tab_size)
+        .take_while(|&b| b == b' ')
+        .count();
+    if remove == 0 {
+        return;
+    }
+    let next_cursor = pos.saturating_sub(remove).max(line_start);
+    ed.set_cursor_at_byte(line_start, false);
+    ed.set_cursor_at_byte(line_start + remove, true);
+    ed.delete_backward();
+    ed.set_cursor_at_byte(next_cursor, false);
+}

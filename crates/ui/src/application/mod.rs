@@ -171,7 +171,8 @@ impl Application {
                         };
                     }
                     PointerKind::Up(button) => {
-                        let _ = self.runtime.dispatch_pointer(
+                        let _ = self.runtime.dispatch_pointer_with_layout(
+                            &self.layout,
                             hit,
                             PointerEvent {
                                 kind: PointerEventKind::Up,
@@ -184,7 +185,8 @@ impl Application {
                         );
                     }
                     PointerKind::Move | PointerKind::Entered => {
-                        let _ = self.runtime.dispatch_pointer(
+                        let _ = self.runtime.dispatch_pointer_with_layout(
+                            &self.layout,
                             hit,
                             PointerEvent {
                                 kind: PointerEventKind::Move,
@@ -194,7 +196,8 @@ impl Application {
                         );
                     }
                     PointerKind::Left => {
-                        let _ = self.runtime.dispatch_pointer(
+                        let _ = self.runtime.dispatch_pointer_with_layout(
+                            &self.layout,
                             None,
                             PointerEvent {
                                 kind: PointerEventKind::Move,

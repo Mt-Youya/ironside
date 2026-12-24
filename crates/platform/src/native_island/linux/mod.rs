@@ -17,7 +17,7 @@ use super::NativeIslandError;
 pub use fake::{FakeX11Backend, FakeX11Op, FakeX11State, FakeX11Window};
 pub use model::{
     WaylandFallbackHost, X11Backend, X11HostCore, X11KeyInput, X11RawEvent, apply_key_input,
-    logical_to_x11_rect, map_keysym_to_input,
+    encode_x11_char2b_pairs, logical_to_x11_rect, map_keysym_to_input,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,8 +64,8 @@ mod real_host {
     use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
     use super::super::super::{
-        FallbackNativeViewHost, NativeIslandCapability, NativeIslandError, NativeIslandEvent,
-        NativeIslandUnsupportedReason, NativeViewHost,
+        FallbackNativeViewHost, NativeCustomViewState, NativeIslandCapability, NativeIslandError,
+        NativeIslandEvent, NativeIslandUnsupportedReason, NativeViewHost,
     };
     use super::model::{WaylandFallbackHost, X11HostCore};
     use super::x11_ffi::RealX11Backend;
@@ -191,6 +191,33 @@ mod real_host {
                 LinuxHostInner::X11(core) => core.destroy(id),
                 LinuxHostInner::WaylandFallback(fb) => fb.destroy(id),
                 LinuxHostInner::Fallback(fb) => fb.destroy(id),
+            }
+        }
+
+        fn create_custom_view(
+            &mut self,
+            state: &NativeCustomViewState,
+        ) -> Result<(), NativeIslandError> {
+            match &mut self.inner {
+                LinuxHostInner::X11(core) => core.create_custom_view(state),
+                LinuxHostInner::WaylandFallback(fb) => fb.create_custom_view(state),
+                LinuxHostInner::Fallback(fb) => fb.create_custom_view(state),
+            }
+        }
+
+        fn update_custom_view(&mut self, id: WidgetId, frame: Rect<f32>, visible: bool) {
+            match &mut self.inner {
+                LinuxHostInner::X11(core) => core.update_custom_view(id, frame, visible),
+                LinuxHostInner::WaylandFallback(fb) => fb.update_custom_view(id, frame, visible),
+                LinuxHostInner::Fallback(fb) => fb.update_custom_view(id, frame, visible),
+            }
+        }
+
+        fn destroy_custom_view(&mut self, id: WidgetId) {
+            match &mut self.inner {
+                LinuxHostInner::X11(core) => core.destroy_custom_view(id),
+                LinuxHostInner::WaylandFallback(fb) => fb.destroy_custom_view(id),
+                LinuxHostInner::Fallback(fb) => fb.destroy_custom_view(id),
             }
         }
 

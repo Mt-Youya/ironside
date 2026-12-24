@@ -9,7 +9,9 @@ use ironside_core::types::WidgetId;
 
 use super::super::{NativeIslandCapability, NativeIslandError, NativeIslandEvent, NativeViewHost};
 use super::input::sanitize_scale;
-pub use super::input::{X11KeyInput, apply_key_input, logical_to_x11_rect, map_keysym_to_input};
+pub use super::input::{
+    X11KeyInput, apply_key_input, encode_x11_char2b_pairs, logical_to_x11_rect, map_keysym_to_input,
+};
 pub use super::wayland::WaylandFallbackHost;
 
 /// Raw inbound X11 events polled from the dedicated X11 connection.

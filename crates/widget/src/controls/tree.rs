@@ -10,13 +10,12 @@ use ironside_core::component::{
 };
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
-use ironside_core::style::{Color, CursorShape, Style};
+use ironside_core::style::{CursorShape, Style};
 use ironside_reactivity::Signal;
 
-use super::virtual_list::{VirtualList, VirtualListSource};
+use crate::theme::current_theme_tokens;
 
-const BG_ROW_FOCUSED: Color = Color::rgb(37, 99, 235);
-const BG_ROW_IDLE: Color = Color::rgb(15, 23, 42);
+use super::virtual_list::{VirtualList, VirtualListSource};
 
 /// Tri-state checkbox status for a tree node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +213,7 @@ impl Component for TreeRowItem {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let id = self.row.id.clone();
         let has_children = self.row.has_children;
+        let depth = self.row.depth;
         let roots = Rc::clone(&self.roots);
         let state_sig = self.state.clone();
         ctx.on_event(move |event| {
@@ -223,7 +223,8 @@ impl Component for TreeRowItem {
             {
                 let mut st = state_sig.get();
                 st.focused = Some(id.clone());
-                if has_children && p.position.0 < 24.0 {
+                let chevron_hit_end = 8.0 + (depth as f32 * 16.0) + 20.0;
+                if has_children && p.local_position().0 < chevron_hit_end {
                     st.toggle_expand(&id);
                 } else {
                     st.toggle_check(&roots, &id);
@@ -235,31 +236,36 @@ impl Component for TreeRowItem {
             }
         });
 
+        let tokens = current_theme_tokens();
         let chevron = if !self.row.has_children {
             "  "
         } else if self.row.expanded {
-            "v "
+            "▾ "
         } else {
-            "> "
+            "▸ "
         };
         let check_mark = match self.row.check_state {
-            CheckState::Checked => "[x]",
-            CheckState::Indeterminate => "[-]",
-            CheckState::Unchecked => "[ ]",
+            CheckState::Checked => "☑",
+            CheckState::Indeterminate => "⊟",
+            CheckState::Unchecked => "☐",
         };
         let indent = "  ".repeat(self.row.depth);
         let line = format!("{indent}{chevron}{check_mark} {}", self.row.label);
 
         let mut node = WidgetNode::container(vec![WidgetNode::text(line).with_style(Style {
-            color: Some(Color::white()),
+            color: Some(if self.is_focused {
+                tokens.text_on_accent
+            } else {
+                tokens.text_primary
+            }),
             ..Style::empty()
         })])
         .with_style(Style {
             padding: Some(Insets::new(4.0, 8.0, 4.0, 8.0)),
             background_color: Some(if self.is_focused {
-                BG_ROW_FOCUSED
+                tokens.accent_primary
             } else {
-                BG_ROW_IDLE
+                tokens.surface_canvas
             }),
             cursor: Some(CursorShape::Pointer),
             ..Style::default()
@@ -408,7 +414,7 @@ impl Component for TreeView {
                         st.focused = Some(parent_id.clone());
                     }
                 }
-                Key::Enter => {
+                Key::Enter | Key::Space => {
                     st.toggle_check(&roots_ev, &cur_row.id);
                 }
                 Key::Character(c) if c == " " => {

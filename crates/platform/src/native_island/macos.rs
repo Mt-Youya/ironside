@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::rc::Rc;
 
 use ironside_core::geometry::{Rect, Size};
 use ironside_core::types::WidgetId;
@@ -28,6 +29,7 @@ pub struct MacOsNativeViewHost {
     frames: HashMap<WidgetId, Rect<f32>>,
     last_texts: HashMap<WidgetId, String>,
     last_focused: HashMap<WidgetId, bool>,
+    wake_callback: Option<Rc<dyn Fn()>>,
 }
 
 impl MacOsNativeViewHost {
@@ -49,7 +51,13 @@ impl MacOsNativeViewHost {
             frames: HashMap::new(),
             last_texts: HashMap::new(),
             last_focused: HashMap::new(),
+            wake_callback: None,
         }
+    }
+
+    /// Registers a wake callback notified whenever native field text or focus transitions occur.
+    pub fn set_wake_callback(&mut self, callback: impl Fn() + 'static) {
+        self.wake_callback = Some(Rc::new(callback));
     }
 
     /// Updates the logical content height used as the reference for Cocoa Y-axis flipping
@@ -223,6 +231,11 @@ impl NativeViewHost for MacOsNativeViewHost {
                     });
                 }
             }
+        }
+        if !events.is_empty()
+            && let Some(wake) = &self.wake_callback
+        {
+            wake();
         }
         events
     }

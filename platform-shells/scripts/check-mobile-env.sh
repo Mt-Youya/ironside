@@ -87,14 +87,42 @@ else
   fi
 fi
 
-# 2. <= 500 lines hard ceiling check on stage 3B source files
+# 2. C11 header syntax & strict warning check when `cc` is available
+if command -v cc >/dev/null 2>&1; then
+  if cc -x c -fsyntax-only -std=c11 -Wall -Wextra -Werror "$HEADER_FILE" >/dev/null 2>&1; then
+    report_pass "C11 header syntax check: $HEADER_FILE (-x c -std=c11 -Wall -Wextra -Werror)"
+  else
+    report_fail "C11 header syntax check failed: $HEADER_FILE"
+    cc -x c -fsyntax-only -std=c11 -Wall -Wextra -Werror "$HEADER_FILE" || true
+  fi
+else
+  report_skip "C11 header syntax check (cc compiler not found in PATH)"
+fi
+
+# 3. Verify crates/ui/Cargo.toml declares staticlib + cdylib and desktop-winit feature
+UI_MANIFEST="crates/ui/Cargo.toml"
+if [[ ! -f "$UI_MANIFEST" ]]; then
+  report_fail "Missing $UI_MANIFEST"
+else
+  if grep -Eq 'crate-type\s*=.*staticlib' "$UI_MANIFEST" \
+    && grep -Eq 'crate-type\s*=.*cdylib' "$UI_MANIFEST" \
+    && grep -Eq '^desktop-winit\s*=' "$UI_MANIFEST"; then
+    report_pass "Packaging manifest: $UI_MANIFEST declares staticlib + cdylib and optional desktop-winit feature"
+  else
+    report_fail "Packaging manifest missing staticlib/cdylib crate-type or desktop-winit feature in $UI_MANIFEST"
+  fi
+fi
+
+# 4. <= 500 lines hard ceiling check on mobile/UI source files
 LINE_VIOLATIONS=0
 MAX_LINES=0
 MAX_FILE=""
 for file in \
-  crates/engine/src/semantic_surface/*.rs \
+  crates/widget/src/semantic_surface/*.rs \
   crates/ui/src/app_controller/*.rs \
-  crates/ui/src/mobile_bridge/*.rs; do
+  crates/ui/src/mobile_bridge/*.rs \
+  crates/ui/src/desktop_host/mod.rs \
+  crates/ui/src/lib.rs; do
   [[ -f "$file" ]] || continue
   lines="$(wc -l < "$file" | tr -d ' ')"
   if [[ "$lines" -gt "$MAX_LINES" ]]; then
@@ -107,19 +135,30 @@ for file in \
   fi
 done
 if [[ "$LINE_VIOLATIONS" -eq 0 ]]; then
-  report_pass "Line-count ceiling (<=500): all Stage 3B Rust files compliant (max: $MAX_FILE = $MAX_LINES lines)"
+  report_pass "Line-count ceiling (<=500): all mobile/UI Rust files compliant (max: $MAX_FILE = $MAX_LINES lines)"
 fi
 
-# 3. Verify three-platform shell templates and README exist
+# 5. Verify three-platform shell templates, accessibility/IME bridges, native glue, and manifests exist
 SHELL_OK=1
 for required in \
   platform-shells/README.md \
   platform-shells/ios/IronsideBridge.h \
+  platform-shells/ios/IronsideAccessibility.swift \
   platform-shells/ios/IronsideViewController.swift \
+  platform-shells/ios/Package.swift \
   platform-shells/ios/README.md \
   platform-shells/android/IronsideActivity.kt \
+  platform-shells/android/IronsideAccessibilityProvider.kt \
+  platform-shells/android/build.gradle.kts \
+  platform-shells/android/AndroidManifest.xml \
+  platform-shells/android/jni/ironside_jni.c \
+  platform-shells/android/jni/CMakeLists.txt \
   platform-shells/android/README.md \
   platform-shells/harmonyos/IronsidePage.ets \
+  platform-shells/harmonyos/oh-package.json5 \
+  platform-shells/harmonyos/build-profile.json5 \
+  platform-shells/harmonyos/napi/ironside_napi.c \
+  platform-shells/harmonyos/napi/CMakeLists.txt \
   platform-shells/harmonyos/README.md; do
   if [[ ! -f "$required" ]]; then
     report_fail "Missing platform shell file: $required"
@@ -127,10 +166,10 @@ for required in \
   fi
 done
 if [[ "$SHELL_OK" -eq 1 ]]; then
-  report_pass "Platform shell templates present for iOS, Android, and HarmonyOS"
+  report_pass "Platform shells, A11y/IME bridges, native C glue (JNI / N-API), and build manifests present for iOS, Android, and HarmonyOS"
 fi
 
-# 4. Offline Rust fmt & test suites
+# 6. Offline Rust fmt, zero-winit staticlib/cdylib build & test suites
 if [[ "$SKIP_CARGO" -eq 1 ]]; then
   report_skip "Cargo offline gates skipped via --skip-cargo"
 else
@@ -140,16 +179,22 @@ else
     report_fail "cargo fmt -p ironside-engine -p ironside-ui -- --check"
   fi
 
-  if cargo test -p ironside-engine --quiet >/dev/null 2>&1; then
-    report_pass "cargo test -p ironside-engine"
+  if cargo build -p ironside-ui --no-default-features --features bitmap --locked >/dev/null 2>&1; then
+    report_pass "cargo build -p ironside-ui --no-default-features --features bitmap --locked (zero-winit staticlib/cdylib)"
   else
-    report_fail "cargo test -p ironside-engine"
+    report_fail "cargo build -p ironside-ui --no-default-features --features bitmap --locked"
   fi
 
-  if cargo test -p ironside-ui --lib --test app_controller_mobile --test app_controller_kernel_e2e --quiet >/dev/null 2>&1; then
-    report_pass "cargo test -p ironside-ui --lib --test app_controller_mobile --test app_controller_kernel_e2e"
+  if cargo test -p ironside-engine --locked --quiet >/dev/null 2>&1; then
+    report_pass "cargo test -p ironside-engine --locked"
   else
-    report_fail "cargo test -p ironside-ui --lib --test app_controller_mobile --test app_controller_kernel_e2e"
+    report_fail "cargo test -p ironside-engine --locked"
+  fi
+
+  if cargo test -p ironside-ui --lib --test app_controller_mobile --test mobile_input_gaps --test app_controller_kernel_e2e --locked --quiet >/dev/null 2>&1; then
+    report_pass "cargo test -p ironside-ui --lib --test app_controller_mobile --test mobile_input_gaps --test app_controller_kernel_e2e --locked"
+  else
+    report_fail "cargo test -p ironside-ui --lib --test app_controller_mobile --test mobile_input_gaps --test app_controller_kernel_e2e --locked"
   fi
 fi
 
@@ -196,9 +241,9 @@ fi
 # HarmonyOS probe
 if [[ -n "${OHOS_NDK_HOME:-}" && -d "${OHOS_NDK_HOME:-}" ]] \
   && has_target "aarch64-unknown-linux-ohos"; then
-  report_skip "HarmonyOS cross-check (OHOS NDK/target found, but crates/ui still depends unconditionally on winit; isolate desktop feature before OHOS linking)"
+  report_skip "HarmonyOS cross-check (OHOS NDK/target found; crates/ui desktop-winit is isolated, awaiting ironside-platform OHOS winit isolation for full linking)"
 else
-  report_skip "HarmonyOS cross-check (requires OHOS_NDK_HOME + aarch64-unknown-linux-ohos; note crates/ui currently rlib + winit)"
+  report_skip "HarmonyOS cross-check (requires OHOS_NDK_HOME + aarch64-unknown-linux-ohos; crates/ui supports staticlib/cdylib + --no-default-features --features bitmap)"
 fi
 
 echo ""

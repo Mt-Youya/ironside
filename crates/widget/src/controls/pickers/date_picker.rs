@@ -1,0 +1,276 @@
+//! Overlay-backed calendar [`DatePicker`] control.
+
+use std::rc::Rc;
+
+use ironside_core::component::{
+    BuildContext, Component, Event, EventPropagation, Key, OverlaySpec, PointerButton,
+    PointerEventKind, WidgetNode, WidgetSemantics,
+};
+use ironside_core::geometry::Insets;
+use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
+use ironside_core::style::{
+    Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
+};
+use ironside_reactivity::Signal;
+
+use crate::theme::current_theme_tokens;
+
+use super::calendar_grid::{CalendarPopupParams, DateCallback, build_calendar_popup};
+use super::simple_date::SimpleDate;
+
+fn is_activate_key(key: &Key) -> bool {
+    matches!(key, Key::Enter | Key::Space) || matches!(key, Key::Character(c) if c == " ")
+}
+
+/// Overlay-backed calendar [`DatePicker`] supporting month navigation, 7-column day grid,
+/// and keyboard Arrow/Enter/Escape interaction.
+pub struct DatePicker {
+    selected: Signal<SimpleDate>,
+    view_month: Signal<SimpleDate>,
+    focused_day: Signal<SimpleDate>,
+    open: Signal<bool>,
+    label: Option<String>,
+    width: f32,
+    on_change: Option<DateCallback>,
+    semantic_key: Option<SemanticKey>,
+}
+
+impl DatePicker {
+    pub fn new(selected: Signal<SimpleDate>) -> Self {
+        let initial = selected.get();
+        Self {
+            selected,
+            view_month: Signal::new(SimpleDate::new(initial.year, initial.month, 1)),
+            focused_day: Signal::new(initial),
+            open: Signal::new(false),
+            label: None,
+            width: 190.0,
+            on_change: None,
+            semantic_key: None,
+        }
+    }
+
+    pub fn open_signal(mut self, open: Signal<bool>) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width.max(120.0);
+        self
+    }
+
+    pub fn on_change(mut self, f: impl Fn(SimpleDate) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
+        self
+    }
+
+    pub fn semantic_key(mut self, key: SemanticKey) -> Self {
+        self.semantic_key = Some(key);
+        self
+    }
+}
+
+struct DateTrigger {
+    display: String,
+    is_open: bool,
+    width: f32,
+    focused_ring: bool,
+    selected: Signal<SimpleDate>,
+    view_month: Signal<SimpleDate>,
+    focused_day: Signal<SimpleDate>,
+    open: Signal<bool>,
+}
+
+impl Component for DateTrigger {
+    fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+        let selected = self.selected.clone();
+        let view_month = self.view_month.clone();
+        let focused_day = self.focused_day.clone();
+        let open = self.open.clone();
+        ctx.on_event(move |event| {
+            if let Event::Pointer(p) = event
+                && p.kind == PointerEventKind::Down
+                && p.button == PointerButton::Left
+            {
+                let next = !open.get();
+                if next {
+                    let cur = selected.get();
+                    focused_day.set(cur);
+                    view_month.set(SimpleDate::new(cur.year, cur.month, 1));
+                }
+                open.set(next);
+                EventPropagation::Stop
+            } else {
+                EventPropagation::Continue
+            }
+        });
+
+        let tokens = current_theme_tokens();
+        let chevron = if self.is_open { "▴" } else { "▾" };
+        WidgetNode::container(vec![
+            WidgetNode::text(self.display.clone()).with_style(Style {
+                color: Some(tokens.text_primary),
+                ..Style::empty()
+            }),
+            WidgetNode::text(chevron).with_style(Style {
+                color: Some(tokens.text_muted),
+                ..Style::empty()
+            }),
+        ])
+        .with_style(Style {
+            layout: Some(LayoutMode::Flex(FlexLayout {
+                direction: FlexDirection::Row,
+                main_align: FlexAlign::SpaceBetween,
+                cross_align: FlexAlign::Center,
+                gap: 8.0,
+            })),
+            width: Some(self.width),
+            padding: Some(Insets::new(6.0, 10.0, 6.0, 10.0)),
+            background_color: Some(tokens.surface_control),
+            border: Some(Border {
+                width: 1.0,
+                color: if self.focused_ring {
+                    tokens.border_focus
+                } else {
+                    tokens.border_normal
+                },
+                style: BorderStyle::Solid,
+            }),
+            corner_radius: Some(6.0),
+            cursor: Some(CursorShape::Pointer),
+            ..Style::default()
+        })
+    }
+}
+
+impl Component for DatePicker {
+    fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+        ctx.set_focusable(true);
+
+        let selected = self.selected.clone();
+        let view_month = self.view_month.clone();
+        let focused_day = self.focused_day.clone();
+        let open = self.open.clone();
+        let on_change = self.on_change.clone();
+
+        ctx.on_event(move |event| match event {
+            Event::Dismiss(_) => {
+                if open.get() {
+                    open.set(false);
+                    EventPropagation::Stop
+                } else {
+                    EventPropagation::Continue
+                }
+            }
+            Event::Keyboard(k) => {
+                if !open.get() {
+                    if is_activate_key(&k.key) || matches!(k.key, Key::ArrowDown) {
+                        let cur = selected.get();
+                        focused_day.set(cur);
+                        view_month.set(SimpleDate::new(cur.year, cur.month, 1));
+                        open.set(true);
+                        return EventPropagation::Stop;
+                    }
+                    return EventPropagation::Continue;
+                }
+                let step = match &k.key {
+                    Key::ArrowLeft => Some(-1),
+                    Key::ArrowRight => Some(1),
+                    Key::ArrowUp => Some(-7),
+                    Key::ArrowDown => Some(7),
+                    _ => None,
+                };
+                if let Some(delta) = step {
+                    let next = focused_day.get().add_days(delta);
+                    focused_day.set(next);
+                    view_month.set(SimpleDate::new(next.year, next.month, 1));
+                    return EventPropagation::Stop;
+                }
+                match &k.key {
+                    Key::PageUp => {
+                        let next = focused_day.get().prev_month();
+                        focused_day.set(next);
+                        view_month.set(SimpleDate::new(next.year, next.month, 1));
+                        EventPropagation::Stop
+                    }
+                    Key::PageDown => {
+                        let next = focused_day.get().next_month();
+                        focused_day.set(next);
+                        view_month.set(SimpleDate::new(next.year, next.month, 1));
+                        EventPropagation::Stop
+                    }
+                    Key::Escape => {
+                        open.set(false);
+                        EventPropagation::Stop
+                    }
+                    key if is_activate_key(key) => {
+                        let picked = focused_day.get();
+                        selected.set(picked);
+                        open.set(false);
+                        if let Some(cb) = &on_change {
+                            cb(picked);
+                        }
+                        EventPropagation::Stop
+                    }
+                    _ => EventPropagation::Continue,
+                }
+            }
+            _ => EventPropagation::Continue,
+        });
+
+        let cur_selected = self.selected.get();
+        let is_open = self.open.get();
+        let iso = cur_selected.format_iso();
+
+        let trigger = WidgetNode::keyed_component(
+            "date-trigger",
+            DateTrigger {
+                display: iso.clone(),
+                is_open,
+                width: self.width,
+                focused_ring: is_open || ctx.is_focused(),
+                selected: self.selected.clone(),
+                view_month: self.view_month.clone(),
+                focused_day: self.focused_day.clone(),
+                open: self.open.clone(),
+            },
+        );
+        let mut children = vec![trigger];
+
+        if is_open {
+            let popup = build_calendar_popup(CalendarPopupParams {
+                cur_selected,
+                view: self.view_month.get(),
+                focus: self.focused_day.get(),
+                selected: self.selected.clone(),
+                view_month: self.view_month.clone(),
+                focused_day: self.focused_day.clone(),
+                open: self.open.clone(),
+                on_change: self.on_change.clone(),
+                semantic_key: self.semantic_key.as_ref(),
+            });
+            children.push(WidgetNode::overlay(OverlaySpec::popover(), popup));
+        }
+
+        let mut root = WidgetNode::container(children);
+        if let Some(key) = &self.semantic_key {
+            let mut sem = WidgetSemantics::new(key.clone(), SemanticRole::Button)
+                .with_value(iso)
+                .with_state(SemanticState {
+                    expanded: Some(is_open),
+                    ..SemanticState::default()
+                });
+            if let Some(label) = &self.label {
+                sem = sem.with_label(label.clone());
+            }
+            root = root.semantics(sem);
+        }
+        root
+    }
+}

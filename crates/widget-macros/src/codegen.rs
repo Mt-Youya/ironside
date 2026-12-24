@@ -15,6 +15,28 @@ fn expand_node(node: &UiNode) -> TokenStream {
             let base = quote! { ::ironside_widget::WidgetNode::text(#expr) };
             apply_attrs(base, attrs)
         }
+        UiNode::RichText { expr, attrs } => {
+            let base = quote! { ::ironside_widget::WidgetNode::rich_text(#expr) };
+            apply_attrs(base, attrs)
+        }
+        UiNode::Image { id, alt, attrs } => {
+            let base = match alt {
+                Some(alt_expr) => {
+                    quote! { ::ironside_widget::WidgetNode::image_with_alt(#id, #alt_expr) }
+                }
+                None => quote! { ::ironside_widget::WidgetNode::image(#id) },
+            };
+            apply_attrs(base, attrs)
+        }
+        UiNode::VectorGraphic { expr, attrs } => {
+            let base = quote! { ::ironside_widget::WidgetNode::vector_graphic(#expr) };
+            apply_attrs(base, attrs)
+        }
+        UiNode::Overlay { spec, child, attrs } => {
+            let child_ts = expand_node(child);
+            let base = quote! { ::ironside_widget::WidgetNode::overlay(#spec, #child_ts) };
+            apply_attrs(base, attrs)
+        }
         UiNode::Placeholder { expr, attrs } => {
             let base = quote! { ::ironside_widget::WidgetNode::placeholder(#expr) };
             apply_attrs(base, attrs)
@@ -69,6 +91,59 @@ fn expand_child_push(child: &UiChild) -> TokenStream {
                     } else {
                         #(#else_stmts)*
                     }
+                }
+            }
+        }
+        UiChild::IfLet {
+            pat,
+            expr,
+            then_branch,
+            else_branch,
+        } => {
+            let then_stmts: Vec<TokenStream> = then_branch.iter().map(expand_child_push).collect();
+            if else_branch.is_empty() {
+                quote! {
+                    if let #pat = #expr {
+                        #(#then_stmts)*
+                    }
+                }
+            } else {
+                let else_stmts: Vec<TokenStream> =
+                    else_branch.iter().map(expand_child_push).collect();
+                quote! {
+                    if let #pat = #expr {
+                        #(#then_stmts)*
+                    } else {
+                        #(#else_stmts)*
+                    }
+                }
+            }
+        }
+        UiChild::Match { expr, arms } => {
+            let arm_ts: Vec<TokenStream> = arms
+                .iter()
+                .map(|arm| {
+                    let pat = &arm.pat;
+                    let body_stmts: Vec<TokenStream> =
+                        arm.body.iter().map(expand_child_push).collect();
+                    if let Some(guard) = &arm.guard {
+                        quote! {
+                            #pat if #guard => {
+                                #(#body_stmts)*
+                            }
+                        }
+                    } else {
+                        quote! {
+                            #pat => {
+                                #(#body_stmts)*
+                            }
+                        }
+                    }
+                })
+                .collect();
+            quote! {
+                match #expr {
+                    #(#arm_ts)*
                 }
             }
         }

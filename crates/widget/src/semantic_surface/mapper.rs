@@ -12,7 +12,9 @@ use crate::theme::current_theme_tokens;
 
 use super::SemanticViewContext;
 use super::media_widgets::{map_audio_or_track_node, map_vector_graphic_node, map_video_node};
-use super::widgets::{SemanticActionButton, SemanticCheckbox, SemanticTextInput};
+use super::widgets::{
+    SemanticActionButton, SemanticCheckbox, SemanticStepperControl, SemanticTextInput,
+};
 
 pub(super) fn map_semantic_node(node: &SemanticNode, ctx: &SemanticViewContext) -> WidgetNode {
     let widget = if let Some(override_fn) = ctx.override_for(&node.key) {
@@ -306,11 +308,16 @@ fn map_default_semantic_node(node: &SemanticNode, ctx: &SemanticViewContext) -> 
         SemanticRole::Button
         | SemanticRole::Tab
         | SemanticRole::MenuItem
-        | SemanticRole::Select
-        | SemanticRole::Slider
-        | SemanticRole::SpinButton => WidgetNode::keyed_component(
+        | SemanticRole::Select => WidgetNode::keyed_component(
             node.key.to_string(),
             SemanticActionButton {
+                node: node.clone(),
+                view_ctx: ctx.clone(),
+            },
+        ),
+        SemanticRole::Slider | SemanticRole::SpinButton => WidgetNode::keyed_component(
+            node.key.to_string(),
+            SemanticStepperControl {
                 node: node.clone(),
                 view_ctx: ctx.clone(),
             },

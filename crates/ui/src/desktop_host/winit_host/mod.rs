@@ -1,20 +1,25 @@
 //! Multi-window `winit` desktop GPU host (`WinitHost`) and UI-thread window manager context.
 
+mod input;
 mod runner;
 mod window_state;
 
 use std::time::Instant;
 
 use ironside_core::component::Component;
-use ironside_core::types::Error;
+use ironside_core::types::{Error, WidgetId};
 use ironside_engine::bitmap::BitmapTextureRegistry;
-use ironside_engine::runtime::Modifiers as KeyModifiers;
+use ironside_engine::runtime::{DropPayload, Modifiers as KeyModifiers};
 use ironside_kernel::KernelSubscription;
 use ironside_platform::{
-    WindowConfig, WindowControlError, WindowController, WindowHandle, WinitWindowController,
+    DeepLinkUri, DesktopNativeViewHost, NativeCustomViewState, NativeIslandCapability,
+    NativeIslandError, NativeIslandManager, NativeTextInputState, NativeViewHost,
+    TaskbarProgressState, WindowConfig, WindowControlError, WindowController, WindowHandle,
+    WinitWindowController, parse_launch_deep_links,
 };
 use ironside_widget::SystemColorScheme;
 use winit::dpi::LogicalSize;
+use winit::event::TouchPhase;
 #[cfg(feature = "a11y-accesskit")]
 use winit::event_loop::EventLoopProxy;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -24,7 +29,7 @@ use super::DesktopApp;
 use super::extensions::{
     DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, WindowClosedHook,
 };
-use runner::WinitRunner;
+use runner::{NativeIslandSyncHook, WinitRunner};
 use window_state::{CreateWindowParams, HostWindow, WindowTable};
 
 pub struct WinitHost;
@@ -52,6 +57,36 @@ impl WinitHost {
         sync: Option<ironside_widget::semantic_surface::KernelSurfaceSync>,
         hooks: HostExtensionHooks<E>,
     ) -> std::result::Result<(), Error> {
+        Self::run_inner(config, root, sync, hooks, None)
+    }
+
+    /// Runs the multi-window desktop GPU host with an automatic Native View Island sync callback
+    /// backed by [`DesktopNativeViewHost`], invoked after frames, resizes, and native edit wakeups.
+    pub fn run_with_native_islands<C, E, F>(
+        config: WindowConfig,
+        root: C,
+        sync: Option<ironside_widget::semantic_surface::KernelSurfaceSync>,
+        hooks: HostExtensionHooks<E>,
+        on_sync_islands: F,
+    ) -> std::result::Result<(), Error>
+    where
+        C: Component,
+        E: Send + 'static,
+        F: FnMut(WindowHandle, &mut DesktopApp, &mut NativeIslandManager<DesktopNativeViewHost>)
+            + 'static,
+    {
+        Self::run_inner(config, root, sync, hooks, Some(Box::new(on_sync_islands)))
+    }
+
+    fn run_inner<C: Component, E: Send + 'static>(
+        config: WindowConfig,
+        root: C,
+        sync: Option<ironside_widget::semantic_surface::KernelSurfaceSync>,
+        hooks: HostExtensionHooks<E>,
+        native_island_sync: Option<NativeIslandSyncHook>,
+    ) -> std::result::Result<(), Error> {
+        #[cfg(feature = "debug")]
+        let _debug_guard = ironside_devtools::DebugModeGuard::from_env(&config.title);
         let event_loop = EventLoop::<DesktopWakeEvent<E>>::with_user_event()
             .build()
             .map_err(|err| Error::PlatformError(format!("failed to create event loop: {err}")))?;
@@ -77,12 +112,12 @@ impl WinitHost {
             sync,
             proxy,
             hooks,
+            native_island_sync,
             #[cfg(feature = "a11y-accesskit")]
             a11y_proxy,
             table: WindowTable::new(),
             modifiers: KeyModifiers::default(),
             started_at: Instant::now(),
-            next_drop_handle: 1,
             startup_error: None,
         };
 
@@ -94,6 +129,102 @@ impl WinitHost {
             return Err(err);
         }
         Ok(())
+    }
+
+    /// Synchronizes Native View Islands against a [`DesktopApp`], automatically hiding islands
+    /// occluded by active modal or intersecting non-modal overlays (ADR-0017 §9).
+    pub fn sync_native_islands<H: NativeViewHost>(
+        app: &DesktopApp,
+        manager: &mut NativeIslandManager<H>,
+        desired: &[NativeTextInputState],
+    ) {
+        app.sync_native_islands(manager, desired);
+    }
+
+    /// Synchronizes general custom Native View Islands (WebView, video, map, plugin views) while
+    /// hiding views occluded by active modal or intersecting non-modal overlays.
+    pub fn sync_custom_native_islands<H: NativeViewHost>(
+        app: &DesktopApp,
+        manager: &mut NativeIslandManager<H>,
+        desired: &[NativeCustomViewState],
+    ) -> std::result::Result<(), NativeIslandError> {
+        let has_modal = app.has_modal_overlay();
+        let non_modal_rects = app.non_modal_overlay_rects();
+        manager.sync_custom_views(desired, has_modal, &non_modal_rects)
+    }
+
+    /// Dispatches a `winit` touch event into a [`DesktopApp`] as [`PointerType::Touch`].
+    pub fn dispatch_touch(
+        app: &mut DesktopApp,
+        phase: TouchPhase,
+        physical_x: f64,
+        physical_y: f64,
+        modifiers: KeyModifiers,
+    ) -> bool {
+        input::dispatch_touch_to_app(app, phase, physical_x, physical_y, modifiers)
+    }
+
+    /// Dispatches a `winit` trackpad pinch gesture into [`DesktopApp`] at `physical_pos`.
+    pub fn dispatch_pinch_gesture(
+        app: &mut DesktopApp,
+        physical_pos: (f64, f64),
+        delta: f64,
+        modifiers: KeyModifiers,
+    ) -> bool {
+        input::dispatch_pinch_gesture_to_app(app, physical_pos, delta, modifiers)
+    }
+
+    /// Dispatches a `winit` trackpad rotation gesture (`delta_degrees`) into [`DesktopApp`] at
+    /// `physical_pos`.
+    pub fn dispatch_rotation_gesture(
+        app: &mut DesktopApp,
+        physical_pos: (f64, f64),
+        delta_degrees: f32,
+        modifiers: KeyModifiers,
+    ) -> bool {
+        input::dispatch_rotation_gesture_to_app(app, physical_pos, delta_degrees, modifiers)
+    }
+
+    /// Parses a single RFC 3986 deep-link URI delivered by the host OS.
+    pub fn parse_deep_link(raw: &str) -> std::result::Result<DeepLinkUri, String> {
+        DeepLinkUri::parse(raw)
+    }
+
+    /// Extracts deep-link URIs matching `allowed_schemes` from desktop launch arguments (`argv`).
+    pub fn extract_launch_deep_links(
+        args: &[String],
+        allowed_schemes: &[&str],
+    ) -> Vec<DeepLinkUri> {
+        parse_launch_deep_links(args, allowed_schemes)
+    }
+
+    /// Classifies raw dropped UTF-8 text or `text/uri-list` payloads via `ironside_platform::drop`.
+    pub fn classify_drop_text(raw: &str, start_handle: u64) -> Option<DropPayload> {
+        input::classify_desktop_drop_text(raw, start_handle)
+    }
+
+    /// Classifies and dispatches a raw text or URI-list drop into [`DesktopApp`].
+    pub fn dispatch_dropped_text(
+        app: &mut DesktopApp,
+        physical_pos: (f64, f64),
+        raw: &str,
+        is_drop: bool,
+        start_handle: u64,
+    ) -> bool {
+        let Some(payload) = input::classify_desktop_drop_text(raw, start_handle) else {
+            return false;
+        };
+        input::dispatch_drop_payload_to_app(app, physical_pos, payload, is_drop)
+    }
+
+    /// Decodes and dispatches an AccessKit action request against any [`DesktopApp`] (kernel-backed
+    /// or standalone plain `Component` window).
+    #[cfg(feature = "a11y-accesskit")]
+    pub fn dispatch_accesskit_action(
+        app: &mut DesktopApp,
+        req: &ironside_platform::a11y::accesskit::ActionRequest,
+    ) -> bool {
+        input::apply_accesskit_action(app, req)
     }
 }
 
@@ -161,6 +292,65 @@ impl<'a, E: Send + 'static> MultiWindowContext<'a, E> {
         self.table.get_mut_by_handle(handle).map(|w| &mut w.app)
     }
 
+    /// Lazily attaches a [`DesktopNativeViewHost`] to `handle` and returns its capability report.
+    pub fn attach_native_islands(
+        &mut self,
+        handle: WindowHandle,
+    ) -> Option<NativeIslandCapability> {
+        self.table
+            .get_mut_by_handle(handle)
+            .map(HostWindow::attach_native_islands)
+    }
+
+    /// Synchronizes Native View Islands for `handle`, hiding islands occluded by overlays.
+    pub fn sync_native_islands(
+        &mut self,
+        handle: WindowHandle,
+        desired: &[NativeTextInputState],
+    ) -> Option<NativeIslandCapability> {
+        self.table
+            .get_mut_by_handle(handle)
+            .map(|w| w.sync_native_islands(desired))
+    }
+
+    /// Drains deduplicated native text updates from `handle`'s attached Native View Islands.
+    pub fn poll_native_island_events(&mut self, handle: WindowHandle) -> Vec<(WidgetId, String)> {
+        self.table
+            .get_mut_by_handle(handle)
+            .map_or_else(Vec::new, HostWindow::poll_native_island_events)
+    }
+
+    pub fn native_islands(
+        &self,
+        handle: WindowHandle,
+    ) -> Option<&NativeIslandManager<DesktopNativeViewHost>> {
+        self.table
+            .get_by_handle(handle)
+            .and_then(|w| w.native_islands.as_ref())
+    }
+
+    pub fn native_islands_mut(
+        &mut self,
+        handle: WindowHandle,
+    ) -> Option<&mut NativeIslandManager<DesktopNativeViewHost>> {
+        self.table
+            .get_mut_by_handle(handle)
+            .and_then(|w| w.native_islands.as_mut())
+    }
+
+    /// Classifies and dispatches a raw text or `text/uri-list` drop into `handle`.
+    pub fn dispatch_dropped_text(
+        &mut self,
+        handle: WindowHandle,
+        raw: &str,
+        is_drop: bool,
+    ) -> bool {
+        let drop_handle = self.table.allocate_drop_handle();
+        self.table
+            .get_mut_by_handle(handle)
+            .is_some_and(|w| w.dispatch_text_drop(raw, is_drop, drop_handle))
+    }
+
     fn require_controller(
         &self,
         handle: WindowHandle,
@@ -191,6 +381,23 @@ impl<'a, E: Send + 'static> MultiWindowContext<'a, E> {
         title: &str,
     ) -> Result<(), WindowControlError> {
         self.require_controller(handle)?.set_title(title)
+    }
+
+    pub fn request_user_attention(
+        &self,
+        handle: WindowHandle,
+        critical: bool,
+    ) -> Result<(), WindowControlError> {
+        self.require_controller(handle)?
+            .request_user_attention(critical)
+    }
+
+    pub fn set_taskbar_progress(
+        &self,
+        handle: WindowHandle,
+        state: TaskbarProgressState,
+    ) -> Result<(), WindowControlError> {
+        self.require_controller(handle)?.set_taskbar_progress(state)
     }
 
     pub fn request_redraw(&self, handle: WindowHandle) {

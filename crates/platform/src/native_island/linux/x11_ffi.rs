@@ -5,16 +5,18 @@ use std::collections::HashMap;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt, CreateGCAux,
-    CreateWindowAux, EventMask, Gcontext, InputFocus, KeyButMask, PropMode, Rectangle, Segment,
-    Window, WindowClass,
+    Atom, AtomEnum, ChangeWindowAttributesAux, Char2b, ConfigureWindowAux, ConnectionExt,
+    CreateGCAux, CreateWindowAux, EventMask, Gcontext, InputFocus, KeyButMask, PropMode, Rectangle,
+    Segment, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as WrapperConnectionExt;
 use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME};
 
 use super::super::NativeIslandError;
-use super::model::{X11Backend, X11KeyInput, X11RawEvent, map_keysym_to_input};
+use super::model::{
+    X11Backend, X11KeyInput, X11RawEvent, encode_x11_char2b_pairs, map_keysym_to_input,
+};
 
 const XEMBED_VERSION: u32 = 0;
 const XEMBED_MAPPED: u32 = 1;
@@ -135,16 +137,10 @@ impl RealX11Backend {
     }
 }
 
-fn to_ascii_display_bytes(text: &str) -> Vec<u8> {
-    text.chars()
-        .take(200)
-        .map(|ch| {
-            if ch.is_ascii() && !ch.is_ascii_control() {
-                ch as u8
-            } else {
-                b'?'
-            }
-        })
+fn to_x11_char2b_display(text: &str) -> Vec<Char2b> {
+    encode_x11_char2b_pairs(text)
+        .into_iter()
+        .map(|[byte1, byte2]| Char2b { byte1, byte2 })
         .collect()
 }
 
@@ -297,12 +293,12 @@ impl X11Backend for RealX11Backend {
         }
 
         let display_source = if text.is_empty() { placeholder } else { text };
-        let display_bytes = to_ascii_display_bytes(display_source);
+        let display_chars = to_x11_char2b_display(display_source);
         let baseline_y = (i16::try_from(h).unwrap_or(24) / 2).saturating_add(4);
-        if !display_bytes.is_empty() {
+        if !display_chars.is_empty() {
             let _ = self
                 .conn
-                .image_text8(window, entry.fg_gc, 8, baseline_y, &display_bytes);
+                .image_text16(window, entry.fg_gc, 8, baseline_y, &display_chars);
         }
 
         if focused {

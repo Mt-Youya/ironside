@@ -4,18 +4,19 @@
 //! `RenderScene`.
 
 mod a11y;
-#[cfg(not(target_arch = "wasm32"))]
+mod debug_overlay;
+#[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 mod extensions;
+#[cfg(feature = "desktop-winit")]
 mod key_map;
+#[cfg(feature = "desktop-winit")]
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod web_host;
 pub mod window_registry;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 mod winit_host;
 
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use ironside_core::component::Component;
 use ironside_core::geometry::{Point, Rect, Size};
@@ -31,20 +32,23 @@ use ironside_engine::runtime::{
 use ironside_reactivity::{ReadSignal, Signal, split_signal};
 use ironside_render_gpu::{CosmicTextMeasurer, GpuRenderer};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 pub use extensions::{DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, WindowHostCommand};
 pub use ironside_platform::{
     TaskbarProgressState, WebWindowController, WindowControlError, WindowController, WindowHandle,
     WinitWindowController,
 };
+#[cfg(feature = "desktop-winit")]
 pub use key_map::map_winit_key_event;
+#[cfg(feature = "desktop-winit")]
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use web_host::{WebHost, WebWakeEvent};
 pub use window_registry::{CloseAction, WindowEntry, WindowRegistry, WindowRegistryError};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 pub use winit_host::{MultiWindowContext, WinitHost};
 
 use a11y::DesktopA11yBridge;
+pub use debug_overlay::DebugOverlayState;
 
 /// Windowless on-demand redraw coordinator bridging `Runtime`, `LayoutTree`, and `SceneBuilder`.
 ///
@@ -64,12 +68,17 @@ pub struct DesktopApp {
     a11y: Option<DesktopA11yBridge>,
     bitmap_registry: BitmapTextureRegistry,
     bitmap_sync: BitmapSyncState,
+    debug_overlay: DebugOverlayState,
 }
 
 impl DesktopApp {
     /// Mounts `root`, computes the initial layout, and marks the first frame for redraw.
     pub fn new<C: Component>(root: C, logical_size: Size<f32>, scale_factor: f32) -> Self {
         let mut runtime = Runtime::new();
+        #[cfg(all(feature = "desktop-clipboard", not(target_arch = "wasm32")))]
+        if let Some(sys_clip) = ironside_platform::desktop_services::SystemClipboard::try_new() {
+            runtime.set_clipboard(std::sync::Arc::new(sys_clip));
+        }
         let pending_changes = Rc::new(RefCell::new(WidgetChanges::default()));
         let sink = Rc::clone(&pending_changes);
         let _change_sub = runtime.subscribe_changes(move |changes| {
@@ -103,9 +112,10 @@ impl DesktopApp {
             viewport_size: Signal::new(logical_size),
             scale_factor: scale,
             needs_redraw: true,
-            a11y: None,
+            a11y: Some(DesktopA11yBridge::standalone()),
             bitmap_registry: BitmapTextureRegistry::new(),
             bitmap_sync: BitmapSyncState::new(),
+            debug_overlay: DebugOverlayState::new(),
         }
     }
 
@@ -243,11 +253,13 @@ impl DesktopApp {
         } else {
             kind
         };
-        let _ = self.runtime.dispatch_pointer(
+        let _ = self.runtime.dispatch_pointer_with_layout(
+            &self.layout,
             hit,
             PointerEvent {
                 widget_id: hit.unwrap_or(fallback_id),
                 position: (logical.x, logical.y),
+                local_position: None,
                 button,
                 kind: event_kind,
                 pointer_type,
@@ -256,6 +268,7 @@ impl DesktopApp {
                 modifiers,
             },
         );
+        self.runtime.sync_declarative_transitions();
         self.flush_changes()
     }
 
@@ -320,6 +333,7 @@ impl DesktopApp {
     }
 
     pub fn advance_time(&mut self, now: Duration) -> bool {
+        self.debug_overlay.record_frame_timestamp(now);
         let fired = self.runtime.advance_time(now);
         self.flush_changes() || fired > 0
     }
@@ -361,6 +375,10 @@ impl DesktopApp {
     }
 
     pub fn handle_keyboard(&mut self, key: Key, modifiers: KeyModifiers) -> bool {
+        if key == Key::F(12) && modifiers == KeyModifiers::default() {
+            self.toggle_debug_overlay();
+            return true;
+        }
         let _ = self.runtime.dispatch_keyboard(key, modifiers);
         self.flush_changes()
     }
@@ -406,7 +424,14 @@ impl DesktopApp {
             return None;
         }
         self.needs_redraw = false;
-        SceneBuilder::build_for_runtime(&self.runtime, &self.layout)
+        let mut scene = SceneBuilder::build_for_runtime_with_measurer(
+            &self.runtime,
+            &self.layout,
+            &self.measurer,
+        )?;
+        self.debug_overlay
+            .append_to_scene(&self.runtime, &self.layout, &mut scene);
+        Some(scene)
     }
 
     pub fn needs_redraw(&self) -> bool {

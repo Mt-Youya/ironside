@@ -20,9 +20,22 @@ pub type IronsideRedrawCallback = extern "C" fn(*mut c_void);
 /// `KernelSubscription` has been dropped and all in-flight redraw callbacks have returned.
 pub type IronsideUserDataRelease = extern "C" fn(*mut c_void);
 
-struct FfiCallbackGuard {
+pub(super) struct FfiCallbackGuard {
     user_data: *mut c_void,
     release_fn: Option<IronsideUserDataRelease>,
+}
+
+impl FfiCallbackGuard {
+    pub(super) fn new(user_data: *mut c_void, release_fn: Option<IronsideUserDataRelease>) -> Self {
+        Self {
+            user_data,
+            release_fn,
+        }
+    }
+
+    pub(super) fn user_data(&self) -> *mut c_void {
+        self.user_data
+    }
 }
 
 // SAFETY: The FFI registrant guarantees `user_data` is safe to pass across threads to `callback`
@@ -221,4 +234,87 @@ pub unsafe extern "C" fn ironside_app_decide_approval(
         Ok(_) => 0,
         Err(_) => -2,
     }
+}
+
+/// Exports the current accessibility tree snapshot as a NUL-terminated UTF-8 JSON object
+/// (`A11ySnapshotDto`), or returns `NULL` on error. Caller MUST free via [`ironside_string_free`].
+///
+/// # Safety
+/// `handle` must be null or a valid UI-thread [`IronsideAppHandle`] pointer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ironside_app_export_a11y_snapshot_json(
+    handle: *const IronsideAppHandle,
+) -> *mut c_char {
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Caller guarantees shared UI-thread read access to `handle`.
+    let handle = unsafe { &*handle };
+    let Some(snap) = handle.controller.export_a11y_snapshot() else {
+        return ptr::null_mut();
+    };
+    let Ok(json) = serde_json::to_string(&snap) else {
+        return ptr::null_mut();
+    };
+    let Ok(cstr) = CString::new(json) else {
+        return ptr::null_mut();
+    };
+    cstr.into_raw()
+}
+
+/// Dispatches an accessibility action encoded as a UTF-8 JSON [`ironside_core::a11y::A11yActionRequestDto`]
+/// (`0` ok, `-1` invalid arg/JSON, `-2` dispatch error).
+///
+/// # Safety
+/// `handle` must be null or a valid UI-thread [`IronsideAppHandle`] pointer; `json_ptr` must be
+/// valid for `json_len` readable bytes when `json_len > 0`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ironside_app_dispatch_a11y_action_json(
+    handle: *mut IronsideAppHandle,
+    json_ptr: *const u8,
+    json_len: usize,
+) -> i32 {
+    if handle.is_null() || json_ptr.is_null() || json_len == 0 {
+        return -1;
+    }
+    // SAFETY: Caller guarantees `json_ptr` is readable for `json_len` bytes.
+    let bytes = unsafe { slice::from_raw_parts(json_ptr, json_len) };
+    let Ok(req) = serde_json::from_slice::<ironside_core::a11y::A11yActionRequestDto>(bytes) else {
+        return -1;
+    };
+    // SAFETY: Caller guarantees exclusive UI-thread access to `handle`.
+    let handle = unsafe { &mut *handle };
+    match handle.controller.dispatch_a11y_action(req) {
+        Ok(_) => 0,
+        Err(_) => -2,
+    }
+}
+
+/// Exports a headless UI debug snapshot (`UiDebugSnapshot` + `TreeDoctor` findings when compiled
+/// with `--features debug`, or compact viewport/widget/focus JSON otherwise) as a NUL-terminated
+/// UTF-8 JSON string, or `NULL` on null/uninitialized handle. Caller MUST free via
+/// [`ironside_string_free`].
+///
+/// # Safety
+/// `handle` must be null or a valid UI-thread [`IronsideAppHandle`] pointer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ironside_app_debug_snapshot_json(
+    handle: *const IronsideAppHandle,
+) -> *mut c_char {
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Caller guarantees shared UI-thread read access to `handle`.
+    let handle = unsafe { &*handle };
+    let Some(app) = handle.controller.app() else {
+        return ptr::null_mut();
+    };
+    let json = app.debug_snapshot_json();
+    let Ok(cstr) = CString::new(json) else {
+        return ptr::null_mut();
+    };
+    cstr.into_raw()
 }

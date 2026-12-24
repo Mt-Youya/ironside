@@ -3,6 +3,7 @@
 mod input;
 mod kernel;
 mod mobile_input;
+mod mobile_physics;
 #[cfg(test)]
 mod tests;
 
@@ -14,12 +15,17 @@ use std::sync::{
 use ironside_core::component::Component;
 use ironside_core::geometry::Size;
 use ironside_core::types::Error;
-use ironside_render_gpu::{GpuRenderer, HeadlessFrame, SurfaceTarget};
+use ironside_render_gpu::{GpuRenderer, HeadlessFrame, SurfaceTarget, SurfaceTargetUnsafe};
 
 use crate::desktop_host::DesktopApp;
 
 pub use kernel::RedrawCallback;
 pub use mobile_input::{SafeAreaInsets, SoftKeyboardCallback};
+pub use mobile_physics::{
+    HapticCallback, HapticFeedbackKind, OVERSCROLL_MAX_LOGICAL_PX, OVERSCROLL_RESISTANCE,
+    OVERSCROLL_SETTLE_THRESHOLD_PX, OVERSCROLL_SPRING_DECAY_PER_SEC, OrientationCallback,
+    ScreenOrientation,
+};
 
 use kernel::KernelAttachment;
 use mobile_input::MobileInputState;
@@ -141,7 +147,53 @@ impl AppController {
         Ok(())
     }
 
+    /// Attaches a raw native surface (`CAMetalLayer`, `ANativeWindow`, or `OHNativeWindow`) via
+    /// [`SurfaceTargetUnsafe`] and transitions to [`AppLifecycleState::Active`].
+    ///
+    /// # Safety
+    /// The underlying native surface pointer inside `target` must remain valid until
+    /// [`Self::detach_surface`] or [`Drop`].
+    #[allow(unsafe_code)]
+    pub unsafe fn attach_surface_unsafe(
+        &mut self,
+        target: SurfaceTargetUnsafe,
+        physical_width: u32,
+        physical_height: u32,
+        scale_factor: f32,
+    ) -> Result<(), Error> {
+        let Some(app) = self.app.as_mut() else {
+            return Err(Error::PlatformError(
+                "AppController::attach_surface_unsafe called before start()".into(),
+            ));
+        };
+        app.handle_resize(physical_width, physical_height, scale_factor);
+        // SAFETY: Caller guarantees the native surface handle outlives the renderer until detach.
+        let gpu = unsafe {
+            GpuRenderer::new_with_surface_unsafe(target, app.logical_size(), app.scale_factor())
+        }?;
+        self.backend = Some(RenderBackend::LiveSurface(gpu));
+        self.activate_and_sync();
+        Ok(())
+    }
+
+    /// Reattaches a raw native surface after backgrounding, force-syncs the kernel snapshot, and
+    /// schedules a full redraw.
+    ///
+    /// # Safety
+    /// Same lifetime contract as [`Self::attach_surface_unsafe`].
+    #[allow(unsafe_code)]
+    pub unsafe fn resume_surface_unsafe(
+        &mut self,
+        target: SurfaceTargetUnsafe,
+        physical_width: u32,
+        physical_height: u32,
+        scale_factor: f32,
+    ) -> Result<(), Error> {
+        unsafe { self.attach_surface_unsafe(target, physical_width, physical_height, scale_factor) }
+    }
+
     pub fn resize(&mut self, physical_width: u32, physical_height: u32, scale_factor: f32) {
+        let prev_orientation = self.orientation();
         let Some(app) = self.app.as_mut() else {
             return;
         };
@@ -149,6 +201,11 @@ impl AppController {
         if let Some(RenderBackend::LiveSurface(gpu)) = self.backend.as_mut() {
             gpu.resize(app.logical_size(), app.scale_factor());
         }
+        let next_orientation = self.orientation();
+        if next_orientation != prev_orientation {
+            self.notify_orientation_change(next_orientation);
+        }
+        let _ = self.apply_mobile_viewport_offset();
     }
 
     /// Syncs pending kernel updates and renders a frame when dirty; returns `Ok(None)` when
@@ -196,6 +253,8 @@ impl AppController {
         }
         self.backend = None;
         self.touch_active = false;
+        self.mobile.reset_interaction();
+        let _ = self.apply_mobile_viewport_offset();
         self.state = AppLifecycleState::Paused;
     }
 
@@ -261,6 +320,9 @@ impl Drop for AppController {
             let _ = attachment.sync.release_active_leases();
         }
         self.redraw_callback = None;
+        self.mobile.haptic_callback = None;
+        self.mobile.orientation_callback = None;
+        self.mobile.soft_keyboard_callback = None;
         self.backend = None;
         self.kernel = None;
         self.app = None;

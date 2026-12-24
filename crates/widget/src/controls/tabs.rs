@@ -9,15 +9,11 @@ use ironside_core::component::{
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
-    Border, BorderStyle, Color, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode,
-    Style,
+    Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
 };
 use ironside_reactivity::Signal;
 
-const BG_TAB_IDLE: Color = Color::rgb(30, 41, 59);
-const BG_TAB_ACTIVE: Color = Color::rgb(59, 130, 246);
-const BG_PANEL: Color = Color::rgb(15, 23, 42);
-const BORDER_COLOR: Color = Color::rgb(71, 85, 105);
+use crate::theme::current_theme_tokens;
 
 type TabContentBuilder = Rc<dyn Fn(&mut BuildContext) -> WidgetNode>;
 type TabChangeCallback = Rc<dyn Fn(String)>;
@@ -94,7 +90,8 @@ impl Component for TabButton {
                     p.kind == PointerEventKind::Down && p.button == PointerButton::Left
                 }
                 Event::Keyboard(k) => {
-                    matches!(k.key, Key::Enter) || matches!(&k.key, Key::Character(c) if c == " ")
+                    matches!(k.key, Key::Enter | Key::Space)
+                        || matches!(&k.key, Key::Character(c) if c == " ")
                 }
                 _ => false,
             };
@@ -109,19 +106,24 @@ impl Component for TabButton {
             }
         });
 
+        let tokens = current_theme_tokens();
         let mut node =
             WidgetNode::container(vec![WidgetNode::text(self.label.clone()).with_style(
                 Style {
-                    color: Some(Color::white()),
+                    color: Some(if self.is_active {
+                        tokens.text_on_accent
+                    } else {
+                        tokens.text_primary
+                    }),
                     ..Style::empty()
                 },
             )])
             .with_style(Style {
                 padding: Some(Insets::new(6.0, 12.0, 6.0, 12.0)),
                 background_color: Some(if self.is_active {
-                    BG_TAB_ACTIVE
+                    tokens.accent_primary
                 } else {
-                    BG_TAB_IDLE
+                    tokens.surface_control
                 }),
                 corner_radius: Some(4.0),
                 cursor: Some(CursorShape::Pointer),
@@ -180,6 +182,7 @@ impl Component for Tabs {
             EventPropagation::Stop
         });
 
+        let tokens = current_theme_tokens();
         let active_id = self.active.get();
         let mut tab_buttons = Vec::with_capacity(self.items.len());
         let mut active_item: Option<&TabItem> = None;
@@ -227,10 +230,10 @@ impl Component for Tabs {
 
         let mut panel = WidgetNode::container(vec![panel_body]).with_style(Style {
             padding: Some(Insets::all(8.0)),
-            background_color: Some(BG_PANEL),
+            background_color: Some(tokens.surface_panel),
             border: Some(Border {
                 width: 1.0,
-                color: BORDER_COLOR,
+                color: tokens.border_normal,
                 style: BorderStyle::Solid,
             }),
             corner_radius: Some(4.0),

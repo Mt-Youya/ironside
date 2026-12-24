@@ -1,28 +1,23 @@
-//! Per-window GPU surface, `DesktopApp`, input handling, and multi-window lifecycle table.
+//! Per-window GPU surface, `DesktopApp`, native view islands, and multi-window lifecycle table.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use ironside_core::component::Component;
 use ironside_core::geometry::Size;
-use ironside_core::types::Error;
+use ironside_core::types::{Error, WidgetId};
 use ironside_engine::bitmap::BitmapTextureRegistry;
-use ironside_engine::runtime::{
-    DropPayload, DroppedFile, ExternalDropKind, ImeEventKind, Modifiers as KeyModifiers,
-    PointerButton, PointerEventKind, PointerType, ScrollDelta,
-};
 #[cfg(feature = "a11y-accesskit")]
-use ironside_platform::{AccessKitAdapterEvent, WinitAccessKitAdapter, from_accesskit_action};
+use ironside_platform::WinitAccessKitAdapter;
 use ironside_platform::{
-    WindowConfig, WindowHandle, WinitWindowController, map_winit_mouse_button,
+    DesktopNativeViewHost, NativeIslandCapability, NativeIslandManager, NativeTextInputState,
+    WindowConfig, WindowHandle, WinitWindowController,
 };
 use ironside_render_gpu::GpuRenderer;
 use ironside_widget::semantic_surface::KernelSurfaceSync;
 use ironside_widget::set_system_color_scheme;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
 #[cfg(feature = "a11y-accesskit")]
 use winit::event_loop::EventLoopProxy;
@@ -31,8 +26,8 @@ use winit::window::{Window, WindowId};
 use super::{BoxedRoot, build_window_attributes, map_winit_theme};
 #[cfg(feature = "a11y-accesskit")]
 use crate::desktop_host::extensions::DesktopWakeEvent;
-use crate::desktop_host::extensions::{DesktopEventProxy, WindowClosedHook, map_cursor_icon};
-use crate::desktop_host::{DesktopApp, map_winit_key_event, sanitize_scale};
+use crate::desktop_host::extensions::{DesktopEventProxy, WindowClosedHook};
+use crate::desktop_host::{DesktopApp, sanitize_scale};
 
 pub(super) struct CreateWindowParams<'a, E: Send + 'static> {
     pub(super) handle: WindowHandle,
@@ -52,6 +47,7 @@ pub(super) struct WindowTable {
     handle_to_id: BTreeMap<WindowHandle, WindowId>,
     primary_handle: Option<WindowHandle>,
     next_handle: u64,
+    next_drop_handle: u64,
 }
 
 impl WindowTable {
@@ -61,12 +57,19 @@ impl WindowTable {
             handle_to_id: BTreeMap::new(),
             primary_handle: None,
             next_handle: 1,
+            next_drop_handle: 1,
         }
     }
 
     pub(super) fn allocate_handle(&mut self) -> WindowHandle {
         let handle = WindowHandle(self.next_handle);
         self.next_handle += 1;
+        handle
+    }
+
+    pub(super) fn allocate_drop_handle(&mut self) -> u64 {
+        let handle = self.next_drop_handle;
+        self.next_drop_handle += 1;
         handle
     }
 
@@ -86,6 +89,10 @@ impl WindowTable {
 
     pub(super) fn handles(&self) -> Vec<WindowHandle> {
         self.handle_to_id.keys().copied().collect()
+    }
+
+    pub(super) fn window_ids(&self) -> Vec<WindowId> {
+        self.windows.keys().copied().collect()
     }
 
     pub(super) fn get(&self, id: WindowId) -> Option<&HostWindow> {
@@ -166,6 +173,9 @@ impl WindowTable {
 pub(super) struct HostWindow {
     pub(super) handle: WindowHandle,
     pub(super) is_primary: bool,
+    // Declared before `window` so native child views tear down before the parent window drops.
+    pub(super) native_islands: Option<NativeIslandManager<DesktopNativeViewHost>>,
+    wake_ui_tasks: Arc<dyn Fn() + Send + Sync>,
     pub(super) window: Arc<Window>,
     pub(super) controller: WinitWindowController,
     pub(super) renderer: GpuRenderer,
@@ -210,10 +220,12 @@ impl HostWindow {
         if let Some(registry) = params.shared_bitmaps {
             app.set_bitmap_registry(registry);
         }
-        let wake = params.proxy.clone();
-        app.ui_proxy().set_wakeup(move || {
-            let _ = wake.wake_ui_tasks();
+        let wake_proxy = params.proxy.clone();
+        let wake_ui_tasks: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = wake_proxy.wake_ui_tasks();
         });
+        let wake_for_app = Arc::clone(&wake_ui_tasks);
+        app.ui_proxy().set_wakeup(move || wake_for_app());
         app.focus_next();
 
         #[cfg(feature = "a11y-accesskit")]
@@ -237,6 +249,8 @@ impl HostWindow {
         Ok(Self {
             handle: params.handle,
             is_primary: params.is_primary,
+            native_islands: None,
+            wake_ui_tasks,
             window,
             controller,
             renderer,
@@ -266,37 +280,46 @@ impl HostWindow {
         }
     }
 
-    pub(super) fn dispatch_file_drop(&mut self, path: PathBuf, is_drop: bool, drop_handle: u64) {
-        let name = path
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let pos = (
-            self.cursor_pos.0 as f32 / self.app.scale_factor(),
-            self.cursor_pos.1 as f32 / self.app.scale_factor(),
+    /// Lazily attaches [`DesktopNativeViewHost`] to this window and wires native edit wakeups into
+    /// the host event loop.
+    pub(super) fn attach_native_islands(&mut self) -> NativeIslandCapability {
+        if let Some(manager) = self.native_islands.as_ref() {
+            return manager.capability();
+        }
+        let (mut host, cap) = DesktopNativeViewHost::attach_or_fallback(
+            &self.controller,
+            &self.controller,
+            self.app.logical_size(),
+            self.app.scale_factor(),
         );
-        let payload = DropPayload::Files(vec![DroppedFile {
-            name,
-            path: Some(path),
-            size: None,
-            handle: drop_handle,
-        }]);
-        let kind = if is_drop {
-            ExternalDropKind::Drop {
-                payload,
-                position: pos,
-            }
-        } else {
-            ExternalDropKind::Hover {
-                payload,
-                position: pos,
-            }
-        };
-        if self
-            .app
-            .handle_external_drop(self.cursor_pos.0, self.cursor_pos.1, kind)
-        {
-            self.window.request_redraw();
+        let wake = Arc::clone(&self.wake_ui_tasks);
+        host.set_wake_callback(move || wake());
+        self.native_islands = Some(NativeIslandManager::new(host));
+        cap
+    }
+
+    /// Synchronizes Native View Islands against `desired`, hiding islands occluded by active
+    /// modal or intersecting non-modal overlays (ADR-0017 §9).
+    pub(super) fn sync_native_islands(
+        &mut self,
+        desired: &[NativeTextInputState],
+    ) -> NativeIslandCapability {
+        let cap = self.attach_native_islands();
+        if let Some(manager) = self.native_islands.as_mut() {
+            self.app.sync_native_islands(manager, desired);
+        }
+        cap
+    }
+
+    pub(super) fn poll_native_island_events(&mut self) -> Vec<(WidgetId, String)> {
+        self.native_islands
+            .as_mut()
+            .map_or_else(Vec::new, NativeIslandManager::process_host_events)
+    }
+
+    pub(super) fn update_native_islands_viewport(&mut self, logical: Size<f32>, scale: f32) {
+        if let Some(manager) = self.native_islands.as_mut() {
+            manager.update_viewport(logical, scale);
         }
     }
 
@@ -304,6 +327,7 @@ impl HostWindow {
         let changed = self.app.flush_external_updates() || self.app.has_pending_bitmap_sync();
         if changed {
             self.window.request_redraw();
+            self.sync_a11y_if_active();
         }
         changed
     }
@@ -311,6 +335,7 @@ impl HostWindow {
     pub(super) fn advance_time_and_redraw(&mut self, elapsed: Duration) {
         if self.app.advance_time(elapsed) || self.app.has_pending_bitmap_sync() {
             self.window.request_redraw();
+            self.sync_a11y_if_active();
         }
     }
 
@@ -332,148 +357,5 @@ impl HostWindow {
             let _ = self.renderer.render_to_surface(&scene);
         }
         self.sync_a11y_if_active();
-    }
-
-    pub(super) fn handle_cursor_moved(
-        &mut self,
-        x: f64,
-        y: f64,
-        elapsed: Duration,
-        modifiers: KeyModifiers,
-    ) {
-        self.cursor_pos = (x, y);
-        let _ = self.app.advance_time(elapsed);
-        if self.app.handle_physical_pointer(
-            PointerEventKind::Move,
-            x,
-            y,
-            PointerButton::Left,
-            PointerType::Mouse,
-            modifiers,
-        ) {
-            self.window.request_redraw();
-        }
-        self.window
-            .set_cursor(map_cursor_icon(self.app.cursor_shape()));
-    }
-
-    pub(super) fn handle_cursor_left(&mut self, modifiers: KeyModifiers) {
-        if self.app.handle_physical_pointer(
-            PointerEventKind::Leave,
-            self.cursor_pos.0,
-            self.cursor_pos.1,
-            PointerButton::Left,
-            PointerType::Mouse,
-            modifiers,
-        ) {
-            self.window.request_redraw();
-        }
-    }
-
-    pub(super) fn handle_mouse_input(
-        &mut self,
-        state: ElementState,
-        button: MouseButton,
-        elapsed: Duration,
-        modifiers: KeyModifiers,
-    ) {
-        let Some(btn) = map_winit_mouse_button(button) else {
-            return;
-        };
-        let _ = self.app.advance_time(elapsed);
-        let rt_btn = match btn {
-            ironside_platform::PointerButton::Left => PointerButton::Left,
-            ironside_platform::PointerButton::Middle => PointerButton::Middle,
-            ironside_platform::PointerButton::Right => PointerButton::Right,
-        };
-        let kind = match state {
-            ElementState::Pressed => PointerEventKind::Down,
-            ElementState::Released => PointerEventKind::Up,
-        };
-        if self.app.handle_physical_pointer(
-            kind,
-            self.cursor_pos.0,
-            self.cursor_pos.1,
-            rt_btn,
-            PointerType::Mouse,
-            modifiers,
-        ) {
-            self.window.request_redraw();
-        }
-        self.sync_ime();
-        self.sync_a11y_if_active();
-    }
-
-    pub(super) fn handle_mouse_wheel(&mut self, delta: MouseScrollDelta, modifiers: KeyModifiers) {
-        let mapped = match delta {
-            MouseScrollDelta::LineDelta(x, y) => ScrollDelta::Lines(x, y),
-            MouseScrollDelta::PixelDelta(pos) => {
-                let scale = self.app.scale_factor();
-                ScrollDelta::Pixels(pos.x as f32 / scale, pos.y as f32 / scale)
-            }
-        };
-        if self
-            .app
-            .handle_physical_wheel(self.cursor_pos.0, self.cursor_pos.1, mapped, modifiers)
-        {
-            self.window.request_redraw();
-        }
-    }
-
-    pub(super) fn handle_ime(&mut self, ime: Ime) {
-        let kind = match ime {
-            Ime::Enabled => ImeEventKind::Enabled,
-            Ime::Preedit(text, cursor) => ImeEventKind::Preedit { text, cursor },
-            Ime::Commit(text) => ImeEventKind::Commit(text),
-            Ime::Disabled => ImeEventKind::Disabled,
-        };
-        if self.app.handle_ime(kind) {
-            self.window.request_redraw();
-        }
-    }
-
-    pub(super) fn handle_keyboard(&mut self, event: &KeyEvent, modifiers: KeyModifiers) {
-        let Some(key) = map_winit_key_event(event) else {
-            return;
-        };
-        if self.app.handle_keyboard(key, modifiers) {
-            self.window.request_redraw();
-        }
-        self.sync_ime();
-        self.sync_a11y_if_active();
-    }
-
-    #[cfg(feature = "a11y-accesskit")]
-    pub(super) fn handle_accesskit_event(
-        &mut self,
-        ak_event: ironside_platform::a11y::accesskit_winit::Event,
-    ) {
-        let Some(adapter) = self.a11y_adapter.as_mut() else {
-            return;
-        };
-        match adapter.handle_accesskit_event(ak_event) {
-            AccessKitAdapterEvent::Activated => {
-                adapter.update_if_active(|| self.app.take_a11y_update(true));
-            }
-            AccessKitAdapterEvent::Deactivated => {
-                self.app.reset_a11y_baseline();
-            }
-            AccessKitAdapterEvent::Action(req) => {
-                let tree = self
-                    .app
-                    .current_a11y_tree()
-                    .cloned()
-                    .or_else(|| self.app.a11y_tree());
-                if let Some(tree) = tree
-                    && let Some(dto) = from_accesskit_action(&req, &tree)
-                {
-                    let _ = self.app.dispatch_a11y_action(dto);
-                    if self.app.needs_redraw() {
-                        self.window.request_redraw();
-                    }
-                    adapter.update_if_active(|| self.app.take_a11y_update(false));
-                }
-            }
-        }
     }
 }

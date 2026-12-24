@@ -14,20 +14,15 @@ use ironside_core::component::{
 use ironside_core::geometry::{Insets, Point};
 use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
-    Border, BorderStyle, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
+    Border, BorderStyle, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
     TextOverflow,
 };
 use ironside_reactivity::Signal;
 
+use crate::theme::current_theme_tokens;
+
 use super::virtual_list::{VirtualList, VirtualListSource};
 use parts::{ColumnHeaderCell, ColumnToggleItem, ContextActionCallback, ContextMenuButton};
-
-const BG_HEADER: Color = Color::rgb(30, 41, 59);
-const BG_ROW_EVEN: Color = Color::rgb(15, 23, 42);
-const BG_ROW_ODD: Color = Color::rgb(20, 30, 50);
-const BG_ROW_SELECTED: Color = Color::rgb(37, 99, 235);
-const BG_POPUP: Color = Color::rgb(15, 23, 42);
-const BORDER_COLOR: Color = Color::rgb(71, 85, 105);
 
 /// Virtualized data table mapped to `Table` / `ColumnHeader` / `Row` / `Cell`.
 pub struct DataTable {
@@ -126,12 +121,18 @@ impl Component for TableRowWidget {
             }
         });
 
+        let tokens = current_theme_tokens();
+        let text_color = if self.is_selected {
+            tokens.text_on_accent
+        } else {
+            tokens.text_primary
+        };
         let mut cells = Vec::with_capacity(self.visible_columns.len());
         for (col_idx, col) in self.visible_columns.iter() {
             let text = self.row.cells.get(*col_idx).cloned().unwrap_or_default();
             let mut cell_node =
                 WidgetNode::container(vec![WidgetNode::text(text.clone()).with_style(Style {
-                    color: Some(Color::white()),
+                    color: Some(text_color),
                     text_overflow: Some(TextOverflow::Ellipsis),
                     ..Style::empty()
                 })])
@@ -152,11 +153,11 @@ impl Component for TableRowWidget {
         }
 
         let bg = if self.is_selected {
-            BG_ROW_SELECTED
+            tokens.accent_primary
         } else if self.sorted_index % 2 == 0 {
-            BG_ROW_EVEN
+            tokens.surface_canvas
         } else {
-            BG_ROW_ODD
+            tokens.surface_panel
         };
         let mut node = WidgetNode::container(cells).with_style(Style {
             layout: Some(LayoutMode::Flex(FlexLayout {
@@ -275,6 +276,7 @@ impl Component for DataTable {
             .sum::<f32>()
             .max(80.0);
 
+        let tokens = current_theme_tokens();
         let mut header_cells = Vec::with_capacity(visible_columns.len());
         for (idx, (_, col)) in visible_columns.iter().enumerate() {
             let hdr_key = self
@@ -287,7 +289,6 @@ impl Component for DataTable {
                     column: col.clone(),
                     sort: snapshot.sort_for(&col.id),
                     state: self.state.clone(),
-                    resizing: Signal::new(None),
                     semantic_key: hdr_key,
                 },
             ));
@@ -300,10 +301,10 @@ impl Component for DataTable {
                 cross_align: FlexAlign::Center,
                 gap: 0.0,
             })),
-            background_color: Some(BG_HEADER),
+            background_color: Some(tokens.surface_control),
             border: Some(Border {
                 width: 1.0,
-                color: BORDER_COLOR,
+                color: tokens.border_normal,
                 style: BorderStyle::Solid,
             }),
             ..Style::default()
@@ -352,10 +353,10 @@ impl Component for DataTable {
                     gap: 2.0,
                     ..FlexLayout::default()
                 })),
-                background_color: Some(BG_POPUP),
+                background_color: Some(tokens.surface_popup),
                 border: Some(Border {
                     width: 1.0,
-                    color: BORDER_COLOR,
+                    color: tokens.border_normal,
                     style: BorderStyle::Solid,
                 }),
                 corner_radius: Some(6.0),
@@ -387,10 +388,10 @@ impl Component for DataTable {
                     gap: 2.0,
                     ..FlexLayout::default()
                 })),
-                background_color: Some(BG_POPUP),
+                background_color: Some(tokens.surface_popup),
                 border: Some(Border {
                     width: 1.0,
-                    color: BORDER_COLOR,
+                    color: tokens.border_normal,
                     style: BorderStyle::Solid,
                 }),
                 corner_radius: Some(6.0),

@@ -5,8 +5,8 @@ use ironside_core::types::WidgetId;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 use super::{
-    FallbackNativeViewHost, NativeIslandCapability, NativeIslandError, NativeIslandEvent,
-    NativeIslandUnsupportedReason, NativeViewHost,
+    FallbackNativeViewHost, NativeCustomViewState, NativeIslandCapability, NativeIslandError,
+    NativeIslandEvent, NativeIslandUnsupportedReason, NativeViewHost,
 };
 
 /// Cross-platform desktop native view island host wrapping macOS, Windows, Linux, and fallback paths.
@@ -162,6 +162,11 @@ impl DesktopNativeViewHost {
 
     /// Registers an optional event-loop wake callback triggered on asynchronous native edit/focus notifications.
     pub fn set_wake_callback(&mut self, callback: impl Fn() + 'static) {
+        #[cfg(target_os = "macos")]
+        if let Self::MacOs(host) = self {
+            host.set_wake_callback(callback);
+            return;
+        }
         #[cfg(target_os = "windows")]
         if let Self::Win32(host) = self {
             host.set_wake_callback(callback);
@@ -247,6 +252,45 @@ impl NativeViewHost for DesktopNativeViewHost {
             #[cfg(target_os = "linux")]
             Self::Linux(host) => host.destroy(id),
             Self::Fallback(host) => host.destroy(id),
+        }
+    }
+
+    fn create_custom_view(
+        &mut self,
+        state: &NativeCustomViewState,
+    ) -> Result<(), NativeIslandError> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::MacOs(host) => host.create_custom_view(state),
+            #[cfg(target_os = "windows")]
+            Self::Win32(host) => host.create_custom_view(state),
+            #[cfg(target_os = "linux")]
+            Self::Linux(host) => host.create_custom_view(state),
+            Self::Fallback(host) => host.create_custom_view(state),
+        }
+    }
+
+    fn update_custom_view(&mut self, id: WidgetId, frame: Rect<f32>, visible: bool) {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::MacOs(host) => host.update_custom_view(id, frame, visible),
+            #[cfg(target_os = "windows")]
+            Self::Win32(host) => host.update_custom_view(id, frame, visible),
+            #[cfg(target_os = "linux")]
+            Self::Linux(host) => host.update_custom_view(id, frame, visible),
+            Self::Fallback(host) => host.update_custom_view(id, frame, visible),
+        }
+    }
+
+    fn destroy_custom_view(&mut self, id: WidgetId) {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::MacOs(host) => host.destroy_custom_view(id),
+            #[cfg(target_os = "windows")]
+            Self::Win32(host) => host.destroy_custom_view(id),
+            #[cfg(target_os = "linux")]
+            Self::Linux(host) => host.destroy_custom_view(id),
+            Self::Fallback(host) => host.destroy_custom_view(id),
         }
     }
 

@@ -98,6 +98,8 @@ pub struct TableState {
     pub focused_row: Option<usize>,
     pub columns_popover_open: bool,
     pub context_menu: Option<(String, Point<f32>)>,
+    /// Active column resize drag `(col_id, start_global_x, initial_width)`.
+    pub resizing_column: Option<(String, f32, f32)>,
 }
 
 impl TableState {
@@ -110,6 +112,7 @@ impl TableState {
             focused_row: None,
             columns_popover_open: false,
             context_menu: None,
+            resizing_column: None,
         }
     }
 

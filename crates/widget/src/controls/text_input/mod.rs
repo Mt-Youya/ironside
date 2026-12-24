@@ -1,23 +1,29 @@
-//! Editable text input control supporting single-line, multi-line, and password modes.
+//! Editable text input control supporting single-line, multi-line, password, mouse selection,
+//! selection highlighting, inline IME preedit, and theme tokens.
+
+mod render;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use ironside_core::component::{
     BuildContext, Clipboard, ClipboardText, Component, Event, EventPropagation, ImeEventKind, Key,
-    WidgetNode, WidgetSemantics,
+    PointerButton, PointerEventKind, WidgetNode, WidgetSemantics,
 };
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{ActionBinding, SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
-    Border, BorderStyle, CaretShape, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode,
-    Overflow, Style,
+    Border, BorderStyle, CursorShape, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
 };
 use ironside_core::text::TextEditor;
 use ironside_engine::runtime::{EditCommand, Keymap, MemoryClipboard};
 use ironside_reactivity::{Signal, signal};
 
 use crate::ACTION_SET_VALUE;
+use crate::theme::current_theme_tokens;
+
+#[cfg(test)]
+pub(crate) use render::{CARET_WIDTH, caret_lines_for_test};
 
 /// Mode of a [`TextInput`] control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -30,11 +36,17 @@ pub enum TextInputMode {
 
 type ChangeCallback = Rc<dyn Fn(&str)>;
 
-/// Reusable editable text control with cursor, selection, undo/redo, clipboard, and IME preedit.
+const PADDING_X: f32 = 10.0;
+const PADDING_Y: f32 = 6.0;
+
+/// Reusable editable text control with cursor, mouse/keyboard selection, undo/redo, clipboard,
+/// and inline IME preedit.
 #[derive(Clone)]
 pub struct TextInput {
     editor: Signal<TextEditor>,
     focused: Signal<bool>,
+    dragging: Signal<bool>,
+    scroll_x_chars: Signal<usize>,
     mode: TextInputMode,
     placeholder: String,
     width: f32,
@@ -53,6 +65,8 @@ impl TextInput {
         Self {
             editor,
             focused: signal(false),
+            dragging: signal(false),
+            scroll_x_chars: signal(0),
             mode: TextInputMode::SingleLine,
             placeholder: String::new(),
             width: 240.0,
@@ -65,6 +79,11 @@ impl TextInput {
             on_change: None,
             on_submit: None,
         }
+    }
+
+    /// Returns the current single-line horizontal scroll offset in Unicode scalar characters.
+    pub fn scroll_x_chars(&self) -> usize {
+        self.scroll_x_chars.get()
     }
 
     pub fn mode(mut self, mode: TextInputMode) -> Self {
@@ -124,16 +143,89 @@ impl Component for TextInput {
 
         let editor_sig = self.editor.clone();
         let focused_sig = self.focused.clone();
+        let dragging_sig = self.dragging.clone();
+        let scroll_x_sig = self.scroll_x_chars.clone();
         let mode = self.mode;
+        let font_size = self.font_size;
+        let visible_chars = render::visible_char_capacity(self.width, PADDING_X, font_size);
         let keymap = self.keymap.clone();
         let clipboard = Arc::clone(&self.clipboard);
         let on_change = self.on_change.clone();
         let on_submit = self.on_submit.clone();
 
+        let sync_scroll_x = {
+            let scroll_x_sig = scroll_x_sig.clone();
+            move |ed: &TextEditor| {
+                if mode == TextInputMode::MultiLine {
+                    return;
+                }
+                let masked = mode == TextInputMode::Password;
+                let disp = ed.display_text(masked);
+                let next = render::compute_scroll_x_chars(
+                    &disp,
+                    render::display_cursor(ed, masked),
+                    scroll_x_sig.get(),
+                    visible_chars,
+                );
+                if next != scroll_x_sig.get() {
+                    scroll_x_sig.set(next);
+                }
+            }
+        };
+
         ctx.on_event(move |event| match event {
+            Event::Pointer(p) => match p.kind {
+                PointerEventKind::Down if p.button == PointerButton::Left => {
+                    let mut ed = editor_sig.get();
+                    let local = p.local_position();
+                    let byte_pos = render::byte_offset_for_point(
+                        &ed.text,
+                        (local.0 - PADDING_X).max(0.0),
+                        (local.1 - PADDING_Y).max(0.0),
+                        font_size,
+                        mode == TextInputMode::MultiLine,
+                        scroll_x_sig.get(),
+                    );
+                    if p.click_count >= 3 {
+                        ed.select_all();
+                        dragging_sig.set(false);
+                    } else if p.click_count == 2 {
+                        ed.select_word_at_byte(byte_pos);
+                        dragging_sig.set(false);
+                    } else {
+                        ed.set_cursor_at_byte(byte_pos, p.modifiers.shift);
+                        dragging_sig.set(true);
+                    }
+                    sync_scroll_x(&ed);
+                    editor_sig.set(ed);
+                    EventPropagation::Stop
+                }
+                PointerEventKind::Move if dragging_sig.get() => {
+                    let mut ed = editor_sig.get();
+                    let local = p.local_position();
+                    let byte_pos = render::byte_offset_for_point(
+                        &ed.text,
+                        (local.0 - PADDING_X).max(0.0),
+                        (local.1 - PADDING_Y).max(0.0),
+                        font_size,
+                        mode == TextInputMode::MultiLine,
+                        scroll_x_sig.get(),
+                    );
+                    ed.set_cursor_at_byte(byte_pos, true);
+                    sync_scroll_x(&ed);
+                    editor_sig.set(ed);
+                    EventPropagation::Stop
+                }
+                PointerEventKind::Up | PointerEventKind::Cancel if dragging_sig.get() => {
+                    dragging_sig.set(false);
+                    EventPropagation::Stop
+                }
+                _ => EventPropagation::Continue,
+            },
             Event::Focus(f) => {
                 focused_sig.set(f.focused);
                 if !f.focused {
+                    dragging_sig.set(false);
                     let mut ed = editor_sig.get();
                     if ed.preedit.is_some() {
                         ed.clear_preedit();
@@ -147,12 +239,14 @@ impl Component for TextInput {
                 match &ime.kind {
                     ImeEventKind::Preedit { text, cursor } => {
                         ed.set_preedit(text.clone(), *cursor);
+                        sync_scroll_x(&ed);
                         editor_sig.set(ed);
                     }
                     ImeEventKind::Commit(text) => {
                         let filtered = filter_for_mode(text, mode);
                         ed.commit_ime(&filtered);
                         let new_text = ed.text.clone();
+                        sync_scroll_x(&ed);
                         editor_sig.set(ed);
                         if let Some(cb) = &on_change {
                             cb(&new_text);
@@ -160,6 +254,7 @@ impl Component for TextInput {
                     }
                     ImeEventKind::Disabled => {
                         ed.clear_preedit();
+                        sync_scroll_x(&ed);
                         editor_sig.set(ed);
                     }
                     _ => {}
@@ -249,6 +344,7 @@ impl Component for TextInput {
                 }
 
                 let after_text = ed.text.clone();
+                sync_scroll_x(&ed);
                 editor_sig.set(ed);
                 if after_text != before_text
                     && let Some(cb) = &on_change
@@ -263,46 +359,44 @@ impl Component for TextInput {
             _ => EventPropagation::Continue,
         });
 
+        let tokens = current_theme_tokens();
         let ed = self.editor.get();
-        // Read the signal so focus changes rebuild this input, but take the answer from the
-        // runtime: the signal is recreated whenever an ancestor rebuilds this component.
         let _ = self.focused.get();
         let is_focused = ctx.is_focused();
         let is_password = self.mode == TextInputMode::Password;
         let display = ed.display_text(is_password);
-        let is_empty = display.is_empty();
-        let placeholder = (is_empty && !self.placeholder.is_empty()).then_some(&*self.placeholder);
+        let placeholder =
+            (display.is_empty() && !self.placeholder.is_empty()).then_some(&*self.placeholder);
+        let single_line_window = (self.mode != TextInputMode::MultiLine).then(|| {
+            let scroll = render::compute_scroll_x_chars(
+                &display,
+                render::display_cursor(&ed, is_password),
+                self.scroll_x_chars.get(),
+                visible_chars,
+            );
+            (scroll, visible_chars)
+        });
 
-        let mut children = if is_focused {
-            let caret = Caret {
-                // HTML: the placeholder stays visible while the focused value is empty.
-                visible: ctx.caret_visible(),
-                font_size: self.font_size,
-            };
-            caret.lines(&display, display_cursor(&ed, is_password), placeholder)
-        } else {
-            vec![text_node(
-                placeholder.unwrap_or(&display),
-                placeholder.is_some(),
-                self.font_size,
-            )]
-        };
-
-        // Visual underline bar when IME preedit composition is active.
-        if let Some(preedit) = &ed.preedit {
-            let approx_w = (preedit.chars().count() as f32 * self.font_size * 0.6).max(8.0);
-            children.push(WidgetNode::container(vec![]).with_style(Style {
-                width: Some(approx_w),
-                height: Some(2.0),
-                background_color: Some(Color::rgb(96, 165, 250)),
-                ..Style::default()
-            }));
-        }
+        let children = render::build_input_lines(
+            &ed,
+            &display,
+            is_focused,
+            ctx.caret_visible(),
+            is_password,
+            placeholder,
+            self.font_size,
+            single_line_window,
+            tokens,
+        );
 
         let height = self.height.unwrap_or(match self.mode {
             TextInputMode::MultiLine => 96.0,
             TextInputMode::SingleLine | TextInputMode::Password => 36.0,
         });
+        let overflow = match self.mode {
+            TextInputMode::MultiLine => Overflow::Auto,
+            TextInputMode::SingleLine | TextInputMode::Password => Overflow::Clip,
+        };
 
         let mut node = WidgetNode::container(children).with_style(Style {
             layout: Some(LayoutMode::Flex(FlexLayout {
@@ -312,19 +406,20 @@ impl Component for TextInput {
             })),
             width: Some(self.width),
             height: Some(height),
-            padding: Some(Insets::new(6.0, 10.0, 6.0, 10.0)),
-            background_color: Some(Color::rgb(24, 28, 36)),
+            padding: Some(Insets::new(PADDING_Y, PADDING_X, PADDING_Y, PADDING_X)),
+            background_color: Some(tokens.surface_canvas),
             border: Some(Border {
                 width: 1.0,
                 color: if is_focused {
-                    Color::rgb(59, 130, 246)
+                    tokens.border_focus
                 } else {
-                    Color::rgb(64, 72, 86)
+                    tokens.border_normal
                 },
                 style: BorderStyle::Solid,
             }),
             corner_radius: Some(4.0),
-            overflow: Some(Overflow::Clip),
+            overflow: Some(overflow),
+            cursor: Some(CursorShape::Text),
             ..Style::default()
         });
 
@@ -352,121 +447,6 @@ impl Component for TextInput {
         }
         node
     }
-}
-
-/// Text colour of the input's value; the caret uses it too (CSS `caret-color: auto` resolves to
-/// `currentColor`).
-pub(crate) const TEXT_COLOR: Color = Color::rgb(235, 240, 248);
-const PLACEHOLDER_COLOR: Color = Color::rgb(130, 140, 155);
-/// Caret thickness in logical pixels: the 1 CSS px bar Chromium and WebKit draw by default
-/// (`caret-shape: auto`).
-pub(crate) const CARET_WIDTH: f32 = 1.0;
-/// Line box height as a multiple of the font size, matching the GPU text measurer.
-const LINE_HEIGHT_RATIO: f32 = 1.4;
-
-fn text_node(text: &str, placeholder: bool, font_size: f32) -> WidgetNode {
-    WidgetNode::text(text).with_style(Style {
-        color: Some(if placeholder {
-            PLACEHOLDER_COLOR
-        } else {
-            TEXT_COLOR
-        }),
-        font_size: Some(font_size),
-        ..Style::default()
-    })
-}
-
-/// Byte offset of the caret inside [`TextEditor::display_text`] (bullets for passwords, after any
-/// IME preedit).
-fn display_cursor(ed: &TextEditor, masked: bool) -> usize {
-    let mut idx = ed.cursor_position.min(ed.text.len());
-    while !ed.text.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    let idx = if masked {
-        ed.text[..idx].chars().count() * '•'.len_utf8()
-    } else {
-        idx
-    };
-    idx + ed.preedit.as_ref().map_or(0, String::len)
-}
-
-/// Text caret of a focused input, painted the way a browser paints one.
-struct Caret {
-    /// Current blink phase from the runtime.
-    visible: bool,
-    font_size: f32,
-}
-
-impl Caret {
-    /// A full-line-height bar. Its negative right margin cancels its own width, so it overlays
-    /// the glyphs instead of pushing the text after it aside; in the hidden blink phase it keeps
-    /// its box, so the text never shifts.
-    fn bar(&self) -> WidgetNode {
-        WidgetNode::container(vec![]).with_style(Style {
-            width: Some(CARET_WIDTH),
-            min_height: Some((self.font_size * LINE_HEIGHT_RATIO).ceil()),
-            margin: Some(Insets::new(0.0, -CARET_WIDTH, 0.0, 0.0)),
-            caret_shape: Some(CaretShape::Bar),
-            background_color: Some(if self.visible {
-                TEXT_COLOR
-            } else {
-                Color::rgba(0, 0, 0, 0)
-            }),
-            ..Style::default()
-        })
-    }
-
-    /// Lays out `display` with the caret at byte `cursor`. Lines before and after the caret line
-    /// stay single text nodes; the caret line is a row `[before, caret, after]` whose items stretch
-    /// to its line box. An empty value shows the caret at the start of the placeholder line.
-    fn lines(&self, display: &str, cursor: usize, placeholder: Option<&str>) -> Vec<WidgetNode> {
-        let cursor = cursor.min(display.len());
-        let line_start = display[..cursor].rfind('\n').map_or(0, |i| i + 1);
-        let line_end = display[cursor..]
-            .find('\n')
-            .map_or(display.len(), |i| cursor + i);
-        let text = |t: &str| text_node(t, false, self.font_size);
-
-        let mut out = Vec::new();
-        if line_start > 0 {
-            out.push(text(&display[..line_start - 1]));
-        }
-        let mut row = Vec::new();
-        if cursor > line_start {
-            row.push(text(&display[line_start..cursor]));
-        }
-        row.push(self.bar());
-        if line_end > cursor {
-            row.push(text(&display[cursor..line_end]));
-        } else if let Some(hint) = placeholder {
-            row.push(text_node(hint, true, self.font_size));
-        }
-        out.push(WidgetNode::container(row).with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Row,
-                main_align: FlexAlign::Start,
-                cross_align: FlexAlign::Stretch,
-                gap: 0.0,
-            })),
-            ..Style::default()
-        }));
-        if line_end < display.len() {
-            out.push(text(&display[line_end + 1..]));
-        }
-        out
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn caret_lines_for_test(ed: &TextEditor) -> usize {
-    let caret = Caret {
-        visible: true,
-        font_size: 14.0,
-    };
-    caret
-        .lines(&ed.display_text(false), display_cursor(ed, false), None)
-        .len()
 }
 
 fn filter_for_mode(input: &str, mode: TextInputMode) -> String {

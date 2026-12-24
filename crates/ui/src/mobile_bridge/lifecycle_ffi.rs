@@ -1,5 +1,6 @@
 //! Lifecycle and rendering C-FFI entry points for [`IronsideAppHandle`].
 
+use std::ffi::c_void;
 use std::ptr;
 
 use ironside_core::agent::Actor;
@@ -214,6 +215,114 @@ pub unsafe extern "C" fn ironside_app_resume_headless(
     {
         Ok(()) => 0,
         Err(_) => -2,
+    }
+}
+
+#[allow(unsafe_code)]
+fn build_native_surface_target(
+    native_surface_ptr: *mut c_void,
+) -> Result<ironside_render_gpu::SurfaceTargetUnsafe, i32> {
+    if native_surface_ptr.is_null() {
+        return Err(-1);
+    }
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    {
+        Ok(ironside_render_gpu::SurfaceTargetUnsafe::CoreAnimationLayer(native_surface_ptr))
+    }
+    #[cfg(target_os = "android")]
+    {
+        use ironside_platform::raw_window_handle::{
+            AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+        let nn = ptr::NonNull::new(native_surface_ptr).ok_or(-1)?;
+        Ok(ironside_render_gpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: RawDisplayHandle::Android(AndroidDisplayHandle::new()),
+            raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(nn)),
+        })
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        use ironside_platform::raw_window_handle::{
+            OhosDisplayHandle, OhosNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+        let nn = ptr::NonNull::new(native_surface_ptr).ok_or(-1)?;
+        Ok(ironside_render_gpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: RawDisplayHandle::Ohos(OhosDisplayHandle::new()),
+            raw_window_handle: RawWindowHandle::OhosNdk(OhosNdkWindowHandle::new(nn)),
+        })
+    }
+    #[cfg(not(any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android",
+        target_env = "ohos"
+    )))]
+    {
+        let _ = native_surface_ptr;
+        Err(-3)
+    }
+}
+
+/// Attaches a real native surface (`CAMetalLayer*` on Apple, `ANativeWindow*` on Android, or
+/// `OHNativeWindow*` on HarmonyOS) to the GPU renderer (`0` ok, `-1` null arg, `-2` GPU error,
+/// `-3` unsupported platform).
+///
+/// # Safety
+/// `handle` must be a valid UI-thread handle, and `native_surface_ptr` must remain valid until
+/// [`ironside_app_detach_surface`] or [`ironside_app_destroy`].
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ironside_app_attach_native_surface(
+    handle: *mut IronsideAppHandle,
+    native_surface_ptr: *mut c_void,
+    physical_width: u32,
+    physical_height: u32,
+    scale_factor: f32,
+) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    let target = match build_native_surface_target(native_surface_ptr) {
+        Ok(t) => t,
+        Err(code) => return code,
+    };
+    // SAFETY: Caller guarantees exclusive UI-thread access and native handle lifetime.
+    let handle = unsafe { &mut *handle };
+    match unsafe {
+        handle.controller.attach_surface_unsafe(
+            target,
+            physical_width,
+            physical_height,
+            scale_factor,
+        )
+    } {
+        Ok(()) => 0,
+        Err(_) => -2,
+    }
+}
+
+/// Reattaches a real native surface after backgrounding (`0` ok, `-1` null arg, `-2` GPU error,
+/// `-3` unsupported platform).
+///
+/// # Safety
+/// Same lifetime contract as [`ironside_app_attach_native_surface`].
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ironside_app_resume_native_surface(
+    handle: *mut IronsideAppHandle,
+    native_surface_ptr: *mut c_void,
+    physical_width: u32,
+    physical_height: u32,
+    scale_factor: f32,
+) -> i32 {
+    unsafe {
+        ironside_app_attach_native_surface(
+            handle,
+            native_surface_ptr,
+            physical_width,
+            physical_height,
+            scale_factor,
+        )
     }
 }
 

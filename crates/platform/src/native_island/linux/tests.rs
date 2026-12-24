@@ -11,7 +11,8 @@ use super::super::{
 };
 use super::{
     FakeX11Backend, FakeX11Op, LinuxDisplayServer, WaylandFallbackHost, X11HostCore, X11KeyInput,
-    detect_display_server, extract_x11_parent_window, logical_to_x11_rect, map_keysym_to_input,
+    detect_display_server, encode_x11_char2b_pairs, extract_x11_parent_window, logical_to_x11_rect,
+    map_keysym_to_input,
 };
 
 #[test]
@@ -207,4 +208,22 @@ fn wayland_fallback_host_never_claims_focus_and_is_idempotent() {
     manager.on_gpu_pointer_down(None);
     manager.destroy_all();
     assert!(manager.should_route_keyboard_to_runtime());
+}
+
+#[test]
+fn x11_char2b_encoding_preserves_unicode_bmp_without_ascii_question_mark_corruption() {
+    // ASCII 'A' (U+0041), Latin accent 'é' (U+00E9), CJK '中' (U+4E2D), Euro '€' (U+20AC),
+    // control '\n' skipped, astral '🚀' (U+1F680) mapped to U+FFFD rather than ASCII '?'.
+    let pairs = encode_x11_char2b_pairs("Aé\n中€🚀");
+    assert_eq!(
+        pairs,
+        vec![
+            [0x00, 0x41],
+            [0x00, 0xE9],
+            [0x4E, 0x2D],
+            [0x20, 0xAC],
+            [0xFF, 0xFD],
+        ]
+    );
+    assert!(!pairs.contains(&[0x00, b'?']));
 }

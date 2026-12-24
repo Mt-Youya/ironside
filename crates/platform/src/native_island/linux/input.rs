@@ -149,3 +149,23 @@ pub fn apply_key_input(text: &mut String, caret: &mut usize, input: &X11KeyInput
         }
     }
 }
+
+/// Encodes UTF-8 display text into X11 `Char2b` big-endian `(byte1, byte2)` codepoint pairs for
+/// `image_text16`, preserving all BMP Unicode characters (ASCII, Latin accents, CJK, symbols).
+///
+/// Control characters are omitted and non-BMP astral scalars (> `U+FFFF`) map to `U+FFFD`
+/// (`[0xFF, 0xFD]`) while the full UTF-8 string remains intact in the editing buffer.
+pub fn encode_x11_char2b_pairs(text: &str) -> Vec<[u8; 2]> {
+    text.chars()
+        .filter(|ch| !ch.is_control())
+        .take(200)
+        .map(|ch| {
+            let cp = u32::from(ch);
+            if cp <= 0xFFFF {
+                [(cp >> 8) as u8, (cp & 0xff) as u8]
+            } else {
+                [0xFF, 0xFD]
+            }
+        })
+        .collect()
+}

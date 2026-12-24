@@ -117,15 +117,15 @@ impl UiTestHarness {
             let _ = self
                 .runtime
                 .set_focus(self.runtime.nearest_focusable(target));
-            self.runtime
-                .dispatch_event(Event::Pointer(PointerEvent::down(
-                    target,
-                    (point.x, point.y),
-                    PointerButton::Left,
-                )))?;
+            self.runtime.dispatch_pointer_with_layout(
+                &self.layout,
+                Some(target),
+                PointerEvent::down(target, (point.x, point.y), PointerButton::Left),
+            )?;
             let mut up = PointerEvent::down(target, (point.x, point.y), PointerButton::Left);
             up.kind = PointerEventKind::Up;
-            self.runtime.dispatch_event(Event::Pointer(up))?;
+            self.runtime
+                .dispatch_pointer_with_layout(&self.layout, Some(target), up)?;
         }
         self.update();
         Ok(hit)

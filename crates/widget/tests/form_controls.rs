@@ -210,3 +210,88 @@ fn slider_number_input_and_overlay_select_emit_expected_values_and_render_scene(
     assert!(!open.get());
     assert!(rt.overlay_stack().is_empty());
 }
+
+#[test]
+fn local_coordinates_key_space_and_number_input_typing_work_in_offset_containers() {
+    use ironside_core::component::{BuildContext, Component, WidgetNode};
+    use ironside_core::geometry::{Insets, Point};
+    use ironside_core::style::{FlexDirection, FlexLayout, LayoutMode, Style};
+    use ironside_core::text::TextEditor;
+    use ironside_widget::{TextInput, UiTestHarness};
+
+    struct OffsetForm {
+        slider_val: Signal<f32>,
+        checked: Signal<bool>,
+        num_val: Signal<f64>,
+        editor: Signal<TextEditor>,
+    }
+
+    impl Component for OffsetForm {
+        fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+            WidgetNode::container(vec![
+                WidgetNode::component(
+                    Slider::new(self.slider_val.clone(), 0.0, 100.0)
+                        .step(1.0)
+                        .width(200.0),
+                ),
+                WidgetNode::component(Checkbox::new("Agree", self.checked.clone())),
+                WidgetNode::component(NumberInput::new(self.num_val.clone(), 0.0, 100.0).step(1.0)),
+                WidgetNode::component(TextInput::new(self.editor.clone()).width(200.0)),
+            ])
+            .with_style(Style {
+                layout: Some(LayoutMode::Flex(FlexLayout {
+                    direction: FlexDirection::Column,
+                    gap: 8.0,
+                    ..FlexLayout::default()
+                })),
+                padding: Some(Insets::new(10.0, 10.0, 10.0, 120.0)),
+                ..Style::default()
+            })
+        }
+    }
+
+    let slider_val = Signal::new(0.0_f32);
+    let checked = Signal::new(false);
+    let num_val = Signal::new(5.0_f64);
+    let editor = Signal::new(TextEditor::with_text("hello world"));
+
+    let mut h = UiTestHarness::mount(
+        OffsetForm {
+            slider_val: slider_val.clone(),
+            checked: checked.clone(),
+            num_val: num_val.clone(),
+            editor: editor.clone(),
+        },
+        Size::new(400.0, 240.0),
+    );
+
+    // Slider starts at x = 120, width = 200 -> clicking global x = 220 is local x = 100 -> 50%.
+    h.click_at(Point::new(220.0, 16.0)).unwrap();
+    assert!(
+        (slider_val.get() - 50.0).abs() <= 1.0,
+        "expected ~50.0 from offset slider, got {}",
+        slider_val.get()
+    );
+
+    // Focus Checkbox via Tab and toggle with Key::Space (not just Key::Character(" ")).
+    h.press_key(Key::Tab, Modifiers::default()).unwrap();
+    h.press_key(Key::Space, Modifiers::default()).unwrap();
+    assert!(checked.get(), "Key::Space must toggle Checkbox");
+
+    // Focus NumberInput via Tab and type "42" + Enter.
+    h.press_key(Key::Tab, Modifiers::default()).unwrap();
+    h.press_key(Key::Character("4".into()), Modifiers::default())
+        .unwrap();
+    h.press_key(Key::Character("2".into()), Modifiers::default())
+        .unwrap();
+    h.press_key(Key::Enter, Modifiers::default()).unwrap();
+    assert!((num_val.get() - 42.0).abs() < 1e-6);
+
+    // Click inside offset TextInput near start (x = 132 -> local x = 12 -> ~0 chars after 10px pad).
+    h.click_at(Point::new(132.0, 130.0)).unwrap();
+    assert!(
+        editor.get().cursor_position <= 2,
+        "clicking near left edge of offset TextInput should place caret near start, got {}",
+        editor.get().cursor_position
+    );
+}

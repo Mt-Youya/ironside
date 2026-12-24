@@ -4,8 +4,11 @@ use std::time::Instant;
 
 use ironside_core::component::Component;
 use ironside_core::types::Error;
-use ironside_engine::runtime::{ExternalDropKind, Modifiers as KeyModifiers};
-use ironside_platform::{WindowConfig, WindowController, WindowHandle, map_winit_modifiers};
+use ironside_engine::runtime::Modifiers as KeyModifiers;
+use ironside_platform::{
+    DesktopNativeViewHost, NativeIslandManager, WindowConfig, WindowController, WindowHandle,
+    map_winit_modifiers,
+};
 use ironside_widget::semantic_surface::KernelSurfaceSync;
 use ironside_widget::set_system_color_scheme;
 use winit::application::ApplicationHandler;
@@ -17,10 +20,13 @@ use winit::window::WindowId;
 
 use super::window_state::{CreateWindowParams, HostWindow, WindowTable};
 use super::{MultiWindowContext, map_winit_theme};
-use crate::desktop_host::CloseAction;
 use crate::desktop_host::extensions::{
     DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, WindowHostCommand,
 };
+use crate::desktop_host::{CloseAction, DesktopApp};
+
+pub(super) type NativeIslandSyncHook =
+    Box<dyn FnMut(WindowHandle, &mut DesktopApp, &mut NativeIslandManager<DesktopNativeViewHost>)>;
 
 pub(super) struct WinitRunner<E: Send + 'static> {
     pub(super) primary_config: WindowConfig,
@@ -28,12 +34,12 @@ pub(super) struct WinitRunner<E: Send + 'static> {
     pub(super) sync: Option<KernelSurfaceSync>,
     pub(super) proxy: DesktopEventProxy<E>,
     pub(super) hooks: HostExtensionHooks<E>,
+    pub(super) native_island_sync: Option<NativeIslandSyncHook>,
     #[cfg(feature = "a11y-accesskit")]
     pub(super) a11y_proxy: EventLoopProxy<DesktopWakeEvent<E>>,
     pub(super) table: WindowTable,
     pub(super) modifiers: KeyModifiers,
     pub(super) started_at: Instant,
-    pub(super) next_drop_handle: u64,
     pub(super) startup_error: Option<Error>,
 }
 
@@ -63,6 +69,23 @@ impl<E: Send + 'static> WinitRunner<E> {
             event_loop.set_control_flow(ControlFlow::WaitUntil(self.started_at + deadline));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
+    fn sync_window_native_islands(&mut self, window_id: WindowId) {
+        let Some(hook) = self.native_island_sync.as_mut() else {
+            return;
+        };
+        let Some(win) = self.table.get_mut(window_id) else {
+            return;
+        };
+        let _ = win.attach_native_islands();
+        if let Some(islands) = win.native_islands.as_mut() {
+            hook(win.handle, &mut win.app, islands);
+        }
+        if win.app.flush_external_updates() || win.app.needs_redraw() {
+            win.window.request_redraw();
+            win.sync_a11y_if_active();
         }
     }
 
@@ -99,6 +122,7 @@ impl<E: Send + 'static> WinitRunner<E> {
             let sanitized_scale = win.app.scale_factor();
             let logical = win.app.logical_size();
             win.renderer.resize(logical, sanitized_scale);
+            win.update_native_islands_viewport(logical, sanitized_scale);
             Some((win.handle, logical, sanitized_scale))
         } else {
             None
@@ -111,7 +135,9 @@ impl<E: Send + 'static> WinitRunner<E> {
         if let Some(win) = self.table.get_mut(window_id) {
             let _ = win.app.flush_external_updates();
             win.window.request_redraw();
+            win.sync_a11y_if_active();
         }
+        self.sync_window_native_islands(window_id);
     }
 
     fn handle_window_command(&mut self, event_loop: &ActiveEventLoop, cmd: WindowHostCommand) {
@@ -201,17 +227,19 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 if let Some(sync) = self.sync.as_ref()
                     && sync.sync_if_dirty()
                 {
-                    for win in self.table.values_mut() {
-                        if win.flush_and_request_redraw() {
-                            win.sync_a11y_if_active();
-                        }
-                    }
+                    self.table.flush_all();
                 }
             }
             DesktopWakeEvent::UiTasksPending => {
                 for win in self.table.values_mut() {
                     if win.app.drain_ui_tasks() || win.app.has_pending_bitmap_sync() {
                         win.window.request_redraw();
+                        win.sync_a11y_if_active();
+                    }
+                }
+                if self.native_island_sync.is_some() {
+                    for id in self.table.window_ids() {
+                        self.sync_window_native_islands(id);
                     }
                 }
             }
@@ -239,6 +267,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                         || win.app.has_pending_bitmap_sync())
                 {
                     win.window.request_redraw();
+                    win.sync_a11y_if_active();
                 }
             }
             #[cfg(feature = "a11y-accesskit")]
@@ -246,6 +275,8 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 if let Some(win) = self.table.get_mut(ak_event.window_id) {
                     win.handle_accesskit_event(ak_event);
                 }
+                // Flush sibling windows sharing reactive Signals so multi-window trees stay synced.
+                self.table.flush_all();
             }
         }
         self.sync_control_flow(event_loop);
@@ -314,9 +345,25 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                     win.handle_mouse_input(state, button, elapsed, self.modifiers);
                 }
             }
+            WindowEvent::Touch(touch) => {
+                let elapsed = self.started_at.elapsed();
+                if let Some(win) = self.table.get_mut(window_id) {
+                    win.handle_touch(touch, elapsed, self.modifiers);
+                }
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 if let Some(win) = self.table.get_mut(window_id) {
                     win.handle_mouse_wheel(delta, self.modifiers);
+                }
+            }
+            WindowEvent::PinchGesture { delta, .. } => {
+                if let Some(win) = self.table.get_mut(window_id) {
+                    win.handle_pinch_gesture(delta, self.modifiers);
+                }
+            }
+            WindowEvent::RotationGesture { delta, .. } => {
+                if let Some(win) = self.table.get_mut(window_id) {
+                    win.handle_rotation_gesture(delta, self.modifiers);
                 }
             }
             WindowEvent::Ime(ime) => {
@@ -325,28 +372,20 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 }
             }
             WindowEvent::HoveredFile(path) => {
-                let drop_handle = self.next_drop_handle;
-                self.next_drop_handle += 1;
+                let drop_handle = self.table.allocate_drop_handle();
                 if let Some(win) = self.table.get_mut(window_id) {
                     win.dispatch_file_drop(path, false, drop_handle);
                 }
             }
             WindowEvent::DroppedFile(path) => {
-                let drop_handle = self.next_drop_handle;
-                self.next_drop_handle += 1;
+                let drop_handle = self.table.allocate_drop_handle();
                 if let Some(win) = self.table.get_mut(window_id) {
                     win.dispatch_file_drop(path, true, drop_handle);
                 }
             }
             WindowEvent::HoveredFileCancelled => {
-                if let Some(win) = self.table.get_mut(window_id)
-                    && win.app.handle_external_drop(
-                        win.cursor_pos.0,
-                        win.cursor_pos.1,
-                        ExternalDropKind::Cancel,
-                    )
-                {
-                    win.window.request_redraw();
+                if let Some(win) = self.table.get_mut(window_id) {
+                    win.handle_drop_cancelled();
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -377,6 +416,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 if let Some(win) = self.table.get_mut(window_id) {
                     win.render_if_needed();
                 }
+                self.sync_window_native_islands(window_id);
             }
             _ => {}
         }

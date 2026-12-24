@@ -6,7 +6,6 @@ use ironside_core::component::{
 use ironside_core::geometry::Size;
 use ironside_core::scene::DrawCall;
 use ironside_core::semantic::{SemanticKey, SemanticRole};
-use ironside_core::style::Color;
 use ironside_core::text::TextEditor;
 use ironside_engine::layout::{LayoutTree, MonospaceTextMeasurer, SceneBuilder};
 use ironside_engine::runtime::{Keymap, MemoryClipboard, Runtime};
@@ -83,11 +82,10 @@ fn text_input_supports_navigation_selection_clipboard_undo_redo_and_ime() {
     layout.sync_widget_tree(rt.widget_tree().unwrap());
     layout.compute(Size::new(300.0, 100.0), &MonospaceTextMeasurer::default());
     let scene = SceneBuilder::build_for_runtime(&rt, &layout).unwrap();
-    assert!(scene.draw_calls.iter().any(|dc| matches!(
-        dc,
-        DrawCall::Rectangle { rect, color, .. }
-            if *color == Color::rgb(96, 165, 250) && rect.height == 2.0
-    )));
+    assert!(scene.draw_calls.iter().enumerate().any(|(idx, dc)| {
+        matches!(dc, DrawCall::Text { text, .. } if text == "ni")
+            && scene.text_modifiers_for(idx).underline
+    }));
 
     rt.dispatch_event(Event::Ime(ImeEvent {
         widget_id: root_id,

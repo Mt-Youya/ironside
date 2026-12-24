@@ -24,6 +24,12 @@ typedef struct IronsideAppHandle IronsideAppHandle;
 typedef void (*IronsideRedrawCallback)(void *user_data);
 
 /*
+ * Platform haptic feedback callback invoked with a HapticFeedbackKind code:
+ * 0=Light, 1=Medium, 2=Heavy, 3=Selection, 4=Success, 5=Warning, 6=Error.
+ */
+typedef void (*IronsideHapticCallback)(int32_t kind_code, void *user_data);
+
+/*
  * Optional destructor for `user_data`. Guaranteed to be called at most once
  * (and exactly once once registered with return code 0) AFTER the underlying
  * `KernelSubscription` has been dropped and all in-flight redraw callbacks
@@ -34,6 +40,8 @@ typedef void (*IronsideUserDataRelease)(void *user_data);
 /* TouchPhase: 0=Down, 1=Move, 2=Up, 3=Cancel */
 /* SpecialKey: 1=Enter, 2=Backspace, 3=Tab, 4=Escape */
 /* LifecycleState: -1=Null, 0=Uninitialized, 1=StartedNoSurface, 2=Active, 3=Paused */
+/* ScreenOrientation: -1=Null, 0=Portrait, 1=Landscape */
+/* HapticFeedbackKind: 0=Light, 1=Medium, 2=Heavy, 3=Selection, 4=Success, 5=Warning, 6=Error */
 
 /* --- Lifecycle & Surface --- */
 
@@ -42,6 +50,13 @@ IronsideAppHandle *ironside_app_create_todo_kernel(void);
 int32_t ironside_app_state(const IronsideAppHandle *handle);
 int32_t ironside_app_attach_headless(
     IronsideAppHandle *handle,
+    uint32_t physical_width,
+    uint32_t physical_height,
+    float scale_factor
+);
+int32_t ironside_app_attach_native_surface(
+    IronsideAppHandle *handle,
+    void *native_surface_ptr,
     uint32_t physical_width,
     uint32_t physical_height,
     float scale_factor
@@ -63,15 +78,68 @@ int32_t ironside_app_resume_headless(
     uint32_t physical_height,
     float scale_factor
 );
+int32_t ironside_app_resume_native_surface(
+    IronsideAppHandle *handle,
+    void *native_surface_ptr,
+    uint32_t physical_width,
+    uint32_t physical_height,
+    float scale_factor
+);
 void ironside_app_destroy(IronsideAppHandle *handle);
 
-/* --- Touch & Soft Keyboard / IME Input --- */
+/* --- Touch, Gestures, Safe Area, Clock & Soft Keyboard / IME Input --- */
 
 int32_t ironside_app_on_touch(
     IronsideAppHandle *handle,
     int32_t phase_code,
     float physical_x,
     float physical_y
+);
+int32_t ironside_app_on_touch_at(
+    IronsideAppHandle *handle,
+    int32_t phase_code,
+    float physical_x,
+    float physical_y,
+    uint64_t timestamp_ms
+);
+int32_t ironside_app_on_multi_touch(
+    IronsideAppHandle *handle,
+    uint64_t pointer_id,
+    int32_t phase_code,
+    float physical_x,
+    float physical_y,
+    uint64_t timestamp_ms
+);
+int32_t ironside_app_advance_time(IronsideAppHandle *handle, uint64_t now_ms);
+int64_t ironside_app_next_deadline_ms(const IronsideAppHandle *handle);
+int32_t ironside_app_set_safe_area_insets(
+    IronsideAppHandle *handle,
+    float top,
+    float right,
+    float bottom,
+    float left
+);
+float ironside_app_set_soft_keyboard_height(
+    IronsideAppHandle *handle,
+    float logical_height
+);
+int32_t ironside_app_soft_keyboard_visible(const IronsideAppHandle *handle);
+int32_t ironside_app_set_system_color_scheme(IronsideAppHandle *handle, int32_t is_dark);
+int32_t ironside_app_orientation(const IronsideAppHandle *handle);
+float ironside_app_overscroll_y(const IronsideAppHandle *handle);
+int32_t ironside_app_trigger_haptic(IronsideAppHandle *handle, int32_t kind_code);
+int32_t ironside_app_set_haptic_callback(
+    IronsideAppHandle *handle,
+    IronsideHapticCallback callback,
+    void *user_data,
+    IronsideUserDataRelease release_fn
+);
+int32_t ironside_app_on_ime_preedit(
+    IronsideAppHandle *handle,
+    const uint8_t *utf8_ptr,
+    size_t utf8_len,
+    int32_t cursor_start,
+    int32_t cursor_end
 );
 int32_t ironside_app_on_key_utf8(
     IronsideAppHandle *handle,
@@ -87,13 +155,8 @@ int32_t ironside_app_on_key_special(IronsideAppHandle *handle, int32_t key_code)
 int32_t ironside_app_backspace(IronsideAppHandle *handle);
 int32_t ironside_app_submit(IronsideAppHandle *handle);
 
-/* --- Agent Kernel Wakeup & Approval Governance --- */
+/* --- Agent Kernel Wakeup, Accessibility & Approval Governance --- */
 
-/*
- * Pass callback=NULL (with user_data=NULL, release_fn=NULL) to unregister and
- * silently release any previously registered callback context.
- * Returns 0 on success, -1 on null handle (ownership is NOT taken on -1).
- */
 int32_t ironside_app_set_redraw_callback(
     IronsideAppHandle *handle,
     IronsideRedrawCallback callback,
@@ -125,6 +188,28 @@ int32_t ironside_app_decide_approval(
     const uint8_t *reason_utf8,
     size_t reason_len
 );
+
+/*
+ * Exports the current accessibility snapshot (`A11ySnapshotDto`) as JSON, or NULL.
+ * Caller MUST free via `ironside_string_free`.
+ */
+char *ironside_app_export_a11y_snapshot_json(const IronsideAppHandle *handle);
+
+/*
+ * Dispatches an accessibility action JSON payload (`A11yActionRequestDto`).
+ * Returns 0 on success, -1 on invalid args/JSON, -2 on dispatch error.
+ */
+int32_t ironside_app_dispatch_a11y_action_json(
+    IronsideAppHandle *handle,
+    const uint8_t *json_ptr,
+    size_t json_len
+);
+
+/*
+ * Exports a headless UI debug snapshot JSON (`UiDebugSnapshot` + `TreeDoctor` findings
+ * when built with `--features debug`). Caller MUST free via `ironside_string_free`.
+ */
+char *ironside_app_debug_snapshot_json(const IronsideAppHandle *handle);
 
 /* Frees a string returned by Ironside FFI (NULL is a safe no-op). */
 void ironside_string_free(char *ptr);

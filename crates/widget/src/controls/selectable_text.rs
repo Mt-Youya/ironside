@@ -12,7 +12,7 @@ use ironside_core::style::{Color, CursorShape, Style};
 use ironside_engine::runtime::{EditCommand, Keymap, MemoryClipboard};
 use ironside_reactivity::Signal;
 
-const DEFAULT_SELECTION_BG: Color = Color::rgba(59, 130, 246, 110);
+use crate::theme::current_theme_tokens;
 
 /// Internal selection state `(anchor_byte, head_byte, dragging)`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub struct SelectableText {
     clipboard: Arc<dyn Clipboard>,
     keymap: Keymap,
     char_width: f32,
-    selection_color: Color,
+    selection_color: Option<Color>,
     style: Option<Style>,
     semantic_key: Option<SemanticKey>,
 }
@@ -65,7 +65,7 @@ impl SelectableText {
             clipboard: Arc::new(MemoryClipboard::new()),
             keymap: Keymap::default(),
             char_width: 8.4,
-            selection_color: DEFAULT_SELECTION_BG,
+            selection_color: None,
             style: None,
             semantic_key: None,
         }
@@ -94,7 +94,7 @@ impl SelectableText {
     }
 
     pub fn selection_color(mut self, color: Color) -> Self {
-        self.selection_color = color;
+        self.selection_color = Some(color);
         self
     }
 
@@ -185,18 +185,35 @@ impl Component for SelectableText {
         ctx.on_event(move |event| match event {
             Event::Pointer(p) => match p.kind {
                 PointerEventKind::Down if p.button == PointerButton::Left => {
-                    let offset = byte_offset_for_x(&plain, p.position.0, char_width);
-                    selection.set(TextSelectionState {
-                        anchor: offset,
-                        head: offset,
-                        dragging: true,
-                    });
+                    let offset = byte_offset_for_x(&plain, p.local_position().0, char_width);
+                    if p.click_count >= 3 {
+                        selection.set(TextSelectionState {
+                            anchor: 0,
+                            head: plain.len(),
+                            dragging: false,
+                        });
+                    } else if p.click_count == 2 {
+                        let mut ed = ironside_core::text::TextEditor::with_text(plain.clone());
+                        ed.select_word_at_byte(offset);
+                        let (start, end) = ed.selection_range();
+                        selection.set(TextSelectionState {
+                            anchor: start,
+                            head: end,
+                            dragging: false,
+                        });
+                    } else {
+                        selection.set(TextSelectionState {
+                            anchor: offset,
+                            head: offset,
+                            dragging: true,
+                        });
+                    }
                     EventPropagation::Stop
                 }
                 PointerEventKind::Move => {
                     let mut st = selection.get();
                     if st.dragging {
-                        st.head = byte_offset_for_x(&plain, p.position.0, char_width);
+                        st.head = byte_offset_for_x(&plain, p.local_position().0, char_width);
                         selection.set(st);
                         EventPropagation::Stop
                     } else {
@@ -243,12 +260,17 @@ impl Component for SelectableText {
             _ => EventPropagation::Continue,
         });
 
-        let highlighted = apply_selection_highlight(
-            &self.spans,
-            self.selection.get().range(),
-            self.selection_color,
-        );
+        let tokens = current_theme_tokens();
+        let selection_color = self.selection_color.unwrap_or_else(|| {
+            let a = tokens.accent_primary;
+            Color::rgba(a.r, a.g, a.b, 110)
+        });
+        let highlighted =
+            apply_selection_highlight(&self.spans, self.selection.get().range(), selection_color);
         let mut style = self.style.clone().unwrap_or_default();
+        if style.color.is_none() {
+            style.color = Some(tokens.text_primary);
+        }
         if style.cursor.is_none() {
             style.cursor = Some(CursorShape::Text);
         }

@@ -11,8 +11,7 @@ use ironside_core::style::{
     Color, FlexDirection, FlexLayout, LayoutMode, Overflow, Position, Style,
 };
 
-const DEFAULT_TRACK: Color = Color::rgb(42, 48, 60);
-const DEFAULT_FILL: Color = Color::rgb(59, 130, 246);
+use crate::theme::current_theme_tokens;
 
 /// Linear determinate or indeterminate progress bar (`SemanticRole::Progress` or `Meter`).
 #[derive(Debug, Clone)]
@@ -21,8 +20,8 @@ pub struct ProgressBar {
     indeterminate_phase: f32,
     width: f32,
     height: f32,
-    track_color: Color,
-    fill_color: Color,
+    track_color: Option<Color>,
+    fill_color: Option<Color>,
     corner_radius: f32,
     semantic_key: Option<SemanticKey>,
     label: Option<String>,
@@ -36,8 +35,8 @@ impl ProgressBar {
             indeterminate_phase: 0.0,
             width: 200.0,
             height: 8.0,
-            track_color: DEFAULT_TRACK,
-            fill_color: DEFAULT_FILL,
+            track_color: None,
+            fill_color: None,
             corner_radius: 4.0,
             semantic_key: None,
             label: None,
@@ -55,8 +54,8 @@ impl ProgressBar {
             },
             width: 200.0,
             height: 8.0,
-            track_color: DEFAULT_TRACK,
-            fill_color: DEFAULT_FILL,
+            track_color: None,
+            fill_color: None,
             corner_radius: 4.0,
             semantic_key: None,
             label: None,
@@ -75,12 +74,12 @@ impl ProgressBar {
     }
 
     pub fn track_color(mut self, color: Color) -> Self {
-        self.track_color = color;
+        self.track_color = Some(color);
         self
     }
 
     pub fn fill_color(mut self, color: Color) -> Self {
-        self.fill_color = color;
+        self.fill_color = Some(color);
         self
     }
 
@@ -107,6 +106,10 @@ impl ProgressBar {
 
 impl Component for ProgressBar {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+        let tokens = current_theme_tokens();
+        let track_color = self.track_color.unwrap_or(tokens.surface_control);
+        let fill_color = self.fill_color.unwrap_or(tokens.accent_primary);
+
         let (bar_left, bar_width, value_text) = match self.fraction {
             Some(f) => (
                 0.0,
@@ -127,7 +130,7 @@ impl Component for ProgressBar {
                 inset: Some(Insets::new(Some(0.0), None, None, Some(bar_left))),
                 width: Some(bar_width),
                 height: Some(self.height),
-                background_color: Some(self.fill_color),
+                background_color: Some(fill_color),
                 corner_radius: Some(self.corner_radius),
                 ..Style::default()
             }));
@@ -136,7 +139,7 @@ impl Component for ProgressBar {
         let mut node = WidgetNode::container(children).with_style(Style {
             width: Some(self.width),
             height: Some(self.height),
-            background_color: Some(self.track_color),
+            background_color: Some(track_color),
             corner_radius: Some(self.corner_radius),
             overflow: Some(Overflow::Clip),
             ..Style::default()
@@ -181,8 +184,8 @@ pub struct SegmentedProgressBar {
     width: f32,
     height: f32,
     gap: f32,
-    track_color: Color,
-    fill_color: Color,
+    track_color: Option<Color>,
+    fill_color: Option<Color>,
     corner_radius: f32,
     semantic_key: Option<SemanticKey>,
     label: Option<String>,
@@ -195,8 +198,8 @@ impl SegmentedProgressBar {
             width: 240.0,
             height: 8.0,
             gap: 2.0,
-            track_color: DEFAULT_TRACK,
-            fill_color: DEFAULT_FILL,
+            track_color: None,
+            fill_color: None,
             corner_radius: 2.0,
             semantic_key: None,
             label: None,
@@ -219,12 +222,12 @@ impl SegmentedProgressBar {
     }
 
     pub fn track_color(mut self, color: Color) -> Self {
-        self.track_color = color;
+        self.track_color = Some(color);
         self
     }
 
     pub fn fill_color(mut self, color: Color) -> Self {
-        self.fill_color = color;
+        self.fill_color = Some(color);
         self
     }
 
@@ -241,6 +244,10 @@ impl SegmentedProgressBar {
 
 impl Component for SegmentedProgressBar {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+        let tokens = current_theme_tokens();
+        let track_color = self.track_color.unwrap_or(tokens.surface_control);
+        let fill_color = self.fill_color.unwrap_or(tokens.accent_primary);
+
         let count = self.segments.len();
         let total_gap = if count > 1 {
             self.gap * (count - 1) as f32
@@ -262,7 +269,7 @@ impl Component for SegmentedProgressBar {
                 inner.push(WidgetNode::container(vec![]).with_style(Style {
                     width: Some(fill_w),
                     height: Some(self.height),
-                    background_color: Some(seg.color.unwrap_or(self.fill_color)),
+                    background_color: Some(seg.color.unwrap_or(fill_color)),
                     corner_radius: Some(self.corner_radius),
                     ..Style::default()
                 }));
@@ -270,7 +277,7 @@ impl Component for SegmentedProgressBar {
             segment_nodes.push(WidgetNode::container(inner).with_style(Style {
                 width: Some(seg_width),
                 height: Some(self.height),
-                background_color: Some(self.track_color),
+                background_color: Some(track_color),
                 corner_radius: Some(self.corner_radius),
                 overflow: Some(Overflow::Clip),
                 ..Style::default()
@@ -316,8 +323,8 @@ pub struct CircularProgress {
     fraction: f32,
     size: f32,
     stroke_width: f32,
-    track_color: Color,
-    fill_color: Color,
+    track_color: Option<Color>,
+    fill_color: Option<Color>,
     semantic_key: Option<SemanticKey>,
     label: Option<String>,
 }
@@ -328,8 +335,8 @@ impl CircularProgress {
             fraction: sanitize_fraction(fraction),
             size: 32.0,
             stroke_width: 3.0,
-            track_color: DEFAULT_TRACK,
-            fill_color: DEFAULT_FILL,
+            track_color: None,
+            fill_color: None,
             semantic_key: None,
             label: None,
         }
@@ -346,12 +353,12 @@ impl CircularProgress {
     }
 
     pub fn track_color(mut self, color: Color) -> Self {
-        self.track_color = color;
+        self.track_color = Some(color);
         self
     }
 
     pub fn fill_color(mut self, color: Color) -> Self {
-        self.fill_color = color;
+        self.fill_color = Some(color);
         self
     }
 
@@ -368,6 +375,10 @@ impl CircularProgress {
 
 impl Component for CircularProgress {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+        let tokens = current_theme_tokens();
+        let track_color = self.track_color.unwrap_or(tokens.surface_control);
+        let fill_color = self.fill_color.unwrap_or(tokens.accent_primary);
+
         let pct = (self.fraction * 100.0).round() as u32;
         let half = self.size * 0.5;
         let radius = (half - self.stroke_width * 0.5).max(1.0);
@@ -377,7 +388,7 @@ impl Component for CircularProgress {
             cy: half,
             r: radius,
             fill: None,
-            stroke: Some(VectorColor::fixed(self.track_color)),
+            stroke: Some(VectorColor::fixed(track_color)),
             stroke_width: Some(self.stroke_width),
             stroke_linecap: Some(StrokeLineCap::Round),
             stroke_linejoin: None,
@@ -390,7 +401,7 @@ impl Component for CircularProgress {
                 cy: half,
                 r: radius,
                 fill: None,
-                stroke: Some(VectorColor::fixed(self.fill_color)),
+                stroke: Some(VectorColor::fixed(fill_color)),
                 stroke_width: Some(self.stroke_width),
                 stroke_linecap: Some(StrokeLineCap::Round),
                 stroke_linejoin: None,
@@ -409,7 +420,7 @@ impl Component for CircularProgress {
             primitives.push(VectorPrimitive::Path {
                 d,
                 fill: None,
-                stroke: Some(VectorColor::fixed(self.fill_color)),
+                stroke: Some(VectorColor::fixed(fill_color)),
                 stroke_width: Some(self.stroke_width),
                 stroke_linecap: Some(StrokeLineCap::Round),
                 stroke_linejoin: None,

@@ -7,11 +7,19 @@ pub mod test_seam;
 pub mod theme;
 
 pub use controls::{
-    Button, CheckState, Checkbox, CircularProgress, ContextMenuItem, DataTable, FlatTreeRow,
-    NumberInput, ProgressBar, ProgressSegment, RadioGroup, RadioOption, SegmentedProgressBar,
-    Select, SelectOption, SelectableText, Slider, SortDirection, Switch, TabItem, TableColumn,
-    TableRowData, TableState, Tabs, TextInput, TextInputMode, TextSelectionState, TreeNode,
-    TreeState, TreeView, VirtualList, VirtualListSource, max_scroll_offset, visible_row_range,
+    Accordion, AccordionSection, Badge, BarChart, Breadcrumb, BreadcrumbItem, Button, Card,
+    ChartSeries, CheckState, Checkbox, CircularProgress, CodeEditor, CodeLanguage, CodeView,
+    ColorPicker, ComboBox, CommandItem, CommandPalette, ContextMenuItem, DEFAULT_COLOR_PALETTE,
+    DataPoint, DataTable, DatePicker, Dialog, Divider, Drawer, DrawerSide, DropdownMenu,
+    FlatTreeRow, FormField, FormFieldState, FormState, LineChart, MarkdownBlock, MarkdownView,
+    MenuItem, NavigationStack, NumberInput, Pagination, Popover, ProgressBar, ProgressSegment,
+    RadioGroup, RadioOption, RouteEntry, RouterView, SegmentedProgressBar, Select, SelectOption,
+    SelectableText, SimpleDate, Slider, SortDirection, Sparkline, Spinner, SplitDirection,
+    SplitPane, StatusBar, Switch, TabItem, TableColumn, TableRowData, TableState, Tabs, TextInput,
+    TextInputMode, TextSelectionState, ToastHost, ToastItem, ToastQueue, Tone, Toolbar, Tooltip,
+    TreeNode, TreeState, TreeView, ValidationRule, VirtualList, VirtualListSource, format_hex,
+    highlight_code_line, max_scroll_offset, parse_inline_spans, parse_markdown_blocks,
+    visible_row_range,
 };
 pub use ironside_core::component::{WidgetNode, WidgetSemantics};
 pub use ironside_core::rich_text::{TextSpan, TextSpanStyle, rich_text_plain};

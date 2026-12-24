@@ -461,6 +461,41 @@ fn seam3_mock_host_and_app_controller_replay_todo_e2e_with_action_log_audit() {
     assert!(mobile_handle.snapshot().wait().active_leases.is_empty());
 }
 
+#[test]
+fn standalone_component_desktop_app_projects_a11y_tree_and_dispatches_actions() {
+    use ironside_reactivity::Signal;
+    use ironside_widget::Button;
+
+    let clicks = Signal::new(0usize);
+    let clicks_cb = clicks.clone();
+    let mut app = DesktopApp::new(
+        Button::new("Save")
+            .semantic_key(sk("plain/save"))
+            .on_click(move || clicks_cb.set(clicks_cb.get() + 1)),
+        Size::new(320.0, 120.0),
+        2.0,
+    );
+
+    let full = app
+        .take_a11y_update(true)
+        .expect("plain Component DesktopApp emits accessibility tree without AgentKernel");
+    assert!(full.is_full_tree);
+    assert!(
+        full.updated_nodes
+            .iter()
+            .any(|n| n.semantic_key.as_ref().map(SemanticKey::as_str) == Some("plain/save"))
+    );
+
+    let res = app
+        .dispatch_a11y_action(A11yActionRequestDto::by_key(
+            sk("plain/save"),
+            A11yActionKind::Click,
+        ))
+        .expect("standalone a11y click dispatches to button");
+    assert!(matches!(res, A11yDispatchResult::FocusChanged { .. }));
+    assert_eq!(clicks.get(), 1);
+}
+
 fn decode_or_direct_click(app: &DesktopApp, key: &SemanticKey) -> A11yActionRequestDto {
     #[cfg(feature = "a11y-accesskit")]
     {

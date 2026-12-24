@@ -3,11 +3,14 @@
 //! Window and surface ownership stay inside the platform host (ADR-0010).
 
 pub mod a11y;
+pub mod desktop_services;
 pub mod drop;
 pub mod native_island;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub mod web;
 pub mod window_control;
+#[cfg(test)]
+mod window_control_tests;
 
 use std::path::PathBuf;
 
@@ -18,17 +21,33 @@ pub use a11y::{
     AccessKitAdapterEvent, WinitAccessKitAdapter, from_accesskit_action, to_accesskit_update,
 };
 pub use a11y::{AccessibilityHost, MockAccessibilityHost};
+#[cfg(all(
+    feature = "desktop-menus",
+    any(target_os = "macos", target_os = "windows")
+))]
+pub use desktop_services::build_muda_menu;
+pub use desktop_services::{
+    AppMenuSpec, DeepLinkUri, GlobalHotkeyManager, GlobalHotkeySpec, MenuEntrySpec,
+    NotificationSpec, TrayConfig, UrlSchemeRegistration, parse_launch_deep_links,
+    send_desktop_notification,
+};
+#[cfg(all(
+    feature = "desktop-tray",
+    any(target_os = "macos", target_os = "windows")
+))]
+pub use desktop_services::{build_tray_icon, build_tray_icon_builder};
 pub use drop::{NativeDropBackend, classify_dropped_text, decode_uri_list};
 pub use raw_window_handle;
 pub use window_control::{
     TaskbarProgressState, WebWindowController, WindowControlError, WindowController,
-    WinitWindowController,
+    WinitWindowController, apply_taskbar_progress,
 };
 
 pub use native_island::{
     DesktopNativeViewHost, FallbackNativeViewHost, LinuxDisplayServer, MockNativeViewHost,
-    NativeHostCall, NativeIslandCapability, NativeIslandError, NativeIslandEvent,
-    NativeIslandManager, NativeIslandUnsupportedReason, NativeTextInputState, NativeViewHost,
+    NativeCustomViewState, NativeHostCall, NativeIslandCapability, NativeIslandError,
+    NativeIslandEvent, NativeIslandManager, NativeIslandUnsupportedReason, NativeTextInputState,
+    NativeViewHost, NativeViewKind,
 };
 
 pub type Result<T> = std::result::Result<T, Error>;

@@ -10,15 +10,22 @@ pub mod plugin_bridge;
 pub mod todo_app;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use app_controller::{AppController, AppLifecycleState, RedrawCallback, TouchPhase};
+pub use app_controller::{
+    AppController, AppLifecycleState, HapticFeedbackKind, RedrawCallback, SafeAreaInsets,
+    ScreenOrientation, TouchPhase,
+};
 pub use application::{Application, ApplicationStep};
 pub use desktop_host::{CloseAction, DesktopApp, WindowEntry, WindowRegistry, WindowRegistryError};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 pub use desktop_host::{
     DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, MultiWindowContext, WindowHostCommand,
     WinitHost,
 };
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(all(
+    feature = "desktop-winit",
+    target_arch = "wasm32",
+    target_os = "unknown"
+))]
 pub use desktop_host::{WebHost, WebWakeEvent};
 pub use ironside_render_gpu::{
     CosmicTextMeasurer, GpuRenderer, HeadlessFrame, SharedFontRegistry, SurfaceLifecycle,
@@ -47,6 +54,7 @@ pub use ironside_core::component::{
     BuildContext, Component, VoidComponent, WidgetNode, WidgetSemantics,
 };
 pub use ironside_core::geometry::{Insets, Point, Rect, Size, Transform};
+pub use ironside_core::i18n;
 pub use ironside_core::render::Renderer;
 pub use ironside_core::scene::{
     Clip, DrawCall, ImageId, PathOp, RenderScene, SceneCursor, TransformOp,
@@ -57,13 +65,17 @@ pub use ironside_core::semantic::{
 };
 pub use ironside_core::style::{
     Border, BorderSides, BorderStyle, BoxShadow, CaretShape, Color, CornerRadii, CursorShape,
-    FlexAlign, FlexDirection, FlexLayout, FontWeight, GridLayout, GridTrack, LayoutMode,
-    LinearGradient, Overflow, Position, StackAlign, StackLayout, StateStyle, Style, TextModifiers,
-    TextOverflow, WidgetInteractionState,
+    FlexAlign, FlexDirection, FlexLayout, FlexWrap, FontWeight, GridLayout, GridTrack, LayoutMode,
+    LinearGradient, Overflow, Position, RadialGradient, StackAlign, StackLayout, StateStyle, Style,
+    StyleTransition, TextModifiers, TextOverflow, TransitionEasing, WidgetInteractionState,
 };
 pub use ironside_core::text::{TextAlign, TextEditor, TextMetrics, TextStyle};
 pub use ironside_core::types::{ComponentId, Error, IdGenerator, WidgetId};
 pub use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
+#[cfg(feature = "debug")]
+pub use ironside_debug;
+#[cfg(feature = "debug")]
+pub use ironside_devtools;
 pub use ironside_engine::bitmap::{
     BitmapDecodeOptions, BitmapError, BitmapSyncDelta, BitmapSyncPlan, BitmapSyncState,
     BitmapTextureRegistry, DecodedBitmap,
@@ -76,11 +88,12 @@ pub use ironside_engine::layout::{
 };
 pub use ironside_engine::memory_renderer::MemoryRenderer;
 pub use ironside_engine::runtime::{
-    ChangeSubscription, Clipboard, ClipboardText, DoubleClickConfig, DropPayload, DroppedFile,
-    EditCommand, Event, EventPropagation, ExternalDropEvent, ExternalDropKind, FocusEvent,
-    ImeEvent, ImeEventKind, Key, KeyboardEvent, Keymap, MemoryClipboard, Modifiers as KeyModifiers,
-    PointerButton, PointerEvent, PointerEventKind, PointerType, Runtime, ScrollDelta, TimerId,
-    WheelEvent, WidgetChanges, WindowEvent,
+    ChangeSubscription, Clipboard, ClipboardText, DoubleClickConfig, DragEvent, DragEventKind,
+    DragPayload, DropPayload, DroppedFile, EditCommand, Event, EventPropagation, ExternalDropEvent,
+    ExternalDropKind, FocusEvent, GestureEvent, GestureKind, GestureRecognizer, ImeEvent,
+    ImeEventKind, Key, KeyboardEvent, Keymap, MemoryClipboard, Modifiers as KeyModifiers,
+    PointerButton, PointerEvent, PointerEventKind, PointerType, Runtime, ScrollDelta,
+    SwipeDirection, TimerId, WheelEvent, WidgetChanges, WindowEvent,
 };
 pub use ironside_kernel::{AgentKernel, KernelApp, KernelAppMetadata};
 #[cfg(feature = "a11y-accesskit")]
@@ -89,10 +102,10 @@ pub use ironside_platform::{
 };
 pub use ironside_platform::{
     AccessibilityHost, Event as PlatformEvent, InputEvent, KeyboardEvent as PlatformKeyboardEvent,
-    LifecycleEvent, MockAccessibilityHost, MockNativeViewHost, Modifiers, NativeHostCall,
-    NativeIslandManager, NativeTextInputState, NativeViewHost, PlatformFileDrop, PlatformHost,
-    PlatformImeEvent, PointerEvent as PlatformPointerEvent, WindowConfig,
-    WindowEvent as PlatformWindowEvent, WindowHandle,
+    LifecycleEvent, MockAccessibilityHost, MockNativeViewHost, Modifiers, NativeCustomViewState,
+    NativeHostCall, NativeIslandManager, NativeTextInputState, NativeViewHost, NativeViewKind,
+    PlatformFileDrop, PlatformHost, PlatformImeEvent, PointerEvent as PlatformPointerEvent,
+    WindowConfig, WindowEvent as PlatformWindowEvent, WindowHandle,
 };
 pub use ironside_plugins::api::{ExtensionPointId, PluginId, PluginMetadata, PluginVersion};
 pub use ironside_protocol as protocol;

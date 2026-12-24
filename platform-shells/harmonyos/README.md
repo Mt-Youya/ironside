@@ -9,7 +9,8 @@
 3. **前后台租约收口**：`onPageHide` 调用 `onBackground()`（委托 `ironside_app_on_background`）释放焦点、人类 **EditLease** 与 GPU **Surface** 同时保持 `KernelHandle` 活跃；`onPageShow` 重建 **Surface** 后自动 `sync_now()` 追平最新 **Revision** 并渲染首帧。
 4. **触摸与审批映射**：N-API 层使用 `ironside_ui::mobile_bridge::map_harmony_touch_type` 映射 ArkUI `TouchType`，并在读取 `ironside_app_pending_approvals_json` 后立即调用 `ironside_string_free`。
 
-## 打包前提与诚实披露
+## 打包与依赖隔离说明
 
-- 当前阶段 `crates/ui/Cargo.toml` 保持默认 `rlib` 且直接依赖 `winit`（OHOS 目标目前无官方 `winit` 后端）。
-- 在启动 HarmonyOS 真机打包阶段时，需将 `winit` 隔离在可选 `desktop` feature 后（或新增独立 `mobile-ffi` 包装 crate 输出 `cdylib`），再按 `aarch64-unknown-linux-ohos` 目标产出 `entry/libs/arm64-v8a/libironside_ui.so`。
+- `crates/ui/Cargo.toml` 已配置 `crate-type = ["rlib", "staticlib", "cdylib"]` 并将直接依赖 `winit` 隔离在可选 `desktop-winit` feature 后，可通过 `--no-default-features --features bitmap` 编译产出 `libironside_ui.so` 与 `libironside_ui.a`（供 `napi/CMakeLists.txt` 链接）。
+- `napi/ironside_napi.c` 与 `IronsidePage.ets` 已集成 `@kit.IMEKit` / `TextInput` 输入法预览与 `exportA11ySnapshotJson` / `dispatchA11yActionJson` 无障碍桥接。
+- 注：完整 `aarch64-unknown-linux-ohos` 交叉链接仍需本机安装 HarmonyOS NDK，并需 `ironside-platform` 侧完成 OHOS 下 `winit` 隔离。
