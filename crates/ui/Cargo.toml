@@ -33,6 +33,13 @@ desktop-menus = ["ironside-platform/desktop-menus"]
 desktop-tray = ["ironside-platform/desktop-tray"]
 desktop-services = ["ironside-platform/desktop-services"]
 desktop-winit = ["dep:winit", "ironside-platform/winit-host"]
+wasm-debug-host = [
+  "desktop-winit",
+  "ironside-platform/wasm-debug-host",
+  "dep:wasm-bindgen",
+  "dep:wasm-bindgen-futures",
+  "dep:web-sys",
+]
 http = ["ironside-protocol/http"]
 wasm-sandbox = ["ironside-plugins/wasm-sandbox"]
 
@@ -54,9 +61,9 @@ serde_json.workspace = true
 winit = { workspace = true, optional = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = [
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", optional = true, features = [
   "ClipboardEvent",
   "CompositionEvent",
   "DragEvent",

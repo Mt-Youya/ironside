@@ -162,3 +162,110 @@ fn notification_validation_rejects_empty_payload_without_spawning_os_alert() {
     let err = send_desktop_notification(&empty).expect_err("empty notification must error");
     assert!(!err.is_empty());
 }
+
+#[test]
+fn notification_actions_xml_and_activation_callback_dispatch() {
+    use std::sync::{Arc, Mutex};
+
+    let spec = NotificationSpec::new("Download Ready", "report.pdf")
+        .with_action("open", "Open File")
+        .with_action("reveal", "Show in Folder");
+    let xml = build_windows_toast_xml(&spec);
+    assert!(xml.contains("<actions>"));
+    assert!(xml.contains("arguments=\"open\""));
+    assert!(xml.contains("content=\"Show in Folder\""));
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&captured);
+    set_notification_activation_handler(move |ev| {
+        sink.lock().unwrap().push(ev);
+    });
+    let event = NotificationActivationEvent {
+        notification_id: 99,
+        action_id: Some("open".into()),
+    };
+    assert!(dispatch_notification_activation(event.clone()));
+    clear_notification_activation_handler();
+    assert!(!dispatch_notification_activation(event.clone()));
+    assert_eq!(*captured.lock().unwrap(), vec![event]);
+}
+
+#[test]
+fn linux_dbus_menu_model_flattens_nested_items_and_resolves_command_ids() {
+    let spec = AppMenuSpec::new()
+        .item("tray.show", "Show", true)
+        .separator()
+        .submenu(
+            "Tools",
+            vec![
+                MenuEntrySpec::item("tools.sync", "Sync"),
+                MenuEntrySpec::disabled_item("tools.locked", "Locked"),
+            ],
+        );
+    let model = LinuxMenuModel::from_spec(&spec);
+    assert_eq!(model.items.len(), 5);
+    assert_eq!(model.command_id_for(1), Some("tray.show"));
+    assert!(model.items[1].is_separator);
+    assert_eq!(model.items[2].label, "Tools");
+    assert_eq!(model.items[3].parent_id, model.items[2].numeric_id);
+    assert_eq!(
+        model.command_id_for(model.items[3].numeric_id),
+        Some("tools.sync")
+    );
+    // Disabled items must not resolve as clickable commands.
+    assert_eq!(model.command_id_for(model.items[4].numeric_id), None);
+
+    let tray_cfg = TrayConfig::new("Ironside Linux Tray").with_menu(spec);
+    let item = LinuxTrayItem::from_config("ai.yundu.ironside.tray", &tray_cfg);
+    assert_eq!(item.tooltip, "Ironside Linux Tray");
+    assert_eq!(item.menu.items.len(), 5);
+    assert!(!item.registered_with_watcher);
+
+    #[cfg(not(target_os = "linux"))]
+    assert!(register_linux_status_notifier_item("ai.yundu.ironside.tray", &tray_cfg).is_err());
+}
+
+#[test]
+fn dbus_session_address_parser_and_wire_codec_produce_valid_frames() {
+    use super::dbus::{
+        DbusSocketAddress, decode_plain_u32, decode_variant_u32, encode_freedesktop_notify_body,
+        encode_method_call, parse_dbus_session_address,
+    };
+
+    assert_eq!(
+        parse_dbus_session_address("unix:path=/run/user/1000/bus"),
+        Some(DbusSocketAddress::Path("/run/user/1000/bus".into()))
+    );
+    assert_eq!(
+        parse_dbus_session_address("unix:path=/tmp/my%20bus,guid=abc"),
+        Some(DbusSocketAddress::Path("/tmp/my bus".into()))
+    );
+    assert_eq!(
+        parse_dbus_session_address("tcp:host=127.0.0.1;unix:abstract=/tmp/dbus-123"),
+        Some(DbusSocketAddress::Abstract("/tmp/dbus-123".into()))
+    );
+    assert_eq!(parse_dbus_session_address("tcp:host=127.0.0.1"), None);
+
+    let notify_body =
+        encode_freedesktop_notify_body("Ironside", 0, "", "Title", "Body", &["open", "Open"], 5000);
+    let frame = encode_method_call(
+        7,
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+        "Notify",
+        "susssasa{sv}i",
+        &notify_body,
+    );
+    assert_eq!(frame[0], b'l');
+    assert_eq!(frame[1], 1);
+    assert_eq!(u32::from_le_bytes(frame[8..12].try_into().unwrap()), 7);
+    assert_eq!(
+        u32::from_le_bytes(frame[4..8].try_into().unwrap()) as usize,
+        notify_body.len()
+    );
+
+    let nested_variant = [1, b'v', 0, 1, b'u', 0, 0, 0, 1, 0, 0, 0];
+    assert_eq!(decode_variant_u32(&nested_variant), Some(1));
+    assert_eq!(decode_plain_u32(&42u32.to_le_bytes()), Some(42));
+}

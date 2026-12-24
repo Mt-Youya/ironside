@@ -116,6 +116,112 @@ pub fn classify_dropped_text(raw: &str) -> Option<DropPayload> {
     }
 }
 
+/// Outbound drag-source payload initiated by an Ironside desktop application toward external OS
+/// windows (ADR-0027 §1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DragSourcePayload {
+    Files(Vec<PathBuf>),
+    Text(String),
+    Url(String),
+}
+
+/// Result returned when an outbound native OS drag session concludes or is unsupported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragSourceOutcome {
+    Copied,
+    Moved,
+    Linked,
+    Cancelled,
+    Unsupported(&'static str),
+}
+
+/// Encoded wire/pasteboard representation for outbound drag sessions across macOS, Windows, and
+/// Linux (`text/uri-list` or UTF-8 text).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedDragSource {
+    pub mime_type: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+/// Encodes local file paths into an RFC 2483 `text/uri-list` (`file://...` with percent-encoding).
+pub fn encode_uri_list(paths: &[PathBuf]) -> String {
+    let mut out = String::new();
+    for path in paths {
+        let raw = path.to_string_lossy();
+        out.push_str("file://");
+        for byte in raw.as_bytes() {
+            match *byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                    out.push(*byte as char);
+                }
+                b => {
+                    use std::fmt::Write as _;
+                    let _ = write!(&mut out, "%{b:02X}");
+                }
+            }
+        }
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// Encodes an outbound [`DragSourcePayload`] for host drag-source pasteboards/XDND offers.
+pub fn encode_drag_source_payload(
+    payload: &DragSourcePayload,
+) -> Result<EncodedDragSource, String> {
+    match payload {
+        DragSourcePayload::Files(paths) => {
+            if paths.is_empty() {
+                return Err("drag source file list cannot be empty".to_string());
+            }
+            Ok(EncodedDragSource {
+                mime_type: "text/uri-list",
+                bytes: encode_uri_list(paths).into_bytes(),
+            })
+        }
+        DragSourcePayload::Url(url) => {
+            let trimmed = url.trim();
+            if !is_url_like(trimmed) {
+                return Err(format!("invalid drag source URL: `{trimmed}`"));
+            }
+            Ok(EncodedDragSource {
+                mime_type: "text/uri-list",
+                bytes: format!("{trimmed}\r\n").into_bytes(),
+            })
+        }
+        DragSourcePayload::Text(text) => {
+            if text.is_empty() {
+                return Err("drag source text payload cannot be empty".to_string());
+            }
+            Ok(EncodedDragSource {
+                mime_type: "text/plain;charset=utf-8",
+                bytes: text.as_bytes().to_vec(),
+            })
+        }
+    }
+}
+
+/// Platform abstraction for initiating outbound OS drag sessions from an Ironside window.
+pub trait NativeDragSource {
+    fn start_drag(&self, payload: &DragSourcePayload) -> DragSourceOutcome;
+}
+
+/// Default headless / fallback drag source that validates payloads and reports explicit
+/// `Unsupported` when no live OS dragging session is attached.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FallbackNativeDragSource;
+
+impl NativeDragSource for FallbackNativeDragSource {
+    fn start_drag(&self, payload: &DragSourcePayload) -> DragSourceOutcome {
+        if encode_drag_source_payload(payload).is_err() {
+            return DragSourceOutcome::Cancelled;
+        }
+        DragSourceOutcome::Unsupported(
+            "outbound OS drag session requires an active native desktop window",
+        )
+    }
+}
+
 fn is_url_like(s: &str) -> bool {
     const SCHEMES: &[&str] = &[
         "https://", "http://", "ftp://", "ftps://", "magnet:", "sftp://",
@@ -198,5 +304,44 @@ mod tests {
                 .supported_mime_or_uti_types()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn outbound_drag_source_encodes_files_urls_text_and_roundtrips_uri_list() {
+        let paths = vec![PathBuf::from("/tmp/ironside demo.txt")];
+        let encoded = encode_drag_source_payload(&DragSourcePayload::Files(paths)).unwrap();
+        assert_eq!(encoded.mime_type, "text/uri-list");
+        let uri_str = std::str::from_utf8(&encoded.bytes).unwrap();
+        let decoded = decode_uri_list(uri_str, 1).unwrap();
+        assert_eq!(
+            decoded,
+            DropPayload::Files(vec![DroppedFile {
+                name: "ironside demo.txt".into(),
+                path: Some(PathBuf::from("/tmp/ironside demo.txt")),
+                size: None,
+                handle: 1,
+            }])
+        );
+
+        let url_enc = encode_drag_source_payload(&DragSourcePayload::Url(
+            "https://ironside.rs/download".into(),
+        ))
+        .unwrap();
+        assert_eq!(url_enc.mime_type, "text/uri-list");
+        assert!(encode_drag_source_payload(&DragSourcePayload::Url("not-a-url".into())).is_err());
+
+        let text_enc =
+            encode_drag_source_payload(&DragSourcePayload::Text("hello drag".into())).unwrap();
+        assert_eq!(text_enc.mime_type, "text/plain;charset=utf-8");
+
+        let fallback = FallbackNativeDragSource;
+        assert_eq!(
+            fallback.start_drag(&DragSourcePayload::Text(String::new())),
+            DragSourceOutcome::Cancelled
+        );
+        assert!(matches!(
+            fallback.start_drag(&DragSourcePayload::Text("ok".into())),
+            DragSourceOutcome::Unsupported(_)
+        ));
     }
 }

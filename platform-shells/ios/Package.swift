@@ -18,7 +18,7 @@ let package = Package(
             name: "IronsideShell",
             dependencies: ["CIronsideBridge"],
             path: ".",
-            exclude: ["README.md", "IronsideBridge.h", "Package.swift"],
+            exclude: ["README.md", "IronsideBridge.h", "Package.swift", "App", "project.yml", "build", "IronsideDemoApp.xcodeproj"],
             sources: ["IronsideViewController.swift", "IronsideAccessibility.swift"]
         )
     ]

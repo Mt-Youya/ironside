@@ -2,10 +2,16 @@ use super::layering::{
     extract_normal_dep_names, validate_layer4_deps, verify_layer4_no_lateral_deps,
 };
 use super::residue::{
-    find_debug_in_cargo_tree, scan_bytes_for_debug_residue, verify_binary_no_debug_residue,
+    FORBIDDEN_WEB_DOM_CRATES, find_debug_in_cargo_tree, find_forbidden_crates_in_cargo_tree,
+    scan_bytes_for_debug_residue, verify_binary_no_debug_residue,
+    verify_native_production_zero_web_dom,
 };
 use super::version::{
     CliCommand, ReleaseArgs, bump_workspace_cargo_toml, parse_args, validate_semver,
+};
+use super::web_guard::{
+    find_forbidden_web_deps_in_cargo_tree, scan_package_dir_for_web_artifacts,
+    verify_package_output_no_web_artifacts, verify_workspace_no_web_dom_deps,
 };
 
 #[test]
@@ -143,4 +149,57 @@ ironside-devtools = { workspace = true }
         .expect("workspace root")
         .to_path_buf();
     verify_layer4_no_lateral_deps(&workspace_root).expect("real workspace Layer 4 must be clean");
+}
+
+#[test]
+fn production_web_dom_guard_blocks_web_deps_and_browser_artifacts_and_passes_workspace() {
+    let clean_tree = "ironside-ui v0.6.0\n├── ironside-platform v0.6.0\n└── wgpu v26.0.0\n";
+    assert!(find_forbidden_web_deps_in_cargo_tree(clean_tree).is_empty());
+
+    let leaky_tree = "ironside-ui v0.6.0\n├── web-sys v0.3.77\n└── wry v0.50.0\n";
+    let hits = find_forbidden_web_deps_in_cargo_tree(leaky_tree);
+    assert_eq!(hits.len(), 2);
+
+    let tmp_dir =
+        std::env::temp_dir().join(format!("ironside-web-guard-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("Contents/MacOS")).expect("create staged bundle");
+    std::fs::write(tmp_dir.join("Contents/Info.plist"), "<plist/>").expect("write plist");
+    assert!(verify_package_output_no_web_artifacts(&tmp_dir).is_ok());
+
+    std::fs::write(tmp_dir.join("Contents/index.html"), "<html/>").expect("write forbidden html");
+    std::fs::write(tmp_dir.join("Contents/app.wasm"), b"wasm").expect("write forbidden wasm");
+    let offenders = scan_package_dir_for_web_artifacts(&tmp_dir).expect("scan offenders");
+    assert_eq!(offenders.len(), 2);
+    assert!(verify_package_output_no_web_artifacts(&tmp_dir).is_err());
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    let workspace_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf();
+    verify_workspace_no_web_dom_deps(&workspace_root)
+        .expect("real workspace production packages must have zero Web DOM/WebView deps");
+}
+
+#[test]
+fn native_zero_web_dom_guard_detects_web_crates_and_passes_real_workspace() {
+    let clean_tree = "ironside-ui v0.6.0\n├── ironside-render-gpu v0.6.0\n└── wgpu v24.0.0\n";
+    assert!(find_forbidden_crates_in_cargo_tree(clean_tree, FORBIDDEN_WEB_DOM_CRATES).is_empty());
+
+    let leaky_tree = "ironside-ui v0.6.0\n├── web-sys v0.3.77\n└── wasm-bindgen v0.2.100\n";
+    let hits = find_forbidden_crates_in_cargo_tree(leaky_tree, FORBIDDEN_WEB_DOM_CRATES);
+    assert_eq!(hits.len(), 2);
+    assert!(hits[0].contains("web-sys"));
+    assert!(hits[1].contains("wasm-bindgen"));
+
+    let workspace_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf();
+    verify_native_production_zero_web_dom(&workspace_root).expect(
+        "native production builds must contain zero Web/DOM crates and mobile must have zero winit",
+    );
 }

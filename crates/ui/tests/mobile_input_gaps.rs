@@ -117,14 +117,20 @@ fn mobile_touch_drag_inertia_safe_area_keyboard_avoidance_and_ime_preedit() {
     let vp_offset = ctrl.app().unwrap().runtime().viewport_offset();
     assert!((vp_offset.1 - (44.0 - avoidance)).abs() < 1e-3);
 
-    // 4. IME composition (preedit) + commit text flows into TextInput.
+    // 4. IME composition (preedit) + commit text flows into TextInput & IME snapshot.
     assert!(ctrl.on_ime_preedit("nihao", Some((5, 5))));
+    assert_eq!(
+        ctrl.ime_snapshot().unwrap().composing_text.as_str(),
+        "nihao"
+    );
     assert!(ctrl.on_text_input("你好"));
     assert_eq!(editor.get().text, "你好");
+    assert_eq!(ctrl.ime_snapshot().unwrap().text_before_cursor(8), "你好");
 
-    // 5. Clearing focus hides soft keyboard.
+    // 5. Clearing focus hides soft keyboard and clears IME snapshot.
     assert!(ctrl.clear_focus());
     assert!(!ctrl.soft_keyboard_visible());
+    assert!(ctrl.ime_snapshot().is_none());
     assert_eq!(*kb_events.lock().unwrap(), vec![true, false]);
 
     // 6. Extended C-FFI surface (touch_at, advance_time, color scheme, a11y JSON export).

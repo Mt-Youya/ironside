@@ -11,8 +11,11 @@ use viewport::sanitize_scale;
 mod extensions;
 #[cfg(feature = "desktop-winit")]
 mod key_map;
-#[cfg(feature = "desktop-winit")]
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(all(
+    feature = "wasm-debug-host",
+    target_arch = "wasm32",
+    target_os = "unknown"
+))]
 mod web_host;
 pub mod window_registry;
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
@@ -36,14 +39,18 @@ use ironside_render_gpu::{CosmicTextMeasurer, GpuRenderer};
 
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 pub use extensions::{DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, WindowHostCommand};
+#[cfg(feature = "wasm-debug-host")]
+pub use ironside_platform::WebWindowController;
 pub use ironside_platform::{
-    TaskbarProgressState, WebWindowController, WindowControlError, WindowController, WindowHandle,
-    WinitWindowController,
+    TaskbarProgressState, WindowControlError, WindowController, WindowHandle, WinitWindowController,
 };
 #[cfg(feature = "desktop-winit")]
 pub use key_map::map_winit_key_event;
-#[cfg(feature = "desktop-winit")]
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(all(
+    feature = "wasm-debug-host",
+    target_arch = "wasm32",
+    target_os = "unknown"
+))]
 pub use web_host::{WebHost, WebWakeEvent};
 pub use window_registry::{CloseAction, WindowEntry, WindowRegistry, WindowRegistryError};
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
@@ -328,11 +335,13 @@ impl DesktopApp {
         self.runtime.next_deadline()
     }
 
-    /// Returns the logical bounding rectangle of the focused widget for IME positioning.
+    /// Returns the logical bounding rectangle of the focused editable widget for IME positioning.
     pub fn ime_cursor_area(&self) -> Option<Rect<f32>> {
-        self.layout
-            .geometry(self.runtime.focused_widget()?)
-            .map(|g| g.rect)
+        let id = self.runtime.focused_widget()?;
+        use ironside_core::semantic::SemanticRole as Role;
+        let editable = self.runtime.get_widget(id).and_then(|w| w.semantics())
+            .is_none_or(|s| matches!(s.role, Role::TextInput | Role::TextArea));
+        editable.then(|| self.layout.geometry(id).map(|g| g.rect)).flatten()
     }
 
     pub fn cursor_shape(&self) -> ironside_core::style::CursorShape {

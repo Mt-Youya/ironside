@@ -14,12 +14,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL, ES_LEFT,
-    GWL_STYLE, GetWindowTextLengthW, GetWindowTextW, HMENU, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
-    SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW, ShowWindow, WM_COMMAND, WM_NCDESTROY,
-    WM_SETFONT, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_TABSTOP, WS_VISIBLE,
+    GWL_STYLE, GetWindowTextLengthW, GetWindowTextW, HMENU, IsChild, SW_HIDE, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW, ShowWindow,
+    WM_COMMAND, WM_NCDESTROY, WM_SETFONT, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_TABSTOP, WS_VISIBLE,
 };
 
-use super::super::NativeIslandError;
+use super::super::{NativeIslandError, NativeViewKind};
 use super::model::{Win32Backend, Win32RawEvent, encode_utf16_null};
 
 static NEXT_SUBCLASS_ID: AtomicUsize = AtomicUsize::new(0x4952_4F4E_0001);
@@ -35,6 +36,10 @@ impl Win32Hwnd {
 
     fn as_raw(self) -> HWND {
         self.0 as HWND
+    }
+
+    pub(super) fn as_usize(self) -> usize {
+        self.0
     }
 }
 
@@ -344,6 +349,47 @@ impl Win32Backend for RealWin32Backend {
     }
 
     #[allow(unsafe_code)]
+    fn create_custom_container(
+        &mut self,
+        control_id: u16,
+        rect: (i32, i32, i32, i32),
+        visible: bool,
+        _kind: &NativeViewKind,
+    ) -> Result<Self::Handle, NativeIslandError> {
+        let class_name = encode_utf16_null("STATIC");
+        let empty_title = encode_utf16_null("");
+        let mut style = WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+        if visible {
+            style |= WS_VISIBLE;
+        }
+        // SAFETY: UTF-16 strings are NUL-terminated and live for the duration of `CreateWindowExW`;
+        // `self.parent_hwnd` is a validated live UI-thread parent HWND.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                empty_title.as_ptr(),
+                style,
+                rect.0,
+                rect.1,
+                rect.2,
+                rect.3,
+                self.parent_hwnd,
+                usize::from(control_id) as HMENU,
+                ptr::null_mut(),
+                ptr::null::<c_void>(),
+            )
+        };
+        if hwnd.is_null() {
+            return Err(NativeIslandError::PlatformCallFailed {
+                op: "CreateWindowExW",
+                detail: "failed to create Win32 custom container child window".into(),
+            });
+        }
+        Ok(Win32Hwnd::from_raw(hwnd))
+    }
+
+    #[allow(unsafe_code)]
     fn move_edit(&mut self, handle: Self::Handle, rect: (i32, i32, i32, i32)) {
         // SAFETY: `handle` belongs to a live child EDIT window managed by `Win32HostCore`.
         unsafe {
@@ -386,8 +432,13 @@ impl Win32Backend for RealWin32Backend {
 
     #[allow(unsafe_code)]
     fn is_focused(&self, handle: Self::Handle) -> bool {
-        // SAFETY: `GetFocus` queries the current thread's focused HWND.
-        unsafe { GetFocus() == handle.as_raw() }
+        // SAFETY: `GetFocus` queries the current thread's focused HWND; `IsChild` detects focus
+        // inside a descendant native control hosted by a custom container window.
+        unsafe {
+            let focused = GetFocus();
+            !focused.is_null()
+                && (focused == handle.as_raw() || IsChild(handle.as_raw(), focused) != 0)
+        }
     }
 
     #[allow(unsafe_code)]

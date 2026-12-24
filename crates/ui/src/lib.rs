@@ -22,7 +22,7 @@ pub use desktop_host::{
     WinitHost,
 };
 #[cfg(all(
-    feature = "desktop-winit",
+    feature = "wasm-debug-host",
     target_arch = "wasm32",
     target_os = "unknown"
 ))]
@@ -51,7 +51,8 @@ pub use ironside_core::agent::{
     Revision, TraceContext,
 };
 pub use ironside_core::component::{
-    BuildContext, Component, VoidComponent, WidgetNode, WidgetSemantics,
+    BuildContext, Clipboard, ClipboardImage, ClipboardText, Component, VoidComponent, WidgetNode,
+    WidgetSemantics,
 };
 pub use ironside_core::geometry::{Insets, Point, Rect, Size, Transform};
 pub use ironside_core::i18n;
@@ -88,12 +89,12 @@ pub use ironside_engine::layout::{
 };
 pub use ironside_engine::memory_renderer::MemoryRenderer;
 pub use ironside_engine::runtime::{
-    ChangeSubscription, Clipboard, ClipboardText, DoubleClickConfig, DragEvent, DragEventKind,
-    DragPayload, DropPayload, DroppedFile, EditCommand, Event, EventPropagation, ExternalDropEvent,
-    ExternalDropKind, FocusEvent, GestureEvent, GestureKind, GestureRecognizer, ImeEvent,
-    ImeEventKind, Key, KeyboardEvent, Keymap, MemoryClipboard, Modifiers as KeyModifiers,
-    PointerButton, PointerEvent, PointerEventKind, PointerType, Runtime, ScrollDelta,
-    SwipeDirection, TimerId, WheelEvent, WidgetChanges, WindowEvent,
+    ChangeSubscription, DoubleClickConfig, DragEvent, DragEventKind, DragPayload, DropPayload,
+    DroppedFile, EditCommand, Event, EventPropagation, ExternalDropEvent, ExternalDropKind,
+    FocusEvent, GestureEvent, GestureKind, GestureRecognizer, ImeEvent, ImeEventKind, Key,
+    KeyboardEvent, Keymap, MemoryClipboard, Modifiers as KeyModifiers, PointerButton, PointerEvent,
+    PointerEventKind, PointerType, Runtime, ScrollDelta, SwipeDirection, TimerId, WheelEvent,
+    WidgetChanges, WindowEvent,
 };
 pub use ironside_kernel::{AgentKernel, KernelApp, KernelAppMetadata};
 #[cfg(feature = "a11y-accesskit")]

@@ -2,7 +2,9 @@
 
 ## 状态
 
-已批准 - 2026-12-16。评审结论：6 个待决问题全部按推荐方案执行。
+已批准 - 2026-12-16（**部分被 ADR-0024 与 ADR-0026 修订/取代**）。评审结论：6 个待决问题全部按推荐方案执行。
+
+> **修订注记（2026-12-25，ADR-0024 / ADR-0026）**：本 ADR 中关于「B 档：浏览器界面（`WebHost` / `<canvas>`）」作为生产交付目标平台的定位已被 [ADR-0024](0024-native-six-platform-boundary-and-production-architecture.md) 与 [ADR-0026](0026-web-dom-aot-to-native-atom-and-zero-webview-production-gate.md) 正式废止。Ironside 的生产 GUI 渲染目标严格限定为 Windows / macOS / Linux / Android / iOS / HarmonyOS 六大原生平台；浏览器端 WASM 仅保留用于开发期 Debug 调试辅助（严禁进入生产构建与上线产物），无头 `wasm32-wasip2` 与插件沙盒保留用于非浏览器场景。
 
 ## 背景
 

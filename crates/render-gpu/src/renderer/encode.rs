@@ -56,6 +56,7 @@ impl GpuRenderer {
         let mut layer_stack: Vec<LayerFrame> = Vec::new();
         let mut offscreen_depth: usize = 0;
         let viewport = [target_w as f32, target_h as f32];
+        pending.viewport = viewport;
 
         for (call_idx, call) in scene.draw_calls.iter().enumerate() {
             let active_clip = clip_stack.last().copied().flatten();

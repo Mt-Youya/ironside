@@ -43,3 +43,9 @@ rustc-ice-*.txt
 # IDE
 .idea/
 .vscode/
+
+# Generated iOS XCFramework, local signing & Xcode user data
+platform-shells/ios/build/
+platform-shells/ios/LocalSigning.xcconfig
+platform-shells/ios/*.xcodeproj/xcuserdata/
+platform-shells/ios/*.xcodeproj/project.xcworkspace/

@@ -30,6 +30,26 @@ interface IronsideA11yActionRequest {
   payload?: IronsideA11yActionPayload;
 }
 
+interface IronsideImeRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface IronsideImeContext {
+  caret_rect: IronsideImeRect;
+  control_rect: IronsideImeRect;
+  selection_rects: IronsideImeRect[];
+  text_before: string;
+  text_after: string;
+  selected_text?: string;
+  composing_text?: string;
+  cursor_utf16_offset: number;
+  selection_utf16_start: number;
+  selection_utf16_end: number;
+}
+
 @Entry
 @Component
 struct IronsidePage {
@@ -40,17 +60,32 @@ struct IronsidePage {
   private clockStartMs: number = 0;
   private tickTimerId: number = -1;
   private lastA11yRevision: number = -1;
+  private lastCursorKey: string = '';
+  registeredAppName: string = '';
 
   @State a11ySummary: string = 'Ironside Surface';
   @State a11yFocusedLabel: string = '';
   @State imeProxyText: string = '';
   @StorageProp('currentColorMode') @Watch('onColorModeChange') currentColorMode: number = 1;
 
+  private createAppWithFallback(): void {
+    if (
+      this.registeredAppName.length > 0 &&
+      ironsideNative.createRegistered(this.registeredAppName) === 0
+    ) {
+      return;
+    }
+    if (ironsideNative.createDefaultRegistered() === 0) {
+      return;
+    }
+    ironsideNative.createTodoKernel();
+  }
+
   aboutToAppear(): void {
     this.alive = true;
     this.clockStartMs = Date.now();
     ironsideNative.setDisplayScale(vp2px(1));
-    ironsideNative.createTodoKernel();
+    this.createAppWithFallback();
     this.syncColorScheme();
     this.registerImeListeners();
     // N-API bridge delivers worker wakeups via `napi_call_threadsafe_function(..., napi_tsfn_nonblocking)`.
@@ -102,7 +137,29 @@ struct IronsidePage {
   private syncAndRenderWithBridges(): void {
     ironsideNative.syncAndRender();
     this.syncSoftKeyboardBridge();
+    this.syncImeCursorInfo();
     this.syncAccessibilitySnapshot();
+  }
+
+  private handleXComponentSurfaceLoaded(): void {
+    if (!this.alive) {
+      return;
+    }
+    ironsideNative.setDisplayScale(vp2px(1));
+    // Re-attach / resume the GPU surface when ArkUI recreates the XComponent (e.g. fold/unfold
+    // or window migration) and force-sync the latest Agent Kernel Revision.
+    ironsideNative.resumeSurface();
+    this.lastCursorKey = '';
+    this.syncColorScheme();
+    this.syncAndRenderWithBridges();
+    this.ensureAnimationTickLoop();
+  }
+
+  private handleXComponentSurfaceDestroyed(): void {
+    this.stopAnimationTickLoop();
+    this.lastCursorKey = '';
+    this.detachIme();
+    ironsideNative.onBackground();
   }
 
   // MARK: - @kit.IMEKit & ArkUI TextInput Bridge Hooks
@@ -145,6 +202,14 @@ struct IronsidePage {
         }
         this.updateImePreedit('', -1, -1);
       });
+      this.imeController.on('getLeftTextOfCursor', (length: number): string => {
+        const ctx = this.queryImeTextContext(Math.max(0, length), 0);
+        return ctx ? ctx.text_before : '';
+      });
+      this.imeController.on('getRightTextOfCursor', (length: number): string => {
+        const ctx = this.queryImeTextContext(0, Math.max(0, length));
+        return ctx ? ctx.text_after : '';
+      });
     } catch {
       // Fallback hidden TextInput hook below handles IME input when preview hooks are unavailable.
     }
@@ -157,9 +222,56 @@ struct IronsidePage {
       this.imeController.off('sendFunctionKey');
       this.imeController.off('setPreviewText');
       this.imeController.off('finishTextPreview');
+      this.imeController.off('getLeftTextOfCursor');
+      this.imeController.off('getRightTextOfCursor');
     } catch {
       // Ignore cleanup errors on partial SDK runtimes.
     }
+  }
+
+  queryImeCaretRect(): IronsideImeRect | null {
+    return ironsideNative.imeCaretRect() as IronsideImeRect | null;
+  }
+
+  queryImeTextContext(maxBeforeChars: number = 256, maxAfterChars: number = 256): IronsideImeContext | null {
+    const raw = ironsideNative.imeTextContextJson(
+      Math.max(0, maxBeforeChars),
+      Math.max(0, maxAfterChars)
+    );
+    if (!raw) {
+      return null;
+    }
+    try {
+      return JSON.parse(raw) as IronsideImeContext;
+    } catch {
+      return null;
+    }
+  }
+
+  private syncImeCursorInfo(): void {
+    if (!this.imeAttached) {
+      return;
+    }
+    const rect = this.queryImeCaretRect();
+    if (!rect) {
+      return;
+    }
+    const left = Math.round(vp2px(rect.x));
+    const top = Math.round(vp2px(rect.y));
+    const width = Math.max(1, Math.round(vp2px(rect.width)));
+    const height = Math.max(1, Math.round(vp2px(rect.height)));
+    const key = `${left}:${top}:${width}:${height}`;
+    if (key === this.lastCursorKey) {
+      return;
+    }
+    this.lastCursorKey = key;
+    const cursorInfo: inputMethod.CursorInfo = {
+      left,
+      top,
+      width,
+      height,
+    };
+    this.imeController.updateCursor(cursorInfo).catch(() => {});
   }
 
   private syncSoftKeyboardBridge(): void {
@@ -181,6 +293,8 @@ struct IronsidePage {
     this.imeController.attach(true, textConfig)
       .then(() => {
         this.imeAttached = true;
+        this.lastCursorKey = '';
+        this.syncImeCursorInfo();
       })
       .catch(() => {
         this.imeAttached = false;
@@ -192,6 +306,7 @@ struct IronsidePage {
       return;
     }
     this.imeAttached = false;
+    this.lastCursorKey = '';
     this.imeController.detach().catch(() => {});
   }
 
@@ -342,6 +457,12 @@ struct IronsidePage {
       })
         .width('100%')
         .height('100%')
+        .onLoad(() => {
+          this.handleXComponentSurfaceLoaded();
+        })
+        .onDestroy(() => {
+          this.handleXComponentSurfaceDestroyed();
+        })
         .accessibilityText(this.a11ySummary)
         .accessibilityDescription(this.a11yFocusedLabel)
         .onTouch((event: TouchEvent) => {

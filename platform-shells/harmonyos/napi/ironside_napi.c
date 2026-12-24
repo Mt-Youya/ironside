@@ -165,6 +165,10 @@ static void on_surface_created_cb(OH_NativeXComponent *component, void *window) 
         g_state.surface_width = width > 0 ? (uint32_t)width : 1u;
         g_state.surface_height = height > 0 ? (uint32_t)height : 1u;
     }
+    /* Safely detach previous GPU surface before attaching a recreated XComponent window. */
+    if (g_state.app != NULL && g_state.native_window != NULL && g_state.native_window != window) {
+        (void)ironside_app_detach_surface(g_state.app);
+    }
     g_state.native_window = window;
     attach_cached_surface_if_ready();
 }
@@ -255,18 +259,44 @@ static OH_NativeXComponent_Callback g_xcomponent_callbacks = {
 
 /* --- ArkTS N-API Exported Methods --- */
 
-static napi_value napi_create_todo_kernel(napi_env env, napi_callback_info info) {
-    (void)info;
+static napi_value install_app_handle(napi_env env, IronsideAppHandle *app) {
+    if (app == NULL) {
+        return make_int32(env, -1);
+    }
     if (g_state.app != NULL) {
         ironside_app_destroy(g_state.app);
         g_state.app = NULL;
     }
-    g_state.app = ironside_app_create_todo_kernel();
-    if (g_state.app == NULL) {
-        return make_int32(env, -1);
-    }
+    g_state.app = app;
     attach_cached_surface_if_ready();
     return make_int32(env, 0);
+}
+
+static napi_value napi_create_default_registered(napi_env env, napi_callback_info info) {
+    (void)info;
+    return install_app_handle(env, ironside_app_create_default_registered());
+}
+
+static napi_value napi_create_registered(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {NULL};
+    if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+        return make_int32(env, -1);
+    }
+    size_t len = 0;
+    char *utf8 = read_utf8_arg(env, argv[0], &len);
+    if (utf8 == NULL || len == 0) {
+        free(utf8);
+        return make_int32(env, -1);
+    }
+    IronsideAppHandle *app = ironside_app_create_registered((const uint8_t *)utf8, len);
+    free(utf8);
+    return install_app_handle(env, app);
+}
+
+static napi_value napi_create_todo_kernel(napi_env env, napi_callback_info info) {
+    (void)info;
+    return install_app_handle(env, ironside_app_create_todo_kernel());
 }
 
 static napi_value napi_register_redraw_callback(napi_env env, napi_callback_info info) {
@@ -573,6 +603,61 @@ static napi_value napi_on_key_special(napi_env env, napi_callback_info info) {
     return make_int32(env, ironside_app_on_key_special(g_state.app, key_code));
 }
 
+static napi_value napi_ime_caret_rect(napi_env env, napi_callback_info info) {
+    (void)info;
+    napi_value null_val = NULL;
+    (void)napi_get_null(env, &null_val);
+    if (g_state.app == NULL) {
+        return null_val;
+    }
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+    if (ironside_app_ime_caret_rect(g_state.app, &x, &y, &w, &h) != 1) {
+        return null_val;
+    }
+    napi_value obj = NULL;
+    if (napi_create_object(env, &obj) != napi_ok || obj == NULL) {
+        return null_val;
+    }
+    (void)napi_set_named_property(env, obj, "x", make_double(env, (double)x));
+    (void)napi_set_named_property(env, obj, "y", make_double(env, (double)y));
+    (void)napi_set_named_property(env, obj, "width", make_double(env, (double)w));
+    (void)napi_set_named_property(env, obj, "height", make_double(env, (double)h));
+    return obj;
+}
+
+static napi_value napi_ime_text_context_json(napi_env env, napi_callback_info info) {
+    napi_value null_val = NULL;
+    (void)napi_get_null(env, &null_val);
+    if (g_state.app == NULL) {
+        return null_val;
+    }
+    size_t argc = 2;
+    napi_value argv[2] = {NULL, NULL};
+    int32_t max_before = 256;
+    int32_t max_after = 256;
+    if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) == napi_ok) {
+        if (argc >= 1) {
+            (void)napi_get_value_int32(env, argv[0], &max_before);
+        }
+        if (argc >= 2) {
+            (void)napi_get_value_int32(env, argv[1], &max_after);
+        }
+    }
+    size_t before = max_before > 0 ? (size_t)max_before : 0u;
+    size_t after = max_after > 0 ? (size_t)max_after : 0u;
+    char *json = ironside_app_ime_text_context_json(g_state.app, before, after);
+    if (json == NULL) {
+        return null_val;
+    }
+    napi_value out = NULL;
+    (void)napi_create_string_utf8(env, json, NAPI_AUTO_LENGTH, &out);
+    ironside_string_free(json);
+    return out;
+}
+
 static napi_value napi_set_safe_area_insets(napi_env env, napi_callback_info info) {
     if (g_state.app == NULL) {
         return make_int32(env, -1);
@@ -798,6 +883,8 @@ static napi_value ironside_napi_init(napi_env env, napi_value exports) {
     }
 
     const napi_property_descriptor props[] = {
+        {"createDefaultRegistered", NULL, napi_create_default_registered, NULL, NULL, NULL, napi_default, NULL},
+        {"createRegistered", NULL, napi_create_registered, NULL, NULL, NULL, napi_default, NULL},
         {"createTodoKernel", NULL, napi_create_todo_kernel, NULL, NULL, NULL, napi_default, NULL},
         {"registerRedrawCallback", NULL, napi_register_redraw_callback, NULL, NULL, NULL, napi_default, NULL},
         {"clearRedrawCallback", NULL, napi_clear_redraw_callback, NULL, NULL, NULL, napi_default, NULL},
@@ -815,6 +902,8 @@ static napi_value ironside_napi_init(napi_env env, napi_value exports) {
         {"onBackspace", NULL, napi_on_backspace, NULL, NULL, NULL, napi_default, NULL},
         {"onSubmit", NULL, napi_on_submit, NULL, NULL, NULL, napi_default, NULL},
         {"onKeySpecial", NULL, napi_on_key_special, NULL, NULL, NULL, napi_default, NULL},
+        {"imeCaretRect", NULL, napi_ime_caret_rect, NULL, NULL, NULL, napi_default, NULL},
+        {"imeTextContextJson", NULL, napi_ime_text_context_json, NULL, NULL, NULL, napi_default, NULL},
         {"setSafeAreaInsets", NULL, napi_set_safe_area_insets, NULL, NULL, NULL, napi_default, NULL},
         {"setSoftKeyboardHeight", NULL, napi_set_soft_keyboard_height, NULL, NULL, NULL, napi_default, NULL},
         {"softKeyboardVisible", NULL, napi_soft_keyboard_visible, NULL, NULL, NULL, napi_default, NULL},

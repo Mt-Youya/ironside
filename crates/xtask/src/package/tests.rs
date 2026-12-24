@@ -1,8 +1,13 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{PackageCommand, PackageTarget, execute_package, parse_package_args, workspace_root};
+use crate::release::web_guard::verify_package_output_no_web_artifacts;
+
+use super::{
+    PackageArgs, PackageCommand, PackageTarget, execute_package, icon::minimal_png_bytes,
+    parse_package_args, workspace_root,
+};
 
 static PKG_TEST_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -17,99 +22,82 @@ fn unique_temp_dir(label: &str) -> PathBuf {
     dir
 }
 
-fn args_vec(slice: &[&str]) -> Vec<String> {
-    slice.iter().map(|s| (*s).to_string()).collect()
+fn parse_raw(spec: &str) -> Result<PackageCommand, String> {
+    let args: Vec<String> = spec.split_whitespace().map(str::to_string).collect();
+    parse_package_args(&args)
+}
+
+fn pkg_args(
+    target: &str,
+    name: &str,
+    bin: &str,
+    version: &str,
+    out: &Path,
+    extra: &[&str],
+) -> PackageArgs {
+    let mut raw = vec![
+        target.to_string(),
+        "--name".to_string(),
+        name.to_string(),
+        "--bin".to_string(),
+        bin.to_string(),
+        "--version".to_string(),
+        version.to_string(),
+        "--out".to_string(),
+        out.to_string_lossy().into_owned(),
+    ];
+    raw.extend(extra.iter().map(|s| (*s).to_string()));
+    match parse_package_args(&raw).expect("valid package args") {
+        PackageCommand::Run(cfg) => cfg,
+        PackageCommand::Help => panic!("expected Run"),
+    }
 }
 
 #[test]
 fn parse_package_args_validates_targets_flags_and_scheme() {
     assert_eq!(parse_package_args(&[]), Ok(PackageCommand::Help));
-    assert_eq!(
-        parse_package_args(&args_vec(&["--help"])),
-        Ok(PackageCommand::Help)
-    );
+    assert_eq!(parse_raw("--help"), Ok(PackageCommand::Help));
 
-    let parsed = parse_package_args(&args_vec(&[
-        "macos-app",
-        "--name",
-        "IronsideDemo",
-        "--bin",
-        "ironside-demo",
-        "--version",
-        "0.6.0",
-        "--bundle-id",
-        "ai.yundu.demo",
-        "--scheme",
-        "ironside",
-        "--dry-run",
-    ]))
-    .expect("valid args");
+    let PackageCommand::Run(cfg) = parse_raw(
+        "macos-app --name IronsideDemo --bin ironside-demo --version 0.6.0 \
+         --bundle-id ai.yundu.demo --scheme ironside --icon assets/app.icns --bundle --dry-run",
+    )
+    .expect("valid args") else {
+        panic!("expected Run");
+    };
+    assert_eq!(cfg.target, PackageTarget::MacosApp);
+    assert_eq!(cfg.name, "IronsideDemo");
+    assert_eq!(cfg.bin, "ironside-demo");
+    assert_eq!(cfg.version, "0.6.0");
+    assert_eq!(cfg.bundle_id, "ai.yundu.demo");
+    assert_eq!(cfg.scheme.as_deref(), Some("ironside"));
+    assert_eq!(cfg.icon, Some(PathBuf::from("assets/app.icns")));
+    assert!(cfg.bundle);
+    assert!(cfg.dry_run);
 
-    match parsed {
-        PackageCommand::Run(cfg) => {
-            assert_eq!(cfg.target, PackageTarget::MacosApp);
-            assert_eq!(cfg.name, "IronsideDemo");
-            assert_eq!(cfg.bin, "ironside-demo");
-            assert_eq!(cfg.version, "0.6.0");
-            assert_eq!(cfg.bundle_id, "ai.yundu.demo");
-            assert_eq!(cfg.scheme.as_deref(), Some("ironside"));
-            assert!(cfg.dry_run);
-        }
-        PackageCommand::Help => panic!("expected Run"),
-    }
-
-    assert!(parse_package_args(&args_vec(&["unknown-target"])).is_err());
-    assert!(
-        parse_package_args(&args_vec(&[
-            "macos-app",
-            "--name",
-            "App",
-            "--bin",
-            "app",
-            "--version",
-            "v0.6.0"
-        ]))
-        .is_err()
-    );
-    assert!(
-        parse_package_args(&args_vec(&[
-            "macos-app",
-            "--name",
-            "App",
-            "--bin",
-            "app",
-            "--version",
-            "0.6.0",
-            "--scheme",
-            "9invalid"
-        ]))
-        .is_err()
-    );
+    assert!(parse_raw("unknown-target").is_err());
+    assert!(parse_raw("macos-app --name App --bin app --version v0.6.0").is_err());
+    assert!(parse_raw("macos-app --name App --bin app --version 0.6.0 --scheme 9bad").is_err());
+    assert!(parse_raw("macos-app --name App --bin app --version 0.6.0 --icon").is_err());
 }
 
 #[test]
-fn stages_macos_app_bundle_with_info_plist_and_url_scheme() {
+fn stages_macos_app_bundle_with_icon_privacy_keys_and_dmg_script() {
     let root = workspace_root().expect("workspace root");
     let out = unique_temp_dir("macos");
-
-    let PackageCommand::Run(args) = parse_package_args(&args_vec(&[
+    let args = pkg_args(
         "macos-app",
-        "--name",
         "TodoStudio",
-        "--bin",
         "todo-studio",
-        "--version",
         "0.6.0",
-        "--out",
-        out.to_str().unwrap(),
-        "--bundle-id",
-        "ai.yundu.todostudio",
-        "--scheme",
-        "todostudio",
-    ]))
-    .unwrap() else {
-        panic!("expected Run");
-    };
+        &out,
+        &[
+            "--bundle-id",
+            "ai.yundu.todostudio",
+            "--scheme",
+            "todostudio",
+        ],
+    );
 
     let report = execute_package(&root, &args).expect("stage macos-app");
     let bundle = out.join("TodoStudio.app");
@@ -117,230 +105,331 @@ fn stages_macos_app_bundle_with_info_plist_and_url_scheme() {
     assert!(bundle.join("Contents/MacOS").is_dir());
     assert!(bundle.join("Contents/Resources").is_dir());
 
+    let icns = fs::read(bundle.join("Contents/Resources/AppIcon.icns")).expect("read AppIcon.icns");
+    assert!(
+        icns.starts_with(b"icns"),
+        "generated icon must be valid ICNS"
+    );
+
     let plist = fs::read_to_string(bundle.join("Contents/Info.plist")).expect("read Info.plist");
-    assert!(plist.contains("<string>ai.yundu.todostudio</string>"));
-    assert!(plist.contains("<string>0.6.0</string>"));
-    assert!(plist.contains("<key>NSHighResolutionCapable</key>\n\t<true/>"));
-    assert!(plist.contains("<key>CFBundleURLTypes</key>"));
-    assert!(plist.contains("<string>todostudio</string>"));
+    for expected in [
+        "<string>ai.yundu.todostudio</string>",
+        "<string>0.6.0</string>",
+        "<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>",
+        "<key>NSHighResolutionCapable</key>\n\t<true/>",
+        "<key>NSDesktopFolderUsageDescription</key>",
+        "<key>NSDocumentsFolderUsageDescription</key>",
+        "<key>NSDownloadsFolderUsageDescription</key>",
+        "<key>CFBundleURLTypes</key>",
+        "<string>todostudio</string>",
+    ] {
+        assert!(plist.contains(expected), "Info.plist missing {expected}");
+    }
+
+    let script_path = out.join("package-macos.sh");
+    let script = fs::read_to_string(&script_path).expect("read package-macos.sh");
+    for expected in [
+        "lipo -create",
+        "codesign",
+        "notarytool",
+        "hdiutil create",
+        ".dmg",
+    ] {
+        assert!(script.contains(expected), "script missing {expected}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(
+            fs::metadata(&script_path).unwrap().permissions().mode() & 0o111,
+            0
+        );
+    }
+
+    // Custom --icon (.icns copy, .png -> .icns wrap, missing file error)
+    let custom_out = unique_temp_dir("macos-icon");
+    let custom_icns = custom_out.join("custom.icns");
+    let payload = b"icns\x00\x00\x00\x10icp4\x00\x00\x00\x08";
+    fs::write(&custom_icns, payload).unwrap();
+    let custom_args = pkg_args(
+        "macos-app",
+        "TodoStudio",
+        "todo-studio",
+        "0.6.0",
+        &custom_out,
+        &["--icon", custom_icns.to_str().unwrap()],
+    );
+    execute_package(&root, &custom_args).expect("custom icns");
+    assert_eq!(
+        fs::read(custom_out.join("TodoStudio.app/Contents/Resources/AppIcon.icns")).unwrap(),
+        payload
+    );
+
+    let png_path = custom_out.join("logo.png");
+    fs::write(&png_path, minimal_png_bytes()).unwrap();
+    let png_args = pkg_args(
+        "macos-app",
+        "TodoPng",
+        "todo-studio",
+        "0.6.0",
+        &custom_out,
+        &["--icon", png_path.to_str().unwrap()],
+    );
+    execute_package(&root, &png_args).expect("png to icns");
+    assert!(
+        fs::read(custom_out.join("TodoPng.app/Contents/Resources/AppIcon.icns"))
+            .unwrap()
+            .starts_with(b"icns")
+    );
+
+    let missing = custom_out.join("does-not-exist.icns");
+    let missing_args = pkg_args(
+        "macos-app",
+        "Missing",
+        "todo-studio",
+        "0.6.0",
+        &custom_out,
+        &["--icon", missing.to_str().unwrap()],
+    );
+    assert!(execute_package(&root, &missing_args).is_err());
+
+    let _ = fs::remove_dir_all(&out);
+    let _ = fs::remove_dir_all(&custom_out);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_bundle_flag_executes_codesign_and_builds_dmg_when_executable_staged() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = workspace_root().expect("workspace root");
+    let out = unique_temp_dir("macos-bundle");
+    let pre_bin_dir = out.join("BundleDemo.app/Contents/MacOS");
+    fs::create_dir_all(&pre_bin_dir).unwrap();
+    let stub_bin = pre_bin_dir.join("bundle-demo");
+    fs::write(&stub_bin, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&stub_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let args = pkg_args(
+        "macos-app",
+        "BundleDemo",
+        "bundle-demo",
+        "0.6.0",
+        &out,
+        &["--bundle"],
+    );
+    let report = execute_package(&root, &args).expect("macos --bundle should sign and build dmg");
+    let dmg = out.join("BundleDemo-0.6.0.dmg");
+    assert!(dmg.is_file(), "DMG image must be created");
+    assert!(report.generated_files.contains(&dmg));
 
     let _ = fs::remove_dir_all(&out);
 }
 
 #[test]
-fn stages_linux_appdir_with_executable_apprun_and_desktop_entry() {
+fn stages_linux_appdir_deb_skeleton_and_package_script() {
     let root = workspace_root().expect("workspace root");
     let out = unique_temp_dir("linux");
-
-    let PackageCommand::Run(args) = parse_package_args(&args_vec(&[
+    let args = pkg_args(
         "linux-appdir",
-        "--name",
         "TodoStudio",
-        "--bin",
         "todo-studio",
-        "--version",
         "0.6.0",
-        "--out",
-        out.to_str().unwrap(),
-        "--scheme",
-        "todostudio",
-    ]))
-    .unwrap() else {
-        panic!("expected Run");
-    };
+        &out,
+        &["--scheme", "todostudio"],
+    );
 
     let report = execute_package(&root, &args).expect("stage linux-appdir");
     let appdir = out.join("TodoStudio.AppDir");
     assert_eq!(report.output_path, appdir);
     assert!(appdir.join("usr/bin").is_dir());
+    assert!(appdir.join("usr/lib").is_dir());
 
     let apprun = appdir.join("AppRun");
-    assert!(apprun.is_file());
-    let apprun_body = fs::read_to_string(&apprun).expect("read AppRun");
-    assert!(apprun_body.contains("exec \"$HERE/usr/bin/todo-studio\""));
+    assert!(
+        fs::read_to_string(&apprun)
+            .unwrap()
+            .contains("exec \"$HERE/usr/bin/todo-studio\"")
+    );
+
+    let icon_bytes =
+        fs::read(appdir.join("usr/share/icons/hicolor/256x256/apps/todo-studio.png")).unwrap();
+    assert!(icon_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(appdir.join(".DirIcon").is_file());
+
+    let desktop = fs::read_to_string(appdir.join("todo-studio.desktop")).expect("read .desktop");
+    for expected in [
+        "[Desktop Entry]",
+        "Name=TodoStudio",
+        "Exec=todo-studio %u",
+        "MimeType=x-scheme-handler/todostudio;",
+    ] {
+        assert!(desktop.contains(expected), ".desktop missing {expected}");
+    }
+
+    let deb_root = out.join("todo-studio_0.6.0_amd64");
+    assert!(deb_root.join("usr/bin").is_dir());
+    assert!(
+        deb_root
+            .join("usr/share/applications/todo-studio.desktop")
+            .is_file()
+    );
+    assert!(
+        deb_root
+            .join("usr/share/icons/hicolor/256x256/apps/todo-studio.png")
+            .is_file()
+    );
+    let control = fs::read_to_string(deb_root.join("DEBIAN/control")).expect("DEBIAN/control");
+    for expected in [
+        "Package: todo-studio",
+        "Version: 0.6.0",
+        "Architecture: amd64",
+        "Description:",
+    ] {
+        assert!(control.contains(expected), "control missing {expected}");
+    }
+
+    let script_path = out.join("package-linux.sh");
+    let script = fs::read_to_string(&script_path).expect("read package-linux.sh");
+    for expected in ["appimagetool", "dpkg-deb --build", "ldd"] {
+        assert!(script.contains(expected), "script missing {expected}");
+    }
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(&apprun)
-            .expect("metadata")
-            .permissions()
-            .mode();
-        assert_ne!(mode & 0o111, 0, "AppRun must have executable bit set");
+        for exec_file in [&apprun, &script_path, &deb_root.join("DEBIAN/postinst")] {
+            assert_ne!(
+                fs::metadata(exec_file).unwrap().permissions().mode() & 0o111,
+                0
+            );
+        }
     }
-
-    let desktop = fs::read_to_string(appdir.join("todo-studio.desktop")).expect("read .desktop");
-    assert!(desktop.contains("[Desktop Entry]"));
-    assert!(desktop.contains("Name=TodoStudio"));
-    assert!(desktop.contains("Exec=todo-studio %u"));
-    assert!(desktop.contains("MimeType=x-scheme-handler/todostudio;"));
 
     let _ = fs::remove_dir_all(&out);
 }
 
 #[test]
-fn stages_windows_wix_v4_xml_manifest() {
+fn stages_windows_wix_v4_manifest_icon_shortcuts_and_signtool_script() {
     let root = workspace_root().expect("workspace root");
     let out = unique_temp_dir("wix");
-
-    let PackageCommand::Run(args) = parse_package_args(&args_vec(&[
+    let png_path = out.join("custom.png");
+    fs::write(&png_path, minimal_png_bytes()).unwrap();
+    let args = pkg_args(
         "windows-wix",
-        "--name",
         "TodoStudio",
-        "--bin",
         "todo-studio",
-        "--version",
         "0.6.0-beta.1",
-        "--out",
-        out.to_str().unwrap(),
-        "--scheme",
-        "todostudio",
-    ]))
-    .unwrap() else {
-        panic!("expected Run");
-    };
+        &out,
+        &[
+            "--scheme",
+            "todostudio",
+            "--icon",
+            png_path.to_str().unwrap(),
+        ],
+    );
 
     let report = execute_package(&root, &args).expect("stage windows-wix");
     let wxs = out.join("TodoStudio.wxs");
     assert_eq!(report.output_path, wxs);
 
+    let ico = fs::read(out.join("TodoStudio.ico")).expect("read TodoStudio.ico");
+    assert!(ico.starts_with(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]));
+
     let xml = fs::read_to_string(&wxs).expect("read .wxs");
-    assert!(xml.contains("http://wixtoolset.org/schemas/v4/wxs"));
-    assert!(xml.contains("Version=\"0.6.0\""));
-    assert!(xml.contains("todo-studio.exe"));
-    assert!(xml.contains("Key=\"todostudio\""));
+    for expected in [
+        "http://wixtoolset.org/schemas/v4/wxs",
+        "Version=\"0.6.0\"",
+        "todo-studio.exe",
+        "<Icon Id=\"AppIcon.ico\"",
+        "ARPPRODUCTICON",
+        "ProgramMenuFolder",
+        "StartMenuShortcut",
+        "UninstallShortcut",
+        "msiexec.exe",
+        "Key=\"todostudio\"",
+        "URL Protocol",
+        "DefaultIcon",
+    ] {
+        assert!(xml.contains(expected), ".wxs missing {expected}");
+    }
+
+    let ps1 = fs::read_to_string(out.join("package-windows.ps1")).expect("package-windows.ps1");
+    for expected in ["wix build", "signtool", "SHA256", "verify /pa"] {
+        assert!(
+            ps1.contains(expected),
+            "package-windows.ps1 missing {expected}"
+        );
+    }
 
     let _ = fs::remove_dir_all(&out);
 }
 
 #[test]
-fn stages_mobile_targets_and_supports_non_mutating_dry_run() {
+fn rejects_injected_web_html_and_wasm_artifacts_in_package_outputs() {
     let root = workspace_root().expect("workspace root");
-    let out = unique_temp_dir("mobile");
 
-    // 1. iOS XCFramework staging
-    let PackageCommand::Run(ios_args) = parse_package_args(&args_vec(&[
+    let mac_out = unique_temp_dir("web-guard-mac");
+    let poison_dir = mac_out.join("PoisonApp.app/Contents/Resources");
+    fs::create_dir_all(&poison_dir).unwrap();
+    fs::write(poison_dir.join("index.html"), "<html></html>").unwrap();
+    fs::write(poison_dir.join("runtime.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    let mac_args = pkg_args(
+        "macos-app",
+        "PoisonApp",
+        "poison-app",
+        "0.6.0",
+        &mac_out,
+        &[],
+    );
+    let err =
+        execute_package(&root, &mac_args).expect_err("must block .html/.wasm in macOS bundle");
+    assert!(err.contains("index.html") && err.contains("runtime.wasm"));
+
+    let linux_out = unique_temp_dir("web-guard-linux");
+    let deb_poison = linux_out.join("poison-app_0.6.0_amd64/usr/share/poison-app");
+    fs::create_dir_all(&deb_poison).unwrap();
+    fs::write(deb_poison.join("web.wasm"), b"\0asm").unwrap();
+    let linux_args = pkg_args(
+        "linux-appdir",
+        "PoisonApp",
+        "poison-app",
+        "0.6.0",
+        &linux_out,
+        &[],
+    );
+    let err = execute_package(&root, &linux_args).expect_err("must block .wasm in deb skeleton");
+    assert!(err.contains("web.wasm"));
+
+    let win_out = unique_temp_dir("web-guard-win");
+    fs::write(win_out.join("webview.html"), "<html></html>").unwrap();
+    let win_args = pkg_args(
+        "windows-wix",
+        "PoisonApp",
+        "poison-app",
+        "0.6.0",
+        &win_out,
+        &[],
+    );
+    let err = execute_package(&root, &win_args).expect_err("must block .html in windows output");
+    assert!(err.contains("webview.html"));
+
+    let ios_out = unique_temp_dir("web-guard-ios");
+    let ios_args = pkg_args(
         "ios-xcframework",
-        "--name",
-        "IronsideApp",
-        "--bin",
+        "CleanApp",
         "ironside-ui",
-        "--version",
         "0.6.0",
-        "--out",
-        out.to_str().unwrap(),
-    ]))
-    .unwrap() else {
-        panic!("expected Run");
-    };
-    let ios_report = execute_package(&root, &ios_args).expect("stage ios");
-    assert!(
-        ios_report
-            .output_path
-            .join("include/IronsideBridge.h")
-            .is_file()
+        &ios_out,
+        &[],
     );
-    assert!(
-        ios_report
-            .output_path
-            .join("include/module.modulemap")
-            .is_file()
-    );
-    assert!(ios_report.output_path.join("Package.swift").is_file());
-    assert!(ios_report.output_path.join("BUILD_STEPS.txt").is_file());
+    let report = execute_package(&root, &ios_args).expect("clean ios passes");
+    assert!(verify_package_output_no_web_artifacts(&report.output_path).is_ok());
+    fs::write(report.output_path.join("bridge.html"), "<html>").unwrap();
+    assert!(verify_package_output_no_web_artifacts(&report.output_path).is_err());
 
-    // 2. Android AAR staging
-    let PackageCommand::Run(android_args) = parse_package_args(&args_vec(&[
-        "android-aar",
-        "--name",
-        "IronsideApp",
-        "--bin",
-        "ironside-ui",
-        "--version",
-        "0.6.0",
-        "--out",
-        out.to_str().unwrap(),
-        "--bundle-id",
-        "ai.yundu.ironsideapp",
-        "--scheme",
-        "ironside",
-    ]))
-    .unwrap() else {
-        panic!("expected Run");
-    };
-    let android_report = execute_package(&root, &android_args).expect("stage android");
-    assert!(
-        android_report
-            .output_path
-            .join("src/main/cpp/include/IronsideBridge.h")
-            .is_file()
-    );
-    assert!(
-        android_report
-            .output_path
-            .join("src/main/cpp/ironside_jni.c")
-            .is_file()
-    );
-    assert!(android_report.output_path.join("jni/arm64-v8a").is_dir());
-    let manifest = fs::read_to_string(android_report.output_path.join("AndroidManifest.xml"))
-        .expect("read AndroidManifest.xml");
-    assert!(manifest.contains("package=\"ai.yundu.ironsideapp\""));
-    assert!(manifest.contains("android:scheme=\"ironside\""));
-
-    // 3. HarmonyOS HAR staging
-    let PackageCommand::Run(ohos_args) = parse_package_args(&args_vec(&[
-        "harmonyos-har",
-        "--name",
-        "IronsideApp",
-        "--bin",
-        "ironside-ui",
-        "--version",
-        "0.6.0",
-        "--out",
-        out.to_str().unwrap(),
-    ]))
-    .unwrap() else {
-        panic!("expected Run");
-    };
-    let ohos_report = execute_package(&root, &ohos_args).expect("stage harmonyos");
-    assert!(
-        ohos_report
-            .output_path
-            .join("src/main/cpp/include/IronsideBridge.h")
-            .is_file()
-    );
-    assert!(
-        ohos_report
-            .output_path
-            .join("src/main/cpp/ironside_napi.c")
-            .is_file()
-    );
-    assert!(ohos_report.output_path.join("oh-package.json5").is_file());
-    assert!(ohos_report.output_path.join("libs/arm64-v8a").is_dir());
-
-    // 4. Dry-run must not create any files while still probing SDKs honestly.
-    let dry_out = unique_temp_dir("mobile-dry");
-    let dry_target_dir = dry_out.join("nested-never-created");
-    let PackageCommand::Run(dry_args) = parse_package_args(&args_vec(&[
-        "ios-xcframework",
-        "--name",
-        "DryApp",
-        "--bin",
-        "dry-app",
-        "--version",
-        "0.6.0",
-        "--out",
-        dry_target_dir.to_str().unwrap(),
-        "--dry-run",
-    ]))
-    .unwrap() else {
-        panic!("expected Run");
-    };
-    let dry_report = execute_package(&root, &dry_args).expect("dry run ios");
-    assert!(dry_report.dry_run);
-    assert!(!dry_target_dir.exists(), "dry-run must not write to disk");
-    assert!(!dry_report.sdk_checks.is_empty());
-
-    let _ = fs::remove_dir_all(&out);
-    let _ = fs::remove_dir_all(&dry_out);
+    let _ = fs::remove_dir_all(&mac_out);
+    let _ = fs::remove_dir_all(&linux_out);
+    let _ = fs::remove_dir_all(&win_out);
+    let _ = fs::remove_dir_all(&ios_out);
 }

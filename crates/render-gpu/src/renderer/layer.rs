@@ -446,11 +446,13 @@ impl LayerPipelineState {
         dst_view: &wgpu::TextureView,
         dst_resolve: Option<&wgpu::TextureView>,
         load_op: wgpu::LoadOp<wgpu::Color>,
-        instance: LayerInstance,
+        mut instance: LayerInstance,
         scissor: ScissorRect,
         clip_bg: &wgpu::BindGroup,
         clip_offset: u32,
     ) {
+        let slot = self.layer_slot(pool_idx);
+        instance.extra = [0.0, 0.0, slot.width as f32, slot.height as f32];
         let Some((buf, offset, len)) = layer_buf.write(device, queue, &[instance]) else {
             return;
         };
@@ -469,9 +471,10 @@ impl LayerPipelineState {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+        pass.set_viewport(0.0, 0.0, instance.params[0], instance.params[1], 0.0, 1.0);
         pass.set_pipeline(&self.composite_pipeline);
         pass.set_bind_group(0, clip_bg, &[clip_offset]);
-        pass.set_bind_group(1, &self.layer_slot(pool_idx).resolved.bind_group, &[]);
+        pass.set_bind_group(1, &slot.resolved.bind_group, &[]);
         pass.set_vertex_buffer(0, buf.slice(offset..(offset + len)));
         pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
         pass.draw(0..6, 0..1);

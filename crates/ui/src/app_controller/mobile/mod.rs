@@ -1,8 +1,10 @@
 //! Mobile touch/gesture input, safe-area/IME viewport offsets, and scroll/overscroll physics.
 
+mod ime;
 mod input;
 mod physics;
 
+pub use ime::{ImeRectDto, ImeSnapshot, ImeTextContextDto};
 pub(super) use input::MobileInputState;
 pub use input::{SafeAreaInsets, SoftKeyboardCallback};
 pub use physics::{

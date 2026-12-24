@@ -30,7 +30,7 @@ impl CosmicTextMeasurer {
 
     /// Creates a measurer backed by an explicit [`SharedFontRegistry`].
     pub fn with_registry(registry: SharedFontRegistry) -> Self {
-        let mut font_system = FontSystem::new();
+        let mut font_system = super::registry::create_font_system();
         let mut synced_chunks = 0;
         registry.sync_into(&mut font_system, &mut synced_chunks);
         Self {

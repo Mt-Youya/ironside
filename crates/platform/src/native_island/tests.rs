@@ -316,3 +316,101 @@ fn sync_custom_views_manages_lifecycle_overlays_kind_recreation_and_cleanup() {
             .is_err()
     );
 }
+
+#[test]
+fn capability_declares_custom_views_support_accurately() {
+    let full = NativeIslandCapability::full_native();
+    assert!(full.supported);
+    assert!(full.native_ime);
+    assert!(full.custom_views);
+
+    let x11 = NativeIslandCapability::x11_child_window();
+    assert!(x11.supported);
+    assert!(!x11.native_ime);
+    assert!(x11.custom_views);
+
+    let wayland = NativeIslandCapability::unsupported(
+        NativeIslandUnsupportedReason::WaylandNoForeignChildEmbed,
+    );
+    assert!(!wayland.supported);
+    assert!(!wayland.custom_views);
+}
+
+#[test]
+fn custom_view_focus_exclusivity_blurs_before_overlay_hide_and_on_gpu_click() {
+    let mut manager = NativeIslandManager::new(MockNativeViewHost::new());
+    let custom_id = WidgetId::new(201);
+    let view = NativeCustomViewState::new(
+        custom_id,
+        NativeViewKind::Custom {
+            view_type: "native-video".into(),
+        },
+        Rect::new(20.0, 20.0, 240.0, 140.0),
+    );
+
+    manager
+        .sync_custom_views(std::slice::from_ref(&view), false, &[])
+        .expect("create custom view");
+    manager.host_mut().clear_calls();
+
+    // Custom view can claim native focus and shield Rust runtime keyboard routing.
+    manager.on_native_focus(custom_id);
+    assert_eq!(manager.native_focused(), Some(custom_id));
+    assert!(!manager.should_route_keyboard_to_runtime());
+
+    // Opening modal overlay must blur focused custom view before hiding it.
+    manager
+        .sync_custom_views(std::slice::from_ref(&view), true, &[])
+        .expect("hide under modal overlay");
+    assert_eq!(manager.native_focused(), None);
+    assert!(manager.should_route_keyboard_to_runtime());
+    assert_eq!(
+        manager.host().calls(),
+        &[
+            NativeHostCall::Blur { id: custom_id },
+            NativeHostCall::UpdateCustomView {
+                id: custom_id,
+                frame: view.frame,
+                visible: false,
+            },
+        ]
+    );
+
+    // Closing modal overlay restores visibility cleanly.
+    manager.host_mut().clear_calls();
+    manager
+        .sync_custom_views(std::slice::from_ref(&view), false, &[])
+        .expect("restore after modal overlay");
+    assert_eq!(
+        manager.host().calls(),
+        &[NativeHostCall::UpdateCustomView {
+            id: custom_id,
+            frame: view.frame,
+            visible: true,
+        }]
+    );
+
+    // GPU click outside focused custom view blurs it and returns keyboard routing to runtime.
+    manager.host_mut().clear_calls();
+    manager.on_native_focus(custom_id);
+    manager.on_gpu_pointer_down(Some(WidgetId::new(999)));
+    assert_eq!(manager.native_focused(), None);
+    assert!(manager.should_route_keyboard_to_runtime());
+    assert_eq!(
+        manager.host().calls(),
+        &[NativeHostCall::Blur { id: custom_id }]
+    );
+
+    // Removing focused custom view clears focus cleanly.
+    manager.host_mut().clear_calls();
+    manager.on_native_focus(custom_id);
+    manager
+        .sync_custom_views(&[], false, &[])
+        .expect("destroy custom view");
+    assert_eq!(manager.native_focused(), None);
+    assert!(manager.should_route_keyboard_to_runtime());
+    assert_eq!(
+        manager.host().calls(),
+        &[NativeHostCall::DestroyCustomView { id: custom_id }]
+    );
+}

@@ -10,7 +10,7 @@ mod overlay;
 mod semantics;
 mod traits;
 
-pub use clipboard::{Clipboard, ClipboardText};
+pub use clipboard::{Clipboard, ClipboardImage, ClipboardText};
 pub use context::{BuildContext, LocalStateStore};
 pub use event::{
     DismissEvent, DragEvent, DragEventKind, DragPayload, DropPayload, DroppedFile, Event,

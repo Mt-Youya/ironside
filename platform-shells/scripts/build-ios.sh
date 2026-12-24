@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+IOS_DIR="$ROOT_DIR/platform-shells/ios"
+BUILD_DIR="$IOS_DIR/build"
+HEADERS_DIR="$BUILD_DIR/headers"
+XCFRAMEWORK_PATH="$BUILD_DIR/IronsideCore.xcframework"
+
+MODE="all"
+PROFILE="release"
+CARGO_PROFILE_FLAG="--release"
+TARGET_PROFILE_DIR="release"
+
+usage() {
+  cat <<'EOF'
+Usage: bash platform-shells/scripts/build-ios.sh [--device | --sim | --all] [--debug | --release]
+
+Builds Ironside native iOS static library (zero winit, zero Web DOM) and packages
+platform-shells/ios/build/IronsideCore.xcframework for Xcode deployment (e.g. iPhone 17 Pro).
+
+Options:
+  --device   Build only aarch64-apple-ios (physical iPhone / iPad)
+  --sim      Build only aarch64-apple-ios-sim (Apple Silicon Simulator)
+  --all      Build both device and simulator targets (default)
+  --debug    Build with Cargo debug profile for faster iteration
+  --release  Build with Cargo release profile (default, recommended for 120Hz ProMotion)
+EOF
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --device) MODE="device" ;;
+    --sim) MODE="sim" ;;
+    --all) MODE="all" ;;
+    --debug)
+      PROFILE="debug"
+      CARGO_PROFILE_FLAG=""
+      TARGET_PROFILE_DIR="debug"
+      ;;
+    --release)
+      PROFILE="release"
+      CARGO_PROFILE_FLAG="--release"
+      TARGET_PROFILE_DIR="release"
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+echo "==> Checking local Xcode & Rust iOS toolchain..."
+if ! xcodebuild -version >/dev/null 2>&1; then
+  if [[ -d "/Applications/Xcode.app/Contents/Developer" ]]; then
+    export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+    echo "==> Using DEVELOPER_DIR=$DEVELOPER_DIR"
+  fi
+fi
+if ! xcodebuild -version >/dev/null 2>&1; then
+  echo "[ERROR] Full Xcode is required to create XCFramework and sign iOS device builds." >&2
+  echo "        Install Xcode from App Store, then run:" >&2
+  echo "        sudo xcode-select -s /Applications/Xcode.app/Contents/Developer" >&2
+  exit 1
+fi
+
+TARGETS=()
+case "$MODE" in
+  device) TARGETS=("aarch64-apple-ios") ;;
+  sim) TARGETS=("aarch64-apple-ios-sim") ;;
+  all) TARGETS=("aarch64-apple-ios" "aarch64-apple-ios-sim") ;;
+esac
+
+INSTALLED_TARGETS="$(rustup target list --installed)"
+for t in "${TARGETS[@]}"; do
+  if ! grep -qx "$t" <<< "$INSTALLED_TARGETS"; then
+    echo "==> Installing missing Rust target: $t"
+    rustup target add "$t"
+  fi
+done
+
+cd "$ROOT_DIR"
+
+for t in "${TARGETS[@]}"; do
+  echo "==> Building ironside-ui ($PROFILE) for $t (no-default-features + bitmap, zero winit)..."
+  if [[ -n "$CARGO_PROFILE_FLAG" ]]; then
+    cargo build -p ironside-ui "$CARGO_PROFILE_FLAG" --target "$t" --no-default-features --features bitmap --locked
+  else
+    cargo build -p ironside-ui --target "$t" --no-default-features --features bitmap --locked
+  fi
+done
+
+echo "==> Staging C-FFI header and modulemap..."
+rm -rf "$BUILD_DIR"
+mkdir -p "$HEADERS_DIR"
+cp "$IOS_DIR/IronsideBridge.h" "$HEADERS_DIR/IronsideBridge.h"
+cat > "$HEADERS_DIR/module.modulemap" <<'EOF'
+module CIronsideBridge {
+    header "IronsideBridge.h"
+    export *
+}
+EOF
+
+XCFW_ARGS=()
+for t in "${TARGETS[@]}"; do
+  LIB_PATH="$ROOT_DIR/target/$t/$TARGET_PROFILE_DIR/libironside_ui.a"
+  if [[ ! -f "$LIB_PATH" ]]; then
+    echo "[ERROR] Expected static library not found: $LIB_PATH" >&2
+    exit 1
+  fi
+  XCFW_ARGS+=(-library "$LIB_PATH" -headers "$HEADERS_DIR")
+done
+
+echo "==> Creating $XCFRAMEWORK_PATH ..."
+xcodebuild -create-xcframework "${XCFW_ARGS[@]}" -output "$XCFRAMEWORK_PATH"
+
+if command -v xcodegen >/dev/null 2>&1; then
+  echo "==> Generating Xcode project via xcodegen..."
+  (cd "$IOS_DIR" && xcodegen generate)
+  echo "==> Ready! Open platform-shells/ios/IronsideDemoApp.xcodeproj in Xcode, pick your Team & iPhone 17 Pro, and click Run."
+else
+  echo "==> XCFramework ready at: $XCFRAMEWORK_PATH"
+  echo "    Tip: install xcodegen (brew install xcodegen) and run 'cd platform-shells/ios && xcodegen generate'"
+  echo "    to auto-generate IronsideDemoApp.xcodeproj."
+fi

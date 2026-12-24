@@ -6,7 +6,11 @@ pub mod a11y;
 pub mod desktop_services;
 pub mod drop;
 pub mod native_island;
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(all(
+    feature = "wasm-debug-host",
+    target_arch = "wasm32",
+    target_os = "unknown"
+))]
 pub mod web;
 pub mod window_control;
 
@@ -25,22 +29,29 @@ pub use a11y::{from_accesskit_action, to_accesskit_update};
 ))]
 pub use desktop_services::build_muda_menu;
 pub use desktop_services::{
-    AppMenuSpec, DeepLinkUri, GlobalHotkeyManager, GlobalHotkeySpec, MenuEntrySpec,
-    NotificationSpec, TrayConfig, UrlSchemeRegistration, parse_launch_deep_links,
-    send_desktop_notification,
+    AppMenuSpec, DeepLinkUri, GlobalHotkeyManager, GlobalHotkeySpec, LinuxMenuItem, LinuxMenuModel,
+    LinuxTrayItem, MenuEntrySpec, NotificationAction, NotificationActivationEvent,
+    NotificationSpec, TrayConfig, UrlSchemeRegistration, VisualPreferencesWatcher,
+    parse_launch_deep_links, register_linux_status_notifier_item, send_desktop_notification,
+    send_desktop_notification_with_id,
 };
 #[cfg(all(
     feature = "desktop-tray",
     any(target_os = "macos", target_os = "windows")
 ))]
 pub use desktop_services::{build_tray_icon, build_tray_icon_builder};
-pub use drop::{NativeDropBackend, classify_dropped_text, decode_uri_list};
+pub use drop::{
+    DragSourceOutcome, DragSourcePayload, EncodedDragSource, FallbackNativeDragSource,
+    NativeDragSource, NativeDropBackend, classify_dropped_text, decode_uri_list,
+    encode_drag_source_payload, encode_uri_list,
+};
 pub use raw_window_handle;
+#[cfg(feature = "wasm-debug-host")]
+pub use window_control::WebWindowController;
 #[cfg(feature = "winit-host")]
 pub use window_control::apply_taskbar_progress;
 pub use window_control::{
-    TaskbarProgressState, WebWindowController, WindowControlError, WindowController,
-    WinitWindowController,
+    TaskbarProgressState, WindowControlError, WindowController, WinitWindowController,
 };
 
 pub use native_island::{

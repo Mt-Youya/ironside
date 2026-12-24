@@ -132,10 +132,10 @@ Releases are orchestrated via the built-in CLI (`cargo release`, powered by `cra
 
 ```bash
 # 1. Local dry run (bumps versions, syncs Cargo.lock, runs all gates & publish dry-run, then restores)
-cargo release 0.4.1 --dry-run
+cargo release 0.6.2 --dry-run
 
-# 2. Full automated release (bump -> gates -> commit -> tag v0.4.1 -> push to trigger GitHub Actions)
-cargo release 0.4.1 --push
+# 2. Full automated release (bump -> gates -> commit -> tag v0.6.2 -> push to trigger GitHub Actions)
+cargo release 0.6.2 --push
 ```
 
 See [docs/RELEASE.md](docs/RELEASE.md) for one-time token/environment setup, publish scope, and troubleshooting.

@@ -1,7 +1,10 @@
-//! Optional first-class desktop OS integrations (system clipboard, native file dialogs,
-//! native menus, system tray, desktop notifications, global hotkeys, and deep-link URL schemes).
+//! Optional first-class desktop OS integrations (multimodal system clipboard, main-thread-safe
+//! native file dialogs, native menus, system tray including Linux StatusNotifierItem, zero-subprocess
+//! desktop notifications, global hotkeys, visual/accessibility preferences, and deep-link URLs).
 
+pub mod dbus;
 pub mod deep_link;
+pub mod dialogs;
 pub mod hotkey;
 pub mod menu_tray;
 pub mod notify;
@@ -12,23 +15,32 @@ mod deep_link_tests;
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "desktop-clipboard", not(target_arch = "wasm32")))]
+use std::borrow::Cow;
+#[cfg(all(feature = "desktop-clipboard", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
-
 #[cfg(all(feature = "desktop-clipboard", not(target_arch = "wasm32")))]
 use std::sync::Mutex;
 
 #[cfg(all(feature = "desktop-clipboard", not(target_arch = "wasm32")))]
-use ironside_core::component::{Clipboard, ClipboardText};
+use ironside_core::component::{Clipboard, ClipboardImage, ClipboardText};
 
 pub use deep_link::{DeepLinkUri, UrlSchemeRegistration, parse_launch_deep_links, percent_decode};
+pub use dialogs::{FileDialogFilter, FileDialogRequest};
+#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
+pub use dialogs::{
+    pick_file, pick_file_async, pick_file_future, pick_files, pick_files_async, pick_files_future,
+    pick_folder, pick_folder_async, pick_folder_future, save_file, save_file_async,
+    save_file_future,
+};
 pub use hotkey::{
     GlobalHotkeyEvent, GlobalHotkeyManager, GlobalHotkeySpec, map_macos_keycode,
     map_macos_modifiers, map_windows_modifiers, map_windows_virtual_key, map_x11_keysym,
     map_x11_modifiers,
 };
 pub use preferences::{
-    PreferredColorScheme, SystemVisualPreferences, query_system_visual_preferences,
+    PreferredColorScheme, SystemVisualPreferences, VisualPreferencesWatcher,
+    map_xdg_portal_appearance, query_system_visual_preferences,
 };
 
 #[cfg(all(
@@ -36,7 +48,10 @@ pub use preferences::{
     any(target_os = "macos", target_os = "windows")
 ))]
 pub use menu_tray::build_muda_menu;
-pub use menu_tray::{AppMenuSpec, MenuEntrySpec, TrayConfig};
+pub use menu_tray::{
+    AppMenuSpec, LinuxMenuItem, LinuxMenuModel, LinuxTrayItem, MenuEntrySpec, TrayConfig,
+    register_linux_status_notifier_item,
+};
 #[cfg(all(
     feature = "desktop-tray",
     any(target_os = "macos", target_os = "windows")
@@ -48,9 +63,12 @@ pub use menu_tray::{build_tray_icon, build_tray_icon_builder};
 ))]
 pub use muda;
 pub use notify::{
-    NotificationSpec, build_linux_notify_send_args, build_macos_osascript,
-    build_windows_powershell_script, escape_applescript_string, escape_windows_toast_text,
-    send_desktop_notification,
+    NotificationAction, NotificationActivationEvent, NotificationSpec,
+    build_linux_notify_send_args, build_macos_osascript, build_windows_powershell_script,
+    build_windows_toast_xml, clear_notification_activation_handler,
+    dispatch_notification_activation, escape_applescript_string, escape_windows_toast_text,
+    send_desktop_notification, send_desktop_notification_with_id,
+    set_notification_activation_handler,
 };
 #[cfg(all(
     feature = "desktop-tray",
@@ -58,10 +76,10 @@ pub use notify::{
 ))]
 pub use tray_icon;
 
-/// Native OS clipboard implementing [`ironside_core::component::Clipboard`] via `arboard`.
+/// Native OS multimodal clipboard implementing [`Clipboard`] via `arboard`.
 ///
-/// Lazily connects to the host clipboard and gracefully degrades on headless displays without
-/// panicking.
+/// Supports plain text, RGBA8 images, HTML with optional alt-text, and OS file lists while
+/// degrading gracefully on headless displays without panicking.
 #[cfg(all(feature = "desktop-clipboard", not(target_arch = "wasm32")))]
 pub struct SystemClipboard {
     inner: Mutex<Option<arboard::Clipboard>>,
@@ -102,139 +120,37 @@ impl Clipboard for SystemClipboard {
     fn write_text(&self, text: &str) {
         let _ = self.with_clipboard(|cb| cb.set_text(text.to_owned()));
     }
-}
 
-/// Extension filter pair passed to native file open/save dialogs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileDialogFilter {
-    pub name: String,
-    pub extensions: Vec<String>,
-}
-
-impl FileDialogFilter {
-    pub fn new(
-        name: impl Into<String>,
-        extensions: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Self {
-        Self {
-            name: name.into(),
-            extensions: extensions.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-/// Configuration for native open/save file and folder dialogs.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FileDialogRequest {
-    pub title: Option<String>,
-    pub default_file_name: Option<String>,
-    pub filters: Vec<FileDialogFilter>,
-}
-
-impl FileDialogRequest {
-    pub fn new() -> Self {
-        Self::default()
+    fn read_image(&self) -> Option<ClipboardImage> {
+        let img = self.with_clipboard(|cb| cb.get_image().ok()).flatten()?;
+        let width = u32::try_from(img.width).ok()?;
+        let height = u32::try_from(img.height).ok()?;
+        ClipboardImage::new(width, height, img.bytes.into_owned())
     }
 
-    pub fn title(mut self, title: impl Into<String>) -> Self {
-        self.title = Some(title.into());
-        self
+    fn write_image(&self, image: &ClipboardImage) {
+        let data = arboard::ImageData {
+            width: image.width as usize,
+            height: image.height as usize,
+            bytes: Cow::Borrowed(image.rgba.as_slice()),
+        };
+        let _ = self.with_clipboard(|cb| cb.set_image(data));
     }
 
-    pub fn default_file_name(mut self, name: impl Into<String>) -> Self {
-        self.default_file_name = Some(name.into());
-        self
+    fn read_html(&self) -> Option<String> {
+        self.with_clipboard(|cb| cb.get().html().ok()).flatten()
     }
 
-    pub fn filter(mut self, filter: FileDialogFilter) -> Self {
-        self.filters.push(filter);
-        self
+    fn write_html(&self, html: &str, alt_text: Option<&str>) {
+        let _ = self.with_clipboard(|cb| cb.set_html(html, alt_text));
     }
-}
 
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-fn build_rfd_dialog(req: &FileDialogRequest) -> rfd::FileDialog {
-    let mut dialog = rfd::FileDialog::new();
-    if let Some(title) = &req.title {
-        dialog = dialog.set_title(title);
+    fn read_file_list(&self) -> Option<Vec<PathBuf>> {
+        self.with_clipboard(|cb| cb.get().file_list().ok())
+            .flatten()
     }
-    if let Some(file_name) = &req.default_file_name {
-        dialog = dialog.set_file_name(file_name);
+
+    fn write_file_list(&self, paths: &[PathBuf]) {
+        let _ = self.with_clipboard(|cb| cb.set().file_list(paths));
     }
-    for f in &req.filters {
-        let exts: Vec<&str> = f.extensions.iter().map(String::as_str).collect();
-        dialog = dialog.add_filter(&f.name, &exts);
-    }
-    dialog
-}
-
-/// Opens a native single-file chooser dialog on desktop platforms.
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-pub fn pick_file(req: &FileDialogRequest) -> Option<PathBuf> {
-    build_rfd_dialog(req).pick_file()
-}
-
-/// Opens a native multi-file chooser dialog on desktop platforms.
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-pub fn pick_files(req: &FileDialogRequest) -> Option<Vec<PathBuf>> {
-    build_rfd_dialog(req).pick_files()
-}
-
-/// Opens a native folder chooser dialog on desktop platforms.
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-pub fn pick_folder(req: &FileDialogRequest) -> Option<PathBuf> {
-    build_rfd_dialog(req).pick_folder()
-}
-
-/// Opens a native save-file chooser dialog on desktop platforms.
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-pub fn save_file(req: &FileDialogRequest) -> Option<PathBuf> {
-    build_rfd_dialog(req).save_file()
-}
-
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-fn spawn_file_dialog<T: Send + 'static>(
-    req: FileDialogRequest,
-    op: fn(&FileDialogRequest) -> T,
-    on_complete: impl FnOnce(T) + Send + 'static,
-) {
-    let _ = std::thread::Builder::new()
-        .name("ironside-file-dialog".into())
-        .spawn(move || on_complete(op(&req)));
-}
-
-/// Opens a native single-file chooser dialog asynchronously without blocking the UI thread.
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-pub fn pick_file_async(
-    req: FileDialogRequest,
-    on_complete: impl FnOnce(Option<PathBuf>) + Send + 'static,
-) {
-    spawn_file_dialog(req, pick_file, on_complete);
-}
-
-/// Opens a native multi-file chooser dialog asynchronously without blocking the UI thread.
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-pub fn pick_files_async(
-    req: FileDialogRequest,
-    on_complete: impl FnOnce(Option<Vec<PathBuf>>) + Send + 'static,
-) {
-    spawn_file_dialog(req, pick_files, on_complete);
-}
-
-/// Opens a native folder chooser dialog asynchronously without blocking the UI thread.
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-pub fn pick_folder_async(
-    req: FileDialogRequest,
-    on_complete: impl FnOnce(Option<PathBuf>) + Send + 'static,
-) {
-    spawn_file_dialog(req, pick_folder, on_complete);
-}
-
-/// Opens a native save-file chooser dialog asynchronously without blocking the UI thread.
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-pub fn save_file_async(
-    req: FileDialogRequest,
-    on_complete: impl FnOnce(Option<PathBuf>) + Send + 'static,
-) {
-    spawn_file_dialog(req, save_file, on_complete);
 }

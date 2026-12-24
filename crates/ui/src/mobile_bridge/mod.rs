@@ -1,6 +1,7 @@
 //! Mobile host bridges: C-FFI entry points for iOS/C/JNI/N-API callers, plus Android and HarmonyOS
 //! touch action mappers.
 
+mod ime;
 mod input;
 mod kernel;
 mod lifecycle;
@@ -11,6 +12,8 @@ use ironside_engine::runtime::Key;
 use ironside_kernel::KernelHandle;
 
 use crate::app_controller::{AppController, TouchPhase};
+
+pub use ime::{ironside_app_ime_caret_rect, ironside_app_ime_text_context_json};
 
 pub use input::{
     IronsideHapticCallback, ironside_app_advance_time, ironside_app_backspace,
@@ -31,11 +34,12 @@ pub use kernel::{
 };
 pub use lifecycle::{
     ironside_app_attach_headless, ironside_app_attach_native_surface,
-    ironside_app_create_registered, ironside_app_create_todo, ironside_app_create_todo_kernel,
-    ironside_app_destroy, ironside_app_detach_surface, ironside_app_on_background,
-    ironside_app_render_frame, ironside_app_resize, ironside_app_resume_headless,
-    ironside_app_resume_native_surface, ironside_app_state, ironside_app_sync_if_dirty,
-    ironside_app_sync_kernel, register_mobile_app_factory,
+    ironside_app_create_default_registered, ironside_app_create_registered,
+    ironside_app_create_todo, ironside_app_create_todo_kernel, ironside_app_destroy,
+    ironside_app_detach_surface, ironside_app_on_background, ironside_app_render_frame,
+    ironside_app_resize, ironside_app_resume_headless, ironside_app_resume_native_surface,
+    ironside_app_state, ironside_app_sync_if_dirty, ironside_app_sync_kernel,
+    register_default_mobile_app_factory, register_mobile_app_factory,
 };
 
 /// Opaque UI-thread-affine handle exposed to iOS/Swift, Android JNI, HarmonyOS N-API, and C hosts.

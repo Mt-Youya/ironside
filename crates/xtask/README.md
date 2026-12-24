@@ -14,19 +14,19 @@ cargo xtask --help
 
 # Full dry run: bumps workspace version & internal ironside-* deps, runs all gates
 # and crates.io packaging dry-run, then restores Cargo.toml and Cargo.lock
-cargo release 0.4.1 --dry-run
+cargo release 0.6.2 --dry-run
 
-# Create local release commit and annotated tag v0.4.1 (without pushing)
-cargo release 0.4.1
+# Create local release commit and annotated tag v0.6.2 (without pushing)
+cargo release 0.6.2
 
-# Run full release pipeline and push main + v0.4.1 to trigger GitHub Actions release
-cargo release 0.4.1 --push
+# Run full release pipeline and push main + v0.6.2 to trigger GitHub Actions release
+cargo release 0.6.2 --push
 
 # Pre-release versions are supported (marked Pre-release by GitHub Actions)
-cargo release 0.4.1-alpha.1 --dry-run
+cargo release 0.6.2-alpha.1 --dry-run
 ```
 
-> Pass a bare SemVer string such as `0.4.1` or `0.4.1-alpha.1`; the Git tag `v<version>` is created automatically. `--dry-run` and `--push` are mutually exclusive.
+> Pass a bare SemVer string such as `0.6.2` or `0.6.2-alpha.1`; the Git tag `v<version>` is created automatically. `--dry-run` and `--push` are mutually exclusive.
 
 ## Pipeline Steps
 

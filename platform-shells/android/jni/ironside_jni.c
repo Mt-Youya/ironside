@@ -177,13 +177,8 @@ static IronsideJniCallbackCtx *alloc_activity_callback_ctx(
     return cb;
 }
 
-JNIEXPORT jlong JNICALL
-Java_ai_yundu_ironside_IronsideActivity_nativeCreateTodoKernel(JNIEnv *env, jobject thiz) {
-    (void)env;
-    (void)thiz;
-    IronsideAppHandle *app = ironside_app_create_todo_kernel();
+static jlong wrap_app_handle(IronsideAppHandle *app) {
     if (app == NULL) {
-        IRONSIDE_LOGE("ironside_app_create_todo_kernel returned NULL");
         return 0;
     }
     IronsideJniContext *ctx = (IronsideJniContext *)calloc(1, sizeof(*ctx));
@@ -194,6 +189,45 @@ Java_ai_yundu_ironside_IronsideActivity_nativeCreateTodoKernel(JNIEnv *env, jobj
     ctx->app = app;
     ctx->window = NULL;
     return (jlong)(uintptr_t)ctx;
+}
+
+JNIEXPORT jlong JNICALL
+Java_ai_yundu_ironside_IronsideActivity_nativeCreateDefaultRegistered(JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    return wrap_app_handle(ironside_app_create_default_registered());
+}
+
+JNIEXPORT jlong JNICALL
+Java_ai_yundu_ironside_IronsideActivity_nativeCreateRegistered(
+    JNIEnv *env,
+    jobject thiz,
+    jstring name
+) {
+    (void)thiz;
+    if (name == NULL) {
+        return 0;
+    }
+    const char *utf8 = (*env)->GetStringUTFChars(env, name, NULL);
+    if (utf8 == NULL) {
+        return 0;
+    }
+    size_t len = strlen(utf8);
+    IronsideAppHandle *app = ironside_app_create_registered((const uint8_t *)utf8, len);
+    (*env)->ReleaseStringUTFChars(env, name, utf8);
+    return wrap_app_handle(app);
+}
+
+JNIEXPORT jlong JNICALL
+Java_ai_yundu_ironside_IronsideActivity_nativeCreateTodoKernel(JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    IronsideAppHandle *app = ironside_app_create_todo_kernel();
+    if (app == NULL) {
+        IRONSIDE_LOGE("ironside_app_create_todo_kernel returned NULL");
+        return 0;
+    }
+    return wrap_app_handle(app);
 }
 
 JNIEXPORT void JNICALL
@@ -538,6 +572,53 @@ Java_ai_yundu_ironside_IronsideActivity_nativeOnKeySpecial(
         return -1;
     }
     return (jint)ironside_app_on_key_special(ctx->app, (int32_t)key_code);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_ai_yundu_ironside_IronsideActivity_nativeImeCaretRect(
+    JNIEnv *env,
+    jobject thiz,
+    jlong handle
+) {
+    (void)thiz;
+    IronsideJniContext *ctx = ctx_from_handle(handle);
+    if (ctx == NULL || ctx->app == NULL) {
+        return NULL;
+    }
+    float rect[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (ironside_app_ime_caret_rect(ctx->app, &rect[0], &rect[1], &rect[2], &rect[3]) != 1) {
+        return NULL;
+    }
+    jfloatArray out = (*env)->NewFloatArray(env, 4);
+    if (out == NULL) {
+        return NULL;
+    }
+    (*env)->SetFloatArrayRegion(env, out, 0, 4, rect);
+    return out;
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_yundu_ironside_IronsideActivity_nativeImeTextContextJson(
+    JNIEnv *env,
+    jobject thiz,
+    jlong handle,
+    jint max_before_chars,
+    jint max_after_chars
+) {
+    (void)thiz;
+    IronsideJniContext *ctx = ctx_from_handle(handle);
+    if (ctx == NULL || ctx->app == NULL) {
+        return NULL;
+    }
+    size_t before = max_before_chars > 0 ? (size_t)max_before_chars : 0u;
+    size_t after = max_after_chars > 0 ? (size_t)max_after_chars : 0u;
+    char *json = ironside_app_ime_text_context_json(ctx->app, before, after);
+    if (json == NULL) {
+        return NULL;
+    }
+    jstring result = (*env)->NewStringUTF(env, json);
+    ironside_string_free(json);
+    return result;
 }
 
 JNIEXPORT jint JNICALL

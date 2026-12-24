@@ -43,6 +43,12 @@ fn ffi_null_and_invalid_utf8_guards_return_error_codes_without_panicking() {
         assert_eq!(ironside_app_submit(ptr::null_mut()), -1);
         assert_eq!(ironside_app_pending_approval_count(ptr::null()), -1);
         assert!(ironside_app_pending_approvals_json(ptr::null()).is_null());
+        let (mut x, mut y, mut w, mut h) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        assert_eq!(
+            ironside_app_ime_caret_rect(ptr::null(), &mut x, &mut y, &mut w, &mut h),
+            -1
+        );
+        assert!(ironside_app_ime_text_context_json(ptr::null(), 16, 16).is_null());
         ironside_string_free(ptr::null_mut());
         assert_eq!(
             ironside_app_decide_approval(ptr::null_mut(), 1, 1, ptr::null(), 0),

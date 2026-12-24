@@ -152,10 +152,14 @@ _Avoid_: Screen Buffer、TTY Buffer
 同一窗口内，操作系统原生控件或用户通过 **Plugin** 接入的外部宿主视图与 **GPU Renderer** 自绘内容共存的边界区域。**Native View Island** 有明确的生命周期、坐标同步、Z-order 和能力限制契约。
 _Avoid_: 原生视图、Native View（指单个视图对象，Island 特指混合区域）
 
+**Native Atom**：
+六大原生生产平台（Windows / macOS / Linux / Android / iOS / HarmonyOS）上的最细粒度原生渲染与交互原语，包含两类形态：(1) **GPU Renderer** 提交至 Metal / DX12 / Vulkan 硬件管线的不可分割绘制图元，(2) 经由 **Native Renderer** 或受控 **Native View Island** 创建的操作系统原生原子视图。若未来提供类 Web DOM 声明式编译前端，也仅允许在编译期 AOT 降低为 **Native Atom** 原生程序，运行期零 WebView 与零浏览器 DOM（ADR-0026）。
+_Avoid_: WebView Element、DOM Node
+
 ### 平台层
 
 **Platform Host**：
-提供窗口、Surface、系统事件循环、输入设备、IME、剪贴板、原生 View 宿主等宿主系统能力的抽象层（涵盖桌面 winit、移动端原生壳与浏览器 `<canvas>` 宿主 `WebHost`，不提供 HTML/CSS/DOM 布局）。不决定 UI 如何布局或绘制。
+提供窗口、Surface、系统事件循环、输入设备、IME、剪贴板、原生 View 宿主等宿主系统能力的抽象层，生产交付严格面向六大原生操作系统（桌面 winit / 原生桌面宿主、Android / iOS / HarmonyOS 原生壳）与终端/无头环境；浏览器端 `<canvas>` 宿主 `WebHost` 仅作为默认关闭的开发期调试特性（`wasm-debug-host`），不属于生产交付平台（ADR-0024 / ADR-0026）。不决定 UI 如何布局或绘制。
 _Avoid_: 平台、Host（无前缀时歧义）
 
 **Surface**：

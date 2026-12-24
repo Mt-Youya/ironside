@@ -1,15 +1,19 @@
-use raw_window_handle::{
-    HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
-};
+#[cfg(feature = "wasm-debug-host")]
+use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
+#[cfg(all(not(feature = "wasm-debug-host"), not(feature = "winit-host")))]
+use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
+use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
+#[cfg(feature = "wasm-debug-host")]
+use super::WebWindowController;
 #[cfg(not(feature = "winit-host"))]
 use super::WinitWindowController;
 #[cfg(all(feature = "winit-host", not(target_arch = "wasm32")))]
 use super::map_attention_type;
 use super::{
     TBPF_FLAG_ERROR, TBPF_FLAG_INDETERMINATE, TBPF_FLAG_NOPROGRESS, TBPF_FLAG_NORMAL,
-    TBPF_FLAG_PAUSED, TaskbarProgressState, WINDOWS_PROGRESS_TOTAL, WebWindowController,
-    WindowControlError, WindowController, format_dock_badge_label, map_windows_progress,
+    TBPF_FLAG_PAUSED, TaskbarProgressState, WINDOWS_PROGRESS_TOTAL, WindowControlError,
+    WindowController, format_dock_badge_label, map_windows_progress,
 };
 
 #[test]
@@ -70,6 +74,7 @@ fn taskbar_progress_formats_macos_dock_badges_and_windows_itaskbarlist3_flags() 
     );
 }
 
+#[cfg(feature = "wasm-debug-host")]
 #[test]
 fn web_window_controller_explicitly_rejects_desktop_controls_and_raw_handles() {
     let web = WebWindowController;

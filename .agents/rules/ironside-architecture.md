@@ -66,14 +66,17 @@ cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc 
 # 结构与红线自检（≤ 500 行、零 module_inception、零 #[path]）
 python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in sorted(pathlib.Path("crates").glob("*/src/**/*.rs"))]; assert not [x for x in bad if x[0]>500], bad'
 ! grep -rn "module_inception\|#\[path" crates/*/src/
-# WebAssembly 门禁（ADR-0018 决策 7；wasm32-wasip2 单元测试需要本机已安装 wasmtime CLI）：
+# 纯原生六端零 Web DOM/WebView 与无头 WASI 门禁（ADR-0024 / ADR-0026；浏览器调试宿主仅在显式 `--features wasm-debug-host` 下编译）：
 cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
 cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
 cargo clippy -p ironside-render-terminal --target wasm32-unknown-unknown --locked -- -D warnings
 cargo clippy -p ironside-render-terminal --target wasm32-wasip2 --locked -- -D warnings
 cargo clippy -p ironside-ui --target wasm32-unknown-unknown --locked -- -D warnings
+cargo clippy -p ironside-ui --features wasm-debug-host --target wasm32-unknown-unknown --locked -- -D warnings
 cargo test -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-protocol --target wasm32-wasip2 --locked
 cargo test -p ironside-kernel --features async-handle --target wasm32-wasip2 --locked
+! cargo tree -p ironside-ui --edges normal --locked | grep -Eq "(web-sys|wasm-bindgen|js-sys|wry) "
+! cargo tree -p ironside-ui --no-default-features --features bitmap --edges normal --locked | grep -Eq "(winit|web-sys|wasm-bindgen|js-sys|wry) "
 # 最小无 winit 特性与 Debug Mode 门禁：
 cargo check -p ironside-platform --no-default-features --locked
 cargo check -p ironside-ui --no-default-features --features bitmap --locked

@@ -1,7 +1,12 @@
 //! Zero-dependency app packaging CLI (`cargo xtask package <target> ...`).
 
-pub(crate) mod desktop;
+pub(crate) mod icon;
+pub(crate) mod linux;
+pub(crate) mod macos;
+pub(crate) mod manifest;
 pub(crate) mod mobile;
+pub(crate) mod support;
+pub(crate) mod windows;
 
 #[cfg(test)]
 mod tests;
@@ -9,6 +14,12 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 use crate::release::version::validate_semver;
+use crate::release::web_guard::verify_package_output_no_web_artifacts;
+
+pub(crate) use support::{
+    probe_command_args, probe_command_exists, probe_in_path, run_checked_command,
+    set_executable_mode, stage_release_binary, write_exec_script, write_text_file, xml_escape,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PackageTarget {
@@ -56,6 +67,8 @@ pub(crate) struct PackageArgs {
     pub(crate) out: Option<PathBuf>,
     pub(crate) bundle_id: String,
     pub(crate) scheme: Option<String>,
+    pub(crate) icon: Option<PathBuf>,
+    pub(crate) bundle: bool,
     pub(crate) dry_run: bool,
 }
 
@@ -70,6 +83,7 @@ pub(crate) enum PackageCommand {
 pub(crate) struct PackageReport {
     pub(crate) target: PackageTarget,
     pub(crate) output_path: PathBuf,
+    pub(crate) extra_audit_paths: Vec<PathBuf>,
     pub(crate) generated_files: Vec<PathBuf>,
     pub(crate) sdk_checks: Vec<(String, bool, String)>,
     pub(crate) next_steps: Vec<String>,
@@ -82,12 +96,12 @@ pub(crate) fn print_package_help() {
          用法:\n\
          \x20 cargo xtask package <target> --name <AppName> --bin <bin_name> --version <semver> [选项]\n\n\
          目标 (<target>):\n\
-         \x20 macos-app        生成 macOS <AppName>.app Bundle 与 Info.plist\n\
-         \x20 linux-appdir     生成 Linux <AppName>.AppDir (AppRun + .desktop + usr/bin)\n\
-         \x20 windows-wix      生成 Windows WiX v4 安装器清单 <AppName>.wxs\n\
-         \x20 ios-xcframework  生成 iOS XCFramework 打包工作目录与桥接头文件\n\
-         \x20 android-aar      生成 Android AAR 打包工作目录（JNI + Manifest + Gradle）\n\
-         \x20 harmonyos-har    生成 HarmonyOS HAR 打包工作目录（N-API + oh-package.json5）\n\n\
+         \x20 macos-app        生成 macOS <AppName>.app Bundle（图标/隐私键/Universal + DMG 签名脚本）\n\
+         \x20 linux-appdir     生成 Linux AppDir、标准 Debian .deb 骨架与 AppImage/.deb 构造脚本\n\
+         \x20 windows-wix      生成 Windows WiX v4 安装器清单（图标/快捷方式/卸载/URL Scheme）与 signtool 脚本\n\
+         \x20 ios-xcframework  对接 build-ios.sh 生成 iOS XCFramework 打包目录与结构化产物清单\n\
+         \x20 android-aar      对接 build-android.sh 生成 Android AAR/APK 打包目录与结构化产物清单\n\
+         \x20 harmonyos-har    对接 HarmonyOS HAR/HAP 构建校验契约与结构化产物清单\n\n\
          选项:\n\
          \x20 --name <AppName>       应用显示名称（必填）\n\
          \x20 --bin <bin_name>       可执行/库产物名称（必填）\n\
@@ -95,6 +109,8 @@ pub(crate) fn print_package_help() {
          \x20 --out <dir>            输出目录（默认 target/package/<target>）\n\
          \x20 --bundle-id <id>       包标识（默认 ai.yundu.<appname>）\n\
          \x20 --scheme <url_scheme>  可选自定义 URL Scheme（如 ironside）\n\
+         \x20 --icon <path>          可选自定义图标文件（.icns/.ico/.png）\n\
+         \x20 --bundle               工具链就绪时直接执行打包/签名脚本产出分发包\n\
          \x20 --dry-run              仅诚实校验参数与 SDK 环境并打印步骤，不写入文件"
     );
 }
@@ -146,6 +162,8 @@ pub(crate) fn parse_package_args(args: &[String]) -> Result<PackageCommand, Stri
     let mut out: Option<PathBuf> = None;
     let mut bundle_id: Option<String> = None;
     let mut scheme: Option<String> = None;
+    let mut icon: Option<PathBuf> = None;
+    let mut bundle = false;
     let mut dry_run = false;
 
     let mut i = 1usize;
@@ -155,35 +173,42 @@ pub(crate) fn parse_package_args(args: &[String]) -> Result<PackageCommand, Stri
                 dry_run = true;
                 i += 1;
             }
+            "--bundle" => {
+                bundle = true;
+                i += 1;
+            }
             "--name" => {
-                let val = next_value(args, i, "--name")?;
-                name = Some(val);
+                name = Some(next_value(args, i, "--name")?);
                 i += 2;
             }
             "--bin" => {
-                let val = next_value(args, i, "--bin")?;
-                bin = Some(val);
+                bin = Some(next_value(args, i, "--bin")?);
                 i += 2;
             }
             "--version" => {
-                let val = next_value(args, i, "--version")?;
-                version = Some(val);
+                version = Some(next_value(args, i, "--version")?);
                 i += 2;
             }
             "--out" => {
-                let val = next_value(args, i, "--out")?;
-                out = Some(PathBuf::from(val));
+                out = Some(PathBuf::from(next_value(args, i, "--out")?));
                 i += 2;
             }
             "--bundle-id" => {
-                let val = next_value(args, i, "--bundle-id")?;
-                bundle_id = Some(val);
+                bundle_id = Some(next_value(args, i, "--bundle-id")?);
                 i += 2;
             }
             "--scheme" => {
                 let val = next_value(args, i, "--scheme")?;
                 validate_scheme(&val)?;
                 scheme = Some(val);
+                i += 2;
+            }
+            "--icon" => {
+                let val = next_value(args, i, "--icon")?;
+                if val.trim().is_empty() {
+                    return Err("`--icon` 路径不能为空".to_string());
+                }
+                icon = Some(PathBuf::from(val));
                 i += 2;
             }
             other => return Err(format!("未知选项或多余参数 `{other}`")),
@@ -211,6 +236,8 @@ pub(crate) fn parse_package_args(args: &[String]) -> Result<PackageCommand, Stri
         out,
         bundle_id,
         scheme,
+        icon,
+        bundle,
         dry_run,
     }))
 }
@@ -245,14 +272,21 @@ pub(crate) fn resolve_out_dir(root: &Path, args: &PackageArgs) -> PathBuf {
 
 pub(crate) fn execute_package(root: &Path, args: &PackageArgs) -> Result<PackageReport, String> {
     let out_dir = resolve_out_dir(root, args);
-    match args.target {
-        PackageTarget::MacosApp => desktop::stage_macos_app(root, &out_dir, args),
-        PackageTarget::LinuxAppDir => desktop::stage_linux_appdir(root, &out_dir, args),
-        PackageTarget::WindowsWix => desktop::stage_windows_wix(root, &out_dir, args),
-        PackageTarget::IosXcframework => mobile::stage_ios_xcframework(root, &out_dir, args),
-        PackageTarget::AndroidAar => mobile::stage_android_aar(root, &out_dir, args),
-        PackageTarget::HarmonyosHar => mobile::stage_harmonyos_har(root, &out_dir, args),
+    let report = match args.target {
+        PackageTarget::MacosApp => macos::stage_macos_app(root, &out_dir, args)?,
+        PackageTarget::LinuxAppDir => linux::stage_linux_appdir(root, &out_dir, args)?,
+        PackageTarget::WindowsWix => windows::stage_windows_wix(root, &out_dir, args)?,
+        PackageTarget::IosXcframework => mobile::stage_ios_xcframework(root, &out_dir, args)?,
+        PackageTarget::AndroidAar => mobile::stage_android_aar(root, &out_dir, args)?,
+        PackageTarget::HarmonyosHar => mobile::stage_harmonyos_har(root, &out_dir, args)?,
+    };
+    if !args.dry_run {
+        verify_package_output_no_web_artifacts(&report.output_path)?;
+        for extra in &report.extra_audit_paths {
+            verify_package_output_no_web_artifacts(extra)?;
+        }
     }
+    Ok(report)
 }
 
 pub(crate) fn run_package(args: &PackageArgs) -> Result<(), String> {
@@ -295,46 +329,4 @@ pub(crate) fn run_package(args: &PackageArgs) -> Result<(), String> {
     }
 
     Ok(())
-}
-
-pub(crate) fn xml_escape(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-pub(crate) fn probe_command_exists(program: &str, version_arg: &str) -> (bool, String) {
-    use std::process::{Command, Stdio};
-    match Command::new(program)
-        .arg(version_arg)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-    {
-        Ok(out) if out.status.success() => {
-            let first_line = String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .next()
-                .unwrap_or("available")
-                .trim()
-                .to_string();
-            let detail = if first_line.is_empty() {
-                "available".to_string()
-            } else {
-                first_line
-            };
-            (true, detail)
-        }
-        Ok(out) => (false, format!("exited with status {:?}", out.status.code())),
-        Err(_) => (false, "not found in PATH".to_string()),
-    }
 }

@@ -47,6 +47,7 @@ typedef void (*IronsideUserDataRelease)(void *user_data);
 
 IronsideAppHandle *ironside_app_create_todo(void);
 IronsideAppHandle *ironside_app_create_todo_kernel(void);
+IronsideAppHandle *ironside_app_create_default_registered(void);
 IronsideAppHandle *ironside_app_create_registered(const uint8_t *name_utf8, size_t name_len);
 int32_t ironside_app_state(const IronsideAppHandle *handle);
 int32_t ironside_app_attach_headless(
@@ -155,6 +156,34 @@ int32_t ironside_app_text_input(
 int32_t ironside_app_on_key_special(IronsideAppHandle *handle, int32_t key_code);
 int32_t ironside_app_backspace(IronsideAppHandle *handle);
 int32_t ironside_app_submit(IronsideAppHandle *handle);
+
+/*
+ * Queries the focused editable widget's caret rectangle in logical viewport
+ * coordinates (including ancestor scroll, safe-area insets, and soft-keyboard
+ * avoidance). Returns 1 when focused on an editable control, 0 when not
+ * focused on an editable control (out pointers zeroed), or -1 on NULL args.
+ */
+int32_t ironside_app_ime_caret_rect(
+    const IronsideAppHandle *handle,
+    float *out_x,
+    float *out_y,
+    float *out_width,
+    float *out_height
+);
+
+/*
+ * Exports the focused editable widget's read-only IME geometry and surrounding
+ * text context as a NUL-terminated UTF-8 JSON object (`caret_rect`,
+ * `control_rect`, `selection_rects`, `text_before`, `text_after`,
+ * `selected_text`, `composing_text`, `cursor_utf16_offset`,
+ * `selection_utf16_start`, `selection_utf16_end`), or NULL when unfocused /
+ * error. Caller MUST free via `ironside_string_free`.
+ */
+char *ironside_app_ime_text_context_json(
+    const IronsideAppHandle *handle,
+    size_t max_before_chars,
+    size_t max_after_chars
+);
 
 /* --- Agent Kernel Wakeup, Accessibility & Approval Governance --- */
 

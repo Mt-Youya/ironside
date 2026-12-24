@@ -1,160 +1,24 @@
-//! Pure-Rust Win32 coordinate conversion, UTF-16 codec, backend seam, and lifecycle state machine.
+//! Pure-Rust Win32 native view island lifecycle state machine (`EDIT` inputs and custom child containers).
 
-use std::collections::{HashMap, HashSet};
-use std::fmt::Debug;
-use std::hash::Hash;
+use std::collections::HashMap;
 
 use ironside_core::geometry::{Rect, Size};
 use ironside_core::types::WidgetId;
 
-use super::super::{NativeIslandCapability, NativeIslandError, NativeIslandEvent, NativeViewHost};
+use super::super::{
+    NativeCustomViewState, NativeIslandCapability, NativeIslandError, NativeIslandEvent,
+    NativeViewHost, NativeViewKind,
+};
+use super::codec::{EchoSuppressionGuard, sanitize_scale};
+pub use super::codec::{
+    Win32Backend, Win32ControlIdAllocator, Win32RawEvent, decode_utf16_slice, encode_utf16_null,
+    logical_to_win32_rect,
+};
 
-fn sanitize_scale(scale_factor: f32) -> f32 {
-    if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    }
-}
-
-fn round_to_i32(value: f32, scale: f32) -> i32 {
-    if !value.is_finite() {
-        return 0;
-    }
-    let scaled = (f64::from(value) * f64::from(scale)).round();
-    scaled.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
-}
-
-/// Converts a logical rectangle and HiDPI `scale_factor` into Win32 physical child-window coordinates.
-pub fn logical_to_win32_rect(rect: Rect<f32>, scale_factor: f32) -> (i32, i32, i32, i32) {
-    let scale = sanitize_scale(scale_factor);
-    let x = round_to_i32(rect.x, scale);
-    let y = round_to_i32(rect.y, scale);
-    let width = round_to_i32(rect.width, scale).max(0);
-    let height = round_to_i32(rect.height, scale).max(0);
-    (x, y, width, height)
-}
-
-/// Encodes a Rust string into a NUL-terminated UTF-16 buffer for Win32 APIs.
-///
-/// Embedded NUL characters are stripped to preserve Win32 C-string semantics while keeping CJK
-/// characters and non-BMP UTF-16 surrogate pairs intact.
-pub fn encode_utf16_null(text: &str) -> Vec<u16> {
-    let mut out = Vec::with_capacity(text.len() + 1);
-    let mut unit_buf = [0u16; 2];
-    for ch in text.chars() {
-        if ch == '\0' {
-            continue;
-        }
-        let encoded = ch.encode_utf16(&mut unit_buf);
-        out.extend_from_slice(encoded);
-    }
-    out.push(0);
-    out
-}
-
-/// Decodes a Win32 UTF-16 buffer up to the first NUL terminator without panicking on lone surrogates.
-pub fn decode_utf16_slice(buf: &[u16]) -> String {
-    let end = buf.iter().position(|&unit| unit == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..end])
-}
-
-/// Allocates unique non-zero Win32 child control IDs.
-#[derive(Debug, Default)]
-pub struct Win32ControlIdAllocator {
-    next: u16,
-    in_use: HashSet<u16>,
-}
-
-impl Win32ControlIdAllocator {
-    pub fn new() -> Self {
-        Self {
-            next: 1001,
-            in_use: HashSet::new(),
-        }
-    }
-
-    pub fn allocate(&mut self) -> Result<u16, NativeIslandError> {
-        for _ in 0..u16::MAX {
-            let candidate = self.next;
-            self.next = self.next.wrapping_add(1);
-            if candidate == 0 {
-                continue;
-            }
-            if self.in_use.insert(candidate) {
-                return Ok(candidate);
-            }
-        }
-        Err(NativeIslandError::HostCreationFailed {
-            detail: "exhausted Win32 child control IDs".into(),
-        })
-    }
-
-    pub fn release(&mut self, control_id: u16) {
-        self.in_use.remove(&control_id);
-    }
-}
-
-/// Raw inbound events captured by the parent `HWND` subclass procedure.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Win32RawEvent<H> {
-    TextChanged { handle: H },
-    Focused { handle: H },
-    Blurred { handle: H },
-    ParentDestroyed,
-}
-
-/// Low-level Win32 FFI seam decoupled from [`Win32HostCore`] for cross-platform offline testing.
-pub trait Win32Backend {
-    type Handle: Copy + Eq + Hash + Debug;
-
-    fn ensure_parent_clip_children(&mut self) -> Result<(), NativeIslandError>;
-    fn install_subclass(&mut self) -> Result<(), NativeIslandError>;
-    fn remove_subclass(&mut self);
-    fn create_edit(
-        &mut self,
-        control_id: u16,
-        rect: (i32, i32, i32, i32),
-        value_utf16: &[u16],
-        placeholder_utf16: &[u16],
-    ) -> Result<Self::Handle, NativeIslandError>;
-    fn move_edit(&mut self, handle: Self::Handle, rect: (i32, i32, i32, i32));
-    fn set_edit_text(&mut self, handle: Self::Handle, value_utf16: &[u16]);
-    fn get_edit_text(&self, handle: Self::Handle) -> Vec<u16>;
-    fn is_focused(&self, handle: Self::Handle) -> bool;
-    fn focus_parent(&mut self);
-    fn set_edit_visible(&mut self, _handle: Self::Handle, _visible: bool) {}
-    fn destroy_edit(&mut self, handle: Self::Handle);
-    fn drain_raw_events(&mut self) -> Vec<Win32RawEvent<Self::Handle>>;
-
-    /// Toggles synchronous `EN_CHANGE` echo suppression while writing text from Rust.
-    fn set_echo_suppressed(&mut self, _suppressed: bool) {}
-
-    /// Reports whether the parent `HWND` is still alive (false after `WM_NCDESTROY`).
-    fn is_parent_alive(&self) -> bool {
-        true
-    }
-}
-
-struct EchoSuppressionGuard<'a, B: Win32Backend + ?Sized> {
-    backend: &'a mut B,
-}
-
-impl<'a, B: Win32Backend + ?Sized> EchoSuppressionGuard<'a, B> {
-    fn new(backend: &'a mut B) -> Self {
-        backend.set_echo_suppressed(true);
-        Self { backend }
-    }
-
-    fn backend_mut(&mut self) -> &mut B {
-        self.backend
-    }
-}
-
-impl<B: Win32Backend + ?Sized> Drop for EchoSuppressionGuard<'_, B> {
-    fn drop(&mut self) {
-        self.backend.set_echo_suppressed(false);
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Win32ViewSlot {
+    Edit(WidgetId),
+    CustomView(WidgetId),
 }
 
 #[derive(Debug, Clone)]
@@ -163,6 +27,16 @@ struct Win32FieldRecord<H> {
     control_id: u16,
     logical_frame: Rect<f32>,
     last_text: String,
+    focused: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Win32CustomViewRecord<H> {
+    handle: H,
+    control_id: u16,
+    kind: NativeViewKind,
+    logical_frame: Rect<f32>,
+    visible: bool,
     focused: bool,
 }
 
@@ -175,7 +49,8 @@ pub struct Win32HostCore<B: Win32Backend> {
     tearing_down: bool,
     control_ids: Win32ControlIdAllocator,
     fields: HashMap<WidgetId, Win32FieldRecord<B::Handle>>,
-    handle_to_widget: HashMap<B::Handle, WidgetId>,
+    custom_views: HashMap<WidgetId, Win32CustomViewRecord<B::Handle>>,
+    handle_to_slot: HashMap<B::Handle, Win32ViewSlot>,
 }
 
 impl<B: Win32Backend> Win32HostCore<B> {
@@ -190,7 +65,8 @@ impl<B: Win32Backend> Win32HostCore<B> {
             tearing_down: false,
             control_ids: Win32ControlIdAllocator::new(),
             fields: HashMap::new(),
-            handle_to_widget: HashMap::new(),
+            custom_views: HashMap::new(),
+            handle_to_slot: HashMap::new(),
         })
     }
 
@@ -210,11 +86,23 @@ impl<B: Win32Backend> Win32HostCore<B> {
         self.fields.len()
     }
 
+    pub fn custom_view_count(&self) -> usize {
+        self.custom_views.len()
+    }
+
+    pub fn custom_view_handle(&self, id: WidgetId) -> Option<B::Handle> {
+        self.custom_views.get(&id).map(|rec| rec.handle)
+    }
+
+    pub fn custom_view_kind(&self, id: WidgetId) -> Option<&NativeViewKind> {
+        self.custom_views.get(&id).map(|rec| &rec.kind)
+    }
+
     pub fn is_parent_alive(&self) -> bool {
         self.parent_alive && self.backend.is_parent_alive()
     }
 
-    /// Updates `scale_factor` and immediately reflows all live `EDIT` child windows in physical pixels.
+    /// Updates `scale_factor` and immediately reflows all live child windows (`EDIT` + custom containers).
     pub fn set_scale_factor(&mut self, scale_factor: f32) {
         let next = sanitize_scale(scale_factor);
         if (next - self.scale_factor).abs() <= f32::EPSILON {
@@ -224,14 +112,62 @@ impl<B: Win32Backend> Win32HostCore<B> {
         if !self.is_parent_alive() || self.tearing_down {
             return;
         }
-        let mut live_ids: Vec<WidgetId> = self.fields.keys().copied().collect();
-        live_ids.sort_by_key(|id| id.as_u64());
-        for id in live_ids {
+
+        let mut field_ids: Vec<WidgetId> = self.fields.keys().copied().collect();
+        field_ids.sort_by_key(|id| id.as_u64());
+        for id in field_ids {
             if let Some(record) = self.fields.get(&id) {
                 let rect = logical_to_win32_rect(record.logical_frame, self.scale_factor);
                 self.backend.move_edit(record.handle, rect);
             }
         }
+
+        let mut custom_ids: Vec<WidgetId> = self.custom_views.keys().copied().collect();
+        custom_ids.sort_by_key(|id| id.as_u64());
+        for id in custom_ids {
+            if let Some(record) = self.custom_views.get(&id) {
+                let rect = logical_to_win32_rect(record.logical_frame, self.scale_factor);
+                self.backend.move_edit(record.handle, rect);
+            }
+        }
+    }
+
+    fn set_slot_focus(
+        &mut self,
+        handle: B::Handle,
+        focused: bool,
+        out: &mut Vec<NativeIslandEvent>,
+    ) {
+        let slot = match self.handle_to_slot.get(&handle).copied() {
+            Some(Win32ViewSlot::Edit(id)) => {
+                self.fields.get_mut(&id).map(|rec| (id, &mut rec.focused))
+            }
+            Some(Win32ViewSlot::CustomView(id)) => self
+                .custom_views
+                .get_mut(&id)
+                .map(|rec| (id, &mut rec.focused)),
+            None => None,
+        };
+        if let Some((id, flag)) = slot {
+            *flag = focused;
+            out.push(if focused {
+                NativeIslandEvent::Focused { id }
+            } else {
+                NativeIslandEvent::Blurred { id }
+            });
+        }
+    }
+
+    fn release_child_window(&mut self, handle: B::Handle, control_id: u16, focused: bool) {
+        self.handle_to_slot.remove(&handle);
+        self.control_ids.release(control_id);
+        if !self.is_parent_alive() {
+            return;
+        }
+        if focused || self.backend.is_focused(handle) {
+            self.backend.focus_parent();
+        }
+        self.backend.destroy_edit(handle);
     }
 
     /// Tears down all live children and removes the parent subclass safely regardless of destruction order.
@@ -252,19 +188,35 @@ impl<B: Win32Backend> Win32HostCore<B> {
         self.tearing_down = true;
 
         if self.parent_alive {
-            let mut ids: Vec<WidgetId> = self.fields.keys().copied().collect();
-            ids.sort_by_key(|id| id.as_u64());
-            let any_focused = ids.iter().any(|id| {
+            let mut field_ids: Vec<WidgetId> = self.fields.keys().copied().collect();
+            field_ids.sort_by_key(|id| id.as_u64());
+            let mut custom_ids: Vec<WidgetId> = self.custom_views.keys().copied().collect();
+            custom_ids.sort_by_key(|id| id.as_u64());
+
+            let any_field_focused = field_ids.iter().any(|id| {
                 self.fields
                     .get(id)
                     .is_some_and(|rec| rec.focused || self.backend.is_focused(rec.handle))
             });
-            if any_focused {
+            let any_custom_focused = custom_ids.iter().any(|id| {
+                self.custom_views
+                    .get(id)
+                    .is_some_and(|rec| rec.focused || self.backend.is_focused(rec.handle))
+            });
+            if any_field_focused || any_custom_focused {
                 self.backend.focus_parent();
             }
-            for id in ids {
+
+            for id in field_ids {
                 if let Some(rec) = self.fields.remove(&id) {
-                    self.handle_to_widget.remove(&rec.handle);
+                    self.handle_to_slot.remove(&rec.handle);
+                    self.control_ids.release(rec.control_id);
+                    self.backend.destroy_edit(rec.handle);
+                }
+            }
+            for id in custom_ids {
+                if let Some(rec) = self.custom_views.remove(&id) {
+                    self.handle_to_slot.remove(&rec.handle);
                     self.control_ids.release(rec.control_id);
                     self.backend.destroy_edit(rec.handle);
                 }
@@ -275,7 +227,8 @@ impl<B: Win32Backend> Win32HostCore<B> {
             }
         } else {
             self.fields.clear();
-            self.handle_to_widget.clear();
+            self.custom_views.clear();
+            self.handle_to_slot.clear();
             self.subclass_installed = false;
         }
     }
@@ -309,7 +262,7 @@ impl<B: Win32Backend> NativeViewHost for Win32HostCore<B> {
         };
         match created {
             Ok(handle) => {
-                self.handle_to_widget.insert(handle, id);
+                self.handle_to_slot.insert(handle, Win32ViewSlot::Edit(id));
                 self.fields.insert(
                     id,
                     Win32FieldRecord {
@@ -332,6 +285,12 @@ impl<B: Win32Backend> NativeViewHost for Win32HostCore<B> {
             return;
         }
         if let Some(record) = self.fields.get_mut(&id) {
+            record.logical_frame = frame;
+            let rect = logical_to_win32_rect(frame, self.scale_factor);
+            self.backend.move_edit(record.handle, rect);
+            return;
+        }
+        if let Some(record) = self.custom_views.get_mut(&id) {
             record.logical_frame = frame;
             let rect = logical_to_win32_rect(frame, self.scale_factor);
             self.backend.move_edit(record.handle, rect);
@@ -363,6 +322,14 @@ impl<B: Win32Backend> NativeViewHost for Win32HostCore<B> {
             if should_focus_parent {
                 self.backend.focus_parent();
             }
+            return;
+        }
+        if let Some(record) = self.custom_views.get_mut(&id) {
+            let should_focus_parent = record.focused || self.backend.is_focused(record.handle);
+            record.focused = false;
+            if should_focus_parent {
+                self.backend.focus_parent();
+            }
         }
     }
 
@@ -370,24 +337,100 @@ impl<B: Win32Backend> NativeViewHost for Win32HostCore<B> {
         if !self.is_parent_alive() || self.tearing_down {
             return;
         }
-        if let Some(record) = self.fields.get(&id) {
+        if let Some(record) = self.fields.get_mut(&id) {
+            if !visible && (record.focused || self.backend.is_focused(record.handle)) {
+                record.focused = false;
+                self.backend.focus_parent();
+            }
+            self.backend.set_edit_visible(record.handle, visible);
+            return;
+        }
+        if let Some(record) = self.custom_views.get_mut(&id) {
+            record.visible = visible;
+            if !visible && (record.focused || self.backend.is_focused(record.handle)) {
+                record.focused = false;
+                self.backend.focus_parent();
+            }
             self.backend.set_edit_visible(record.handle, visible);
         }
     }
 
     fn destroy(&mut self, id: WidgetId) {
-        let Some(record) = self.fields.remove(&id) else {
+        if let Some(record) = self.fields.remove(&id) {
+            self.release_child_window(record.handle, record.control_id, record.focused);
+            return;
+        }
+        self.destroy_custom_view(id);
+    }
+
+    fn create_custom_view(
+        &mut self,
+        state: &NativeCustomViewState,
+    ) -> Result<(), NativeIslandError> {
+        if !self.is_parent_alive() || self.tearing_down {
+            return Err(NativeIslandError::PlatformCallFailed {
+                op: "create_custom_view",
+                detail: "parent Win32 HWND is no longer alive".into(),
+            });
+        }
+        if self.custom_views.contains_key(&state.id) {
+            self.destroy_custom_view(state.id);
+        }
+        let control_id = self.control_ids.allocate()?;
+        let rect = logical_to_win32_rect(state.frame, self.scale_factor);
+        match self
+            .backend
+            .create_custom_container(control_id, rect, state.visible, &state.kind)
+        {
+            Ok(handle) => {
+                self.handle_to_slot
+                    .insert(handle, Win32ViewSlot::CustomView(state.id));
+                self.custom_views.insert(
+                    state.id,
+                    Win32CustomViewRecord {
+                        handle,
+                        control_id,
+                        kind: state.kind.clone(),
+                        logical_frame: state.frame,
+                        visible: state.visible,
+                        focused: false,
+                    },
+                );
+                Ok(())
+            }
+            Err(err) => {
+                self.control_ids.release(control_id);
+                Err(err)
+            }
+        }
+    }
+
+    fn update_custom_view(&mut self, id: WidgetId, frame: Rect<f32>, visible: bool) {
+        if !self.is_parent_alive() || self.tearing_down {
+            return;
+        }
+        let Some(record) = self.custom_views.get_mut(&id) else {
             return;
         };
-        self.handle_to_widget.remove(&record.handle);
-        self.control_ids.release(record.control_id);
-        if !self.is_parent_alive() {
-            return;
+        if record.logical_frame != frame {
+            record.logical_frame = frame;
+            let rect = logical_to_win32_rect(frame, self.scale_factor);
+            self.backend.move_edit(record.handle, rect);
         }
-        if record.focused || self.backend.is_focused(record.handle) {
-            self.backend.focus_parent();
+        if record.visible != visible {
+            record.visible = visible;
+            if !visible && (record.focused || self.backend.is_focused(record.handle)) {
+                record.focused = false;
+                self.backend.focus_parent();
+            }
+            self.backend.set_edit_visible(record.handle, visible);
         }
-        self.backend.destroy_edit(record.handle);
+    }
+
+    fn destroy_custom_view(&mut self, id: WidgetId) {
+        if let Some(record) = self.custom_views.remove(&id) {
+            self.release_child_window(record.handle, record.control_id, record.focused);
+        }
     }
 
     fn update_viewport(&mut self, _logical_size: Size<f32>, scale_factor: f32) {
@@ -403,42 +446,32 @@ impl<B: Win32Backend> NativeViewHost for Win32HostCore<B> {
                     self.parent_alive = false;
                     self.subclass_installed = false;
                     self.fields.clear();
-                    self.handle_to_widget.clear();
+                    self.custom_views.clear();
+                    self.handle_to_slot.clear();
                 }
                 Win32RawEvent::Focused { handle } => {
-                    if self.tearing_down || !self.parent_alive {
-                        continue;
-                    }
-                    if let Some(&id) = self.handle_to_widget.get(&handle) {
-                        if let Some(record) = self.fields.get_mut(&id) {
-                            record.focused = true;
-                            out.push(NativeIslandEvent::Focused { id });
-                        }
+                    if !self.tearing_down && self.parent_alive {
+                        self.set_slot_focus(handle, true, &mut out);
                     }
                 }
                 Win32RawEvent::Blurred { handle } => {
-                    if self.tearing_down || !self.parent_alive {
-                        continue;
-                    }
-                    if let Some(&id) = self.handle_to_widget.get(&handle) {
-                        if let Some(record) = self.fields.get_mut(&id) {
-                            record.focused = false;
-                            out.push(NativeIslandEvent::Blurred { id });
-                        }
+                    if !self.tearing_down && self.parent_alive {
+                        self.set_slot_focus(handle, false, &mut out);
                     }
                 }
                 Win32RawEvent::TextChanged { handle } => {
                     if self.tearing_down || !self.parent_alive {
                         continue;
                     }
-                    if let Some(&id) = self.handle_to_widget.get(&handle) {
+                    if let Some(Win32ViewSlot::Edit(id)) = self.handle_to_slot.get(&handle).copied()
+                    {
                         let utf16 = self.backend.get_edit_text(handle);
                         let text = decode_utf16_slice(&utf16);
-                        if let Some(record) = self.fields.get_mut(&id) {
-                            if record.last_text != text {
-                                record.last_text = text.clone();
-                                out.push(NativeIslandEvent::TextChanged { id, value: text });
-                            }
+                        if let Some(record) = self.fields.get_mut(&id)
+                            && record.last_text != text
+                        {
+                            record.last_text = text.clone();
+                            out.push(NativeIslandEvent::TextChanged { id, value: text });
                         }
                     }
                 }

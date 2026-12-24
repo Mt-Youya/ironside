@@ -53,11 +53,15 @@ fn srgb_to_linear_channel(c: f32) -> f32 {
 }
 
 fn srgb_to_linear_vec3(rgb: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        srgb_to_linear_channel(rgb.r),
-        srgb_to_linear_channel(rgb.g),
-        srgb_to_linear_channel(rgb.b),
-    );
+    return vec3<f32>(srgb_to_linear_channel(rgb.r), srgb_to_linear_channel(rgb.g), srgb_to_linear_channel(rgb.b));
+}
+
+fn quad_corner(i: u32) -> vec2<f32> {
+    return vec2<f32>(select(0.0, 1.0, i == 1u || i == 4u || i == 5u), select(0.0, 1.0, i == 2u || i == 3u || i == 5u));
+}
+
+fn px_to_ndc(px: vec2<f32>, viewport: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>((px.x / viewport.x) * 2.0 - 1.0, 1.0 - (px.y / viewport.y) * 2.0, 0.0, 1.0);
 }
 
 // Smooth Gaussian error-function approximation for analytical SDF box shadows.
@@ -113,15 +117,7 @@ fn vs_rect(
     @builtin(vertex_index) vertex_index: u32,
     inst: RectInstance,
 ) -> RectVertexOutput {
-    var corners = array<vec2<f32>, 6>(
-        vec2<f32>(0.0, 0.0),
-        vec2<f32>(1.0, 0.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(1.0, 0.0),
-        vec2<f32>(1.0, 1.0),
-    );
-    let unit = corners[vertex_index];
+    let unit = quad_corner(vertex_index);
     let local = unit * inst.rect.zw;
     let center = inst.rect.xy + inst.rect.zw * 0.5;
     let rel = local - inst.rect.zw * 0.5;
@@ -135,11 +131,8 @@ fn vs_rect(
         px = inst.rect.xy + local;
     }
 
-    let ndc_x = (px.x / inst.params.z) * 2.0 - 1.0;
-    let ndc_y = 1.0 - (px.y / inst.params.w) * 2.0;
-
     var out: RectVertexOutput;
-    out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
+    out.clip_position = px_to_ndc(px, inst.params.zw);
     out.local_pos = local;
     out.size = inst.rect.zw;
     out.fill_color = inst.fill_color;
@@ -312,21 +305,11 @@ fn vs_glyph(
     @builtin(vertex_index) vertex_index: u32,
     inst: GlyphInstance,
 ) -> GlyphVertexOutput {
-    var corners = array<vec2<f32>, 6>(
-        vec2<f32>(0.0, 0.0),
-        vec2<f32>(1.0, 0.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(1.0, 0.0),
-        vec2<f32>(1.0, 1.0),
-    );
-    let unit = corners[vertex_index];
+    let unit = quad_corner(vertex_index);
     let px = inst.rect.xy + unit * inst.rect.zw;
-    let ndc_x = (px.x / inst.viewport.x) * 2.0 - 1.0;
-    let ndc_y = 1.0 - (px.y / inst.viewport.y) * 2.0;
 
     var out: GlyphVertexOutput;
-    out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
+    out.clip_position = px_to_ndc(px, inst.viewport);
     out.uv = mix(inst.uv.xy, inst.uv.zw, unit);
     out.color = inst.color;
     return out;
@@ -370,21 +353,11 @@ fn vs_image(
     @builtin(vertex_index) vertex_index: u32,
     inst: ImageInstance,
 ) -> ImageVertexOutput {
-    var corners = array<vec2<f32>, 6>(
-        vec2<f32>(0.0, 0.0),
-        vec2<f32>(1.0, 0.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(1.0, 0.0),
-        vec2<f32>(1.0, 1.0),
-    );
-    let unit = corners[vertex_index];
+    let unit = quad_corner(vertex_index);
     let px = inst.rect.xy + unit * inst.rect.zw;
-    let ndc_x = (px.x / inst.params.x) * 2.0 - 1.0;
-    let ndc_y = 1.0 - (px.y / inst.params.y) * 2.0;
 
     var out: ImageVertexOutput;
-    out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
+    out.clip_position = px_to_ndc(px, inst.params.xy);
     out.uv = mix(inst.uv.xy, inst.uv.zw, unit);
     out.alpha_mode = inst.params.z;
     out.opacity = inst.params.w;
@@ -448,22 +421,12 @@ fn vs_layer(
     @builtin(vertex_index) vertex_index: u32,
     inst: LayerInstance,
 ) -> LayerVertexOutput {
-    var corners = array<vec2<f32>, 6>(
-        vec2<f32>(0.0, 0.0),
-        vec2<f32>(1.0, 0.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(1.0, 0.0),
-        vec2<f32>(1.0, 1.0),
-    );
-    let unit = corners[vertex_index];
+    let unit = quad_corner(vertex_index);
     let local = unit * inst.rect.zw;
     let px = inst.rect.xy + local;
-    let ndc_x = (px.x / inst.params.x) * 2.0 - 1.0;
-    let ndc_y = 1.0 - (px.y / inst.params.y) * 2.0;
 
     var out: LayerVertexOutput;
-    out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
+    out.clip_position = px_to_ndc(px, inst.params.xy);
     out.uv = vec2<f32>(px.x / inst.params.x, px.y / inst.params.y);
     out.local_pos = local;
     out.size = inst.rect.zw;
@@ -503,7 +466,10 @@ fn fs_composite(in: LayerVertexOutput) -> @location(0) vec4<f32> {
     if mask <= 0.0 {
         discard;
     }
-    let sampled = textureSample(layer_tex, layer_sampler, in.uv);
+    let use_texel = in.texel.x > 0.0 && in.texel.y > 0.0;
+    let safe_texel = max(in.texel, vec2<f32>(1.0, 1.0));
+    let sample_uv = select(in.uv, in.clip_position.xy / safe_texel, use_texel);
+    let sampled = textureSample(layer_tex, layer_sampler, sample_uv);
     let out_color = sampled * (in.params.x * mask);
     if out_color.a <= 0.0 {
         discard;
@@ -520,9 +486,10 @@ fn fs_backdrop(in: LayerVertexOutput) -> @location(0) vec4<f32> {
     let d = sd_rounded_box_4(p, half_size, in.radii);
     let mask = clamp(0.5 - d, 0.0, 1.0) * clip_a * in.params.x;
     let use_roi = in.texel.x > 0.0 && in.texel.y > 0.0;
+    let safe_texel = max(in.texel, vec2<f32>(1.0, 1.0));
     let sample_uv = select(
         in.uv,
-        clamp((in.clip_position.xy - in.params.zw) / in.texel, vec2<f32>(0.0), vec2<f32>(1.0)),
+        clamp((in.clip_position.xy - in.params.zw) / safe_texel, vec2<f32>(0.0), vec2<f32>(1.0)),
         use_roi,
     );
     let orig = textureSample(backdrop_orig_tex, layer_sampler, sample_uv);

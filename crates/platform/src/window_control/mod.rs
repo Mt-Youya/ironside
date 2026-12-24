@@ -3,6 +3,7 @@
 mod taskbar;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "wasm-debug-host")]
 mod web;
 #[cfg(feature = "winit-host")]
 mod winit;
@@ -17,6 +18,7 @@ pub use taskbar::{
     TBPF_FLAG_ERROR, TBPF_FLAG_INDETERMINATE, TBPF_FLAG_NOPROGRESS, TBPF_FLAG_NORMAL,
     TBPF_FLAG_PAUSED, WINDOWS_PROGRESS_TOTAL, format_dock_badge_label, map_windows_progress,
 };
+#[cfg(feature = "wasm-debug-host")]
 pub use web::WebWindowController;
 #[cfg(feature = "winit-host")]
 pub use winit::WinitWindowController;

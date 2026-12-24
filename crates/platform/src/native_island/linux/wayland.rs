@@ -3,7 +3,10 @@
 use ironside_core::geometry::Rect;
 use ironside_core::types::WidgetId;
 
-use super::super::{NativeIslandCapability, NativeIslandUnsupportedReason, NativeViewHost};
+use super::super::{
+    NativeCustomViewState, NativeIslandCapability, NativeIslandError,
+    NativeIslandUnsupportedReason, NativeViewHost,
+};
 
 /// Explicit Wayland fallback host declaring [`NativeIslandUnsupportedReason::WaylandNoForeignChildEmbed`].
 ///
@@ -35,6 +38,15 @@ impl NativeViewHost for WaylandFallbackHost {
     fn blur(&mut self, _id: WidgetId) {}
 
     fn destroy(&mut self, _id: WidgetId) {}
+
+    fn create_custom_view(
+        &mut self,
+        _state: &NativeCustomViewState,
+    ) -> Result<(), NativeIslandError> {
+        Err(NativeIslandError::UnsupportedOnWayland {
+            detail: "Wayland does not support cross-client foreign native custom child views; keep GPU fallback controls".into(),
+        })
+    }
 
     fn capability(&self) -> NativeIslandCapability {
         NativeIslandCapability::unsupported(

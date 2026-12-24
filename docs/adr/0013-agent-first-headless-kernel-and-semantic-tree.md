@@ -1,5 +1,7 @@
 # 0013: Agent-First 无头确定性内核、统一语义树与 Sans-I/O 并发模型
 
+> **修订注记（2026-12-25，ADR-0026）**：第 8 条中关于浏览器 **Platform Host**（ADR-0018）的说明已按 [ADR-0026](0026-web-dom-aot-to-native-atom-and-zero-webview-production-gate.md) 收紧——浏览器端 WASM 仅限开发期 Debug 调试辅助，不作为生产交付平台；生产打包产物严禁残留 Web 浏览器端 DOM 或 WebView 主渲染承载，类 Web DOM 语法仅允许作为编译期前端 AOT 编译至各平台 **Native Atom** 原生程序。
+
 为将 AI Agent 与人类确立为 Ironside 的双一等公民，我们决定引入模型无关、可无头独立运行的 **Agent Kernel**，以统一 **Semantic Tree** 取代“UI 树与无障碍树割裂”的旧前提，并通过 Sans-I/O 单写者并发模型与 **Actor** / **Action** / **Capability** / **Approval** 管线统一收口所有人机交互。本决策正式演进 `ADR-001` 的前端单向渲染假设，保留 `ADR-002` 的零依赖本地响应式底座，并修订历史治理文档中关于用户插件扩展视图的边界。
 
 ## 决策细节

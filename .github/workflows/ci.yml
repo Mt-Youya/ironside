@@ -44,19 +44,21 @@ jobs:
       - name: Run Clippy (Windows cross-check)
         run: cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
 
-      - name: Run Clippy (WebAssembly Tier A & facade)
+      - name: Run Clippy (WebAssembly Tier A headless & debug-only wasm-debug-host)
         run: |
           cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
           cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
           cargo clippy -p ironside-render-terminal --target wasm32-unknown-unknown --locked -- -D warnings
           cargo clippy -p ironside-render-terminal --target wasm32-wasip2 --locked -- -D warnings
           cargo clippy -p ironside-ui --target wasm32-unknown-unknown --locked -- -D warnings
+          cargo clippy -p ironside-ui --features wasm-debug-host --target wasm32-unknown-unknown --locked -- -D warnings
 
-      - name: Verify minimal no-default-features builds (zero winit-host)
+      - name: Verify minimal no-default-features builds (zero winit-host & zero Web DOM/WebView)
         run: |
           cargo check -p ironside-platform --no-default-features --locked
           cargo check -p ironside-ui --no-default-features --features bitmap --locked
-          ! cargo tree -p ironside-ui --no-default-features --features bitmap --locked | grep -q "winit "
+          ! cargo tree -p ironside-ui --no-default-features --features bitmap --edges normal --locked | grep -Eq "(winit|web-sys|wasm-bindgen|js-sys|wry) "
+          ! cargo tree -p ironside-ui --edges normal --locked | grep -Eq "(web-sys|wasm-bindgen|js-sys|wry) "
 
       - name: Run WebAssembly Tier A tests (wasm32-wasip2 via wasmtime)
         run: |
@@ -112,12 +114,20 @@ jobs:
       - name: Run Clippy on native host
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Run native platform, widget, devtools, and facade tests
+      - name: Run native platform, GPU (Metal/DX12), widget, devtools, and facade tests
         run: |
           cargo test -p ironside-platform --features "a11y-accesskit,desktop-services,desktop-menus,desktop-tray" --locked
-          cargo test -p ironside-engine -p ironside-widget -p ironside-render-terminal -p ironside-protocol -p ironside-devtools --locked
+          cargo test -p ironside-render-gpu --locked
+          cargo test -p ironside-engine -p ironside-widget -p ironside-render-terminal -p ironside-protocol -p ironside-devtools -p ironside-xtask --locked
           cargo test -p ironside-ui --lib --locked
           cargo test -p ironside-ui --features debug --test debug_mode_e2e --locked
+
+      - name: Verify iOS Simulator zero-winit staticlib & Swift ABI check (macOS only)
+        if: matrix.os == 'macos-latest'
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          cargo build -p ironside-ui --target aarch64-apple-ios-sim --no-default-features --features bitmap --locked
+          bash platform-shells/scripts/check-mobile-env.sh --skip-cargo
 
   coverage:
     name: Rust Code Coverage (cargo-llvm-cov)

@@ -19,6 +19,7 @@ pub struct NativeIslandCapability {
     pub supported: bool,
     pub z_order_always_on_top: bool,
     pub native_ime: bool,
+    pub custom_views: bool,
     pub unsupported_reason: Option<NativeIslandUnsupportedReason>,
 }
 
@@ -28,6 +29,7 @@ impl NativeIslandCapability {
             supported: true,
             z_order_always_on_top: true,
             native_ime: true,
+            custom_views: true,
             unsupported_reason: None,
         }
     }
@@ -37,6 +39,7 @@ impl NativeIslandCapability {
             supported: true,
             z_order_always_on_top: true,
             native_ime: false,
+            custom_views: true,
             unsupported_reason: None,
         }
     }
@@ -46,6 +49,7 @@ impl NativeIslandCapability {
             supported: false,
             z_order_always_on_top: false,
             native_ime: false,
+            custom_views: false,
             unsupported_reason: Some(reason),
         }
     }

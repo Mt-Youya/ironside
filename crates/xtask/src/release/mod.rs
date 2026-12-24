@@ -1,6 +1,7 @@
 pub(crate) mod layering;
 pub(crate) mod residue;
 pub(crate) mod version;
+pub(crate) mod web_guard;
 
 #[cfg(test)]
 mod tests;
@@ -189,6 +190,7 @@ fn run_quality_gates(root: &Path) -> Result<(), String> {
 
     layering::verify_layer4_no_lateral_deps(root)?;
     residue::verify_workspace_release_residue(root)?;
+    web_guard::verify_workspace_no_web_dom_deps(root)?;
 
     println!("\n[5/6] 执行 crates.io 打包干跑（不上传）...");
     run_cmd(

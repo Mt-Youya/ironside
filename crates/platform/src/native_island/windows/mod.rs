@@ -1,5 +1,6 @@
-//! Windows Win32 `EDIT` child-window native view island host and cross-platform state machine (ADR-0011).
+//! Windows Win32 `EDIT` and custom child-container native view island host and state machine (ADR-0011).
 
+mod codec;
 pub mod fake;
 #[cfg(target_os = "windows")]
 mod ffi;
@@ -8,7 +9,7 @@ pub mod model;
 #[cfg(test)]
 mod tests;
 
-pub use fake::{FakeWin32Backend, FakeWin32Edit, FakeWin32Op, FakeWin32State};
+pub use fake::{FakeWin32Backend, FakeWin32CustomView, FakeWin32Edit, FakeWin32Op, FakeWin32State};
 pub use model::{
     Win32Backend, Win32ControlIdAllocator, Win32HostCore, Win32RawEvent, decode_utf16_slice,
     encode_utf16_null, logical_to_win32_rect,
@@ -64,6 +65,15 @@ mod real_host {
 
         pub fn field_count(&self) -> usize {
             self.core.field_count()
+        }
+
+        pub fn custom_view_count(&self) -> usize {
+            self.core.custom_view_count()
+        }
+
+        /// Returns the raw child container `HWND` (as `usize`) for a live custom native view island.
+        pub fn custom_view_hwnd(&self, id: WidgetId) -> Option<usize> {
+            self.core.custom_view_handle(id).map(|h| h.as_usize())
         }
     }
 

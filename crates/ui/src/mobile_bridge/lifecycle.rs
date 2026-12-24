@@ -23,6 +23,21 @@ fn mobile_app_factories() -> &'static RwLock<HashMap<String, MobileAppFactory>> 
     FACTORIES.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+fn default_mobile_app_factory() -> &'static RwLock<Option<MobileAppFactory>> {
+    static DEFAULT_FACTORY: OnceLock<RwLock<Option<MobileAppFactory>>> = OnceLock::new();
+    DEFAULT_FACTORY.get_or_init(|| RwLock::new(None))
+}
+
+/// Registers the default unnamed business application factory callable from native
+/// mobile/HarmonyOS shells via [`ironside_app_create_default_registered`].
+pub fn register_default_mobile_app_factory(
+    factory: impl Fn() -> AppController + Send + Sync + 'static,
+) {
+    if let Ok(mut guard) = default_mobile_app_factory().write() {
+        *guard = Some(Arc::new(factory));
+    }
+}
+
 /// Registers a named business application factory callable from native mobile/HarmonyOS shells
 /// via [`ironside_app_create_registered`].
 pub fn register_mobile_app_factory(
@@ -31,6 +46,21 @@ pub fn register_mobile_app_factory(
 ) {
     if let Ok(mut guard) = mobile_app_factories().write() {
         guard.insert(name.into(), Arc::new(factory));
+    }
+}
+
+/// Creates a handle by invoking the default unnamed factory previously registered with
+/// [`register_default_mobile_app_factory`]. Returns `NULL` if no default factory is registered.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn ironside_app_create_default_registered() -> *mut IronsideAppHandle {
+    let factory = default_mobile_app_factory()
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone());
+    match factory {
+        Some(f) => IronsideAppHandle::from_controller(f()),
+        None => ptr::null_mut(),
     }
 }
 

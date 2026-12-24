@@ -1,5 +1,7 @@
 //! Linux (X11 / Wayland) native view island host and cross-platform state machine (ADR-0011).
 
+mod backend;
+mod events;
 pub mod fake;
 mod input;
 pub mod model;
@@ -133,6 +135,21 @@ mod real_host {
             match &self.inner {
                 LinuxHostInner::X11(core) => core.field_count(),
                 LinuxHostInner::WaylandFallback(_) | LinuxHostInner::Fallback(_) => 0,
+            }
+        }
+
+        pub fn custom_view_count(&self) -> usize {
+            match &self.inner {
+                LinuxHostInner::X11(core) => core.custom_view_count(),
+                LinuxHostInner::WaylandFallback(_) | LinuxHostInner::Fallback(_) => 0,
+            }
+        }
+
+        /// Returns the X11 child container Window XID for a live custom native view island.
+        pub fn custom_view_xid(&self, id: WidgetId) -> Option<u32> {
+            match &self.inner {
+                LinuxHostInner::X11(core) => core.custom_view_window(id),
+                LinuxHostInner::WaylandFallback(_) | LinuxHostInner::Fallback(_) => None,
             }
         }
     }

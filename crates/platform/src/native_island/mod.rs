@@ -7,7 +7,6 @@ use ironside_core::types::WidgetId;
 
 pub mod desktop;
 pub mod linux;
-#[cfg(target_os = "macos")]
 pub mod macos;
 pub mod types;
 pub mod windows;
@@ -185,6 +184,9 @@ impl<H: NativeViewHost> NativeIslandManager<H> {
         removed.sort_by_key(|id| id.as_u64());
         for id in removed {
             self.live_custom.remove(&id);
+            if self.native_focused == Some(id) {
+                self.native_focused = None;
+            }
             self.host.destroy_custom_view(id);
         }
 
@@ -199,6 +201,9 @@ impl<H: NativeViewHost> NativeIslandManager<H> {
                 .is_some_and(|entry| entry.kind != spec.kind)
             {
                 self.live_custom.remove(&spec.id);
+                if self.native_focused == Some(spec.id) {
+                    self.native_focused = None;
+                }
                 self.host.destroy_custom_view(spec.id);
             }
 
@@ -230,8 +235,13 @@ impl<H: NativeViewHost> NativeIslandManager<H> {
                 }
                 Some(entry) => {
                     if entry.frame != spec.frame || entry.visible != effective_visible {
+                        let becoming_hidden = entry.visible && !effective_visible;
                         entry.frame = spec.frame;
                         entry.visible = effective_visible;
+                        if becoming_hidden && self.native_focused == Some(spec.id) {
+                            self.native_focused = None;
+                            self.host.blur(spec.id);
+                        }
                         self.host
                             .update_custom_view(spec.id, spec.frame, effective_visible);
                     }
@@ -245,9 +255,9 @@ impl<H: NativeViewHost> NativeIslandManager<H> {
         }
     }
 
-    /// Records focus on a native island, ignoring stale IDs that are no longer live.
+    /// Records focus on a native island (text input or custom view), ignoring stale IDs that are no longer live.
     pub fn on_native_focus(&mut self, id: WidgetId) {
-        if self.live.contains_key(&id) {
+        if self.live.contains_key(&id) || self.live_custom.contains_key(&id) {
             self.native_focused = Some(id);
         }
     }

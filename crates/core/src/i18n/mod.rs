@@ -1,10 +1,18 @@
-//! Core internationalization primitives: BCP-47 [`LocaleId`], pluralization, message catalogs,
-//! and multi-locale [`I18nBundle`] lookup with fallback chains and `{name}` interpolation.
+//! Core internationalization primitives: BCP-47 [`LocaleId`], Unicode CLDR 6-category
+//! pluralization, message catalogs, and multi-locale [`I18nBundle`] lookup with fallback chains
+//! and single-pass `{name}` interpolation.
+
+mod plurals;
+
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+pub use plurals::{PluralCategory, PluralForms};
 
 /// Normalized BCP-47 locale identifier (e.g. `"en"`, `"zh-CN"`, `"zh-Hans-CN"`, `"ar-SA"`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -123,32 +131,21 @@ fn normalize_bcp47(raw: &str) -> String {
     }
 }
 
-/// Cardinal pluralization category selected for integer counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum PluralCategory {
-    Zero,
-    One,
-    Other,
-}
-
-impl PluralCategory {
-    /// Classifies an integer count into [`PluralCategory`].
-    pub const fn for_count(count: i64) -> Self {
-        match count {
-            0 => Self::Zero,
-            1 | -1 => Self::One,
-            _ => Self::Other,
-        }
-    }
-}
-
-/// Single localized message template supporting plain strings and plural variants.
+/// Single localized message template supporting plain strings and CLDR 6-category plural variants.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MessageTemplate {
     Simple(String),
     Plural {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         zero: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         one: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        two: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        few: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        many: Option<String>,
         other: String,
     },
 }
@@ -158,6 +155,7 @@ impl MessageTemplate {
         Self::Simple(text.into())
     }
 
+    /// Creates a 3-category plural template (`zero`/`one`/`other`) for backward compatibility.
     pub fn plural(
         zero: Option<impl Into<String>>,
         one: Option<impl Into<String>>,
@@ -166,20 +164,58 @@ impl MessageTemplate {
         Self::Plural {
             zero: zero.map(Into::into),
             one: one.map(Into::into),
+            two: None,
+            few: None,
+            many: None,
             other: other.into(),
         }
     }
 
-    /// Resolves the template string for `category`, falling back to `other` when unspecified.
+    /// Creates a full CLDR 6-category plural template from [`PluralForms`].
+    pub fn plural_forms(forms: PluralForms) -> Self {
+        Self::Plural {
+            zero: forms.zero,
+            one: forms.one,
+            two: forms.two,
+            few: forms.few,
+            many: forms.many,
+            other: forms.other,
+        }
+    }
+
+    /// Resolves the template string for `category`, falling back deterministically to `other`.
     pub fn resolve(&self, category: PluralCategory) -> &str {
         match self {
             Self::Simple(s) => s,
-            Self::Plural { zero, one, other } => match category {
+            Self::Plural {
+                zero,
+                one,
+                two,
+                few,
+                many,
+                other,
+            } => match category {
                 PluralCategory::Zero => zero.as_deref().unwrap_or(other),
                 PluralCategory::One => one.as_deref().unwrap_or(other),
+                PluralCategory::Two => two.as_deref().unwrap_or(other),
+                PluralCategory::Few => few.as_deref().unwrap_or(other),
+                PluralCategory::Many => many.as_deref().unwrap_or(other),
                 PluralCategory::Other => other,
             },
         }
+    }
+
+    /// Resolves the template string for `locale` and `count` using CLDR cardinal plural rules.
+    ///
+    /// If `count == 0` and an explicit `zero` variant is present, it takes precedence as an
+    /// explicit `=0` override; otherwise [`PluralCategory::for_locale`] selects the category.
+    pub fn resolve_for_locale(&self, locale: &LocaleId, count: i64) -> &str {
+        if count == 0 {
+            if let Self::Plural { zero: Some(z), .. } = self {
+                return z;
+            }
+        }
+        self.resolve(PluralCategory::for_locale(locale, count))
     }
 }
 
@@ -192,6 +228,12 @@ impl From<&str> for MessageTemplate {
 impl From<String> for MessageTemplate {
     fn from(value: String) -> Self {
         Self::Simple(value)
+    }
+}
+
+impl From<PluralForms> for MessageTemplate {
+    fn from(forms: PluralForms) -> Self {
+        Self::plural_forms(forms)
     }
 }
 
@@ -241,6 +283,13 @@ impl MessageCatalog {
     ) -> Self {
         self.messages
             .insert(key.into(), MessageTemplate::plural(zero, one, other));
+        self
+    }
+
+    /// Registers a full CLDR 6-category plural template under `key`.
+    pub fn with_plural_forms(mut self, key: impl Into<String>, forms: PluralForms) -> Self {
+        self.messages
+            .insert(key.into(), MessageTemplate::plural_forms(forms));
         self
     }
 
@@ -304,14 +353,26 @@ impl I18nBundle {
 
     /// Resolves `key` along `locale.fallback_chain()`, then `self.fallback_locale`.
     pub fn lookup(&self, locale: &LocaleId, key: &str) -> Option<&MessageTemplate> {
+        self.lookup_with_locale(locale, key).map(|(_, tpl)| tpl)
+    }
+
+    fn lookup_with_locale(
+        &self,
+        locale: &LocaleId,
+        key: &str,
+    ) -> Option<(&LocaleId, &MessageTemplate)> {
         for candidate in locale.fallback_chain() {
-            if let Some(tpl) = self.catalogs.get(&candidate).and_then(|c| c.get(key)) {
-                return Some(tpl);
+            if let Some((loc, catalog)) = self.catalogs.get_key_value(&candidate) {
+                if let Some(tpl) = catalog.get(key) {
+                    return Some((loc, tpl));
+                }
             }
         }
         for candidate in self.fallback_locale.fallback_chain() {
-            if let Some(tpl) = self.catalogs.get(&candidate).and_then(|c| c.get(key)) {
-                return Some(tpl);
+            if let Some((loc, catalog)) = self.catalogs.get_key_value(&candidate) {
+                if let Some(tpl) = catalog.get(key) {
+                    return Some((loc, tpl));
+                }
             }
         }
         None
@@ -343,16 +404,15 @@ impl I18nBundle {
         count: i64,
         args: &[(&str, &str)],
     ) -> String {
-        let category = PluralCategory::for_count(count);
         let raw = self
-            .lookup(locale, key)
-            .map(|tpl| tpl.resolve(category).to_string())
-            .unwrap_or_else(|| key.to_string());
+            .lookup_with_locale(locale, key)
+            .map(|(resolved_locale, tpl)| tpl.resolve_for_locale(resolved_locale, count))
+            .unwrap_or(key);
         let count_str = count.to_string();
         let mut all_args = Vec::with_capacity(args.len() + 1);
         all_args.push(("count", count_str.as_str()));
         all_args.extend_from_slice(args);
-        interpolate(&raw, &all_args)
+        interpolate(raw, &all_args)
     }
 }
 
@@ -379,71 +439,4 @@ fn interpolate(template: &str, args: &[(&str, &str)]) -> String {
     }
     out.push_str(rest);
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn locale_id_normalizes_bcp47_and_detects_rtl_and_fallback_chain() {
-        let zh_cn = LocaleId::new("zh_cn");
-        assert_eq!(zh_cn.as_str(), "zh-CN");
-        assert_eq!(zh_cn.language(), "zh");
-        assert_eq!(zh_cn.region(), Some("CN"));
-        assert!(!zh_cn.is_rtl());
-        assert_eq!(
-            zh_cn.fallback_chain(),
-            vec![
-                LocaleId::new("zh-CN"),
-                LocaleId::new("zh"),
-                LocaleId::new("en")
-            ]
-        );
-
-        let zh_hans = LocaleId::new("ZH-hans-cn");
-        assert_eq!(zh_hans.as_str(), "zh-Hans-CN");
-        assert_eq!(zh_hans.region(), Some("CN"));
-
-        for tag in ["ar", "ar-SA", "he-IL", "fa-IR", "ur-PK"] {
-            assert!(LocaleId::new(tag).is_rtl(), "{tag} should be RTL");
-        }
-        assert!(!LocaleId::new("en-US").is_rtl());
-    }
-
-    #[test]
-    fn bundle_resolves_fallback_interpolation_and_plurals() {
-        let en = MessageCatalog::new("en")
-            .with_message("greeting", "Hello, {name}!")
-            .with_message("only_en", "Fallback value")
-            .with_plural("items", Some("No items"), Some("1 item"), "{count} items");
-        let zh = MessageCatalog::new("zh")
-            .with_message("greeting", "你好，{name}！")
-            .with_plural("items", Some("暂无项目"), None, "{count} 个项目");
-        let zh_cn = MessageCatalog::new("zh-CN").with_message("save", "保存");
-
-        let bundle = I18nBundle::new()
-            .with_catalog(en)
-            .with_catalog(zh)
-            .with_catalog(zh_cn);
-
-        let loc_zh_cn = LocaleId::new("zh-CN");
-        let loc_en = LocaleId::new("en");
-
-        assert_eq!(bundle.t(&loc_zh_cn, "save"), "保存");
-        assert_eq!(
-            bundle.t_args(&loc_zh_cn, "greeting", &[("name", "Ironside")]),
-            "你好，Ironside！"
-        );
-        assert_eq!(bundle.t(&loc_zh_cn, "only_en"), "Fallback value");
-        assert_eq!(bundle.t(&loc_zh_cn, "missing.key"), "missing.key");
-
-        assert_eq!(bundle.t_plural(&loc_en, "items", 0), "No items");
-        assert_eq!(bundle.t_plural(&loc_en, "items", 1), "1 item");
-        assert_eq!(bundle.t_plural(&loc_en, "items", 5), "5 items");
-
-        assert_eq!(bundle.t_plural(&loc_zh_cn, "items", 0), "暂无项目");
-        assert_eq!(bundle.t_plural(&loc_zh_cn, "items", 1), "1 个项目");
-        assert_eq!(bundle.t_plural(&loc_zh_cn, "items", 42), "42 个项目");
-    }
 }

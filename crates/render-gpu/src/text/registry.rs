@@ -113,3 +113,99 @@ impl Default for SharedFontRegistry {
         Self::global()
     }
 }
+
+/// Creates a [`FontSystem`] with platform system fonts loaded, including iOS system font
+/// directories (`/System/Library/Fonts/Core` & `LanguageSupport`) where `fontdb`'s default
+/// `load_system_fonts()` is a no-op.
+pub(crate) fn create_font_system() -> FontSystem {
+    #[cfg(target_os = "ios")]
+    {
+        let mut font_system = FontSystem::new();
+        load_ios_system_fonts(font_system.db_mut());
+        font_system
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        FontSystem::new()
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn load_ios_system_fonts(db: &mut cosmic_text::fontdb::Database) {
+    use std::path::Path;
+
+    // Prefer static TrueType/TTC collections (HelveticaNeue + PingFang + AppleSymbols) over
+    // variable fonts so `swash` rasterization stays crisp across Latin, CJK, and UI symbols.
+    const PRIMARY_PATHS: &[&str] = &[
+        "/System/Library/Fonts/Core/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Core/Helvetica.ttc",
+        "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
+        "/System/Library/Fonts/CoreAddition/PingFang.ttc",
+        "/System/Library/Fonts/Core/AppleSymbols.ttf",
+        "/System/Library/Fonts/Core/Courier.ttc",
+        "/System/Library/Fonts/Core/Menlo.ttc",
+        "/System/Library/Fonts/Core/Avenir.ttc",
+    ];
+    for path in PRIMARY_PATHS {
+        if Path::new(path).exists() {
+            let _ = db.load_font_file(path);
+        }
+    }
+
+    // Always scan LanguageSupport for CJK / PingFang variants even if Latin fonts loaded above.
+    for dir in [
+        "/System/Library/Fonts/LanguageSupport",
+        "/System/Library/Fonts/CoreAddition",
+    ] {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten().take(12) {
+                let p = entry.path();
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name.contains("PingFang") || name.contains("Heiti") || name.contains("CJK") {
+                    let _ = db.load_font_file(&p);
+                }
+            }
+        }
+    }
+
+    if db.is_empty() {
+        for fallback in [
+            "/System/Library/Fonts/Core/SFUI.ttf",
+            "/System/Library/Fonts/CoreUI/SFUI.ttf",
+        ] {
+            if Path::new(fallback).exists() {
+                let _ = db.load_font_file(fallback);
+            }
+        }
+    }
+
+    let mut preferred_sans: Option<String> = None;
+    let mut fallback_sans: Option<String> = None;
+    let mut mono_family: Option<String> = None;
+    for face in db.faces() {
+        for (name, _) in &face.families {
+            if preferred_sans.is_none() && name == "PingFang SC" {
+                preferred_sans = Some(name.clone());
+            }
+            if fallback_sans.is_none()
+                && (name == "Helvetica Neue" || name == "Helvetica" || name.contains("PingFang"))
+            {
+                fallback_sans = Some(name.clone());
+            }
+            if mono_family.is_none()
+                && (name == "Menlo" || name == "Courier" || name.contains("Mono") || face.monospaced)
+            {
+                mono_family = Some(name.clone());
+            }
+        }
+    }
+    let sans = preferred_sans
+        .or(fallback_sans)
+        .or_else(|| db.faces().next().and_then(|f| f.families.first().map(|(n, _)| n.clone())));
+    if let Some(sans) = sans {
+        db.set_sans_serif_family(sans);
+    }
+    if let Some(mono) = mono_family {
+        db.set_monospace_family(mono);
+    }
+}

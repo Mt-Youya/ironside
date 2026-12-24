@@ -41,6 +41,7 @@ pub(super) struct PendingDraws {
     pub(super) glyphs: Vec<GlyphInstance>,
     pub(super) images: Vec<ImageInstance>,
     pub(super) batches: Vec<DrawBatch>,
+    pub(super) viewport: [f32; 2],
 }
 
 impl PendingDraws {
@@ -50,6 +51,7 @@ impl PendingDraws {
             glyphs: Vec::new(),
             images: Vec::new(),
             batches: Vec::new(),
+            viewport: [1.0, 1.0],
         }
     }
 
@@ -155,6 +157,9 @@ pub(super) fn flush_pending(
         timestamp_writes: None,
         occlusion_query_set: None,
     });
+    if matches!(target.target, TargetRef::Offscreen(_)) {
+        pass.set_viewport(0.0, 0.0, pending.viewport[0], pending.viewport[1], 0.0, 1.0);
+    }
 
     let clip_bg = clip_pool.bind_group();
     let mut cur_pipeline: Option<BoundPipeline> = None;

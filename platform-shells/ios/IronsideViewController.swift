@@ -30,6 +30,69 @@ final class IronsideTextRange: UITextRange {
     override var isEmpty: Bool { startOffset == endOffset }
 }
 
+private struct IronsideImeRectDto: Decodable {
+    let x: Float
+    let y: Float
+    let width: Float
+    let height: Float
+
+    var cgRect: CGRect {
+        CGRect(
+            x: CGFloat(x),
+            y: CGFloat(y),
+            width: CGFloat(max(0.0, width)),
+            height: CGFloat(max(0.0, height))
+        )
+    }
+}
+
+private struct IronsideImeContextDto: Decodable {
+    let caretRect: IronsideImeRectDto
+    let controlRect: IronsideImeRectDto
+    let selectionRects: [IronsideImeRectDto]
+    let textBefore: String
+    let textAfter: String
+    let selectedText: String?
+    let composingText: String?
+    let cursorUtf16Offset: Int
+    let selectionUtf16Start: Int
+    let selectionUtf16End: Int
+
+    enum CodingKeys: String, CodingKey {
+        case caretRect = "caret_rect"
+        case controlRect = "control_rect"
+        case selectionRects = "selection_rects"
+        case textBefore = "text_before"
+        case textAfter = "text_after"
+        case selectedText = "selected_text"
+        case composingText = "composing_text"
+        case cursorUtf16Offset = "cursor_utf16_offset"
+        case selectionUtf16Start = "selection_utf16_start"
+        case selectionUtf16End = "selection_utf16_end"
+    }
+
+    var fullText: String { textBefore + textAfter }
+}
+
+private final class IronsideTextSelectionRect: UITextSelectionRect {
+    private let rectValue: CGRect
+    private let startFlag: Bool
+    private let endFlag: Bool
+
+    init(rect: CGRect, containsStart: Bool, containsEnd: Bool) {
+        self.rectValue = rect
+        self.startFlag = containsStart
+        self.endFlag = containsEnd
+        super.init()
+    }
+
+    override var rect: CGRect { rectValue }
+    override var writingDirection: NSWritingDirection { .natural }
+    override var containsStart: Bool { startFlag }
+    override var containsEnd: Bool { endFlag }
+    override var isVertical: Bool { false }
+}
+
 private final class IronsideWeakHostToken {
     weak var controller: IronsideViewController?
 
@@ -44,31 +107,66 @@ private final class IronsideWeakHostToken {
 /// multi-touch forwarding, full `UITextInput` marked-text IME composition, live `UIAccessibility`
 /// tree synchronization, UIKit haptic feedback, safe-area & soft-keyboard avoidance insets,
 /// system dark/light trait sync, and deadlock-safe background Agent Kernel redraw wakeups.
-final class IronsideViewController: UIViewController, UITextInput {
+public final class IronsideViewController: UIViewController, UITextInput {
+    private let registeredAppName: String?
     private var appHandle: OpaquePointer?
+
+    public init(registeredAppName: String? = nil) {
+        self.registeredAppName = registeredAppName
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported; instantiate IronsideViewController programmatically")
+    }
     private var metalLayer: CAMetalLayer?
     private var displayLink: CADisplayLink?
     private var accessibilityBridge: IronsideAccessibilityBridge?
     private let clockStart = CACurrentMediaTime()
+    private let imeDecoder = JSONDecoder()
 
     // Lightweight IME composition buffer for UIKit `UITextInput` protocol queries.
     private var markedTextBuffer: String = ""
     private var selectedOffsetRange: NSRange = NSRange(location: 0, length: 0)
 
-    var markedTextStyle: [NSAttributedString.Key: Any]?
-    weak var inputDelegate: UITextInputDelegate?
-    lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
+    public var markedTextStyle: [NSAttributedString.Key: Any]?
+    public weak var inputDelegate: UITextInputDelegate?
+    public lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
 
-    override var canBecomeFirstResponder: Bool { true }
-    var hasText: Bool { true }
+    public override var canBecomeFirstResponder: Bool { true }
+    public var hasText: Bool {
+        if let ctx = queryImeContext(maxBefore: 1, maxAfter: 1) {
+            return !ctx.textBefore.isEmpty || !ctx.textAfter.isEmpty
+                || !(ctx.composingText?.isEmpty ?? true)
+        }
+        return !markedTextBuffer.isEmpty
+    }
 
-    override func viewDidLoad() {
+    private func currentDisplayScale() -> CGFloat {
+        if let scale = view.window?.windowScene?.screen.scale, scale > 0 {
+            return scale
+        }
+        if let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first,
+           scene.screen.scale > 0
+        {
+            return scene.screen.scale
+        }
+        let traitScale = traitCollection.displayScale
+        return traitScale > 0 ? traitScale : 2.0
+    }
+
+    public override func viewDidLoad() {
         super.viewDidLoad()
         view.isMultipleTouchEnabled = true
         view.isAccessibilityElement = false
 
         let layer = CAMetalLayer()
-        layer.contentsScale = UIScreen.main.scale
+        layer.pixelFormat = .bgra8Unorm_srgb
+        layer.framebufferOnly = false
+        layer.contentsScale = currentDisplayScale()
         layer.frame = view.bounds
         view.layer.addSublayer(layer)
         metalLayer = layer
@@ -79,13 +177,31 @@ final class IronsideViewController: UIViewController, UITextInput {
         }
         accessibilityBridge = a11yBridge
 
-        appHandle = ironside_app_create_todo_kernel()
+        if let appName = registeredAppName, !appName.isEmpty {
+            appHandle = withUtf8Bytes(appName) { ptr, count in
+                ironside_app_create_registered(ptr, count)
+            } ?? ironside_app_create_default_registered() ?? ironside_app_create_todo_kernel()
+        } else {
+            appHandle = ironside_app_create_default_registered() ?? ironside_app_create_todo_kernel()
+        }
         a11yBridge.attach(handle: appHandle)
         installKernelRedrawCallback()
         installHapticCallback()
         syncColorScheme()
 
         let nc = NotificationCenter.default
+        nc.addObserver(
+            self,
+            selector: #selector(handleWillResignActive),
+            name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
         nc.addObserver(
             self,
             selector: #selector(handleDidEnterBackground),
@@ -112,19 +228,27 @@ final class IronsideViewController: UIViewController, UITextInput {
         )
 
         let link = CADisplayLink(target: self, selector: #selector(handleDisplayLinkTick))
+        if #available(iOS 15.0, *) {
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 60,
+                maximum: 120,
+                preferred: 120
+            )
+        }
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
 
-    override func viewDidLayoutSubviews() {
+    public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard let handle = appHandle, let layer = metalLayer else { return }
-        let scale = Float(UIScreen.main.scale)
+        let scale = Float(currentDisplayScale())
         layer.contentsScale = CGFloat(scale)
         layer.frame = view.bounds
 
-        let w = UInt32(max(1.0, view.bounds.width * CGFloat(scale)))
-        let h = UInt32(max(1.0, view.bounds.height * CGFloat(scale)))
+        let w = UInt32(max(1.0, (view.bounds.width * CGFloat(scale)).rounded()))
+        let h = UInt32(max(1.0, (view.bounds.height * CGFloat(scale)).rounded()))
+        layer.drawableSize = CGSize(width: CGFloat(w), height: CGFloat(h))
         let insets = view.safeAreaInsets
         _ = ironside_app_set_safe_area_insets(
             handle,
@@ -145,7 +269,7 @@ final class IronsideViewController: UIViewController, UITextInput {
         renderFrameAndSyncA11y()
     }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         syncColorScheme()
     }
@@ -163,7 +287,16 @@ final class IronsideViewController: UIViewController, UITextInput {
         let nowMs = currentTimestampMs()
         if ironside_app_advance_time(handle, nowMs) == 1 {
             renderFrameAndSyncA11y()
+        } else {
+            updateDisplayLinkPacing()
         }
+    }
+
+    private func updateDisplayLinkPacing() {
+        guard let handle = appHandle, let link = displayLink else { return }
+        let active = ironside_app_state(handle) == 2
+        let hasDeadline = ironside_app_next_deadline_ms(handle) >= 0
+        link.isPaused = !(active && hasDeadline)
     }
 
     private func currentTimestampMs() -> UInt64 {
@@ -174,6 +307,41 @@ final class IronsideViewController: UIViewController, UITextInput {
         guard let handle = appHandle else { return }
         _ = ironside_app_render_frame(handle)
         accessibilityBridge?.refresh(handle: handle)
+        updateDisplayLinkPacing()
+    }
+
+    private func queryImeCaretRect() -> CGRect? {
+        guard let handle = appHandle else { return nil }
+        var x: Float = 0
+        var y: Float = 0
+        var w: Float = 0
+        var h: Float = 0
+        guard ironside_app_ime_caret_rect(handle, &x, &y, &w, &h) == 1 else {
+            return nil
+        }
+        return CGRect(
+            x: CGFloat(x),
+            y: CGFloat(y),
+            width: CGFloat(max(1.0, w)),
+            height: CGFloat(max(1.0, h))
+        )
+    }
+
+    private func queryImeContext(maxBefore: Int = 256, maxAfter: Int = 256) -> IronsideImeContextDto? {
+        guard let handle = appHandle,
+              let raw = ironside_app_ime_text_context_json(
+                  handle,
+                  max(0, maxBefore),
+                  max(0, maxAfter)
+              )
+        else { return nil }
+        defer { ironside_string_free(raw) }
+        guard let data = String(cString: raw).data(using: .utf8) else { return nil }
+        return try? imeDecoder.decode(IronsideImeContextDto.self, from: data)
+    }
+
+    private func currentDocumentText() -> String {
+        queryImeContext()?.fullText ?? markedTextBuffer
     }
 
     private func withUtf8Bytes<R>(_ string: String, _ body: (UnsafePointer<UInt8>?, Int) -> R) -> R {
@@ -188,7 +356,7 @@ final class IronsideViewController: UIViewController, UITextInput {
 
     // MARK: - Multi-Touch Forwarding
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         forwardTouches(touches, phase: 0)
         syncFirstResponderWithSoftKeyboard()
     }
@@ -204,21 +372,21 @@ final class IronsideViewController: UIViewController, UITextInput {
         }
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+    public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         forwardTouches(touches, phase: 1)
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+    public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         forwardTouches(touches, phase: 2)
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+    public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         forwardTouches(touches, phase: 3)
     }
 
     private func forwardTouches(_ touches: Set<UITouch>, phase: Int32) {
         guard let handle = appHandle else { return }
-        let scale = Float(UIScreen.main.scale)
+        let scale = Float(currentDisplayScale())
         let nowMs = currentTimestampMs()
         var dirty = false
         for (idx, touch) in touches.enumerated() {
@@ -243,7 +411,7 @@ final class IronsideViewController: UIViewController, UITextInput {
 
     // MARK: - UITextInput & Soft Keyboard / IME Composition
 
-    func insertText(_ text: String) {
+    public func insertText(_ text: String) {
         guard let handle = appHandle else { return }
         inputDelegate?.textWillChange(self)
         markedTextBuffer = ""
@@ -259,7 +427,7 @@ final class IronsideViewController: UIViewController, UITextInput {
         renderFrameAndSyncA11y()
     }
 
-    func deleteBackward() {
+    public func deleteBackward() {
         guard let handle = appHandle else { return }
         inputDelegate?.textWillChange(self)
         _ = ironside_app_backspace(handle)
@@ -267,14 +435,26 @@ final class IronsideViewController: UIViewController, UITextInput {
         renderFrameAndSyncA11y()
     }
 
-    var markedTextRange: UITextRange? {
+    public var markedTextRange: UITextRange? {
         guard !markedTextBuffer.isEmpty else { return nil }
-        return IronsideTextRange(startOffset: 0, endOffset: markedTextBuffer.utf16.count)
+        let markedLen = markedTextBuffer.utf16.count
+        if let ctx = queryImeContext() {
+            let end = ctx.cursorUtf16Offset
+            let start = max(0, end - markedLen)
+            return IronsideTextRange(startOffset: start, endOffset: end)
+        }
+        return IronsideTextRange(startOffset: 0, endOffset: markedLen)
     }
 
-    var selectedTextRange: UITextRange? {
+    public var selectedTextRange: UITextRange? {
         get {
-            IronsideTextRange(
+            if let ctx = queryImeContext() {
+                return IronsideTextRange(
+                    startOffset: ctx.selectionUtf16Start,
+                    endOffset: ctx.selectionUtf16End
+                )
+            }
+            return IronsideTextRange(
                 startOffset: selectedOffsetRange.location,
                 endOffset: selectedOffsetRange.location + selectedOffsetRange.length
             )
@@ -293,7 +473,7 @@ final class IronsideViewController: UIViewController, UITextInput {
         }
     }
 
-    func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         guard let handle = appHandle else { return }
         inputDelegate?.textWillChange(self)
         let text = markedText ?? ""
@@ -315,7 +495,7 @@ final class IronsideViewController: UIViewController, UITextInput {
         renderFrameAndSyncA11y()
     }
 
-    func unmarkText() {
+    public func unmarkText() {
         guard let handle = appHandle else { return }
         inputDelegate?.textWillChange(self)
         markedTextBuffer = ""
@@ -334,38 +514,40 @@ final class IronsideViewController: UIViewController, UITextInput {
         renderFrameAndSyncA11y()
     }
 
-    func text(in range: UITextRange) -> String? {
+    public func text(in range: UITextRange) -> String? {
         guard let r = range as? IronsideTextRange else { return nil }
-        let len = markedTextBuffer.utf16.count
+        let doc = currentDocumentText()
+        let len = doc.utf16.count
         let s = max(0, min(r.startOffset, len))
         let e = max(s, min(r.endOffset, len))
-        let startIdx = String.Index(utf16Offset: s, in: markedTextBuffer)
-        let endIdx = String.Index(utf16Offset: e, in: markedTextBuffer)
-        return String(markedTextBuffer[startIdx..<endIdx])
+        let startIdx = String.Index(utf16Offset: s, in: doc)
+        let endIdx = String.Index(utf16Offset: e, in: doc)
+        return String(doc[startIdx..<endIdx])
     }
 
-    func replace(_ range: UITextRange, withText text: String) {
+    public func replace(_ range: UITextRange, withText text: String) {
         insertText(text)
     }
 
-    var beginningOfDocument: UITextPosition { IronsideTextPosition(offset: 0) }
-    var endOfDocument: UITextPosition { IronsideTextPosition(offset: markedTextBuffer.utf16.count) }
+    public var beginningOfDocument: UITextPosition { IronsideTextPosition(offset: 0) }
+    public var endOfDocument: UITextPosition { IronsideTextPosition(offset: currentDocumentText().utf16.count) }
 
-    func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
+    public func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
         guard let from = fromPosition as? IronsideTextPosition,
               let to = toPosition as? IronsideTextPosition
         else { return nil }
         return IronsideTextRange(startOffset: from.offset, endOffset: to.offset)
     }
 
-    func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
+    public func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
         guard let pos = position as? IronsideTextPosition else { return nil }
         let next = pos.offset + offset
-        guard next >= 0 && next <= markedTextBuffer.utf16.count else { return nil }
+        let maxLen = currentDocumentText().utf16.count
+        guard next >= 0 && next <= maxLen else { return nil }
         return IronsideTextPosition(offset: next)
     }
 
-    func position(
+    public func position(
         from position: UITextPosition,
         in direction: UITextLayoutDirection,
         offset: Int
@@ -380,7 +562,7 @@ final class IronsideViewController: UIViewController, UITextInput {
         }
     }
 
-    func compare(_ position: UITextPosition, to other: UITextPosition) -> ComparisonResult {
+    public func compare(_ position: UITextPosition, to other: UITextPosition) -> ComparisonResult {
         let lhs = (position as? IronsideTextPosition)?.offset ?? 0
         let rhs = (other as? IronsideTextPosition)?.offset ?? 0
         if lhs < rhs { return .orderedAscending }
@@ -388,13 +570,13 @@ final class IronsideViewController: UIViewController, UITextInput {
         return .orderedSame
     }
 
-    func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
+    public func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
         let lhs = (from as? IronsideTextPosition)?.offset ?? 0
         let rhs = (toPosition as? IronsideTextPosition)?.offset ?? 0
         return rhs - lhs
     }
 
-    func position(
+    public func position(
         within range: UITextRange,
         farthestIn direction: UITextLayoutDirection
     ) -> UITextPosition? {
@@ -409,7 +591,7 @@ final class IronsideViewController: UIViewController, UITextInput {
         }
     }
 
-    func characterRange(
+    public func characterRange(
         byExtending position: UITextPosition,
         in direction: UITextLayoutDirection
     ) -> UITextRange? {
@@ -418,43 +600,68 @@ final class IronsideViewController: UIViewController, UITextInput {
         case .left, .up:
             return IronsideTextRange(startOffset: 0, endOffset: pos.offset)
         case .right, .down:
-            return IronsideTextRange(startOffset: pos.offset, endOffset: markedTextBuffer.utf16.count)
+            return IronsideTextRange(startOffset: pos.offset, endOffset: currentDocumentText().utf16.count)
         @unknown default:
             return IronsideTextRange(startOffset: pos.offset, endOffset: pos.offset)
         }
     }
 
-    func baseWritingDirection(
+    public func baseWritingDirection(
         for position: UITextPosition,
         in direction: UITextStorageDirection
     ) -> NSWritingDirection {
         .natural
     }
 
-    func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
+    public func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
 
-    func firstRect(for range: UITextRange) -> CGRect {
-        CGRect(x: 0, y: 0, width: 2, height: 20)
+    public func firstRect(for range: UITextRange) -> CGRect {
+        if let ctx = queryImeContext(maxBefore: 0, maxAfter: 0) {
+            if let firstSel = ctx.selectionRects.first {
+                return firstSel.cgRect
+            }
+            return ctx.caretRect.cgRect
+        }
+        return queryImeCaretRect() ?? .zero
     }
 
-    func caretRect(for position: UITextPosition) -> CGRect {
-        CGRect(x: 0, y: 0, width: 2, height: 20)
+    public func caretRect(for position: UITextPosition) -> CGRect {
+        queryImeCaretRect() ?? .zero
     }
 
-    func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        []
+    public func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+        guard let ctx = queryImeContext(maxBefore: 0, maxAfter: 0),
+              !ctx.selectionRects.isEmpty
+        else { return [] }
+        let lastIndex = ctx.selectionRects.count - 1
+        return ctx.selectionRects.enumerated().map { idx, dto in
+            IronsideTextSelectionRect(
+                rect: dto.cgRect,
+                containsStart: idx == 0,
+                containsEnd: idx == lastIndex
+            )
+        }
     }
 
-    func closestPosition(to point: CGPoint) -> UITextPosition? {
-        endOfDocument
+    public func closestPosition(to point: CGPoint) -> UITextPosition? {
+        if let ctx = queryImeContext() {
+            return IronsideTextPosition(offset: ctx.cursorUtf16Offset)
+        }
+        return endOfDocument
     }
 
-    func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
+    public func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
         range.end
     }
 
-    func characterRange(at point: CGPoint) -> UITextRange? {
-        IronsideTextRange(startOffset: 0, endOffset: markedTextBuffer.utf16.count)
+    public func characterRange(at point: CGPoint) -> UITextRange? {
+        if let ctx = queryImeContext() {
+            return IronsideTextRange(
+                startOffset: ctx.selectionUtf16Start,
+                endOffset: ctx.selectionUtf16End
+            )
+        }
+        return IronsideTextRange(startOffset: 0, endOffset: currentDocumentText().utf16.count)
     }
 
     @objc private func handleKeyboardFrameChange(_ note: Notification) {
@@ -569,6 +776,16 @@ final class IronsideViewController: UIViewController, UITextInput {
 
     // MARK: - Lifecycle
 
+    @objc private func handleWillResignActive() {
+        displayLink?.isPaused = true
+    }
+
+    @objc private func handleDidBecomeActive() {
+        guard let handle = appHandle, ironside_app_state(handle) == 2 else { return }
+        displayLink?.isPaused = false
+        renderFrameAndSyncA11y()
+    }
+
     @objc private func handleDidEnterBackground() {
         guard let handle = appHandle else { return }
         displayLink?.isPaused = true
@@ -577,9 +794,12 @@ final class IronsideViewController: UIViewController, UITextInput {
 
     @objc private func handleWillEnterForeground() {
         guard let handle = appHandle, let layer = metalLayer else { return }
-        let scale = Float(UIScreen.main.scale)
-        let w = UInt32(max(1.0, view.bounds.width * CGFloat(scale)))
-        let h = UInt32(max(1.0, view.bounds.height * CGFloat(scale)))
+        let scale = Float(currentDisplayScale())
+        let w = UInt32(max(1.0, (view.bounds.width * CGFloat(scale)).rounded()))
+        let h = UInt32(max(1.0, (view.bounds.height * CGFloat(scale)).rounded()))
+        layer.contentsScale = CGFloat(scale)
+        layer.frame = view.bounds
+        layer.drawableSize = CGSize(width: CGFloat(w), height: CGFloat(h))
         let layerPtr = Unmanaged.passUnretained(layer).toOpaque()
         if ironside_app_resume_native_surface(handle, layerPtr, w, h, scale) != 0 {
             _ = ironside_app_resume_headless(handle, w, h, scale)

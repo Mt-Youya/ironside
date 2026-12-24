@@ -9,6 +9,7 @@ mod dispatch;
 mod dnd;
 mod focus;
 mod gesture;
+mod ime;
 mod keymap;
 mod overlay;
 mod pointer;
@@ -27,6 +28,7 @@ pub use dirty::{
     schedule_deferred_timer,
 };
 pub use gesture::GestureRecognizer;
+pub use ime::ImeSnapshot;
 pub use ironside_core::component::{
     Clipboard, ClipboardText, DismissEvent, DismissPolicy, DismissReason, DragEvent, DragEventKind,
     DragPayload, DropPayload, DroppedFile, Event, EventPropagation, ExternalDropEvent,

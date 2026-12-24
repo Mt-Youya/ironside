@@ -1,6 +1,7 @@
 //! Mobile touch-drag scrolling, multi-touch gestures, clock-driven inertia, safe-area/soft-keyboard
 //! viewport offsets, focus-driven soft-keyboard visibility, dark-mode sync, and IME preedit.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use ironside_core::theme::SystemColorScheme;
 use ironside_engine::runtime::{
     GestureRecognizer, ImeEventKind, Modifiers as KeyModifiers, ScrollDelta,
 };
+use ironside_render_gpu::CosmicTextMeasurer;
 use ironside_widget::set_system_color_scheme;
 
 use super::super::{AppController, AppLifecycleState, TouchPhase};
@@ -65,6 +67,7 @@ pub(in crate::app_controller) struct MobileInputState {
     pub(super) physics: ScrollPhysicsState,
     pub(in crate::app_controller) last_clock: Duration,
     pub(in crate::app_controller) gestures: GestureRecognizer,
+    pub(in crate::app_controller) text_measurer: OnceCell<CosmicTextMeasurer>,
 }
 
 impl MobileInputState {
@@ -351,7 +354,9 @@ impl AppController {
                             }
                         } else {
                             self.mobile.physics.velocity_px_per_sec = (0.0, 0.0);
-                            if self.mobile.physics.accumulate_overscroll(rem_x, rem_y) {
+                            // Only allow vertical elastic bounce; never let horizontal drags pull
+                            // the entire screen off-axis like a floating image.
+                            if self.mobile.physics.accumulate_overscroll(0.0, rem_y) {
                                 let _ = self.apply_mobile_viewport_offset();
                                 scrolled = true;
                             }

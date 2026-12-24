@@ -108,7 +108,92 @@ pub(crate) fn verify_package_no_debug_dep(
     Ok(report)
 }
 
-/// Checks all default-release library crates to ensure `ironside-debug` is never linked by default.
+/// Forbidden web-browser / DOM crates that must never enter native production dependency trees (ADR-0024).
+pub(crate) const FORBIDDEN_WEB_DOM_CRATES: &[&str] = &["web-sys", "wasm-bindgen", "js-sys"];
+
+/// Scans `cargo tree` output lines and returns every line referencing any crate in `forbidden`.
+pub(crate) fn find_forbidden_crates_in_cargo_tree(
+    tree_output: &str,
+    forbidden: &[&str],
+) -> Vec<String> {
+    tree_output
+        .lines()
+        .filter(|line| {
+            forbidden
+                .iter()
+                .any(|name| line.contains(&format!("{name} v")) || line.trim().starts_with(name))
+        })
+        .map(|line| line.trim().to_string())
+        .collect()
+}
+
+fn run_cargo_tree_check(
+    root: &Path,
+    label: &str,
+    extra_args: &[&str],
+    forbidden: &[&str],
+) -> Result<(), String> {
+    let mut args = vec!["tree"];
+    args.extend_from_slice(extra_args);
+    args.extend_from_slice(&["--edges", "normal", "--no-dedupe", "--locked"]);
+
+    let output = Command::new("cargo")
+        .args(&args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("执行 `cargo tree` ({label}) 失败: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("`cargo tree` ({label}) 失败: {stderr}"));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let hits = find_forbidden_crates_in_cargo_tree(&stdout, forbidden);
+    if !hits.is_empty() {
+        return Err(format!(
+            "{label} 检测到禁止的依赖残留 ({forbidden:?}): {hits:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies ADR-0024 native six-platform boundary:
+/// - Native desktop production build (`ironside-ui`) has zero Web/DOM crates (`web-sys`/`wasm-bindgen`/`js-sys`).
+/// - Mobile minimal builds (`ironside-ui --no-default-features --features bitmap` and
+///   `ironside-platform --no-default-features`) have zero Web/DOM crates and zero `winit`.
+pub(crate) fn verify_native_production_zero_web_dom(root: &Path) -> Result<(), String> {
+    run_cargo_tree_check(
+        root,
+        "原生桌面生产构建 (ironside-ui)",
+        &["-p", "ironside-ui"],
+        FORBIDDEN_WEB_DOM_CRATES,
+    )?;
+
+    const MOBILE_FORBIDDEN: &[&str] = &["web-sys", "wasm-bindgen", "js-sys", "winit"];
+    run_cargo_tree_check(
+        root,
+        "移动端最小构建 (ironside-ui --no-default-features --features bitmap)",
+        &[
+            "-p",
+            "ironside-ui",
+            "--no-default-features",
+            "--features",
+            "bitmap",
+        ],
+        MOBILE_FORBIDDEN,
+    )?;
+    run_cargo_tree_check(
+        root,
+        "移动端平台最小构建 (ironside-platform --no-default-features)",
+        &["-p", "ironside-platform", "--no-default-features"],
+        MOBILE_FORBIDDEN,
+    )?;
+    Ok(())
+}
+
+/// Checks all default-release library crates to ensure `ironside-debug` is never linked by default,
+/// and enforces ADR-0024 zero Web DOM / mobile zero-`winit` dependency boundaries.
 pub(crate) fn verify_workspace_release_residue(root: &Path) -> Result<(), String> {
     const RELEASE_PACKAGES: &[&str] = &[
         "ironside-reactivity",
@@ -121,5 +206,6 @@ pub(crate) fn verify_workspace_release_residue(root: &Path) -> Result<(), String
     for pkg in RELEASE_PACKAGES {
         verify_package_no_debug_dep(root, pkg)?;
     }
+    verify_native_production_zero_web_dom(root)?;
     Ok(())
 }

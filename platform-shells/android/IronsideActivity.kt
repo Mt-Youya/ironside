@@ -19,8 +19,23 @@ import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import org.json.JSONObject
+
+data class IronsideImeContext(
+    val textBefore: String,
+    val textAfter: String,
+    val selectedText: String?,
+    val composingText: String?,
+    val cursorUtf16Offset: Int,
+    val selectionUtf16Start: Int,
+    val selectionUtf16End: Int,
+) {
+    val fullText: String get() = textBefore + textAfter
+}
 
 /**
  * Custom `SurfaceView` hosting the GPU surface while bridging Android's IME `InputConnection`
@@ -62,6 +77,37 @@ class IronsideSurfaceView(
         targetView: IronsideSurfaceView,
         private val activity: IronsideActivity,
     ) : BaseInputConnection(targetView, false) {
+
+        override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
+            if (n <= 0) return ""
+            return activity.queryImeTextContext(n, 0)?.textBefore ?: ""
+        }
+
+        override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? {
+            if (n <= 0) return ""
+            return activity.queryImeTextContext(0, n)?.textAfter ?: ""
+        }
+
+        override fun getSelectedText(flags: Int): CharSequence? {
+            return activity.queryImeTextContext(0, 0)
+                ?.selectedText
+                ?.takeIf { it.isNotEmpty() }
+        }
+
+        override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? {
+            val maxChars = request?.hintMaxChars?.takeIf { it > 0 } ?: 1024
+            val ctx = activity.queryImeTextContext(maxChars, maxChars) ?: return null
+            val fullText = ctx.fullText
+            return ExtractedText().apply {
+                text = fullText
+                startOffset = 0
+                partialStartOffset = -1
+                partialEndOffset = -1
+                selectionStart = ctx.selectionUtf16Start
+                selectionEnd = ctx.selectionUtf16End
+                this.flags = if (fullText.contains('\n')) 0 else ExtractedText.FLAG_SINGLE_LINE
+            }
+        }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
             val preedit = text?.toString() ?: ""
@@ -133,17 +179,37 @@ class IronsideSurfaceView(
     }
 }
 
-class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCallback {
+open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCallback {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var appHandle: Long = 0L
     private lateinit var surfaceView: IronsideSurfaceView
     private var surfaceActive: Boolean = false
     private var choreographerScheduled: Boolean = false
     private var lastSoftKeyboardVisible: Boolean = false
+    private var lastImeSelectionKey: String = ""
+
+    /**
+     * Optional named business app factory registered via Rust `register_mobile_app_factory`.
+     * Defaults to the `EXTRA_REGISTERED_APP_NAME` intent extra; if unset or unregistered,
+     * startup falls back to `register_default_mobile_app_factory` and finally demo `TodoKernel`.
+     */
+    protected open fun registeredAppName(): String? =
+        intent?.getStringExtra(EXTRA_REGISTERED_APP_NAME)
+
+    private fun createAppHandle(): Long {
+        val appName = registeredAppName()
+        if (!appName.isNullOrEmpty()) {
+            val named = nativeCreateRegistered(appName)
+            if (named != 0L) return named
+        }
+        val defaultRegistered = nativeCreateDefaultRegistered()
+        if (defaultRegistered != 0L) return defaultRegistered
+        return nativeCreateTodoKernel()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        appHandle = nativeCreateTodoKernel()
+        appHandle = createAppHandle()
         if (appHandle != 0L) {
             nativeRegisterRedrawCallback(appHandle, this)
             nativeRegisterHapticCallback(appHandle, this)
@@ -335,9 +401,51 @@ class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.Frame
             nativeSyncAndRender(appHandle)
         }
         syncSoftKeyboardVisibility()
+        syncImeSelectionToSystem()
         if (::surfaceView.isInitialized) {
             surfaceView.refreshAccessibilityTree()
         }
+    }
+
+    fun queryImeCaretRect(): FloatArray? {
+        if (appHandle == 0L) return null
+        return nativeImeCaretRect(appHandle)
+    }
+
+    fun queryImeTextContext(maxBeforeChars: Int, maxAfterChars: Int): IronsideImeContext? {
+        if (appHandle == 0L) return null
+        val raw = nativeImeTextContextJson(
+            appHandle,
+            maxBeforeChars.coerceAtLeast(0),
+            maxAfterChars.coerceAtLeast(0),
+        ) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            IronsideImeContext(
+                textBefore = obj.optString("text_before", ""),
+                textAfter = obj.optString("text_after", ""),
+                selectedText = if (obj.isNull("selected_text")) null else obj.optString("selected_text"),
+                composingText = if (obj.isNull("composing_text")) null else obj.optString("composing_text"),
+                cursorUtf16Offset = obj.optInt("cursor_utf16_offset", 0),
+                selectionUtf16Start = obj.optInt("selection_utf16_start", 0),
+                selectionUtf16End = obj.optInt("selection_utf16_end", 0),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun syncImeSelectionToSystem() {
+        if (appHandle == 0L || !lastSoftKeyboardVisible || !::surfaceView.isInitialized) return
+        val ctx = queryImeTextContext(0, 0) ?: return
+        val composingLen = ctx.composingText?.length ?: 0
+        val compStart = if (composingLen > 0) (ctx.cursorUtf16Offset - composingLen).coerceAtLeast(0) else -1
+        val compEnd = if (composingLen > 0) ctx.cursorUtf16Offset else -1
+        val key = "${ctx.selectionUtf16Start}:${ctx.selectionUtf16End}:$compStart:$compEnd"
+        if (key == lastImeSelectionKey) return
+        lastImeSelectionKey = key
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.updateSelection(surfaceView, ctx.selectionUtf16Start, ctx.selectionUtf16End, compStart, compEnd)
     }
 
     private fun syncSoftKeyboardVisibility() {
@@ -448,6 +556,8 @@ class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.Frame
         }
     }
 
+    private external fun nativeCreateDefaultRegistered(): Long
+    private external fun nativeCreateRegistered(name: String): Long
     private external fun nativeCreateTodoKernel(): Long
     private external fun nativeRegisterRedrawCallback(handle: Long, activity: IronsideActivity)
     private external fun nativeClearRedrawCallback(handle: Long)
@@ -471,6 +581,12 @@ class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.Frame
     private external fun nativeOnBackspace(handle: Long): Int
     private external fun nativeOnSubmit(handle: Long): Int
     private external fun nativeOnKeySpecial(handle: Long, keyCode: Int): Int
+    private external fun nativeImeCaretRect(handle: Long): FloatArray?
+    private external fun nativeImeTextContextJson(
+        handle: Long,
+        maxBeforeChars: Int,
+        maxAfterChars: Int,
+    ): String?
     private external fun nativeSetSafeAreaInsets(
         handle: Long,
         top: Float,
@@ -495,6 +611,8 @@ class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.Frame
     private external fun nativeDestroy(handle: Long)
 
     companion object {
+        const val EXTRA_REGISTERED_APP_NAME = "ai.yundu.ironside.REGISTERED_APP_NAME"
+
         init {
             System.loadLibrary("ironside_ui")
             System.loadLibrary("ironside_jni")

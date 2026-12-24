@@ -20,9 +20,10 @@ use crate::desktop_host::DesktopApp;
 
 pub use kernel::RedrawCallback;
 pub use mobile::{
-    HapticCallback, HapticFeedbackKind, OVERSCROLL_MAX_LOGICAL_PX, OVERSCROLL_RESISTANCE,
-    OVERSCROLL_SETTLE_THRESHOLD_PX, OVERSCROLL_SPRING_DECAY_PER_SEC, OrientationCallback,
-    SafeAreaInsets, ScreenOrientation, SoftKeyboardCallback,
+    HapticCallback, HapticFeedbackKind, ImeRectDto, ImeSnapshot, ImeTextContextDto,
+    OVERSCROLL_MAX_LOGICAL_PX, OVERSCROLL_RESISTANCE, OVERSCROLL_SETTLE_THRESHOLD_PX,
+    OVERSCROLL_SPRING_DECAY_PER_SEC, OrientationCallback, SafeAreaInsets, ScreenOrientation,
+    SoftKeyboardCallback,
 };
 
 use kernel::KernelAttachment;

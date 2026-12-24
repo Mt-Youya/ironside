@@ -1,8 +1,12 @@
-//! Browser WebAssembly GPU example driven by `WebHost` and dynamic OFL font loading (issue 44, ADR-0018).
+//! Debug-only browser WebAssembly GPU example driven by `WebHost` (`wasm-debug-host`, ADR-0026).
 //!
-//! Build for the browser using `examples/web-demo/build.sh` (`wasm-bindgen --target web`).
+//! Development debug aid only; production six-platform releases exclude browser DOM and WebHost.
 
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(all(
+    feature = "wasm-debug-host",
+    target_arch = "wasm32",
+    target_os = "unknown"
+))]
 mod web_app {
     use ironside_core::component::{
         BuildContext, Component, DropPayload, Event, EventPropagation, ExternalDropKind, WidgetNode,
@@ -123,10 +127,14 @@ mod web_app {
 }
 
 fn main() {
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[cfg(not(all(
+        feature = "wasm-debug-host",
+        target_arch = "wasm32",
+        target_os = "unknown"
+    )))]
     {
         println!(
-            "web_demo targets wasm32-unknown-unknown. Run ./examples/web-demo/build.sh to build for the browser."
+            "web_demo is a debug-only wasm32-unknown-unknown example gated behind `--features wasm-debug-host` (ADR-0026)."
         );
     }
 }

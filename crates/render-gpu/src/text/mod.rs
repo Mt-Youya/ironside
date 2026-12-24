@@ -119,7 +119,7 @@ impl TextPipelineState {
         });
 
         let registry = SharedFontRegistry::global();
-        let mut font_system = FontSystem::new();
+        let mut font_system = registry::create_font_system();
         let mut synced_chunks = 0;
         registry.sync_into(&mut font_system, &mut synced_chunks);
 

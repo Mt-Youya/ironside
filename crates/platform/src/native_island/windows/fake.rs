@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::super::NativeIslandError;
+use super::super::{NativeIslandError, NativeViewKind};
 use super::model::{Win32Backend, Win32RawEvent, encode_utf16_null};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,8 +14,10 @@ pub enum FakeWin32Op {
     RemoveSubclass,
     ReclaimRefData,
     CreateEdit(u32),
+    CreateCustomContainer(u32),
     MoveEdit(u32, (i32, i32, i32, i32)),
     SetText(u32),
+    SetVisible(u32, bool),
     FocusParent,
     DestroyEdit(u32),
 }
@@ -27,6 +29,16 @@ pub struct FakeWin32Edit {
     pub rect: (i32, i32, i32, i32),
     pub text_utf16: Vec<u16>,
     pub placeholder_utf16: Vec<u16>,
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FakeWin32CustomView {
+    pub handle: u32,
+    pub control_id: u16,
+    pub kind: NativeViewKind,
+    pub rect: (i32, i32, i32, i32),
+    pub visible: bool,
 }
 
 #[derive(Debug, Default)]
@@ -42,13 +54,15 @@ pub struct FakeWin32State {
     pub suppressed_echo_count: usize,
     pub next_handle: u32,
     pub edits: HashMap<u32, FakeWin32Edit>,
+    pub custom_views: HashMap<u32, FakeWin32CustomView>,
     pub focused_handle: Option<u32>,
     pub parent_focus_calls: usize,
     pub ops: Vec<FakeWin32Op>,
     pub raw_events: Vec<Win32RawEvent<u32>>,
 }
 
-/// Offline test double simulating Win32 `EDIT` child windows, `SetWindowTextW` echo, and subclass refcount teardown.
+/// Offline test double simulating Win32 `EDIT` and custom container child windows,
+/// `SetWindowTextW` echo, and subclass refcount teardown.
 #[derive(Debug, Clone)]
 pub struct FakeWin32Backend {
     state: Rc<RefCell<FakeWin32State>>,
@@ -84,16 +98,16 @@ impl FakeWin32Backend {
         }
     }
 
-    /// Simulates user clicking an `EDIT` control (emits `EN_SETFOCUS`).
+    /// Simulates user focusing an `EDIT` or custom child container control.
     pub fn simulate_focus(&self, handle: u32) {
         let mut s = self.state.borrow_mut();
-        if s.edits.contains_key(&handle) {
+        if s.edits.contains_key(&handle) || s.custom_views.contains_key(&handle) {
             s.focused_handle = Some(handle);
             s.raw_events.push(Win32RawEvent::Focused { handle });
         }
     }
 
-    /// Simulates OS focus leaving an `EDIT` control (emits `EN_KILLFOCUS`).
+    /// Simulates OS focus leaving an `EDIT` or custom child container control.
     pub fn simulate_blur(&self, handle: u32) {
         let mut s = self.state.borrow_mut();
         if s.focused_handle == Some(handle) {
@@ -107,6 +121,7 @@ impl FakeWin32Backend {
         let mut s = self.state.borrow_mut();
         s.parent_alive = false;
         s.edits.clear();
+        s.custom_views.clear();
         s.focused_handle = None;
         if s.subclass_installed {
             s.subclass_installed = false;
@@ -167,6 +182,7 @@ impl Win32Backend for FakeWin32Backend {
                 rect,
                 text_utf16: value_utf16.to_vec(),
                 placeholder_utf16: placeholder_utf16.to_vec(),
+                visible: true,
             },
         );
         s.ops.push(FakeWin32Op::CreateEdit(handle));
@@ -179,10 +195,36 @@ impl Win32Backend for FakeWin32Backend {
         Ok(handle)
     }
 
+    fn create_custom_container(
+        &mut self,
+        control_id: u16,
+        rect: (i32, i32, i32, i32),
+        visible: bool,
+        kind: &NativeViewKind,
+    ) -> Result<Self::Handle, NativeIslandError> {
+        let mut s = self.state.borrow_mut();
+        let handle = s.next_handle;
+        s.next_handle += 1;
+        s.custom_views.insert(
+            handle,
+            FakeWin32CustomView {
+                handle,
+                control_id,
+                kind: kind.clone(),
+                rect,
+                visible,
+            },
+        );
+        s.ops.push(FakeWin32Op::CreateCustomContainer(handle));
+        Ok(handle)
+    }
+
     fn move_edit(&mut self, handle: Self::Handle, rect: (i32, i32, i32, i32)) {
         let mut s = self.state.borrow_mut();
         if let Some(edit) = s.edits.get_mut(&handle) {
             edit.rect = rect;
+        } else if let Some(view) = s.custom_views.get_mut(&handle) {
+            view.rect = rect;
         }
         s.ops.push(FakeWin32Op::MoveEdit(handle, rect));
     }
@@ -220,9 +262,20 @@ impl Win32Backend for FakeWin32Backend {
         s.ops.push(FakeWin32Op::FocusParent);
     }
 
+    fn set_edit_visible(&mut self, handle: Self::Handle, visible: bool) {
+        let mut s = self.state.borrow_mut();
+        if let Some(edit) = s.edits.get_mut(&handle) {
+            edit.visible = visible;
+        } else if let Some(view) = s.custom_views.get_mut(&handle) {
+            view.visible = visible;
+        }
+        s.ops.push(FakeWin32Op::SetVisible(handle, visible));
+    }
+
     fn destroy_edit(&mut self, handle: Self::Handle) {
         let mut s = self.state.borrow_mut();
         s.edits.remove(&handle);
+        s.custom_views.remove(&handle);
         if s.focused_handle == Some(handle) {
             s.focused_handle = None;
         }

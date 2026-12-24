@@ -203,6 +203,7 @@ pub(super) fn encode_backdrop_passes(
         timestamp_writes: None,
         occlusion_query_set: None,
     });
+    pass.set_viewport(0.0, 0.0, instance.params[0], instance.params[1], 0.0, 1.0);
     pass.set_pipeline(backdrop_pipeline);
     pass.set_bind_group(0, clip_bg, &[clip_offset]);
     pass.set_bind_group(1, &scratch.backdrop_bg, &[]);
