@@ -8,7 +8,12 @@ repository.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 
+[features]
+default = []
+debug = ["dep:ironside-debug", "ironside-debug/debug"]
+
 [dependencies]
+ironside-debug = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

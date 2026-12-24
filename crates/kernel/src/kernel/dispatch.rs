@@ -22,6 +22,29 @@ struct DispatchTraceState {
     patch_op_count: Option<usize>,
 }
 
+#[cfg(all(feature = "debug", debug_assertions))]
+struct DebugTraceIdGuard {
+    previous: Option<String>,
+}
+
+#[cfg(all(feature = "debug", debug_assertions))]
+impl DebugTraceIdGuard {
+    fn enter(trace_id: Option<String>) -> Self {
+        let previous = ironside_debug::current_trace_id();
+        if trace_id.is_some() {
+            ironside_debug::set_trace_id(trace_id);
+        }
+        Self { previous }
+    }
+}
+
+#[cfg(all(feature = "debug", debug_assertions))]
+impl Drop for DebugTraceIdGuard {
+    fn drop(&mut self) {
+        ironside_debug::set_trace_id(self.previous.take());
+    }
+}
+
 impl<A: KernelApp, St: KernelStore> AgentKernel<A, St> {
     /// Fixed 6-step single-writer deterministic pipeline; every applied, pending, or rejected
     /// request is normalized for W3C Trace Context and atomically recorded in `ActionLog`.
@@ -75,13 +98,35 @@ impl<A: KernelApp, St: KernelStore> AgentKernel<A, St> {
             obs.start_action_span(&start_ctx)
         });
 
+        let mut effective_parsed_parent = parsed_parent;
         if let Some(eff_trace) = span_token
             .as_ref()
             .and_then(|tok| tok.effective_trace.as_ref())
-            && let Some(canon) = eff_trace.normalize().normalized
         {
-            request.trace = Some(canon);
+            let norm = eff_trace.normalize();
+            if let Some(canon) = norm.normalized {
+                request.trace = Some(canon);
+                effective_parsed_parent = norm.parsed_parent;
+            }
         }
+        #[cfg(not(all(feature = "debug", debug_assertions)))]
+        let _ = effective_parsed_parent;
+
+        // Propagate normalized W3C trace_id before entering the RAII span so the span drops
+        // first while trace_id is still active, then the previous trace_id is restored.
+        #[cfg(all(feature = "debug", debug_assertions))]
+        let _debug_trace_guard =
+            DebugTraceIdGuard::enter(effective_parsed_parent.map(|p| p.trace_id_hex()));
+        #[cfg(feature = "debug")]
+        let _debug_span = ironside_debug::debug_span!(
+            ironside_debug::DebugLayer::Kernel,
+            ironside_debug::DebugEventKind::KernelAction,
+            "kernel.action.dispatch",
+            format!("actor={} rev={}", request.actor.id, self.revision.value());
+            "action.name" => request.action.as_str(),
+            "actor.id" => request.actor.id.as_str(),
+            "kernel.revision" => self.revision.value(),
+        );
 
         let should_audit = descriptor.as_ref().is_none_or(|d| d.audit);
         let mut result = self.dispatch_inner(

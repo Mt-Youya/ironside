@@ -389,4 +389,42 @@ mod tests {
         outer_sig.set(10);
         assert_eq!(outer_hits.get(), 1);
     }
+
+    #[cfg(all(feature = "debug", debug_assertions))]
+    #[test]
+    fn debug_probes_emit_signal_write_and_effect_run_with_typed_fields() {
+        use ironside_debug::{DebugEventKind, DebugLayer, DebugValue, LayerMask};
+
+        ironside_debug::set_layer_mask(LayerMask::ALL);
+        let _ = ironside_debug::drain_events();
+
+        let sig = Signal::new(1u32);
+        let hits = Rc::new(Cell::new(0));
+        let hits_cb = Rc::clone(&hits);
+        let _sub = sig.subscribe(move || hits_cb.set(hits_cb.get() + 1));
+
+        sig.set(2);
+        assert_eq!(hits.get(), 1);
+
+        let events = ironside_debug::drain_events();
+        let write_ev = events
+            .iter()
+            .find(|e| e.layer == DebugLayer::Reactivity && e.kind == DebugEventKind::SignalWrite)
+            .expect("missing ui.signal.write");
+        assert_eq!(write_ev.target, "ui.signal.write");
+        assert!(write_ev.fields.iter().any(|(k, _)| k == "signal.id"));
+        assert!(
+            write_ev
+                .fields
+                .iter()
+                .any(|(k, v)| k == "signal.subscribers" && *v == DebugValue::Int(1))
+        );
+
+        let effect_ev = events
+            .iter()
+            .find(|e| e.layer == DebugLayer::Reactivity && e.kind == DebugEventKind::EffectRun)
+            .expect("missing ui.effect.run");
+        assert_eq!(effect_ev.target, "ui.effect.run");
+        assert!(effect_ev.fields.iter().any(|(k, _)| k == "signal.id"));
+    }
 }

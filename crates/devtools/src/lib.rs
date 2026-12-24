@@ -1,0 +1,35 @@
+//! Publishable debugging sinks, Perfetto/Chrome trace exporters, automated UI/frame doctor,
+//! MCP `2026-07-28` + JSON-RPC 2.0 read-only inspector protocol, time-travel replay,
+//! local discovery registry, and TUI inspector for Ironside (ADR-0019).
+
+pub mod attach;
+pub mod doctor;
+pub mod inspector;
+pub mod trace;
+
+// Backward-compatible module re-exports preserving prior flat paths.
+pub use attach::{discovery, session};
+pub use inspector::{cli as cli_commands, mcp as mcp_inspector, tui as inspector_tui};
+pub use trace::{sink, time_travel};
+
+pub use attach::{
+    DebugModeConfig, DebugModeGuard, DiscoveryEntry, DiscoveryRegistry, flush_frame,
+    highlighted_widget, is_process_alive, latest_ui_snapshot, publish_ui_snapshot,
+    query_live_endpoint, query_live_endpoint_with_params, send_raw_jsonrpc_to_endpoint,
+    set_highlighted_widget,
+};
+pub use doctor::{
+    CausalStep, DoctorFinding, DoctorSeverity, FrameAnalyzer, FrameCausalChain, FrameReport,
+    TreeDoctor, UiDebugSnapshot, UiNodeSnapshot, capture_ui_snapshot, explain_frame,
+};
+pub use inspector::{
+    InspectorApp, InspectorRpcState, InspectorViewData, URI_DEBUG_DOCTOR, URI_DEBUG_EVENTS,
+    URI_DEBUG_FRAMES, URI_DEBUG_SUMMARY, URI_DEBUG_TREE, handle_inspector_jsonrpc,
+    render_inspector_headless,
+};
+pub use ironside_debug;
+pub use trace::{
+    LayerSummary, TerminalPrettySink, TimeTravelReplayer, TimeTravelSnapshot, TraceRecord,
+    TraceRecorder, debug_value_to_json, export_chrome_trace_json, format_debug_event, layer_tid,
+    read_trace_ndjson, read_trace_ndjson_file, summarize_trace, write_trace_ndjson,
+};

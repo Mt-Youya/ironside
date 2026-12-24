@@ -24,6 +24,15 @@ impl<T> SignalInner<T> {
         drop(old);
 
         let snapshot = self.subscribers.borrow().snapshot();
+        #[cfg(feature = "debug")]
+        ironside_debug::debug_event!(
+            ironside_debug::DebugLayer::Reactivity,
+            ironside_debug::DebugEventKind::SignalWrite,
+            "ui.signal.write",
+            format!("signal:{} subscribers={}", self.id.as_u64(), snapshot.len());
+            "signal.id" => self.id.as_u64(),
+            "signal.subscribers" => snapshot.len(),
+        );
         if snapshot.is_empty() {
             return;
         }
@@ -31,6 +40,14 @@ impl<T> SignalInner<T> {
         let _pause = ObserverGuard::pause();
         for node in snapshot {
             if node.active.get() {
+                #[cfg(feature = "debug")]
+                ironside_debug::debug_event!(
+                    ironside_debug::DebugLayer::Reactivity,
+                    ironside_debug::DebugEventKind::EffectRun,
+                    "ui.effect.run",
+                    format!("signal:{} notify subscriber", self.id.as_u64());
+                    "signal.id" => self.id.as_u64(),
+                );
                 (node.callback)();
             }
         }

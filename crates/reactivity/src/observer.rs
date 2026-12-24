@@ -9,6 +9,13 @@ use crate::subscription::{
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct SignalId(u64);
 
+impl SignalId {
+    #[cfg_attr(not(all(feature = "debug", debug_assertions)), allow(dead_code))]
+    pub(crate) const fn as_u64(self) -> u64 {
+        self.0
+    }
+}
+
 pub(crate) struct ActiveObserver {
     on_notify: Callback,
     first_signal: Option<SignalId>,

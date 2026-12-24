@@ -2391,6 +2391,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
+name = "ironside-cli"
+version = "0.6.0"
+dependencies = [
+ "axum",
+ "clap",
+ "http",
+ "http-body-util",
+ "ironside-core",
+ "ironside-devtools",
+ "ironside-kernel",
+ "ironside-protocol",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "ironside-core"
 version = "0.6.0"
 dependencies = [
@@ -2401,11 +2419,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironside-debug"
+version = "0.6.0"
+
+[[package]]
+name = "ironside-devtools"
+version = "0.6.0"
+dependencies = [
+ "clap",
+ "ironside-core",
+ "ironside-debug",
+ "ironside-engine",
+ "ironside-kernel",
+ "ironside-protocol",
+ "ironside-reactivity",
+ "ironside-render-terminal",
+ "ironside-widget",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ironside-engine"
 version = "0.6.0"
 dependencies = [
  "image",
  "ironside-core",
+ "ironside-debug",
  "ironside-kernel",
  "ironside-reactivity",
  "proptest",
@@ -2420,6 +2460,7 @@ name = "ironside-kernel"
 version = "0.6.0"
 dependencies = [
  "ironside-core",
+ "ironside-debug",
  "json-patch",
  "proptest",
  "rusqlite",
@@ -2433,12 +2474,16 @@ version = "0.6.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
+ "arboard",
  "ironside-core",
  "js-sys",
+ "muda",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
+ "rfd",
+ "tray-icon",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -2491,6 +2536,7 @@ dependencies = [
 name = "ironside-reactivity"
 version = "0.6.0"
 dependencies = [
+ "ironside-debug",
  "proptest",
 ]
 
@@ -2501,6 +2547,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "ironside-core",
+ "ironside-debug",
  "ironside-engine",
  "pollster 1.0.3",
  "svgtypes",
@@ -2514,6 +2561,7 @@ version = "0.6.0"
 dependencies = [
  "crossterm",
  "ironside-core",
+ "ironside-debug",
  "ironside-engine",
  "ironside-reactivity",
  "unicode-width",
@@ -2525,6 +2573,8 @@ version = "0.6.0"
 dependencies = [
  "arboard",
  "ironside-core",
+ "ironside-debug",
+ "ironside-devtools",
  "ironside-engine",
  "ironside-kernel",
  "ironside-platform",
@@ -2554,6 +2604,7 @@ name = "ironside-widget"
 version = "0.6.0"
 dependencies = [
  "ironside-core",
+ "ironside-debug",
  "ironside-engine",
  "ironside-kernel",
  "ironside-reactivity",

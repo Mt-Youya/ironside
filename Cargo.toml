@@ -6,7 +6,7 @@ exclude = ["crates-publish/*"]
 [workspace.package]
 version = "0.6.0"
 edition = "2024"
-license-file = "LICENSE"
+license = "Apache-2.0"
 repository = "https://github.com/yundu-ai/ironside"
 rust-version = "1.85"
 
@@ -14,8 +14,9 @@ rust-version = "1.85"
 unsafe_code = "warn"
 
 [workspace.dependencies]
-# Layer 1: Independent reactivity kernel
+# Layer 1: Independent reactivity kernel & zero-dependency debug primitives
 ironside-reactivity = { path = "crates/reactivity", version = "0.6.0" }
+ironside-debug = { path = "crates/debug", version = "0.6.0" }
 
 # Layer 2: Shared core types, style, semantic/agent protocols, widget/component, scene & render protocols
 ironside-core = { path = "crates/core", version = "0.6.0" }
@@ -32,6 +33,7 @@ ironside-widget = { path = "crates/widget", version = "0.6.0" }
 ironside-widget-macros = { path = "crates/widget-macros", version = "0.6.0" }
 ironside-plugins = { path = "crates/plugins", version = "0.6.0" }
 ironside-protocol = { path = "crates/protocol", version = "0.6.0" }
+ironside-devtools = { path = "crates/devtools", version = "0.6.0" }
 
 # Shared external dependencies
 clap = { version = "4.6", features = ["derive"] }
