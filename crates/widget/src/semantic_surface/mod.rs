@@ -4,7 +4,6 @@
 pub mod a11y;
 mod context;
 mod mapper;
-mod media_widgets;
 #[cfg(test)]
 mod tests;
 mod widgets;

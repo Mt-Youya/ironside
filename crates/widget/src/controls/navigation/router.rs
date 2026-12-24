@@ -12,7 +12,7 @@ use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
 
-use super::basic::Button;
+use crate::controls::forms::basic::Button;
 
 /// Single route entry on a [`NavigationStack`].
 #[derive(Debug, Clone, PartialEq, Eq)]

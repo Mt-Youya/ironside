@@ -5,9 +5,9 @@ mod approval;
 mod config;
 #[cfg(feature = "async-handle")]
 mod handle;
-mod kernel;
 mod lease;
 mod observe;
+mod pipeline;
 mod replay;
 mod store;
 mod trace;
@@ -20,8 +20,8 @@ pub use config::KernelConfig;
 pub use handle::{
     KernelChangeEvent, KernelFuture, KernelHandle, KernelSnapshot, KernelSubscription,
 };
-pub use kernel::{AgentKernel, ApprovalResolution, ClockAdvanceReport};
 pub use observe::{apply_rfc6902_patch, build_summary, compute_rfc6902_patch, query_subtree};
+pub use pipeline::{AgentKernel, ApprovalResolution, ClockAdvanceReport};
 pub use replay::replay_action_log_ndjson;
 #[cfg(feature = "sqlite-store")]
 pub use store::{CURRENT_SCHEMA_VERSION, SqliteKernelStore, SqliteStoreConfig, SqliteSynchronous};

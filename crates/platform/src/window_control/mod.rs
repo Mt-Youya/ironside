@@ -1,6 +1,8 @@
 //! Host extension points: raw window handles and platform window control APIs (issue 27).
 
 mod taskbar;
+#[cfg(test)]
+mod tests;
 mod web;
 #[cfg(feature = "winit-host")]
 mod winit;

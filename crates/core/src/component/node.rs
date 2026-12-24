@@ -6,9 +6,9 @@ use crate::scene::ImageId;
 use crate::semantic::{SemanticKey, VectorGraphicData};
 use crate::style::Style;
 
-use super::component::Component;
 use super::overlay::OverlaySpec;
 use super::semantics::WidgetSemantics;
+use super::traits::Component;
 
 /// Declarative node returned by `Component::build`.
 ///

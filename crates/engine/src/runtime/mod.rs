@@ -13,10 +13,9 @@ mod keymap;
 mod overlay;
 mod pointer;
 mod reconcile;
-#[allow(clippy::module_inception)]
-mod runtime;
 pub(crate) mod scroll;
 mod semantic_projection;
+mod state;
 mod transition;
 mod ui_proxy;
 
@@ -39,8 +38,8 @@ pub use ironside_core::component::{
 pub use ironside_core::style::WidgetInteractionState;
 pub use keymap::{EditCommand, Keymap, MemoryClipboard};
 pub use overlay::{OverlayEntry, TooltipDelay};
-pub use runtime::Runtime;
 pub use scroll::ScrollOffset;
 pub use semantic_projection::project_widget_tree_to_semantic_tree;
+pub use state::Runtime;
 pub use transition::{Easing, TransitionSpec, lerp_color, lerp_f32};
 pub use ui_proxy::{UiProxy, UiTask, UiTaskQueue, WakeCallback, ui_channel};

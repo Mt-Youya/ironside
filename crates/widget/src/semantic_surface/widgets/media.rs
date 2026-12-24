@@ -9,9 +9,9 @@ use ironside_core::style::{
     Border, BorderStyle, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
 };
 
-use super::{BG_PANEL, BORDER_NORMAL, FG_MUTED, FG_PRIMARY, FG_TITLE, SemanticViewContext};
+use super::super::{BG_PANEL, BORDER_NORMAL, FG_MUTED, FG_PRIMARY, FG_TITLE, SemanticViewContext};
 
-pub(super) fn map_vector_graphic_node(
+pub(crate) fn map_vector_graphic_node(
     node: &SemanticNode,
     ctx: &SemanticViewContext,
 ) -> WidgetNode {
@@ -63,7 +63,7 @@ pub(super) fn map_vector_graphic_node(
     })
 }
 
-pub(super) fn map_video_node(
+pub(crate) fn map_video_node(
     node: &SemanticNode,
     ctx: &SemanticViewContext,
     children: Vec<WidgetNode>,
@@ -131,7 +131,7 @@ pub(super) fn map_video_node(
     fallback_media_container(node, Some(meta), "video", ctx, children)
 }
 
-pub(super) fn map_audio_or_track_node(
+pub(crate) fn map_audio_or_track_node(
     node: &SemanticNode,
     ctx: &SemanticViewContext,
     children: Vec<WidgetNode>,

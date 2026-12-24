@@ -2,6 +2,8 @@
 //! selection highlighting, inline IME preedit, and theme tokens.
 
 mod render;
+#[cfg(test)]
+mod tests;
 
 use std::rc::Rc;
 use std::sync::Arc;

@@ -2,8 +2,7 @@
 
 mod input;
 mod kernel;
-mod mobile_input;
-mod mobile_physics;
+mod mobile;
 #[cfg(test)]
 mod tests;
 
@@ -20,15 +19,14 @@ use ironside_render_gpu::{GpuRenderer, HeadlessFrame, SurfaceTarget, SurfaceTarg
 use crate::desktop_host::DesktopApp;
 
 pub use kernel::RedrawCallback;
-pub use mobile_input::{SafeAreaInsets, SoftKeyboardCallback};
-pub use mobile_physics::{
+pub use mobile::{
     HapticCallback, HapticFeedbackKind, OVERSCROLL_MAX_LOGICAL_PX, OVERSCROLL_RESISTANCE,
     OVERSCROLL_SETTLE_THRESHOLD_PX, OVERSCROLL_SPRING_DECAY_PER_SEC, OrientationCallback,
-    ScreenOrientation,
+    SafeAreaInsets, ScreenOrientation, SoftKeyboardCallback,
 };
 
 use kernel::KernelAttachment;
-use mobile_input::MobileInputState;
+use mobile::MobileInputState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppLifecycleState {

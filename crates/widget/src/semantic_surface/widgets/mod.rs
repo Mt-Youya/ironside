@@ -1,4 +1,5 @@
 mod approval;
+mod media;
 mod stepper;
 mod text_input;
 
@@ -14,6 +15,7 @@ use serde_json::json;
 use super::{BG_APPROVE, BG_BUTTON, BORDER_FOCUSED, FG_MUTED, FG_PRIMARY, SemanticViewContext};
 
 pub(super) use approval::ApprovalPanel;
+pub(super) use media::{map_audio_or_track_node, map_vector_graphic_node, map_video_node};
 pub(super) use stepper::SemanticStepperControl;
 pub(super) use text_input::{SemanticTextInput, build_submit_params};
 

@@ -1,7 +1,11 @@
+pub mod provider;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::style::Color;
+
+pub use provider::{MediaCommand, MediaFrame, MediaProvider, MediaProviderError};
 
 pub const ACTION_MEDIA_PLAY: &str = "media.play";
 pub const ACTION_MEDIA_PAUSE: &str = "media.pause";

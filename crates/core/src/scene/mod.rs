@@ -1,10 +1,9 @@
 //! Backend-agnostic visual scene description.
 
-#[allow(clippy::module_inception)]
-mod scene;
+mod types;
 
 pub use crate::style::{Color, RadialGradient};
-pub use scene::{
+pub use types::{
     Clip, DrawCall, ImageId, PathOp, RenderScene, SceneCursor, SceneTextStyle, TransformOp,
 };
 

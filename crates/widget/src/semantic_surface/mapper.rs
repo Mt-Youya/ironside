@@ -11,9 +11,9 @@ use crate::controls::ProgressBar;
 use crate::theme::current_theme_tokens;
 
 use super::SemanticViewContext;
-use super::media_widgets::{map_audio_or_track_node, map_vector_graphic_node, map_video_node};
 use super::widgets::{
     SemanticActionButton, SemanticCheckbox, SemanticStepperControl, SemanticTextInput,
+    map_audio_or_track_node, map_vector_graphic_node, map_video_node,
 };
 
 pub(super) fn map_semantic_node(node: &SemanticNode, ctx: &SemanticViewContext) -> WidgetNode {

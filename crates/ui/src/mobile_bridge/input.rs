@@ -9,7 +9,7 @@ use ironside_engine::runtime::Modifiers as KeyModifiers;
 
 use crate::app_controller::HapticFeedbackKind;
 
-use super::kernel_ffi::{FfiCallbackGuard, IronsideUserDataRelease};
+use super::kernel::{FfiCallbackGuard, IronsideUserDataRelease};
 use super::{IronsideAppHandle, decode_special_key, decode_touch_phase};
 
 /// Platform haptic feedback callback invoked with a [`HapticFeedbackKind`] code (`0..=6`) and the

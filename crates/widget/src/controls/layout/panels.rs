@@ -17,8 +17,6 @@ use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
 
-pub use super::combobox::ComboBox;
-
 type NodeBuilder = Rc<dyn Fn(&mut BuildContext) -> WidgetNode>;
 
 /// Split axis for [`SplitPane`].

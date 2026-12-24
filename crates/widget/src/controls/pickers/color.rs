@@ -14,7 +14,7 @@ use ironside_core::style::{
 };
 use ironside_reactivity::{Effect, Signal};
 
-use crate::controls::slider::Slider;
+use crate::controls::forms::slider::Slider;
 use crate::theme::current_theme_tokens;
 
 type ColorCallback = Rc<dyn Fn(Color)>;

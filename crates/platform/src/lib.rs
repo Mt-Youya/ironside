@@ -9,8 +9,6 @@ pub mod native_island;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub mod web;
 pub mod window_control;
-#[cfg(test)]
-mod window_control_tests;
 
 use std::path::PathBuf;
 

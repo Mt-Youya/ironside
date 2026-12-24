@@ -8,7 +8,7 @@ use super::layout::{
     FlexAlign, FlexDirection, FlexLayout, FlexWrap, GridLayout, LayoutDirection, LayoutMode,
     MarginAuto, Overflow, Position, StackLayout,
 };
-use super::style::{
+use super::properties::{
     Border, BorderSides, BorderStyle, BoxShadow, CaretShape, CornerRadii, CursorShape, FontWeight,
     LinearGradient, RadialGradient, StateStyle, Style, StyleTransition, TextModifiers,
     TextOverflow, TransitionEasing,

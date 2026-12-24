@@ -23,7 +23,7 @@ use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
 
-use super::virtual_list::{VirtualList, VirtualListSource};
+use crate::controls::data::virtual_list::{VirtualList, VirtualListSource};
 use parts::{ColumnHeaderCell, ColumnToggleItem, ContextActionCallback, ContextMenuButton};
 
 /// Virtualized data table mapped to `Table` / `ColumnHeader` / `Row` / `Cell`.

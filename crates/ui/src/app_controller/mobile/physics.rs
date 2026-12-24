@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::AppController;
+use super::super::AppController;
 
 pub(super) const INERTIA_FRICTION_PER_SEC: f32 = 5.0;
 pub(super) const INERTIA_MIN_VELOCITY_PX_PER_SEC: f32 = 25.0;
@@ -200,7 +200,10 @@ impl AppController {
         self.mobile.orientation_callback = None;
     }
 
-    pub(super) fn notify_orientation_change(&self, orientation: ScreenOrientation) {
+    pub(in crate::app_controller) fn notify_orientation_change(
+        &self,
+        orientation: ScreenOrientation,
+    ) {
         if let Some(cb) = self.mobile.orientation_callback.as_ref() {
             cb(orientation);
         }

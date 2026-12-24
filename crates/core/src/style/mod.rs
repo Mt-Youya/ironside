@@ -3,8 +3,7 @@
 mod builder;
 mod color;
 mod layout;
-#[allow(clippy::module_inception)]
-mod style;
+mod properties;
 
 pub use crate::geometry::{Insets, Transform};
 pub use color::Color;
@@ -12,7 +11,7 @@ pub use layout::{
     FlexAlign, FlexDirection, FlexLayout, FlexWrap, GridLayout, GridTrack, GridTrackMax,
     LayoutDirection, LayoutMode, MarginAuto, Overflow, Position, StackAlign, StackLayout,
 };
-pub use style::{
+pub use properties::{
     Border, BorderSides, BorderStyle, BoxShadow, CaretShape, CornerRadii, CursorShape, FontWeight,
     LinearGradient, RadialGradient, StateStyle, Style, StyleTransition, TextModifiers,
     TextOverflow, TransitionEasing, WidgetInteractionState,

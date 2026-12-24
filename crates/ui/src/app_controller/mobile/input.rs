@@ -12,10 +12,10 @@ use ironside_engine::runtime::{
 };
 use ironside_widget::set_system_color_scheme;
 
-use super::mobile_physics::{
+use super::super::{AppController, AppLifecycleState, TouchPhase};
+use super::physics::{
     HapticCallback, INERTIA_FRAME_INTERVAL, OrientationCallback, ScrollPhysicsState,
 };
-use super::{AppController, AppLifecycleState, TouchPhase};
 
 const DRAG_SLOP_LOGICAL_PX: f32 = 4.0;
 
@@ -51,24 +51,24 @@ impl SafeAreaInsets {
 pub type SoftKeyboardCallback = Arc<dyn Fn(bool) + Send + Sync>;
 
 #[derive(Default)]
-pub(super) struct MobileInputState {
-    pub(super) safe_area: SafeAreaInsets,
-    pub(super) soft_keyboard_height: f32,
-    pub(super) soft_keyboard_visible: bool,
-    pub(super) soft_keyboard_callback: Option<SoftKeyboardCallback>,
-    pub(super) orientation_callback: Option<OrientationCallback>,
-    pub(super) haptic_callback: Option<HapticCallback>,
-    pub(super) touch_down_pos: Option<(f32, f32)>,
-    pub(super) last_touch_pos: Option<(f32, f32)>,
-    pub(super) last_touch_time: Option<Duration>,
-    pub(super) dragging: bool,
+pub(in crate::app_controller) struct MobileInputState {
+    pub(in crate::app_controller) safe_area: SafeAreaInsets,
+    pub(in crate::app_controller) soft_keyboard_height: f32,
+    pub(in crate::app_controller) soft_keyboard_visible: bool,
+    pub(in crate::app_controller) soft_keyboard_callback: Option<SoftKeyboardCallback>,
+    pub(in crate::app_controller) orientation_callback: Option<OrientationCallback>,
+    pub(in crate::app_controller) haptic_callback: Option<HapticCallback>,
+    pub(in crate::app_controller) touch_down_pos: Option<(f32, f32)>,
+    pub(in crate::app_controller) last_touch_pos: Option<(f32, f32)>,
+    pub(in crate::app_controller) last_touch_time: Option<Duration>,
+    pub(in crate::app_controller) dragging: bool,
     pub(super) physics: ScrollPhysicsState,
-    pub(super) last_clock: Duration,
-    pub(super) gestures: GestureRecognizer,
+    pub(in crate::app_controller) last_clock: Duration,
+    pub(in crate::app_controller) gestures: GestureRecognizer,
 }
 
 impl MobileInputState {
-    pub(super) fn reset_interaction(&mut self) {
+    pub(in crate::app_controller) fn reset_interaction(&mut self) {
         self.touch_down_pos = None;
         self.last_touch_pos = None;
         self.last_touch_time = None;
@@ -120,7 +120,7 @@ impl AppController {
             .is_some_and(crate::desktop_host::DesktopApp::flush_external_updates)
     }
 
-    pub(super) fn apply_mobile_viewport_offset(&mut self) -> f32 {
+    pub(in crate::app_controller) fn apply_mobile_viewport_offset(&mut self) -> f32 {
         let avoidance = self.keyboard_avoidance_offset();
         let (ox, oy) = self.mobile.physics.overscroll_offset;
         let offset = (
@@ -168,7 +168,7 @@ impl AppController {
         self.mobile.soft_keyboard_callback = Some(Arc::new(callback));
     }
 
-    pub(super) fn sync_soft_keyboard_visibility(&mut self) {
+    pub(in crate::app_controller) fn sync_soft_keyboard_visibility(&mut self) {
         let should_show = self
             .app
             .as_ref()

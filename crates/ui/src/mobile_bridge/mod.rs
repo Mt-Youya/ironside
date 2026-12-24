@@ -1,9 +1,9 @@
 //! Mobile host bridges: C-FFI entry points for iOS/C/JNI/N-API callers, plus Android and HarmonyOS
 //! touch action mappers.
 
-mod input_ffi;
-mod kernel_ffi;
-mod lifecycle_ffi;
+mod input;
+mod kernel;
+mod lifecycle;
 #[cfg(test)]
 mod tests;
 
@@ -12,7 +12,7 @@ use ironside_kernel::KernelHandle;
 
 use crate::app_controller::{AppController, TouchPhase};
 
-pub use input_ffi::{
+pub use input::{
     IronsideHapticCallback, ironside_app_advance_time, ironside_app_backspace,
     ironside_app_next_deadline_ms, ironside_app_on_ime_preedit, ironside_app_on_key_special,
     ironside_app_on_key_utf8, ironside_app_on_multi_touch, ironside_app_on_touch,
@@ -22,14 +22,14 @@ pub use input_ffi::{
     ironside_app_soft_keyboard_visible, ironside_app_submit, ironside_app_text_input,
     ironside_app_trigger_haptic,
 };
-pub use kernel_ffi::{
+pub use kernel::{
     IronsideRedrawCallback, IronsideUserDataRelease, ironside_app_debug_snapshot_json,
     ironside_app_decide_approval, ironside_app_dispatch_a11y_action_json,
     ironside_app_export_a11y_snapshot_json, ironside_app_pending_approval_count,
     ironside_app_pending_approvals_json, ironside_app_revision, ironside_app_set_redraw_callback,
     ironside_string_free,
 };
-pub use lifecycle_ffi::{
+pub use lifecycle::{
     ironside_app_attach_headless, ironside_app_attach_native_surface,
     ironside_app_create_registered, ironside_app_create_todo, ironside_app_create_todo_kernel,
     ironside_app_destroy, ironside_app_detach_surface, ironside_app_on_background,

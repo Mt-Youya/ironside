@@ -3,10 +3,10 @@ use raw_window_handle::{
 };
 
 #[cfg(not(feature = "winit-host"))]
-use super::window_control::WinitWindowController;
+use super::WinitWindowController;
 #[cfg(all(feature = "winit-host", not(target_arch = "wasm32")))]
-use super::window_control::map_attention_type;
-use super::window_control::{
+use super::map_attention_type;
+use super::{
     TBPF_FLAG_ERROR, TBPF_FLAG_INDETERMINATE, TBPF_FLAG_NOPROGRESS, TBPF_FLAG_NORMAL,
     TBPF_FLAG_PAUSED, TaskbarProgressState, WINDOWS_PROGRESS_TOTAL, WebWindowController,
     WindowControlError, WindowController, format_dock_badge_label, map_windows_progress,

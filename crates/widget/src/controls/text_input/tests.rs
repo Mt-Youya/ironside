@@ -9,7 +9,7 @@ use ironside_core::widget::WidgetTree;
 use ironside_engine::runtime::CARET_BLINK_INTERVAL;
 use ironside_reactivity::Signal;
 
-use super::text_input::{CARET_WIDTH, TextInput};
+use super::{CARET_WIDTH, TextInput};
 use crate::UiTestHarness;
 use crate::theme::current_theme_tokens;
 
@@ -138,7 +138,7 @@ fn focused_input_shows_caret_and_keeps_focus_style_across_parent_rebuild() {
 fn caret_splits_the_cursor_line_only() {
     let mut ed = TextEditor::with_text("ab\ncd\nef");
     ed.cursor_position = 4; // between 'c' and 'd'
-    let nodes = super::text_input::caret_lines_for_test(&ed);
+    let nodes = super::caret_lines_for_test(&ed);
     assert_eq!(nodes, 3, "before-lines, caret row, after-lines");
 }
 

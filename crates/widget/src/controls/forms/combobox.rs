@@ -18,7 +18,7 @@ use ironside_reactivity::Signal;
 use crate::theme::current_theme_tokens;
 
 use super::select::SelectOption;
-use super::text_input::TextInput;
+use crate::controls::text_input::TextInput;
 
 type ComboCallback = Rc<dyn Fn(String)>;
 

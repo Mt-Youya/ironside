@@ -3,8 +3,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::key::SemanticKey;
-use super::media::{
+use super::super::key::SemanticKey;
+use super::{
     ACTION_MEDIA_PAUSE, ACTION_MEDIA_PLAY, ACTION_MEDIA_SEEK, ACTION_MEDIA_SELECT_TRACK,
     ACTION_MEDIA_SET_VOLUME, MediaCapabilityMatrix, MediaMetadata, MediaTrackData, WebVttCue,
 };
