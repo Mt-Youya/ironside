@@ -12,8 +12,8 @@
 | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schema`  | `schema` | 导出全部 15 个核心 JSON Schema Draft 2020-12 契约（`CoreSchemaName`、`export_core_schema`、`export_core_schemas`），并提供离线 meta-schema、实例、动作输出与自定义节点载荷校验                                   |
 | `jsonrpc` | `mcp`    | JSON-RPC 2.0 请求/响应/通知模型、行分隔帧编解码、标准错误码（`-32700..-32603`）及 Ironside 确定性应用错误码（`-32001..-32006`）                                                                                  |
-| `mcp`     | `mcp`    | 锁定规范版本 `MCP_PROTOCOL_VERSION`（`2025-03-26`）的 MCP 服务端适配器：`McpServerAdapter`、`serve_stdio`、`serve_stream` 与 Unix 域套接字 `serve_unix_socket`                                                   |
-| `cli`     | `cli`    | 遵循 POSIX / clig.dev 约定的无头 CLI（`CliArgs`、`CliCommand`、`execute_cli`、`CliJsonEnvelope`、`cli_envelope_schema`），支持 `observe`、`actions`、`invoke`、`approvals` 与 `log export/replay` 及确定性退出码 |
+| `mcp`     | `mcp`    | 锁定规范版本 `MCP_PROTOCOL_VERSION`（`2026-07-28`，向后兼容 `2025-03-26`）的无状态 MCP 服务端适配器：`McpServerAdapter`、`server/discover`、`serve_stdio`、`serve_stream`、`serve_unix_socket` 及 Streamable HTTP `/mcp` |
+| `cli`     | `cli`    | 遵循 POSIX / clig.dev 约定的无头 CLI（`CliArgs`、`CliCommand`、`execute_cli`、`CliJsonEnvelope`、`cli_envelope_schema`），支持 `doctor`、`observe`、`actions`、`invoke`、`approvals` 与 `log export/replay` 及确定性退出码 |
 
 ## Feature Flags
 

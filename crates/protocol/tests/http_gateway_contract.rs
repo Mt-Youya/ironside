@@ -1679,3 +1679,100 @@ async fn otel_http_bridge_records_server_spans_child_trace_and_problem_type() {
     );
     harness.shutdown().expect("shutdown otel");
 }
+
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn streamable_http_mcp_2026_07_28_handles_discover_headers_caching_and_version_errors() {
+    let (router, _handle, _hook) = build_test_harness(1024 * 1024);
+
+    // 1. server/discover via POST /mcp returns cacheable DiscoverResult
+    let discover_body = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": {}
+    }))
+    .unwrap();
+    let (st, hdrs, bytes) = send(
+        &router,
+        Method::POST,
+        "/mcp",
+        Some(TOKEN_AGENT),
+        &[
+            ("Content-Type", "application/json"),
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "server/discover"),
+        ],
+        Some(discover_body),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        hdrs.get("mcp-protocol-version")
+            .and_then(|v| v.to_str().ok()),
+        Some("2026-07-28")
+    );
+    assert_eq!(
+        hdrs.get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("public, max-age=3600")
+    );
+    let resp = parse_json(&bytes);
+    assert_eq!(resp["result"]["resultType"].as_str(), Some("complete"));
+    assert_eq!(resp["result"]["cacheScope"].as_str(), Some("public"));
+
+    // 2. Unsupported MCP-Protocol-Version header returns -32022 and no-store
+    let list_body = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": {}
+    }))
+    .unwrap();
+    let (st2, hdrs2, bytes2) = send(
+        &router,
+        Method::POST,
+        "/mcp",
+        Some(TOKEN_AGENT),
+        &[
+            ("Content-Type", "application/json"),
+            ("MCP-Protocol-Version", "1999-01-01"),
+        ],
+        Some(list_body),
+    )
+    .await;
+    assert_eq!(st2, StatusCode::OK);
+    assert_eq!(
+        hdrs2
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let err2 = parse_json(&bytes2);
+    assert_eq!(err2["error"]["code"].as_i64(), Some(-32022));
+    assert!(err2["error"]["data"]["supportedVersions"].is_array());
+
+    // 3. Mismatched Mcp-Method header returns -32602
+    let mismatch_body = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "ping",
+        "params": {}
+    }))
+    .unwrap();
+    let (st3, _hdrs3, bytes3) = send(
+        &router,
+        Method::POST,
+        "/mcp",
+        Some(TOKEN_AGENT),
+        &[
+            ("Content-Type", "application/json"),
+            ("Mcp-Method", "tools/list"),
+        ],
+        Some(mismatch_body),
+    )
+    .await;
+    assert_eq!(st3, StatusCode::OK);
+    let err3 = parse_json(&bytes3);
+    assert_eq!(err3["error"]["code"].as_i64(), Some(-32602));
+}

@@ -18,7 +18,7 @@ use ironside_core::semantic::{CustomNodeData, SemanticNode, SemanticTree};
 use schemars::schema_for;
 use serde_json::Value;
 
-const SCHEMA_DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
+pub const SCHEMA_DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 const MAX_CACHED_VALIDATORS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

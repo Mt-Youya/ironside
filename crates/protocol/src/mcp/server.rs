@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ironside_core::agent::Actor;
+use ironside_core::agent::{ActionRisk, Actor};
 use ironside_kernel::{KernelChangeEvent, KernelHandle};
 use serde_json::{Value, json};
 
@@ -21,8 +21,41 @@ use super::tools::{
     CachedAction, classify_jsonrpc_response_error, execute_tools_call, extract_meta_trace,
 };
 
-/// Pinned Model Context Protocol specification version date.
-pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+/// Latest Model Context Protocol specification version date (`https://modelcontextprotocol.io/specification/2026-07-28`).
+pub const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
+
+/// Legacy stateful MCP specification version retained for backward compatibility.
+pub const MCP_LEGACY_PROTOCOL_VERSION: &str = "2025-03-26";
+
+/// Ordered list of MCP protocol versions accepted by Ironside servers (newest first).
+pub const MCP_SUPPORTED_VERSIONS: &[&str] =
+    &["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
+
+/// Official MCP `2026-07-28` JSON-RPC error code for unsupported protocol versions (SEP-2575).
+pub const ERR_UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
+
+/// Reserved `_meta` key carrying per-request protocol version in MCP `2026-07-28`.
+pub const META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+
+/// Reserved `_meta` key carrying server identity on MCP `2026-07-28` results.
+pub const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+
+/// Validates an optional `_meta["io.modelcontextprotocol/protocolVersion"]` field against
+/// [`MCP_SUPPORTED_VERSIONS`], returning the unsupported requested version on mismatch.
+pub fn validate_mcp_protocol_version(params: &Value) -> Result<(), String> {
+    let Some(requested) = params
+        .get("_meta")
+        .and_then(|m| m.get(META_PROTOCOL_VERSION))
+        .and_then(Value::as_str)
+    else {
+        return Ok(());
+    };
+    if MCP_SUPPORTED_VERSIONS.contains(&requested) {
+        Ok(())
+    } else {
+        Err(requested.to_string())
+    }
+}
 
 /// Per-connection MCP server adapter binding an `Actor` and subscription set to a `KernelHandle`.
 pub struct McpServerAdapter {
@@ -79,7 +112,21 @@ impl McpServerAdapter {
 
         let id = request.id?;
         let params = request.params.unwrap_or_else(|| json!({}));
-        let response = match request.method.as_str() {
+        if let Err(requested) = validate_mcp_protocol_version(&params) {
+            return Some(JsonRpcResponse::err(
+                id,
+                ERR_UNSUPPORTED_PROTOCOL_VERSION,
+                format!("unsupported MCP protocol version `{requested}`"),
+                Some(json!({
+                    "supported": MCP_SUPPORTED_VERSIONS,
+                    "supportedVersions": MCP_SUPPORTED_VERSIONS,
+                    "requested": requested,
+                })),
+            ));
+        }
+
+        let mut response = match request.method.as_str() {
+            "server/discover" => self.handle_discover(id),
             "initialize" => self.handle_initialize(id),
             "ping" => JsonRpcResponse::ok(id, json!({})),
             "resources/list" => resources::list_resources(id),
@@ -96,7 +143,27 @@ impl McpServerAdapter {
                 None,
             ),
         };
+        self.decorate_mcp_2026_result(&mut response);
         Some(response)
+    }
+
+    fn decorate_mcp_2026_result(&self, response: &mut JsonRpcResponse) {
+        let Some(Value::Object(obj)) = response.result.as_mut() else {
+            return;
+        };
+        obj.entry("resultType".to_string())
+            .or_insert_with(|| json!("complete"));
+        let snap = self.kernel.snapshot().wait();
+        let server_info = json!({
+            "name": format!("ironside-mcp:{}", snap.metadata.id),
+            "version": snap.metadata.version,
+        });
+        let meta = obj.entry("_meta".to_string()).or_insert_with(|| json!({}));
+        if let Some(meta_obj) = meta.as_object_mut() {
+            meta_obj
+                .entry(META_SERVER_INFO.to_string())
+                .or_insert(server_info);
+        }
     }
 
     /// Maps a `KernelChangeEvent` to MCP `notifications/resources/updated` notifications for subscribed URIs.
@@ -104,12 +171,32 @@ impl McpServerAdapter {
         resources::notifications_for_change(&self.subscribed_uris, event)
     }
 
+    fn handle_discover(&self, id: Value) -> JsonRpcResponse {
+        JsonRpcResponse::ok(
+            id,
+            json!({
+                "resultType": "complete",
+                "supportedVersions": MCP_SUPPORTED_VERSIONS,
+                "capabilities": {
+                    "resources": { "subscribe": true, "listChanged": false },
+                    "tools": { "listChanged": false },
+                    "extensions": {}
+                },
+                "instructions": "Ironside Agent Kernel MCP server (stateless 2026-07-28). Read semantic resources and invoke typed actions via tools/call.",
+                "ttlMs": 3_600_000,
+                "cacheScope": "public"
+            }),
+        )
+    }
+
     fn handle_initialize(&self, id: Value) -> JsonRpcResponse {
         let snap = self.kernel.snapshot().wait();
         JsonRpcResponse::ok(
             id,
             json!({
+                "resultType": "complete",
                 "protocolVersion": MCP_PROTOCOL_VERSION,
+                "supportedVersions": MCP_SUPPORTED_VERSIONS,
                 "capabilities": {
                     "resources": { "subscribe": true, "listChanged": false },
                     "tools": { "listChanged": false }
@@ -225,13 +312,25 @@ impl McpServerAdapter {
             .map(|desc| {
                 let mut schema = desc.input_schema;
                 ensure_draft_2020_12_schema_tag(&mut schema);
-                json!({
+                let mut entry = json!({
                     "name": desc.name,
                     "title": desc.title,
                     "description": desc.description,
                     "inputSchema": schema,
-                    "annotations": { "risk": desc.risk, "audit": desc.audit }
-                })
+                    "annotations": {
+                        "readOnlyHint": matches!(desc.risk, ActionRisk::Read),
+                        "destructiveHint": matches!(desc.risk, ActionRisk::Destructive),
+                        "idempotentHint": matches!(desc.risk, ActionRisk::Read),
+                        "openWorldHint": matches!(desc.risk, ActionRisk::External),
+                        "risk": desc.risk,
+                        "audit": desc.audit
+                    }
+                });
+                if let Some(mut output_schema) = desc.output_schema {
+                    ensure_draft_2020_12_schema_tag(&mut output_schema);
+                    entry["outputSchema"] = output_schema;
+                }
+                entry
             })
             .collect();
         JsonRpcResponse::ok(id, json!({ "tools": tools }))

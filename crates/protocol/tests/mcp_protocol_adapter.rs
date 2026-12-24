@@ -13,7 +13,11 @@ use ironside_protocol::jsonrpc::{
     ERR_INVALID_REQUEST, ERR_LEASE_CONFLICT, ERR_METHOD_NOT_FOUND, ERR_PARSE_ERROR,
     ERR_PERMISSION_DENIED, ERR_REVISION_CONFLICT, ERR_SCHEMA_VALIDATION,
 };
-use ironside_protocol::mcp::{MCP_PROTOCOL_VERSION, McpServerAdapter, serve_stream};
+use ironside_protocol::mcp::{
+    ERR_UNSUPPORTED_PROTOCOL_VERSION, MCP_LEGACY_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION,
+    MCP_SUPPORTED_VERSIONS, META_PROTOCOL_VERSION, META_SERVER_INFO, McpServerAdapter,
+    serve_stream,
+};
 use ironside_protocol::schema::{
     CoreSchemaName, export_core_schema, validate_instance, validate_meta_schema,
 };
@@ -215,6 +219,8 @@ fn memory_duplex_mcp_covers_handshake_resources_tools_schemas_subscriptions_and_
             r#"{"jsonrpc":"2.0","id":13,"method":"resources/read","params":{"uri":"ironside://approvals/pending"}}"#,
             r#"{"jsonrpc":"2.0","id":14,"method":"resources/read","params":{"uri":"ironside://semantic/catch-up/0"}}"#,
             r#"{"jsonrpc":"2.0","id":15,"method":"resources/read","params":{"uri":"ironside://semantic/node/board/tasks"}}"#,
+            r#"{"jsonrpc":"2.0","id":16,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#,
+            r#"{"jsonrpc":"2.0","id":17,"method":"resources/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"1999-01-01"}}}"#,
         ],
     );
 
@@ -225,10 +231,23 @@ fn memory_duplex_mcp_covers_handshake_resources_tools_schemas_subscriptions_and_
             .unwrap_or_else(|| panic!("missing response for id={id}"))
     };
 
+    assert_eq!(MCP_PROTOCOL_VERSION, "2026-07-28");
     assert_eq!(
         find_resp(1)["result"]["protocolVersion"].as_str(),
         Some(MCP_PROTOCOL_VERSION)
     );
+    assert_eq!(
+        find_resp(16)["result"]["resultType"].as_str(),
+        Some("complete")
+    );
+    assert!(
+        find_resp(16)["result"]["supportedVersions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "2026-07-28")
+    );
+    assert_eq!(find_resp(17)["error"]["code"].as_i64(), Some(-32022));
 
     assert!(
         frames
@@ -344,5 +363,142 @@ fn memory_duplex_mcp_covers_handshake_resources_tools_schemas_subscriptions_and_
         log.iter().any(|entry| {
             entry.trace.as_ref().and_then(|t| t.traceparent.as_deref()) == Some(tp)
         })
+    );
+}
+
+#[test]
+fn stateless_mcp_2026_07_28_supports_discover_annotations_version_errors_and_legacy_fallback() {
+    let policy = CapabilityPolicy::default_deny().with_rule(
+        CapabilityRule::allow(ActorSelector::Kind {
+            kind: ActorKind::Agent,
+        })
+        .with_action_pattern("*"),
+    );
+    let config = KernelConfig::default().with_policy(policy);
+    let kernel = AgentKernel::mount_with_config(TaskBoardApp::sample(), config).unwrap();
+    let handle = KernelHandle::local(kernel);
+    let mut adapter = McpServerAdapter::new(handle, Actor::agent("stateless-2026"));
+
+    let requests = [
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "server/discover",
+            "params": {
+                "_meta": { META_PROTOCOL_VERSION: MCP_PROTOCOL_VERSION }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {
+                "_meta": { META_PROTOCOL_VERSION: MCP_PROTOCOL_VERSION }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "task.create",
+                "arguments": { "title": "Stateless 2026 task" },
+                "_meta": { META_PROTOCOL_VERSION: MCP_PROTOCOL_VERSION }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/list",
+            "params": {
+                "_meta": { META_PROTOCOL_VERSION: "1999-01-01" }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_LEGACY_PROTOCOL_VERSION,
+                "_meta": { META_PROTOCOL_VERSION: MCP_LEGACY_PROTOCOL_VERSION }
+            }
+        }),
+    ];
+
+    let encoded: Vec<String> = requests
+        .iter()
+        .map(|r| serde_json::to_string(r).unwrap())
+        .collect();
+    let refs: Vec<&str> = encoded.iter().map(String::as_str).collect();
+    let frames = run_memory_duplex(&mut adapter, &refs);
+    let by_id = |id: u64| -> &Value {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(Value::as_u64) == Some(id))
+            .unwrap()
+    };
+
+    // 1. server/discover returns 2026-07-28 DiscoverResult with caching metadata & serverInfo
+    let discover = &by_id(1)["result"];
+    assert_eq!(discover["resultType"].as_str(), Some("complete"));
+    let supported: Vec<&str> = discover["supportedVersions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(supported, MCP_SUPPORTED_VERSIONS);
+    assert!(discover["capabilities"]["extensions"].is_object());
+    assert_eq!(discover["ttlMs"].as_u64(), Some(3_600_000));
+    assert_eq!(discover["cacheScope"].as_str(), Some("public"));
+    assert_eq!(
+        discover["_meta"][META_SERVER_INFO]["name"].as_str(),
+        Some("ironside-mcp:taskboard.mcp")
+    );
+
+    // 2. Stateless tools/list without initialize includes standard MCP annotations & outputSchema
+    let tools = by_id(2)["result"]["tools"].as_array().unwrap();
+    let delete_tool = tools
+        .iter()
+        .find(|t| t["name"].as_str() == Some("task.delete"))
+        .unwrap();
+    assert_eq!(
+        delete_tool["annotations"]["destructiveHint"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        delete_tool["annotations"]["readOnlyHint"].as_bool(),
+        Some(false)
+    );
+    let create_tool = tools
+        .iter()
+        .find(|t| t["name"].as_str() == Some("task.create"))
+        .unwrap();
+    assert_eq!(
+        create_tool["annotations"]["destructiveHint"].as_bool(),
+        Some(false)
+    );
+    if let Some(output_schema) = create_tool.get("outputSchema") {
+        validate_meta_schema(output_schema).expect("outputSchema passes Draft 2020-12");
+    }
+
+    // 3. Stateless tools/call without initialize succeeds with structuredContent
+    assert_eq!(
+        by_id(3)["result"]["structuredContent"]["state"].as_str(),
+        Some("applied")
+    );
+
+    // 4. Unsupported version yields -32022 with supportedVersions
+    let err4 = &by_id(4)["error"];
+    assert_eq!(
+        err4["code"].as_i64(),
+        Some(ERR_UNSUPPORTED_PROTOCOL_VERSION)
+    );
+    assert!(err4["data"]["supportedVersions"].is_array());
+
+    // 5. Legacy 2025-03-26 initialize still succeeds
+    assert_eq!(
+        by_id(5)["result"]["protocolVersion"].as_str(),
+        Some(MCP_PROTOCOL_VERSION)
     );
 }
