@@ -8,9 +8,9 @@ use ironside_core::style::{
 use ironside_core::text::TextEditor;
 use serde_json::{Value, json};
 
-use super::super::{
-    BG_PANEL, BORDER_FOCUSED, BORDER_NORMAL, FG_MUTED, FG_PRIMARY, SemanticViewContext,
-};
+use crate::theme::current_theme_tokens;
+
+use super::super::SemanticViewContext;
 
 pub(in crate::semantic_surface) struct SemanticTextInput {
     pub(in crate::semantic_surface) node: SemanticNode,
@@ -150,7 +150,15 @@ impl Component for SemanticTextInput {
             .as_deref()
             .unwrap_or("输入内容后按 Enter...");
 
-        let line_node = build_input_line(&editor, placeholder, focused, m.font_size, is_terminal);
+        let tokens = current_theme_tokens();
+        let line_node = build_input_line(
+            &editor,
+            placeholder,
+            focused,
+            m.font_size,
+            is_terminal,
+            &tokens,
+        );
 
         WidgetNode::container(vec![line_node])
             .semantics(ironside_core::component::WidgetSemantics::new(
@@ -162,14 +170,14 @@ impl Component for SemanticTextInput {
                 height: Some(m.input_height),
                 padding: Some(Insets::all(m.padding)),
                 overflow: Some(Overflow::Clip),
-                background_color: Some(BG_PANEL),
+                background_color: Some(tokens.surface_panel),
                 corner_radius: Some(m.corner_radius),
                 border: Some(Border {
                     width: 1.0,
                     color: if focused {
-                        BORDER_FOCUSED
+                        tokens.border_focus
                     } else {
-                        BORDER_NORMAL
+                        tokens.border_normal
                     },
                     style: if is_terminal {
                         BorderStyle::Rounded
@@ -188,8 +196,13 @@ fn build_input_line(
     focused: bool,
     font_size: f32,
     is_terminal: bool,
+    tokens: &ironside_core::theme::ThemeTokens,
 ) -> WidgetNode {
-    let prompt_color = if focused { BORDER_FOCUSED } else { FG_MUTED };
+    let prompt_color = if focused {
+        tokens.border_focus
+    } else {
+        tokens.text_muted
+    };
     let prompt = WidgetNode::text("❯ ").with_style(Style {
         color: Some(prompt_color),
         font_size: Some(font_size),
@@ -200,7 +213,7 @@ fn build_input_line(
     let mut row = vec![prompt];
     if editor.text.is_empty() && !focused {
         row.push(WidgetNode::text(placeholder).with_style(Style {
-            color: Some(FG_MUTED),
+            color: Some(tokens.text_muted),
             font_size: Some(font_size),
             text_modifiers: Some(TextModifiers::DIM),
             ..Style::empty()
@@ -213,7 +226,7 @@ fn build_input_line(
         let (before, after) = editor.text.split_at(cursor);
         if !before.is_empty() {
             row.push(WidgetNode::text(before).with_style(Style {
-                color: Some(FG_PRIMARY),
+                color: Some(tokens.text_primary),
                 font_size: Some(font_size),
                 ..Style::empty()
             }));
@@ -222,18 +235,18 @@ fn build_input_line(
             width: Some(if is_terminal { 0.0 } else { 1.0 }),
             height: Some(if is_terminal { 1.0 } else { font_size }),
             caret_shape: Some(CaretShape::Bar),
-            background_color: (!is_terminal).then_some(BORDER_FOCUSED),
+            background_color: (!is_terminal).then_some(tokens.border_focus),
             ..Style::empty()
         }));
         if !after.is_empty() {
             row.push(WidgetNode::text(after).with_style(Style {
-                color: Some(FG_PRIMARY),
+                color: Some(tokens.text_primary),
                 font_size: Some(font_size),
                 ..Style::empty()
             }));
         } else if editor.text.is_empty() {
             row.push(WidgetNode::text(placeholder).with_style(Style {
-                color: Some(FG_MUTED),
+                color: Some(tokens.text_muted),
                 font_size: Some(font_size),
                 text_modifiers: Some(TextModifiers::DIM),
                 ..Style::empty()
@@ -241,7 +254,7 @@ fn build_input_line(
         }
     } else {
         row.push(WidgetNode::text(editor.text.clone()).with_style(Style {
-            color: Some(FG_PRIMARY),
+            color: Some(tokens.text_primary),
             font_size: Some(font_size),
             ..Style::empty()
         }));

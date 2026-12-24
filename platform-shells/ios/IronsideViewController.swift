@@ -1,4 +1,3 @@
-import CoreText
 import QuartzCore
 import UIKit
 #if canImport(CIronsideBridge)
@@ -186,7 +185,10 @@ public final class IronsideViewController: UIViewController, UITextInput {
     public weak var inputDelegate: UITextInputDelegate?
     public lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
 
-    public override var canBecomeFirstResponder: Bool { true }
+    public override var canBecomeFirstResponder: Bool {
+        guard let handle = appHandle else { return false }
+        return ironside_app_soft_keyboard_visible(handle) == 1
+    }
     public var hasText: Bool {
         if let ctx = queryImeContext(maxBefore: 1, maxAfter: 1) {
             return !ctx.textBefore.isEmpty || !ctx.textAfter.isEmpty
@@ -196,76 +198,25 @@ public final class IronsideViewController: UIViewController, UITextInput {
     }
 
     private func currentDisplayScale() -> CGFloat {
+        let traitScale = traitCollection.displayScale
+        if traitScale > 0 {
+            return traitScale
+        }
         if let scale = view.window?.windowScene?.screen.scale, scale > 0 {
             return scale
         }
-        if let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first,
-           scene.screen.scale > 0
-        {
-            return scene.screen.scale
-        }
-        let traitScale = traitCollection.displayScale
-        return traitScale > 0 ? traitScale : 2.0
-    }
-
-    private static var didRegisterCoreTextFonts = false
-
-    private static func registerSystemFontsViaCoreText() {
-        guard !didRegisterCoreTextFonts else { return }
-        didRegisterCoreTextFonts = true
-
-        var seenUrls = Set<URL>()
-        let registerFont: (CTFont) -> Void = { font in
-            guard let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL,
-                  seenUrls.insert(url).inserted,
-                  let data = try? Data(contentsOf: url),
-                  !data.isEmpty
-            else { return }
-            data.withUnsafeBytes { raw in
-                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-                _ = ironside_register_font_bytes(ptr, data.count)
-            }
-        }
-
-        // Explicitly probe static Latin, CJK (STHeiti/Hiragino/Songti/PingFang), and symbol fonts.
-        let namedFonts = [
-            "HelveticaNeue",
-            "STHeitiSC-Light",
-            "STHeitiSC-Medium",
-            "HiraginoSans-W3",
-            "HiraKakuProN-W3",
-            "STSongti-SC-Regular",
-            "PingFangSC-Regular",
-            "AppleSymbols",
-        ]
-        for name in namedFonts {
-            registerFont(CTFontCreateWithName(name as CFString, 16.0, nil))
-        }
-
-        if let baseFont = CTFontCreateUIFontForLanguage(.system, 16.0, nil) {
-            for sample in ["协同待办中文字体测试", "Hello 123", "❯✓☐☑×•"] {
-                let cfSample = sample as CFString
-                let resolved = CTFontCreateForString(
-                    baseFont,
-                    cfSample,
-                    CFRange(location: 0, length: CFStringGetLength(cfSample))
-                )
-                registerFont(resolved)
-            }
-        }
+        return 2.0
     }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        Self.registerSystemFontsViaCoreText()
         view.isMultipleTouchEnabled = true
         view.isAccessibilityElement = false
 
         let layer = CAMetalLayer()
         layer.pixelFormat = .bgra8Unorm_srgb
         layer.framebufferOnly = false
+        layer.isOpaque = false
         layer.contentsScale = currentDisplayScale()
         layer.frame = view.bounds
         view.layer.addSublayer(layer)
@@ -377,7 +328,11 @@ public final class IronsideViewController: UIViewController, UITextInput {
 
     private func syncColorScheme() {
         guard let handle = appHandle else { return }
-        let isDark: Int32 = traitCollection.userInterfaceStyle == .dark ? 1 : 0
+        let isDarkBool = traitCollection.userInterfaceStyle == .dark
+        view.backgroundColor = isDarkBool
+            ? UIColor(red: 18.0 / 255.0, green: 22.0 / 255.0, blue: 30.0 / 255.0, alpha: 1.0)
+            : UIColor(red: 245.0 / 255.0, green: 247.0 / 255.0, blue: 250.0 / 255.0, alpha: 1.0)
+        let isDark: Int32 = isDarkBool ? 1 : 0
         if ironside_app_set_system_color_scheme(handle, isDark) == 1 {
             renderFrameAndSyncA11y()
         }

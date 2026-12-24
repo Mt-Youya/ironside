@@ -49,16 +49,19 @@
   - Terminal TUI（`ironside-render-terminal`，双缓冲 + 字素簇测宽 + 矢量字符降级）
   - **桌面三端（macOS / Linux / Windows）**：`wgpu`（Metal/DX12/Vulkan 跨驱动像素黄金基线 + 修复 64px 桶化离屏图层视口/UV 错位）+ `cosmic-text` + `winit` + 三端自定义 `Native View Island`（macOS AppKit Delegate 事件驱动）+ AccessKit + 主线程安全 `rfd::AsyncFileDialog` + 零子进程通知与系统偏好 + Linux StatusNotifierItem/DBusMenu + 多模态 `Clipboard` + 双向拖放 + Debug Mode（Unix Socket & Win32 Named Pipe）
   - **国际化与可分发打包**：`ironside-core::i18n` 完成 Unicode CLDR 6 档复数规则；`ironside-xtask` 完成六端打包流水线（macOS `.app`/`.icns`/`.dmg`、Windows WiX v4 + `.ico`、Linux `.AppDir`/`.deb`、移动/鸿蒙 `artifact-manifest.json`）与零 Web DOM/WebView 强制审计
-- **移动端与鸿蒙（`Scaffold`，待真实 SDK/真机实测晋升 `Verified`）**：
+- **iOS 原生真机（`Partial`，iPhone 17 Pro 实机渲染与性能已实证，待手动触控/VoiceOver 终验晋升 `Verified`）**：
+  - **2026-12-25 iPhone 17 Pro (`iPhone18,1`, iOS 27.2.1) 真机实测沉淀**：
+    - `bash platform-shells/scripts/build-ios.sh --all --release` 产出零 `winit`、零 Web DOM 的真机 + 模拟器 `IronsideCore.xcframework`，`xcodebuild` 自动签名（`LocalSigning.xcconfig`）安装并启动至物理 iPhone 17 Pro，Release Mach-O 经 `otool -L` 确认彻底零 `WebKit`/`JavaScriptCore`/前端静态文件；
+    - **攻克 iOS 18+/27 Apple `hvgl` 私有字体格式难题**：`crates/render-gpu/src/text/apple_raster.rs` 通过 CoreText 动态解析系统字体路径（零 100MB 堆拷贝，Simulator 与物理真机通用）并在 `swash` 无法解析 `PingFangUI.ttc`（`hvgl` 表）时回退 CoreText + CoreGraphics 原生光栅化，彻底根除简体中文缺字豆腐块；
+    - 同步修复 4 项移动端实机体验问题：灵动岛/底部安全区画布底色无缝铺满、`Nav`/`TabList` 自动换行防按钮溢出、`AppController::set_system_color_scheme` 自动切 `ThemeMode::System` 实时响应亮/暗模式、以及 `canBecomeFirstResponder` 受控于 `soft_keyboard_visible` 防止启动首帧自动弹出软键盘；
+    - 物理 **iPhone 17 Pro `xctrace` 实测数据**：`Metal System Trace` 单帧 `ironside-scene-pass` GPU 仅 **`62.17 µs`**（冷启动首帧 `1.20s`，连续帧间隔 `8.9–9.6 ms` ProMotion 区间，静止 5 秒 `0` 帧 GPU 空转）；`Animation Hitches` & `triage --style hangs` 实证 **`0 Hitches`、`0 Hangs`**；iOS 27.3 Simulator 亮/暗模式双图已逐像素目测验收通过。
+  - **剩余升级 `Verified` 条件**：在物理 iPhone 17 Pro 上完成现场手动触控、中文拼音软键盘输入、VoiceOver 音频遍历与锁屏切后台 30 秒恢复复核。
+- **Android 与 HarmonyOS（`Scaffold`，待真实 SDK/真机实测晋升 `Verified`）**：
   - **已完成本地全部软件与编译器级 ABI 闭环（2026-12-25 会话沉淀）**：
-    - 46 个 C-FFI 符号 + 142 处 Swift/JNI/N-API 调用点经 `python3` 原型/参数个数强校验 + `cc -std=c11 -Werror` + `swiftc -typecheck` 100% 对齐；
+    - 47 个 C-FFI 符号 + 142 处 Swift/JNI/N-API 调用点经 `python3` 原型/参数个数强校验 + `cc -std=c11 -Werror` + `swiftc -typecheck` 100% 对齐；
     - 三端统一优先装载通用业务工厂（`ironside_app_create_default_registered` / `ironside_app_create_registered`）并回退演示 `TodoKernel`；
-    - `Runtime` → `AppController` → C-FFI 双向 `IME` 几何（真实 `caret_rect` / `selection_rects`）与上下文文本同步全面接入 iOS `UITextInput`、Android `InputConnection` 与 HarmonyOS `@kit.IMEKit`；
-    - 具备 `platform-shells/scripts/build-ios.sh`（`XCFramework` + ProMotion 120Hz App 工程）与 `platform-shells/scripts/build-android.sh`（NDK + Gradle），CI `macos-latest` 已补齐 Metal GPU 测试与 iOS Simulator 静态库/Swift 检查。
-  - **尚未完成（诚实待办，待真实模拟器/真机端到端验收晋升）**：
-    1. 本机已检测到 `/Applications/Xcode.app/Contents/Developer`（Xcode 27.3，`build-ios.sh` 已支持自动回退 `DEVELOPER_DIR`），待执行 `bash platform-shells/scripts/build-ios.sh --sim` / `--device` 并在 iOS Simulator 与真机（如 iPhone 17 Pro）完成 ADR-0025 的 6 项端到端交互验收后，晋升 iOS 为 `Verified`；
-    2. 在具备 Android NDK/SDK 与 Emulator 的环境运行 `bash platform-shells/scripts/build-android.sh` 并完成模拟器端到端验收后，晋升 Android 为 `Verified`；
-    3. HarmonyOS 在具备 DevEco / OHOS NDK 真机环境后验证晋升。
+    - `Runtime` → `AppController` → C-FFI 双向 `IME` 几何（真实 `caret_rect` / `selection_rects`）与上下文文本同步全面接入 iOS `UITextInput`、Android `InputConnection`（Emoji 安全 UTF-16 JNI）与 HarmonyOS `@kit.IMEKit`；
+    - 具备 `platform-shells/scripts/build-android.sh`（NDK + Gradle），待具备 Android NDK/Emulator 与 HarmonyOS DevEco/NDK 真机环境后运行验收并晋升 `Verified`。
 - **后续中长期跨端路线（ADR-0024 / ADR-0026）**：
   1. 内置纯 CPU 软件光栅化回退后端（`SoftwareRenderer`）；
   2. `RenderScene` 快照化与独立合成渲染线程解耦；

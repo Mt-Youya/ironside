@@ -418,6 +418,7 @@ impl DesktopApp {
             &self.layout,
             &self.measurer,
         )?;
+        self.fill_safe_area_backdrop(&mut scene);
         self.debug_overlay
             .append_to_scene(&self.runtime, &self.layout, &mut scene);
         Some(scene)

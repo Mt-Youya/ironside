@@ -3,8 +3,8 @@ use ironside_core::geometry::Insets;
 use ironside_core::rich_text::TextSpan;
 use ironside_core::semantic::{SemanticNode, SemanticRole};
 use ironside_core::style::{
-    Border, BorderStyle, FlexAlign, FlexDirection, FlexLayout, FontWeight, GridLayout, GridTrack,
-    LayoutMode, Overflow, Style, TextModifiers,
+    Border, BorderStyle, FlexAlign, FlexDirection, FlexLayout, FlexWrap, FontWeight, GridLayout,
+    GridTrack, LayoutMode, Overflow, Style, TextModifiers,
 };
 
 use crate::controls::ProgressBar;
@@ -77,11 +77,7 @@ fn map_default_semantic_node(node: &SemanticNode, ctx: &SemanticViewContext) -> 
                 ..Style::empty()
             })
         }
-        SemanticRole::Header
-        | SemanticRole::Footer
-        | SemanticRole::Nav
-        | SemanticRole::TabList
-        | SemanticRole::Row => {
+        SemanticRole::Header | SemanticRole::Footer | SemanticRole::Row => {
             let children = render_children();
             WidgetNode::container(children).with_style(Style {
                 layout: Some(LayoutMode::Flex(FlexLayout {
@@ -91,6 +87,20 @@ fn map_default_semantic_node(node: &SemanticNode, ctx: &SemanticViewContext) -> 
                     gap: m.gap,
                 })),
                 height: Some(m.row_height),
+                ..Style::empty()
+            })
+        }
+        SemanticRole::Nav | SemanticRole::TabList => {
+            let children = render_children();
+            WidgetNode::container(children).with_style(Style {
+                layout: Some(LayoutMode::Flex(FlexLayout {
+                    direction: FlexDirection::Row,
+                    main_align: FlexAlign::Start,
+                    cross_align: FlexAlign::Center,
+                    gap: m.gap,
+                })),
+                flex_wrap: Some(FlexWrap::Wrap),
+                min_height: Some(m.row_height),
                 ..Style::empty()
             })
         }

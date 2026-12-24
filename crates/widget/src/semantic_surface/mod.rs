@@ -158,7 +158,6 @@ pub(super) const FG_PRIMARY: Color = Color::rgb(235, 240, 248);
 pub(super) const FG_MUTED: Color = Color::rgb(150, 160, 178);
 pub(super) const FG_WARN: Color = Color::rgb(255, 205, 105);
 pub(super) const BORDER_NORMAL: Color = Color::rgb(90, 104, 128);
-pub(super) const BORDER_FOCUSED: Color = Color::rgb(96, 210, 255);
 pub(super) const BORDER_APPROVAL: Color = Color::rgb(235, 168, 52);
 
 impl Component for KernelSurface {

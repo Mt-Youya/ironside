@@ -1,3 +1,5 @@
+#[cfg(target_os = "ios")]
+mod apple_raster;
 mod atlas;
 mod measurer;
 mod registry;

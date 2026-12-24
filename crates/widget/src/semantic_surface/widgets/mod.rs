@@ -9,10 +9,12 @@ use ironside_core::component::{
 use ironside_core::geometry::Insets;
 use ironside_core::rich_text::TextSpan;
 use ironside_core::semantic::SemanticNode;
-use ironside_core::style::{Color, FontWeight, StateStyle, Style, TextModifiers};
+use ironside_core::style::{Color, FontWeight, Overflow, StateStyle, Style, TextModifiers};
 use serde_json::json;
 
-use super::{BG_APPROVE, BG_BUTTON, BORDER_FOCUSED, FG_MUTED, FG_PRIMARY, SemanticViewContext};
+use crate::theme::current_theme_tokens;
+
+use super::{BG_APPROVE, BG_BUTTON, SemanticViewContext};
 
 pub(super) use approval::ApprovalPanel;
 pub(super) use media::{map_audio_or_track_node, map_vector_graphic_node, map_video_node};
@@ -62,6 +64,7 @@ impl Component for SemanticActionButton {
 
         let m = self.view_ctx.metrics();
         let is_terminal = m.is_terminal();
+        let tokens = current_theme_tokens();
         let label = self
             .node
             .label
@@ -75,21 +78,22 @@ impl Component for SemanticActionButton {
         };
 
         WidgetNode::text(format!("[{label}]")).with_style(Style {
-            min_width: Some(m.button_min_width),
+            min_width: is_terminal.then_some(m.button_min_width),
             font_size: Some(m.font_size),
             font_weight: self.node.state.selected.then_some(FontWeight::Bold),
             color: Some(Color::white()),
             background_color: Some(bg),
             corner_radius: Some(m.corner_radius),
+            overflow: Some(Overflow::Clip),
             padding: (!is_terminal).then_some(Insets {
-                top: 4.0,
-                bottom: 4.0,
-                left: 8.0,
-                right: 8.0,
+                top: 6.0,
+                bottom: 6.0,
+                left: 10.0,
+                right: 10.0,
             }),
             states: Some(Box::new(StateStyle {
                 focused: Style {
-                    background_color: Some(BORDER_FOCUSED),
+                    background_color: Some(tokens.border_focus),
                     color: Some(Color::rgb(12, 16, 22)),
                     text_modifiers: Some(TextModifiers::BOLD),
                     ..Style::empty()
@@ -123,16 +127,21 @@ impl Component for SemanticCheckbox {
             .or(self.node.value.as_deref())
             .unwrap_or("");
         let m = self.view_ctx.metrics();
-        let checked_color = Color::rgb(100, 220, 140);
+        let tokens = current_theme_tokens();
+        let checked_color = tokens.status_success;
         let style = Style {
             flex_grow: Some(1.0),
-            color: Some(if checked { checked_color } else { FG_PRIMARY }),
+            color: Some(if checked {
+                checked_color
+            } else {
+                tokens.text_primary
+            }),
             font_size: Some(m.font_size),
             text_modifiers: checked
                 .then_some(TextModifiers::STRIKETHROUGH.union(TextModifiers::DIM)),
             states: Some(Box::new(StateStyle {
                 focused: Style {
-                    background_color: Some(Color::rgb(36, 46, 66)),
+                    background_color: Some(tokens.surface_control),
                     text_modifiers: Some(TextModifiers::BOLD),
                     ..Style::empty()
                 },
@@ -152,8 +161,8 @@ impl Component for SemanticCheckbox {
                 ]
             } else {
                 vec![
-                    TextSpan::plain(prefix).color(FG_MUTED),
-                    TextSpan::plain(label).color(FG_PRIMARY),
+                    TextSpan::plain(prefix).color(tokens.text_muted),
+                    TextSpan::plain(label).color(tokens.text_primary),
                 ]
             };
             WidgetNode::rich_text(spans).with_style(style)

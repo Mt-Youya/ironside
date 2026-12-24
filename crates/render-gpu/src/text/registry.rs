@@ -101,10 +101,6 @@ impl SharedFontRegistry {
         };
         let count = pending.len();
         for chunk in pending {
-            #[cfg(target_os = "ios")]
-            if !swash_can_rasterize_chunk(&chunk) {
-                continue;
-            }
             font_system.db_mut().load_font_data((*chunk).clone());
         }
         *synced_chunks += count;
@@ -123,60 +119,19 @@ impl Default for SharedFontRegistry {
 }
 
 /// Creates a [`FontSystem`] with platform system fonts loaded, including iOS system font
-/// directories (`/System/Library/Fonts/Core` & `LanguageSupport`) where `fontdb`'s default
-/// `load_system_fonts()` is a no-op.
+/// directories (including `PingFangUI.ttc`, rasterized via CoreText fallback for Apple `hvgl`
+/// tables) where `fontdb`'s default `load_system_fonts()` is a no-op.
 pub(crate) fn create_font_system() -> FontSystem {
     #[cfg(target_os = "ios")]
     {
-        let mut font_system = FontSystem::new();
-        load_ios_system_fonts(font_system.db_mut());
-        font_system
+        let mut db = cosmic_text::fontdb::Database::new();
+        load_ios_system_fonts(&mut db);
+        FontSystem::new_with_locale_and_db("zh-Hans".to_string(), db)
     }
     #[cfg(not(target_os = "ios"))]
     {
         FontSystem::new()
     }
-}
-
-#[cfg(target_os = "ios")]
-fn swash_can_rasterize_chunk(bytes: &[u8]) -> bool {
-    let mut db = cosmic_text::fontdb::Database::new();
-    db.load_font_data(bytes.to_vec());
-    if db.is_empty() {
-        return false;
-    }
-    let Some(first_family) = db
-        .faces()
-        .next()
-        .and_then(|f| f.families.first().map(|(n, _)| n.clone()))
-    else {
-        return false;
-    };
-    db.set_sans_serif_family(first_family);
-
-    let mut fs = FontSystem::new_with_locale_and_db("zh-Hans".to_string(), db);
-    let mut swash_cache = cosmic_text::SwashCache::new();
-    let mut buf = cosmic_text::Buffer::new(&mut fs, cosmic_text::Metrics::new(24.0, 32.0));
-    buf.set_text(
-        &mut fs,
-        "中A❯",
-        &cosmic_text::Attrs::new().family(cosmic_text::Family::SansSerif),
-        cosmic_text::Shaping::Advanced,
-        None,
-    );
-    buf.shape_until_scroll(&mut fs, false);
-    for run in buf.layout_runs() {
-        for glyph in run.glyphs.iter() {
-            let physical = glyph.physical((0.0, 0.0), 1.0);
-            if let Some(img) = swash_cache.get_image(&mut fs, physical.cache_key)
-                && img.placement.width > 0
-                && img.placement.height > 0
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 #[cfg(any(target_os = "ios", test))]
@@ -211,34 +166,31 @@ fn load_ios_system_fonts(db: &mut cosmic_text::fontdb::Database) {
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
-    // Only load fonts that `swash` can genuinely rasterize into non-empty glyph pixels.
-    // Newer iOS releases store PingFang.ttc in an Apple-proprietary compressed/variable format
-    // that `swash` decodes as empty bitmaps, so every candidate file is verified before loading.
-    const PRIMARY_PATHS: &[&str] = &[
-        "/System/Library/Fonts/Core/HelveticaNeue.ttc",
-        "/System/Library/Fonts/Core/Helvetica.ttc",
-        "/System/Library/Fonts/Core/AppleSymbols.ttf",
-        "/System/Library/Fonts/Core/Courier.ttc",
-        "/System/Library/Fonts/Core/Menlo.ttc",
-        "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
-        "/System/Library/Fonts/CoreAddition/PingFang.ttc",
-        "/System/Library/Fonts/Core/STHeiti Light.ttc",
-        "/System/Library/Fonts/Core/STHeiti Medium.ttc",
-    ];
+    // Resolve real font paths dynamically through CoreText so both physical iOS devices and iOS
+    // Simulator runtime roots find HelveticaNeue + PingFangUI.ttc (hvgl rendered via CoreText)
+    // without copying 59MB font collections into heap buffers.
     let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
-    for path in PRIMARY_PATHS {
-        let p = PathBuf::from(path);
-        seen.insert(p.clone());
-        if p.exists()
-            && let Ok(bytes) = std::fs::read(&p)
-            && swash_can_rasterize_chunk(&bytes)
-        {
-            db.load_font_data(bytes);
+    for path in super::apple_raster::resolve_ios_system_font_paths() {
+        if seen.insert(path.clone()) {
+            let _ = db.load_font_file(&path);
         }
     }
 
-    // Collect, sort, and deduplicate CJK / PingFang variants across LanguageSupport / CoreAddition
-    // (skipping PRIMARY_PATHS) so arbitrary directory iteration order cannot drop PingFang.
+    const FALLBACK_PATHS: &[&str] = &[
+        "/System/Library/Fonts/Core/HelveticaNeue.ttc",
+        "/System/Library/PrivateFrameworks/FontServices.framework/CorePrivate/PingFangUI.ttc",
+        "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
+        "/System/Library/Fonts/CoreAddition/PingFang.ttc",
+        "/System/Library/Fonts/Core/AppleSymbols.ttf",
+        "/System/Library/Fonts/Core/Menlo.ttc",
+    ];
+    for path in FALLBACK_PATHS {
+        let p = PathBuf::from(path);
+        if p.exists() && seen.insert(p.clone()) {
+            let _ = db.load_font_file(&p);
+        }
+    }
+
     let extra_paths = collect_ios_extra_cjk_font_paths(
         &[
             Path::new("/System/Library/Fonts/LanguageSupport"),
@@ -248,11 +200,7 @@ fn load_ios_system_fonts(db: &mut cosmic_text::fontdb::Database) {
         12,
     );
     for p in extra_paths {
-        if let Ok(bytes) = std::fs::read(&p)
-            && swash_can_rasterize_chunk(&bytes)
-        {
-            db.load_font_data(bytes);
-        }
+        let _ = db.load_font_file(&p);
     }
 
     select_preferred_ios_families(db);

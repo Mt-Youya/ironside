@@ -25,13 +25,18 @@ pub fn todo_view_overrides() -> ViewOverrideRegistry {
         SemanticKey::new("todo/header/title").expect("valid static key"),
         |node, ctx| {
             let m = ctx.metrics();
+            let tokens = ironside_widget::current_theme_tokens();
             WidgetNode::text(format!(
                 "Ironside Agent Todo · {}",
                 node.label.as_deref().unwrap_or("Todo")
             ))
             .with_style(Style {
-                color: Some(FG_TITLE),
-                font_size: Some(m.title_font_size),
+                color: Some(tokens.text_title),
+                font_size: Some(if m.row_height >= 40.0 {
+                    18.0
+                } else {
+                    m.title_font_size
+                }),
                 font_weight: Some(FontWeight::Bold),
                 height: Some(m.row_height),
                 ..Style::empty()

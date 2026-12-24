@@ -12,7 +12,7 @@ use ironside_engine::runtime::{
     GestureRecognizer, ImeEventKind, Modifiers as KeyModifiers, ScrollDelta,
 };
 use ironside_render_gpu::CosmicTextMeasurer;
-use ironside_widget::set_system_color_scheme;
+use ironside_widget::{ThemeMode, set_system_color_scheme, set_theme_mode};
 
 use super::super::{AppController, AppLifecycleState, TouchPhase};
 use super::physics::{
@@ -113,6 +113,7 @@ impl AppController {
 
     /// Syncs mobile OS dark/light mode into `ironside_widget` theme resolution and flushes redraw.
     pub fn set_system_color_scheme(&mut self, is_dark: bool) -> bool {
+        set_theme_mode(ThemeMode::System);
         set_system_color_scheme(if is_dark {
             SystemColorScheme::Dark
         } else {

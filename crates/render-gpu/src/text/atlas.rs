@@ -263,45 +263,64 @@ impl GlyphAtlas {
             return cached;
         }
 
-        let image = swash_cache.get_image_uncached(font_system, key)?;
-        let w = image.placement.width;
-        let h = image.placement.height;
-        if w == 0 || h == 0 {
-            self.glyph_cache.insert(key, None);
-            return None;
+        if let Some(image) = swash_cache.get_image_uncached(font_system, key)
+            && image.placement.width > 0
+            && image.placement.height > 0
+        {
+            let w = image.placement.width;
+            let h = image.placement.height;
+            let (rgba_bytes, is_color): (Vec<u8>, bool) = match image.content {
+                SwashContent::Color => (image.data, true),
+                SwashContent::Mask => {
+                    let mut out = Vec::with_capacity(image.data.len() * 4);
+                    for a in image.data {
+                        out.extend_from_slice(&[255, 255, 255, a]);
+                    }
+                    (out, false)
+                }
+                SwashContent::SubpixelMask => {
+                    let mut out = Vec::with_capacity(image.data.len());
+                    for px in image.data.chunks_exact(4) {
+                        let a =
+                            ((u16::from(px[0]) + u16::from(px[1]) + u16::from(px[2])) / 3) as u8;
+                        out.extend_from_slice(&[255, 255, 255, a]);
+                    }
+                    (out, false)
+                }
+            };
+
+            let region = self.upload_rgba(
+                device,
+                queue,
+                w,
+                h,
+                image.placement.left,
+                image.placement.top,
+                &rgba_bytes,
+                is_color,
+            );
+            self.glyph_cache.insert(key, region);
+            return region;
         }
 
-        let (rgba_bytes, is_color): (Vec<u8>, bool) = match image.content {
-            SwashContent::Color => (image.data, true),
-            SwashContent::Mask => {
-                let mut out = Vec::with_capacity(image.data.len() * 4);
-                for a in image.data {
-                    out.extend_from_slice(&[255, 255, 255, a]);
-                }
-                (out, false)
-            }
-            SwashContent::SubpixelMask => {
-                let mut out = Vec::with_capacity(image.data.len());
-                for px in image.data.chunks_exact(4) {
-                    let a = ((u16::from(px[0]) + u16::from(px[1]) + u16::from(px[2])) / 3) as u8;
-                    out.extend_from_slice(&[255, 255, 255, a]);
-                }
-                (out, false)
-            }
-        };
+        #[cfg(target_os = "ios")]
+        if let Some(apple_img) = super::apple_raster::rasterize_glyph(font_system, key) {
+            let region = self.upload_rgba(
+                device,
+                queue,
+                apple_img.width,
+                apple_img.height,
+                apple_img.left,
+                apple_img.top,
+                &apple_img.rgba,
+                false,
+            );
+            self.glyph_cache.insert(key, region);
+            return region;
+        }
 
-        let region = self.upload_rgba(
-            device,
-            queue,
-            w,
-            h,
-            image.placement.left,
-            image.placement.top,
-            &rgba_bytes,
-            is_color,
-        );
-        self.glyph_cache.insert(key, region);
-        region
+        self.glyph_cache.insert(key, None);
+        None
     }
 
     pub(super) fn get_or_upload_fallback(

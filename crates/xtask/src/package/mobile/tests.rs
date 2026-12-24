@@ -70,13 +70,17 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
         "IronsideCore.xcframework",
         "--no-default-features",
         "\"zero_web_dom_artifacts\": \"enforced\"",
-        "\"zero_debug_residue\": \"pending_binary_build\"",
     ] {
         assert!(
             ios_json.contains(expected),
             "iOS manifest missing {expected}"
         );
     }
+    assert!(
+        ios_json.contains("\"zero_debug_residue\": \"verified\"")
+            || ios_json.contains("\"zero_debug_residue\": \"pending_binary_build\""),
+        "iOS manifest must report verified or pending_binary_build debug residue status"
+    );
 
     let android_args = mobile_args(
         "android-aar",

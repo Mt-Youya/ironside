@@ -13,4 +13,4 @@
 
 ## Comments
 
-- 2026-12-25: 代码、ProMotion 120Hz/Metal sRGB 宿主、`IronsideDisplayLinkProxy` 防循环引用、双向 `UITextInput` IME（含截断窗口与真实 composing 区间）、`build-ios.sh`（自动回退 `/Applications/Xcode.app/Contents/Developer` 与 8-crate 零 Web DOM 审计）及 CI macOS Simulator 编译门禁已全部落地并通过 `iphoneos` SDK `swiftc -typecheck` 与离线单测；本机已安装 Xcode 27.3，真机/模拟器 6 项人工端到端交互验收保留 `[ ]` 待实跑完成后晋升 `FEATURE_MATRIX.md`。
+- 2026-12-25: 已在本机 Xcode 27.3 完成 `build-ios.sh --all --release` 真机+模拟器 `IronsideCore.xcframework` 构建、`xcodebuild` 自动签名安装启动至物理 **iPhone 17 Pro (`iPhone18,1`, iOS 27.2.1)**（`otool -L` 实证零 WebKit/DOM）；实测解决 iOS 27 `PingFangUI.ttc` `hvgl` 简体中文豆腐块（`apple_raster.rs` CoreText 原生光栅化）、安全区顶栏黑条、筛选按钮溢出、亮暗切换与首帧自动弹键盘 4 项实机问题；物理真机 `xctrace` 实证 `ironside-scene-pass` `62.17 µs`、连续帧 `8.9–9.6 ms`、静止 5 秒 `0` 帧空转、`0 Hitches`、`0 Hangs`；iOS 27.3 Simulator 亮/暗模式截图已逐像素验收通过。仅保留物理真机现场手势触控、中文拼音软键盘输入、VoiceOver 音频与锁屏切后台 30 秒手工交互复核后将 `FEATURE_MATRIX.md` 由 `Partial` 晋升 `Verified`。

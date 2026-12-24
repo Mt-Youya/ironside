@@ -97,6 +97,47 @@ impl DesktopApp {
             .then(|| self.layout.geometry(id).map(|g| g.rect))
             .flatten()
     }
+
+    /// Extends the root widget's background color across safe-area margins (Dynamic Island,
+    /// status bar, home indicator) so mobile viewports never show unstyled dark gutters.
+    pub(super) fn fill_safe_area_backdrop(&self, scene: &mut ironside_core::scene::RenderScene) {
+        if self.safe_area.top <= 0.0
+            && self.safe_area.right <= 0.0
+            && self.safe_area.bottom <= 0.0
+            && self.safe_area.left <= 0.0
+        {
+            return;
+        }
+        let Some(root_bg) = self
+            .runtime
+            .widget_tree()
+            .and_then(|tree| tree.get(tree.root_id()))
+            .and_then(|root| root.style())
+            .and_then(|style| style.background_color)
+        else {
+            return;
+        };
+        if root_bg.a == 0 {
+            return;
+        }
+        if let Some(ironside_core::scene::DrawCall::Rectangle {
+            rect,
+            color,
+            corner_radius,
+            border,
+        }) = scene.draw_calls.first_mut()
+            && *color == root_bg
+            && *corner_radius == 0.0
+            && border.is_none()
+        {
+            *rect = ironside_core::geometry::Rect::new(
+                0.0,
+                0.0,
+                self.logical_size.width,
+                self.logical_size.height,
+            );
+        }
+    }
 }
 
 fn subtree_has_text_edit_cue(
