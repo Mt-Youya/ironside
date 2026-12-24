@@ -293,12 +293,44 @@ impl LayoutTree {
 
             let origin = match overlay.spec.anchor {
                 OverlayAnchor::Viewport => {
+                    use ironside_core::component::{PlacementAlign, PlacementSide};
                     let w = content_size.width.min(vp_rect.width);
                     let h = content_size.height.min(vp_rect.height);
-                    Point::new(
-                        vp_rect.x + ((vp_rect.width - w) * 0.5).max(0.0),
-                        vp_rect.y + ((vp_rect.height - h) * 0.5).max(0.0),
-                    )
+                    if overlay.spec.modal {
+                        Point::new(
+                            vp_rect.x + ((vp_rect.width - w) * 0.5).max(0.0),
+                            vp_rect.y + ((vp_rect.height - h) * 0.5).max(0.0),
+                        )
+                    } else {
+                        let pad = overlay.spec.placement.offset.max(0.0);
+                        let x = match (overlay.spec.placement.side, overlay.spec.placement.align) {
+                            (PlacementSide::Left, _) => vp_rect.x + pad,
+                            (PlacementSide::Right, _) => {
+                                (vp_rect.x + vp_rect.width - w - pad).max(vp_rect.x)
+                            }
+                            (_, PlacementAlign::Start) => vp_rect.x + pad,
+                            (_, PlacementAlign::Center) => {
+                                vp_rect.x + ((vp_rect.width - w) * 0.5).max(0.0)
+                            }
+                            (_, PlacementAlign::End) => {
+                                (vp_rect.x + vp_rect.width - w - pad).max(vp_rect.x)
+                            }
+                        };
+                        let y = match (overlay.spec.placement.side, overlay.spec.placement.align) {
+                            (PlacementSide::Top, _) => vp_rect.y + pad,
+                            (PlacementSide::Bottom, _) => {
+                                (vp_rect.y + vp_rect.height - h - pad).max(vp_rect.y)
+                            }
+                            (_, PlacementAlign::Start) => vp_rect.y + pad,
+                            (_, PlacementAlign::Center) => {
+                                vp_rect.y + ((vp_rect.height - h) * 0.5).max(0.0)
+                            }
+                            (_, PlacementAlign::End) => {
+                                (vp_rect.y + vp_rect.height - h - pad).max(vp_rect.y)
+                            }
+                        };
+                        Point::new(x, y)
+                    }
                 }
                 OverlayAnchor::Parent => {
                     let anchor_rect = overlay

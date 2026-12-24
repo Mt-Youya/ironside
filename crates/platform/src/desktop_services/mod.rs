@@ -192,18 +192,24 @@ pub fn save_file(req: &FileDialogRequest) -> Option<PathBuf> {
     build_rfd_dialog(req).save_file()
 }
 
+#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
+fn spawn_file_dialog<T: Send + 'static>(
+    req: FileDialogRequest,
+    op: fn(&FileDialogRequest) -> T,
+    on_complete: impl FnOnce(T) + Send + 'static,
+) {
+    let _ = std::thread::Builder::new()
+        .name("ironside-file-dialog".into())
+        .spawn(move || on_complete(op(&req)));
+}
+
 /// Opens a native single-file chooser dialog asynchronously without blocking the UI thread.
 #[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
 pub fn pick_file_async(
     req: FileDialogRequest,
     on_complete: impl FnOnce(Option<PathBuf>) + Send + 'static,
 ) {
-    let _ = std::thread::Builder::new()
-        .name("ironside-file-dialog".into())
-        .spawn(move || {
-            let result = pick_file(&req);
-            on_complete(result);
-        });
+    spawn_file_dialog(req, pick_file, on_complete);
 }
 
 /// Opens a native multi-file chooser dialog asynchronously without blocking the UI thread.
@@ -212,12 +218,7 @@ pub fn pick_files_async(
     req: FileDialogRequest,
     on_complete: impl FnOnce(Option<Vec<PathBuf>>) + Send + 'static,
 ) {
-    let _ = std::thread::Builder::new()
-        .name("ironside-file-dialog".into())
-        .spawn(move || {
-            let result = pick_files(&req);
-            on_complete(result);
-        });
+    spawn_file_dialog(req, pick_files, on_complete);
 }
 
 /// Opens a native folder chooser dialog asynchronously without blocking the UI thread.
@@ -226,12 +227,7 @@ pub fn pick_folder_async(
     req: FileDialogRequest,
     on_complete: impl FnOnce(Option<PathBuf>) + Send + 'static,
 ) {
-    let _ = std::thread::Builder::new()
-        .name("ironside-file-dialog".into())
-        .spawn(move || {
-            let result = pick_folder(&req);
-            on_complete(result);
-        });
+    spawn_file_dialog(req, pick_folder, on_complete);
 }
 
 /// Opens a native save-file chooser dialog asynchronously without blocking the UI thread.
@@ -240,10 +236,5 @@ pub fn save_file_async(
     req: FileDialogRequest,
     on_complete: impl FnOnce(Option<PathBuf>) + Send + 'static,
 ) {
-    let _ = std::thread::Builder::new()
-        .name("ironside-file-dialog".into())
-        .spawn(move || {
-            let result = save_file(&req);
-            on_complete(result);
-        });
+    spawn_file_dialog(req, save_file, on_complete);
 }

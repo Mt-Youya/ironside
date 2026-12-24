@@ -211,3 +211,27 @@ fn layout_primitives_and_inline_on_click_helper_work_cleanly() {
     .unwrap();
     assert_eq!(hits.get(), 1);
 }
+
+#[test]
+fn ui_macro_row_preserves_horizontal_direction_with_gap_style() {
+    use ironside_core::style::{FlexDirection, LayoutMode};
+
+    let node = ui! {
+        row {
+            style: Style::empty().gap(8.0),
+            text("A"),
+            text("B"),
+        }
+    };
+    let style = match node {
+        WidgetNode::Container { style, .. } => style.expect("row must have style"),
+        other => panic!("expected Container node, got {other:?}"),
+    };
+    match style.layout {
+        Some(LayoutMode::Flex(flex)) => {
+            assert_eq!(flex.direction, FlexDirection::Row);
+            assert_eq!(flex.gap, 8.0);
+        }
+        other => panic!("expected Flex(Row) layout, got {other:?}"),
+    }
+}

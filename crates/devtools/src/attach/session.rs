@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use ironside_debug::{DebugEvent, DebugSink, LayerMask, parse_filter};
 use serde_json::{Value, json};
 
+#[cfg(any(unix, windows))]
+use crate::attach::transport::AttachServerContext;
 use crate::attach::transport::LocalAttachSession;
 #[cfg(unix)]
 use crate::attach::transport::spawn_unix_server;
@@ -212,29 +214,24 @@ impl DebugModeGuard {
         let endpoint = entry.endpoint.clone();
         let stop_flag = Arc::new(AtomicBool::new(false));
 
+        #[cfg(any(unix, windows))]
+        let server_ctx = AttachServerContext {
+            live_buffer: Arc::clone(&live_buffer),
+            snapshot_slot: shared_snapshot_slot(),
+            highlight_slot: shared_highlight_slot(),
+            stop_flag: Arc::clone(&stop_flag),
+            active_clients: shared_active_clients(),
+        };
+
         #[cfg(unix)]
         let (socket_path, listener_thread) = if config.enable_local_socket {
-            spawn_unix_server(
-                &endpoint,
-                Arc::clone(&live_buffer),
-                shared_snapshot_slot(),
-                shared_highlight_slot(),
-                Arc::clone(&stop_flag),
-                shared_active_clients(),
-            )
+            spawn_unix_server(&endpoint, server_ctx)
         } else {
             (None, None)
         };
         #[cfg(windows)]
         let listener_thread = if config.enable_local_socket {
-            spawn_windows_pipe_server(
-                &endpoint,
-                Arc::clone(&live_buffer),
-                shared_snapshot_slot(),
-                shared_highlight_slot(),
-                Arc::clone(&stop_flag),
-                shared_active_clients(),
-            )
+            spawn_windows_pipe_server(&endpoint, server_ctx)
         } else {
             None
         };

@@ -56,17 +56,35 @@ fn expand_node(node: &UiNode, is_root: bool) -> TokenStream {
         UiNode::Row { attrs, children } => {
             let base = expand_container_vec(children);
             let default_style = quote! { ::ironside_widget::Style::empty().flex_row() };
-            apply_attrs(base, Some(default_style), attrs, is_root)
+            apply_attrs_with_layout(
+                base,
+                Some(default_style),
+                Some(quote! { .flex_row() }),
+                attrs,
+                is_root,
+            )
         }
         UiNode::Col { attrs, children } => {
             let base = expand_container_vec(children);
             let default_style = quote! { ::ironside_widget::Style::empty().flex_col() };
-            apply_attrs(base, Some(default_style), attrs, is_root)
+            apply_attrs_with_layout(
+                base,
+                Some(default_style),
+                Some(quote! { .flex_col() }),
+                attrs,
+                is_root,
+            )
         }
         UiNode::Stack { attrs, children } => {
             let base = expand_container_vec(children);
             let default_style = quote! { ::ironside_widget::Style::empty().stack() };
-            apply_attrs(base, Some(default_style), attrs, is_root)
+            apply_attrs_with_layout(
+                base,
+                Some(default_style),
+                Some(quote! { .stack() }),
+                attrs,
+                is_root,
+            )
         }
         UiNode::Spacer { size, attrs } => {
             let base = match size {
@@ -185,8 +203,18 @@ fn expand_child_push(child: &UiChild) -> TokenStream {
 }
 
 fn apply_attrs(
+    expr: TokenStream,
+    default_style: Option<TokenStream>,
+    attrs: &[UiAttr],
+    is_root: bool,
+) -> TokenStream {
+    apply_attrs_with_layout(expr, default_style, None, attrs, is_root)
+}
+
+fn apply_attrs_with_layout(
     mut expr: TokenStream,
     default_style: Option<TokenStream>,
+    enforce_layout: Option<TokenStream>,
     attrs: &[UiAttr],
     is_root: bool,
 ) -> TokenStream {
@@ -226,7 +254,11 @@ fn apply_attrs(
     }
 
     if let Some(style_ts) = merged_style {
-        expr = quote! { (#expr).with_style(#style_ts) };
+        let final_style = match enforce_layout {
+            Some(enforce) => quote! { (#style_ts)#enforce },
+            None => style_ts,
+        };
+        expr = quote! { (#expr).with_style(#final_style) };
     }
 
     if !interactive_calls.is_empty() {

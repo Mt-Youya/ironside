@@ -27,20 +27,26 @@ impl Drop for ActiveClientGuard<'_> {
     }
 }
 
+/// Shared read-only inspection state passed to Unix Socket and Win32 Named Pipe attach servers.
+#[derive(Clone)]
+pub(crate) struct AttachServerContext {
+    pub(crate) live_buffer: Arc<Mutex<VecDeque<TraceRecord>>>,
+    pub(crate) snapshot_slot: Arc<Mutex<Option<UiDebugSnapshot>>>,
+    pub(crate) highlight_slot: Arc<Mutex<Option<u64>>>,
+    pub(crate) stop_flag: Arc<AtomicBool>,
+    pub(crate) active_clients: Arc<AtomicUsize>,
+}
+
 /// Serves multiple newline-delimited JSON-RPC / MCP requests over a single persistent stream.
 pub(crate) fn serve_persistent_stream<R: BufRead, W: Write>(
     mut reader: R,
     mut writer: W,
-    live_buffer: &Arc<Mutex<VecDeque<TraceRecord>>>,
-    snapshot_slot: &Arc<Mutex<Option<UiDebugSnapshot>>>,
-    highlight_slot: &Arc<Mutex<Option<u64>>>,
-    stop_flag: &AtomicBool,
-    active_clients: &AtomicUsize,
+    ctx: &AttachServerContext,
 ) {
-    let _guard = ActiveClientGuard::enter(active_clients);
+    let _guard = ActiveClientGuard::enter(&ctx.active_clients);
     let mut line = String::new();
     loop {
-        if stop_flag.load(Ordering::SeqCst) {
+        if ctx.stop_flag.load(Ordering::SeqCst) {
             break;
         }
         line.clear();
@@ -50,14 +56,15 @@ pub(crate) fn serve_persistent_stream<R: BufRead, W: Write>(
                 if line.trim().is_empty() {
                     continue;
                 }
-                let records: Vec<TraceRecord> = live_buffer
+                let records: Vec<TraceRecord> = ctx
+                    .live_buffer
                     .lock()
                     .map(|b| b.iter().cloned().collect())
                     .unwrap_or_default();
                 let state = InspectorRpcState::with_shared_slots(
                     records,
-                    Arc::clone(snapshot_slot),
-                    Arc::clone(highlight_slot),
+                    Arc::clone(&ctx.snapshot_slot),
+                    Arc::clone(&ctx.highlight_slot),
                 );
                 let resp = handle_inspector_jsonrpc(&state, &line);
                 if writeln!(writer, "{resp}").is_err() || writer.flush().is_err() {
@@ -178,11 +185,7 @@ impl LocalAttachSession {
 #[cfg(unix)]
 pub(crate) fn spawn_unix_server(
     endpoint: &str,
-    live_buffer: Arc<Mutex<VecDeque<TraceRecord>>>,
-    snapshot_slot: Arc<Mutex<Option<UiDebugSnapshot>>>,
-    highlight_slot: Arc<Mutex<Option<u64>>>,
-    stop_flag: Arc<AtomicBool>,
-    active_clients: Arc<AtomicUsize>,
+    ctx: AttachServerContext,
 ) -> (
     Option<std::path::PathBuf>,
     Option<std::thread::JoinHandle<()>>,
@@ -202,7 +205,7 @@ pub(crate) fn spawn_unix_server(
     let _ = listener.set_nonblocking(true);
 
     let handle = std::thread::spawn(move || {
-        while !stop_flag.load(Ordering::SeqCst) {
+        while !ctx.stop_flag.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, _)) => {
                     let _ = stream.set_nonblocking(false);
@@ -211,21 +214,9 @@ pub(crate) fn spawn_unix_server(
                         continue;
                     };
                     let reader = BufReader::new(stream);
-                    let live_buffer = Arc::clone(&live_buffer);
-                    let snapshot_slot = Arc::clone(&snapshot_slot);
-                    let highlight_slot = Arc::clone(&highlight_slot);
-                    let stop_flag = Arc::clone(&stop_flag);
-                    let active_clients = Arc::clone(&active_clients);
+                    let worker_ctx = ctx.clone();
                     std::thread::spawn(move || {
-                        serve_persistent_stream(
-                            reader,
-                            writer,
-                            &live_buffer,
-                            &snapshot_slot,
-                            &highlight_slot,
-                            &stop_flag,
-                            &active_clients,
-                        );
+                        serve_persistent_stream(reader, writer, &worker_ctx);
                     });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -242,11 +233,7 @@ pub(crate) fn spawn_unix_server(
 #[cfg(windows)]
 pub(crate) fn spawn_windows_pipe_server(
     endpoint: &str,
-    live_buffer: Arc<Mutex<VecDeque<TraceRecord>>>,
-    snapshot_slot: Arc<Mutex<Option<UiDebugSnapshot>>>,
-    highlight_slot: Arc<Mutex<Option<u64>>>,
-    stop_flag: Arc<AtomicBool>,
-    active_clients: Arc<AtomicUsize>,
+    ctx: AttachServerContext,
 ) -> Option<std::thread::JoinHandle<()>> {
     use std::ffi::c_void;
     use std::fs::File;
@@ -282,7 +269,7 @@ pub(crate) fn spawn_windows_pipe_server(
     let wide_name: Vec<u16> = endpoint.encode_utf16().chain(std::iter::once(0)).collect();
 
     let handle = std::thread::spawn(move || {
-        while !stop_flag.load(Ordering::SeqCst) {
+        while !ctx.stop_flag.load(Ordering::SeqCst) {
             #[allow(unsafe_code)]
             let pipe = unsafe {
                 CreateNamedPipeW(
@@ -304,7 +291,7 @@ pub(crate) fn spawn_windows_pipe_server(
                 let rc = ConnectNamedPipe(pipe, ptr::null_mut());
                 rc != 0 || GetLastError() == ERROR_PIPE_CONNECTED
             };
-            if stop_flag.load(Ordering::SeqCst) || !connected {
+            if ctx.stop_flag.load(Ordering::SeqCst) || !connected {
                 #[allow(unsafe_code)]
                 unsafe {
                     let _ = DisconnectNamedPipe(pipe);
@@ -317,15 +304,10 @@ pub(crate) fn spawn_windows_pipe_server(
             let file = unsafe { File::from_raw_handle(pipe) };
             if let Ok(writer) = file.try_clone() {
                 let reader = BufReader::new(file);
-                serve_persistent_stream(
-                    reader,
-                    writer,
-                    &live_buffer,
-                    &snapshot_slot,
-                    &highlight_slot,
-                    &stop_flag,
-                    &active_clients,
-                );
+                let worker_ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    serve_persistent_stream(reader, writer, &worker_ctx);
+                });
             }
         }
     });

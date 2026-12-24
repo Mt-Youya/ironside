@@ -27,14 +27,12 @@ impl Style {
         self
     }
 
-    pub fn flex_row(mut self) -> Self {
-        self.layout = Some(LayoutMode::Flex(FlexLayout::row()));
-        self
+    pub fn flex_row(self) -> Self {
+        self.flex_direction(FlexDirection::Row)
     }
 
-    pub fn flex_col(mut self) -> Self {
-        self.layout = Some(LayoutMode::Flex(FlexLayout::column()));
-        self
+    pub fn flex_col(self) -> Self {
+        self.flex_direction(FlexDirection::Column)
     }
 
     pub fn stack(mut self) -> Self {

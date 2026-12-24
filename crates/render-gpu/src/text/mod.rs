@@ -355,8 +355,9 @@ impl TextPipelineState {
 
         let mut lines = Vec::new();
         let mut glyphs = Vec::new();
-        let apply_per_line_align =
-            matches!(align, TextAlign::Center | TextAlign::Right) && text.contains('\n');
+        let line_count = buffer.layout_runs().count();
+        let apply_per_line_align = matches!(align, TextAlign::Center | TextAlign::Right)
+            && (line_count > 1 || text.contains('\n'));
         let spacing_px = letter_spacing * scale;
 
         for run in buffer.layout_runs() {

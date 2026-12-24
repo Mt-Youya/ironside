@@ -4,7 +4,7 @@
   },
   "hero": {
     "versionTag": "IRONSIDE · v0.6.0",
-    "stageStack": "AGENT KERNEL · WGPU · SLANG · CROSSTERM",
+    "stageStack": "AGENT KERNEL · WGPU · WGSL · CROSSTERM",
     "headlineLine1": "Agent-First Rust framework",
     "headlineLine2": "built without a Web runtime",
     "subtitle": "One deterministic Agent Kernel and Semantic Tree driving headless MCP/CLI, desktop wgpu, Native View Islands and crossterm across 7 native platforms.",
@@ -29,7 +29,7 @@
     "items": [
       {
         "id": "gpu",
-        "meta": "LAYER 04 · WGPU · WGSL & SLANG · SPIR-V",
+        "meta": "LAYER 04 · WGPU · WGSL · NAGA",
         "title": "Hardware GPU Surface",
         "slug": "backends",
         "kind": "gpu",
@@ -96,7 +96,7 @@
   "spacefarer": {
     "watermark": "ZERO WEBVIEW · AGENT-FIRST RUST · IRONSIDE ENGINE · ",
     "act1TagLeft": "+ ZERO-GRAVITY RUNTIME",
-    "act1TagRight": "AGENT KERNEL · WGPU · SLANG · CELLBUFFER",
+    "act1TagRight": "AGENT KERNEL · WGPU · WGSL · CELLBUFFER",
     "act1Title": "Step beyond the browser",
     "act1Body": "No HTML parser. No CSS cascade. No hidden Chromium process eating gigabytes of RAM.",
     "act1ScrollCue": "KEEP SCROLLING",

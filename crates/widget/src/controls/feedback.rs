@@ -262,7 +262,19 @@ impl Component for ToastHost {
             padding: Some(Insets::all(12.0)),
             ..Style::default()
         });
-        WidgetNode::container(vec![WidgetNode::overlay(OverlaySpec::tooltip(), panel)])
+        let overlay_spec = OverlaySpec {
+            anchor: ironside_core::component::OverlayAnchor::Viewport,
+            placement: ironside_core::component::Placement::new(
+                ironside_core::component::PlacementSide::Bottom,
+                ironside_core::component::PlacementAlign::End,
+            )
+            .with_offset(16.0),
+            modal: false,
+            pass_through: false,
+            dismiss: ironside_core::component::DismissPolicy::none(),
+            ..OverlaySpec::default()
+        };
+        WidgetNode::container(vec![WidgetNode::overlay(overlay_spec, panel)])
     }
 }
 

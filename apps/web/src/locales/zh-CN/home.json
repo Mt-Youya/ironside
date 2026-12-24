@@ -4,7 +4,7 @@
   },
   "hero": {
     "versionTag": "IRONSIDE · v0.6.0",
-    "stageStack": "AGENT KERNEL · WGPU · SLANG · CROSSTERM",
+    "stageStack": "AGENT KERNEL · WGPU · WGSL · CROSSTERM",
     "headlineLine1": "Agent-First Rust 框架",
     "headlineLine2": "零 Web 运行时全端原生渲染",
     "subtitle": "以无头 Agent Kernel 与统一 Semantic Tree 为中枢，一套 Rust 代码原生驱动 MCP/CLI、wgpu 桌面、Native Island 与 crossterm 终端，覆盖 7 大平台。",
@@ -29,7 +29,7 @@
     "items": [
       {
         "id": "gpu",
-        "meta": "第 4 层 · WGPU · WGSL 与 SLANG · SPIR-V",
+        "meta": "第 4 层 · WGPU · WGSL · NAGA",
         "title": "硬件加速 GPU 渲染面",
         "slug": "backends",
         "kind": "gpu",
@@ -96,7 +96,7 @@
   "spacefarer": {
     "watermark": "零 WEBVIEW · AGENT-FIRST RUST · IRONSIDE 引擎 · ",
     "act1TagLeft": "+ 零运行时负担",
-    "act1TagRight": "AGENT KERNEL · WGPU · SLANG · CELLBUFFER",
+    "act1TagRight": "AGENT KERNEL · WGPU · WGSL · CELLBUFFER",
     "act1Title": "走出浏览器沙箱",
     "act1Body": "没有 HTML 解析器，没有 CSS 层叠树，也没有动辄吞噬数 GB 内存的隐藏 Chromium 进程。",
     "act1ScrollCue": "继续向下滚动",

@@ -54,8 +54,8 @@ describe("i18next JSON namespaces", () => {
       const serialized = JSON.stringify(bundle)
       expect(serialized).toContain("v0.6.0")
       expect(serialized).not.toContain("v0.4.")
-      expect(serialized).not.toContain("Slang")
-      expect(serialized).not.toContain("Ray Tracing")
+      expect(serialized).not.toMatch(/slang/i)
+      expect(serialized).not.toMatch(/ray tracing/i)
       expect(serialized).not.toContain("光追")
     }
   })
