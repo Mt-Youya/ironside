@@ -16,7 +16,8 @@ Ironside 是一个**面向人类与 AI Agent 双主体的 Rust-first 跨平台�
 
 - **Agent-First 无头内核**：模型无关、Sans-I/O 确定性 `Agent Kernel`（`ironside-kernel`），原生提供 `KernelApp`、类型化 `Action` 管线、乐观并发（`Revision`）、`EditLease`、默认拒绝 `Capability`、挂起审批 `Approval` 与可回放 `Action Log`
 - **统一语义树（Semantic Tree）**：单一语义真相源（稳定 `SemanticKey` 路径 + 8 大标准语义族），统一服务 AI Agent 观测、无头自动化、终端降级与无障碍树投影
-- **权威规范协议适配**：独立的 `ironside-protocol` 层承载 JSON Schema Draft 2020-12 契约校验、JSON-RPC 2.0 / MCP（`2025-03-26`）stdio 适配器以及标准化无头 CLI（`--json` + POSIX 退出码）
+- **权威规范协议适配**：独立的 `ironside-protocol` 层承载 JSON Schema Draft 2020-12 契约校验、无状态 JSON-RPC 2.0 / MCP（`2026-07-28`，向后兼容 `2025-03-26`）stdio / Unix socket / Streamable HTTP `/mcp` 适配器以及遵循 `clig.dev` 的无头 CLI（`--json` + 确定性退出码）
+- **统一 `is` CLI、开发者 MCP 与公开 Agent Skills**：纯 Rust 统一二进制 `is`（`crates/cli`，内置 `is mcp` 开发者 MCP `2026-07-28` 服务端）与符合 `agentskills.io/specification` 的根目录 `skills/`（支持 `npx skills add yundu-ai/ironside`）
 - **Rust First & No Web Runtime**：核心组件、响应式状态、Taffy 布局与事件分发均以 Rust 原生实现，零 HTML、CSS、DOM 或 WebView 依赖
 - **Renderer Independent**：组件模型、语义默认渲染映射面与 `RenderScene` 同具体 Renderer 解耦
 - **GPU First + Native Island**：默认采用 GPU 自绘（`wgpu` + `cosmic-text`），按需通过 Native View Island 混合原生控件
@@ -63,6 +64,13 @@ platform-shells/      # Android / iOS / HarmonyOS 原生薄壳模板（对接 Ap
 ## 快速开始
 
 ```bash
+# 统一 CLI（`is`）、MCP 2026-07-28 开发者服务与公开 Agent Skills
+cargo install --path crates/cli --locked
+is --json doctor
+is --json schema list
+is mcp --transport stdio
+npx skills add yundu-ai/ironside
+
 # 最小基础示例
 cargo run -p ironside-ui --example hello-world
 

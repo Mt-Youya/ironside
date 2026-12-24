@@ -1,3 +1,4 @@
+pub(crate) mod residue;
 pub(crate) mod version;
 
 #[cfg(test)]
@@ -12,6 +13,25 @@ use version::{ReleaseArgs, bump_workspace_cargo_toml};
 // Cross-checked before release so `cfg(target_os)`-gated Linux/Win32 host code does not silently
 // rot on macOS.
 const CROSS_CLIPPY_TARGETS: &[&str] = &["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"];
+const WASM_TARGETS: &[&str] = &["wasm32-unknown-unknown", "wasm32-wasip2"];
+const WASM_TIER_A_PACKAGES: &[&str] = &[
+    "-p",
+    "ironside-reactivity",
+    "-p",
+    "ironside-debug",
+    "-p",
+    "ironside-core",
+    "-p",
+    "ironside-kernel",
+    "-p",
+    "ironside-engine",
+    "-p",
+    "ironside-widget",
+    "-p",
+    "ironside-widget-macros",
+    "-p",
+    "ironside-protocol",
+];
 
 pub(crate) fn print_help() {
     println!(
@@ -75,12 +95,98 @@ fn run_quality_gates(root: &Path) -> Result<(), String> {
             ],
         )?;
     }
+    for target in WASM_TARGETS {
+        let mut args = vec!["clippy"];
+        args.extend_from_slice(WASM_TIER_A_PACKAGES);
+        args.extend_from_slice(&["--target", target, "--locked", "--", "-D", "warnings"]);
+        run_cmd(root, "cargo", &args)?;
+        run_cmd(
+            root,
+            "cargo",
+            &[
+                "clippy",
+                "-p",
+                "ironside-render-terminal",
+                "--target",
+                target,
+                "--locked",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        )?;
+    }
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "clippy",
+            "-p",
+            "ironside-ui",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--locked",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )?;
     run_cmd(root, "cargo", &["test", "--workspace", "--locked"])?;
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "test",
+            "-p",
+            "ironside-kernel",
+            "--features",
+            "sqlite-store,async-handle",
+            "--locked",
+        ],
+    )?;
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "test",
+            "-p",
+            "ironside-protocol",
+            "--features",
+            "http,otel,otel-otlp",
+            "--locked",
+        ],
+    )?;
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "test",
+            "-p",
+            "ironside-plugins",
+            "--features",
+            "wasm-sandbox",
+            "--locked",
+        ],
+    )?;
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "test",
+            "-p",
+            "ironside-platform",
+            "--features",
+            "a11y-accesskit,desktop-services",
+            "--locked",
+        ],
+    )?;
     run_cmd(
         root,
         "cargo",
         &["build", "-p", "ironside-ui", "--examples", "--locked"],
     )?;
+
+    residue::verify_workspace_release_residue(root)?;
 
     println!("\n[5/6] 执行 crates.io 打包干跑（不上传）...");
     run_cmd(

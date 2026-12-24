@@ -16,7 +16,8 @@ Ironside is a **Rust-first, zero-Web-runtime, cross-platform application and hyb
 
 - **Agent-First Headless Kernel**: Model-agnostic, Sans-I/O deterministic `Agent Kernel` (`ironside-kernel`) supporting `KernelApp`, typed `Action` pipelines, optimistic concurrency (`Revision`), `EditLease`, Default-Deny `Capability`, native `Approval`, and replayable `Action Log`.
 - **Unified Semantic Tree**: Single semantic source of truth (`Semantic Tree` with stable `SemanticKey` paths and 8 standard semantic node families) serving AI Agent observation, headless automation, terminal fallback, and accessibility projection.
-- **Standards-Based Protocol Adapters**: Dedicated `ironside-protocol` crate providing JSON Schema Draft 2020-12 contract validation, JSON-RPC 2.0 / MCP (`2025-03-26`) stdio adapter, and standardized headless CLI (`--json` + POSIX exit codes).
+- **Standards-Based Protocol Adapters**: Dedicated `ironside-protocol` crate providing JSON Schema Draft 2020-12 contract validation, stateless JSON-RPC 2.0 / MCP (`2026-07-28`, with `2025-03-26` fallback) over stdio, Unix socket, and Streamable HTTP `/mcp`, plus a `clig.dev`-aligned headless CLI (`--json` + POSIX exit codes).
+- **Unified CLI (`is`), Developer MCP & Agent Skills**: Standalone pure-Rust `is` CLI (`crates/cli`, built-in `is mcp` developer server) and open-standard `skills/` (`agentskills.io/specification`) installable via `npx skills add yundu-ai/ironside`.
 - **Rust First & No Web Runtime**: Components, reactive state, Taffy layout, hit testing, and event dispatch are built natively in Rust without HTML, CSS, DOM, or embedded WebView.
 - **Renderer Independent**: The component/widget model, `Semantic Tree` default surface mapping, and `RenderScene` are decoupled from concrete rendering backends.
 - **GPU First with Native Islands**: Defaults to custom GPU rendering (`wgpu` + `cosmic-text`) with opt-in Native View Islands for platform controls.
@@ -63,6 +64,13 @@ platform-shells/      # Thin native host shells for Android, iOS, and HarmonyOS 
 ## Quick Start
 
 ```bash
+# Unified CLI (`is`), MCP 2026-07-28 developer server, and Agent Skills
+cargo install --path crates/cli --locked
+is --json doctor
+is --json schema list
+is mcp --transport stdio
+npx skills add yundu-ai/ironside
+
 # Minimal hello-world example
 cargo run -p ironside-ui --example hello-world
 

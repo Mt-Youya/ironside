@@ -64,14 +64,51 @@ jobs:
       - name: Run test suite
         run: cargo test --workspace --locked
 
+      - name: Run optional-feature test suites (SQLite / HTTP / OTel / WASM Sandbox / AccessKit / Desktop Services)
+        run: |
+          cargo test -p ironside-kernel --features "sqlite-store,async-handle" --locked
+          cargo test -p ironside-protocol --features "http,otel,otel-otlp" --locked
+          cargo test -p ironside-plugins --features wasm-sandbox --locked
+          cargo test -p ironside-platform --features "a11y-accesskit,desktop-services" --locked
+          cargo test -p ironside-ui --features "a11y-accesskit,http,wasm-sandbox,desktop-services" --locked
+
       - name: Build all facade examples
         run: cargo build -p ironside-ui --examples --locked
 
       - name: Run facade example
         run: cargo run -p ironside-ui --example hello-world --locked
 
+      - name: Verify mobile offline contract & FFI symbol parity
+        run: bash platform-shells/scripts/check-mobile-env.sh --skip-cargo
+
       - name: Verify crates.io packaging
         run: cargo publish --workspace --dry-run --locked
+
+  native-desktop:
+    name: Native Desktop Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Clippy on native host
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run native platform, widget, and facade tests
+        run: |
+          cargo test -p ironside-platform --features "a11y-accesskit,desktop-services,desktop-menus,desktop-tray" --locked
+          cargo test -p ironside-engine -p ironside-widget -p ironside-render-terminal --locked
+          cargo test -p ironside-ui --lib --locked
 
   coverage:
     name: Rust Code Coverage (cargo-llvm-cov)

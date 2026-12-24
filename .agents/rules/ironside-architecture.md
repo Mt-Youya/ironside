@@ -1,17 +1,17 @@
 ---
 name: ironside-architecture
-description: Ironside 十三包扁平 Cargo Workspace 的五层单向依赖架构、功能模块划分、文件行数红线与测试门禁规范。在修改或新增 crates/ 下任何 Rust 代码时遵守。
+description: Ironside 十六包扁平 Cargo Workspace 的五层单向依赖架构、功能模块划分、文件行数红线与测试门禁规范。在修改或新增 crates/ 下任何 Rust 代码时遵守。
 ---
 
 # Ironside Rust 架构与编码规范（`crates/`）
 
-## 1. 十三包扁平 Workspace 与五层单向依赖
+## 1. 十六包扁平 Workspace 与五层单向依赖
 
-`crates/` 采用按功能域划分的扁平 Cargo Workspace（`members = ["crates/*"]`），无冗余中间分类目录。所有 Crate 严格遵守自上而下的五层单向依赖（详见 ADR-0013、ADR-0014 与 ADR-0015），严禁下层反向依赖上层，第 4 层各后端、平台、控件库、插件与协议层之间严禁横向依赖：
+`crates/` 采用按功能域划分的扁平 Cargo Workspace（`members = ["crates/*"]`），无冗余中间分类目录。所有 Crate 严格遵守自上而下的五层单向依赖（详见 ADR-0013、ADR-0014、ADR-0015、ADR-0019 与 ADR-0020），严禁下层反向依赖上层，第 4 层各后端、平台、控件库、插件与协议层之间严禁横向依赖：
 
-1. **第 1 层 — 独立响应式内核（`crates/reactivity` / `ironside-reactivity`）**：
-   - 零外部依赖、零内部依赖，按 ADR-002 可独立分发使用。
-   - 提供 `Signal`、`ReadSignal`、`WriteSignal`、`Observer` 与订阅管理。
+1. **第 1 层 — 独立响应式内核与零依赖调试原语**：
+   - `crates/reactivity`（`ironside-reactivity`）：默认零外部依赖、零内部依赖（仅开启 `debug` 时依赖 `ironside-debug`），按 ADR-002 可独立分发使用；提供 `Signal`、`ReadSignal`、`WriteSignal`、`Observer` 与订阅管理。
+   - `crates/debug`（`ironside-debug`）：零外部依赖、零内部依赖，提供 Debug Event 模型、Debug Sink trait、线程本地有界环形缓冲与零残留埋点宏（ADR-0019）。
 2. **第 2 层 — 共享核心协议层（`crates/core` / `ironside-core`）**：
    - 极简纯数据依赖（仅序列化基础类型；JSON Schema 导出通过可选 `schema` feature 隔离），按功能划分为子模块：`types`、`geometry`、`style`、`component`、`widget`、`scene`、`render`、`text`、`a11y`、`semantic`、`agent`。
    - 仅承载纯数据结构、样式值类型、统一 `Semantic Tree` 与 8 大标准语义族、`Actor`/`Action`/`Revision`/`EditLease`/`Capability`/`Approval` 协议、组件/Widget 协议、`RenderScene` 与 `Renderer` trait，禁止引入 Taffy、wgpu、winit、crossterm 或异步网络运行时等重依赖。
@@ -28,6 +28,8 @@ description: Ironside 十三包扁平 Cargo Workspace 的五层单向依赖架�
    - `crates/protocol`（`ironside-protocol`）：单向依赖 `ironside-core` 与 `ironside-kernel`，统一承载 JSON Schema Draft 2020-12 契约校验、JSON-RPC 2.0 本地 IPC、MCP 适配器与标准化无头 CLI 协议适配。
 5. **第 5 层 — 应用门面与工程工具层**：
    - `crates/ui`（`ironside-ui`）：统一装配各层能力，提供 `DesktopHost`、`AppController`、共享 `TodoApp` 与跨端示例（`examples/`）。
+   - `crates/devtools`（`ironside-devtools`）：可发布的调试 Sink、Perfetto Trace 导出、时间旅行回放、本地发现与 `ironside-inspector` TUI/CLI（ADR-0019）。
+   - `crates/cli`（`ironside-cli`，二进制名 `is`）：可发布的纯 Rust 统一 CLI（`clig.dev`）与 MCP `2026-07-28` 开发者服务端（`is mcp`，ADR-0020）；仅依赖已发布 crate，严禁依赖 `ironside-ui`。
    - `crates/xtask`（`ironside-xtask`）：零外部依赖的发布与门禁 CLI（`cargo release`）。
 
 ## 2. 文件组织与模块化规范
@@ -36,7 +38,9 @@ description: Ironside 十三包扁平 Cargo Workspace 的五层单向依赖架�
 - **子目录与测试命名**：
   - 同一职责的多文件模块放入独立子目录（`<module>/mod.rs` + 子文件），不要在父目录平铺多个带相同前缀的文件。
   - 子目录内针对主模块的单元测试拆分为同级 `tests.rs`（在 `mod.rs` 中声明 `#[cfg(test)] mod tests;`）；针对特定 `<file>.rs` 的测试命名为 `<file>_tests.rs`，严禁使用 `#[path = "..."]` 属性。
-- **规则真源**：仓库级 Agent 规则统一放在 `.agents/rules/*.md`，并通过相对路径软链接（`../../.agents/rules/<name>.md`）挂载到 `.claude/rules/`。
+- **规则与技能真源**：
+  - 仓库级 Agent 规则统一放在 `.agents/rules/*.md`，并通过相对路径软链接（`../../.agents/rules/<name>.md`）挂载到 `.claude/rules/`。
+  - 公开 Agent Skills 统一放在根目录 `skills/<name>/`（遵循 `agentskills.io/specification`），并通过相对路径软链接（`../skills`）挂载到 `.agents/skills` 与 `.claude/skills`。
 
 ## 3. 提交前必跑质量门禁
 
