@@ -13,7 +13,8 @@ pub use inspector::{cli as cli_commands, mcp as mcp_inspector, tui as inspector_
 pub use trace::{sink, time_travel};
 
 pub use attach::{
-    DebugModeConfig, DebugModeGuard, DiscoveryEntry, DiscoveryRegistry, flush_frame,
+    DebugModeConfig, DebugModeGuard, DiscoveryEntry, DiscoveryRegistry, LocalAttachSession,
+    active_inspector_count, clear_ui_snapshot, flush_frame, has_active_inspector,
     highlighted_widget, is_process_alive, latest_ui_snapshot, publish_ui_snapshot,
     query_live_endpoint, query_live_endpoint_with_params, send_raw_jsonrpc_to_endpoint,
     set_highlighted_widget,
@@ -23,8 +24,9 @@ pub use doctor::{
     TreeDoctor, UiDebugSnapshot, UiNodeSnapshot, capture_ui_snapshot, explain_frame,
 };
 pub use inspector::{
-    InspectorApp, InspectorRpcState, InspectorViewData, URI_DEBUG_DOCTOR, URI_DEBUG_EVENTS,
-    URI_DEBUG_FRAMES, URI_DEBUG_SUMMARY, URI_DEBUG_TREE, handle_inspector_jsonrpc,
+    CapturedFrameSnapshot, InspectorApp, InspectorRpcState, InspectorViewData, URI_DEBUG_DOCTOR,
+    URI_DEBUG_EVENTS, URI_DEBUG_FRAMES, URI_DEBUG_SUMMARY, URI_DEBUG_TREE, clear_captured_frame,
+    encode_base64, handle_inspector_jsonrpc, latest_captured_frame, publish_captured_frame,
     render_inspector_headless,
 };
 pub use ironside_debug;

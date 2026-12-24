@@ -36,11 +36,14 @@ impl GpuRenderer {
         );
         self.text_state.begin_frame();
         self.clip_pool.begin_frame();
+        self.buffer_pool.begin_frame();
+        self.layer_state.begin_frame();
         self.layer_state
             .ensure_main_msaa(&self.device, target_w, target_h);
 
         let is_srgb = self.target_format.is_srgb();
-        let mut pending = PendingDraws::new();
+        let mut pending = std::mem::replace(&mut self.pending_draws, PendingDraws::new());
+        pending.clear();
         let mut clip_stack: Vec<Option<ClipEntry>> = vec![Some(ClipEntry {
             scissor: ScissorRect::full(target_w, target_h),
             rounded_clips: ClipUniform::empty(),
@@ -399,6 +402,7 @@ impl GpuRenderer {
             &self.device,
             &self.queue,
             &self.rect_pipeline,
+            &mut self.buffer_pool,
             &mut self.clip_pool,
             &self.text_state,
             &self.image_state,
@@ -409,5 +413,6 @@ impl GpuRenderer {
             &mut pending,
             true,
         );
+        self.pending_draws = pending;
     }
 }

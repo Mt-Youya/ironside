@@ -8,9 +8,10 @@ use crate::text::{GlyphInstance, TextPipelineState};
 
 use super::GpuRenderer;
 use super::batch::{ClipEntry, apply_rect_transform, is_valid_positive_rect, resolve_radii};
+use super::buffer_pool::InstanceBufferPool;
 use super::clip::ClipUniformPool;
 use super::layer::{LayerInstance, LayerPipelineState};
-use super::pipeline::{DrawBatch, RectInstance, ScissorRect, upload_vertex_slice};
+use super::pipeline::{DrawBatch, RectInstance, ScissorRect};
 
 pub(super) enum LayerFrame {
     Skipped,
@@ -80,11 +81,25 @@ pub(super) fn resolve_views<'a>(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundPipeline {
+    Rects,
+    Glyphs,
+    Images,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundGroup1 {
+    GlyphPage(usize),
+    Image(ironside_core::scene::ImageId),
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn flush_pending(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     rect_pipeline: &wgpu::RenderPipeline,
+    buffer_pool: &mut InstanceBufferPool,
     clip_pool: &mut ClipUniformPool,
     text_state: &TextPipelineState,
     image_state: &ImagePipelineState,
@@ -100,9 +115,22 @@ pub(super) fn flush_pending(
     }
 
     clip_pool.upload(device, queue);
-    let rect_buf = upload_vertex_slice(device, queue, "ironside-rect-instances", &pending.rects);
-    let glyph_buf = upload_vertex_slice(device, queue, "ironside-glyph-instances", &pending.glyphs);
-    let image_buf = upload_vertex_slice(device, queue, "ironside-image-instances", &pending.images);
+    let rect_range = buffer_pool
+        .rects
+        .write(device, queue, &pending.rects)
+        .map(|(_, off, len)| off..(off + len));
+    let glyph_range = buffer_pool
+        .glyphs
+        .write(device, queue, &pending.glyphs)
+        .map(|(_, off, len)| off..(off + len));
+    let image_range = buffer_pool
+        .images
+        .write(device, queue, &pending.images)
+        .map(|(_, off, len)| off..(off + len));
+
+    let rect_buf = buffer_pool.rects.buffer();
+    let glyph_buf = buffer_pool.glyphs.buffer();
+    let image_buf = buffer_pool.images.buffer();
 
     let load_op = if target.cleared {
         wgpu::LoadOp::Load
@@ -129,6 +157,11 @@ pub(super) fn flush_pending(
     });
 
     let clip_bg = clip_pool.bind_group();
+    let mut cur_pipeline: Option<BoundPipeline> = None;
+    let mut cur_clip_slot: Option<u32> = None;
+    let mut cur_group1: Option<BoundGroup1> = None;
+    let mut cur_scissor: Option<ScissorRect> = None;
+
     for batch in &pending.batches {
         match *batch {
             DrawBatch::Rects {
@@ -137,11 +170,21 @@ pub(super) fn flush_pending(
                 start,
                 count,
             } => {
-                if let Some(buf) = &rect_buf {
-                    pass.set_pipeline(rect_pipeline);
-                    pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
-                    pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+                if let (Some(buf), Some(range)) = (rect_buf, rect_range.clone()) {
+                    if cur_pipeline != Some(BoundPipeline::Rects) {
+                        pass.set_pipeline(rect_pipeline);
+                        pass.set_vertex_buffer(0, buf.slice(range));
+                        cur_pipeline = Some(BoundPipeline::Rects);
+                        cur_group1 = None;
+                    }
+                    if cur_clip_slot != Some(clip_slot) {
+                        pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
+                        cur_clip_slot = Some(clip_slot);
+                    }
+                    if cur_scissor != Some(scissor) {
+                        pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+                        cur_scissor = Some(scissor);
+                    }
                     pass.draw(0..6, start..(start + count));
                 }
             }
@@ -152,12 +195,29 @@ pub(super) fn flush_pending(
                 start,
                 count,
             } => {
-                if let (Some(buf), Some(bg)) = (&glyph_buf, text_state.bind_group_for_page(page)) {
-                    pass.set_pipeline(text_state.pipeline());
-                    pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
-                    pass.set_bind_group(1, bg, &[]);
-                    pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+                if let (Some(buf), Some(range), Some(bg)) = (
+                    glyph_buf,
+                    glyph_range.clone(),
+                    text_state.bind_group_for_page(page),
+                ) {
+                    if cur_pipeline != Some(BoundPipeline::Glyphs) {
+                        pass.set_pipeline(text_state.pipeline());
+                        pass.set_vertex_buffer(0, buf.slice(range));
+                        cur_pipeline = Some(BoundPipeline::Glyphs);
+                        cur_group1 = None;
+                    }
+                    if cur_clip_slot != Some(clip_slot) {
+                        pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
+                        cur_clip_slot = Some(clip_slot);
+                    }
+                    if cur_group1 != Some(BoundGroup1::GlyphPage(page)) {
+                        pass.set_bind_group(1, bg, &[]);
+                        cur_group1 = Some(BoundGroup1::GlyphPage(page));
+                    }
+                    if cur_scissor != Some(scissor) {
+                        pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+                        cur_scissor = Some(scissor);
+                    }
                     pass.draw(0..6, start..(start + count));
                 }
             }
@@ -168,12 +228,29 @@ pub(super) fn flush_pending(
                 start,
                 count,
             } => {
-                if let (Some(buf), Some(bg)) = (&image_buf, image_state.bind_group(image_id)) {
-                    pass.set_pipeline(image_state.pipeline());
-                    pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
-                    pass.set_bind_group(1, bg, &[]);
-                    pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+                if let (Some(buf), Some(range), Some(bg)) = (
+                    image_buf,
+                    image_range.clone(),
+                    image_state.bind_group(image_id),
+                ) {
+                    if cur_pipeline != Some(BoundPipeline::Images) {
+                        pass.set_pipeline(image_state.pipeline());
+                        pass.set_vertex_buffer(0, buf.slice(range));
+                        cur_pipeline = Some(BoundPipeline::Images);
+                        cur_group1 = None;
+                    }
+                    if cur_clip_slot != Some(clip_slot) {
+                        pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
+                        cur_clip_slot = Some(clip_slot);
+                    }
+                    if cur_group1 != Some(BoundGroup1::Image(image_id)) {
+                        pass.set_bind_group(1, bg, &[]);
+                        cur_group1 = Some(BoundGroup1::Image(image_id));
+                    }
+                    if cur_scissor != Some(scissor) {
+                        pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+                        cur_scissor = Some(scissor);
+                    }
                     pass.draw(0..6, start..(start + count));
                 }
             }
@@ -252,6 +329,7 @@ impl GpuRenderer {
                 &self.device,
                 &self.queue,
                 &self.rect_pipeline,
+                &mut self.buffer_pool,
                 &mut self.clip_pool,
                 &self.text_state,
                 &self.image_state,
@@ -271,6 +349,7 @@ impl GpuRenderer {
                             &self.device,
                             &self.queue,
                             encoder,
+                            &mut self.buffer_pool.layers,
                             src_tex,
                             main_view,
                             target_w,
@@ -288,6 +367,7 @@ impl GpuRenderer {
                         &self.device,
                         &self.queue,
                         encoder,
+                        &mut self.buffer_pool.layers,
                         slot_idx,
                         target_w,
                         target_h,
@@ -307,6 +387,7 @@ impl GpuRenderer {
                 &self.device,
                 &self.queue,
                 &self.rect_pipeline,
+                &mut self.buffer_pool,
                 &mut self.clip_pool,
                 &self.text_state,
                 &self.image_state,
@@ -365,6 +446,7 @@ impl GpuRenderer {
                     &self.device,
                     &self.queue,
                     &self.rect_pipeline,
+                    &mut self.buffer_pool,
                     &mut self.clip_pool,
                     &self.text_state,
                     &self.image_state,
@@ -392,6 +474,7 @@ impl GpuRenderer {
                         &self.device,
                         &self.queue,
                         encoder,
+                        &mut self.buffer_pool.layers,
                         pool_idx,
                         dst_view,
                         dst_resolve,

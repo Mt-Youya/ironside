@@ -16,47 +16,53 @@ Ironside 是一个**面向人类与 AI Agent 双主体的 Rust-first 跨平台�
 
 - **Agent-First 无头内核**：模型无关、Sans-I/O 确定性 `Agent Kernel`（`ironside-kernel`），原生提供 `KernelApp`、类型化 `Action` 管线、乐观并发（`Revision`）、`EditLease`、默认拒绝 `Capability`、挂起审批 `Approval` 与可回放 `Action Log`
 - **统一语义树（Semantic Tree）**：单一语义真相源（稳定 `SemanticKey` 路径 + 8 大标准语义族），统一服务 AI Agent 观测、无头自动化、终端降级与无障碍树投影
-- **权威规范协议适配**：独立的 `ironside-protocol` 层承载 JSON Schema Draft 2020-12 契约校验、无状态 JSON-RPC 2.0 / MCP（`2026-07-28`，向后兼容 `2025-03-26`）stdio / Unix socket / Streamable HTTP `/mcp` 适配器以及遵循 `clig.dev` 的无头 CLI（`--json` + 确定性退出码）
+- **权威规范协议适配**：独立的 `ironside-protocol` 层承载 JSON Schema Draft 2020-12 契约校验、无状态 JSON-RPC 2.0 / MCP（`2026-07-28`，向后兼容 `2025-03-26`）stdio / Unix socket / Win32 Named Pipe / Streamable HTTP `/mcp` 适配器以及遵循 `clig.dev` 的无头 CLI（`--json` + 确定性退出码）
 - **统一 `is` CLI、开发者 MCP 与公开 Agent Skills**：纯 Rust 统一二进制 `is`（`crates/cli`，内置 `is mcp` 开发者 MCP `2026-07-28` 服务端）与符合 `agentskills.io/specification` 的根目录 `skills/`（支持 `npx skills add yundu-ai/ironside`）
 - **Rust First & No Web Runtime**：核心组件、响应式状态、Taffy 布局与事件分发均以 Rust 原生实现，零 HTML、CSS、DOM 或 WebView 依赖
 - **Renderer Independent**：组件模型、语义默认渲染映射面与 `RenderScene` 同具体 Renderer 解耦
 - **GPU First + Native Island**：默认采用 GPU 自绘（`wgpu` + `cosmic-text`），按需通过 Native View Island 混合原生控件
 - **Terminal Is First-class**：独立的 Terminal Cell Renderer 后端（`crossterm` + `CellBuffer`），支持外部异步唤醒同步
-- **清晰分层模块化**：13 包扁平 Cargo Workspace，严格五层单向依赖
+- **清晰分层模块化**：16 包扁平 Cargo Workspace（v0.6.0），严格五层单向依赖
 - **Plugin System**：正式的运行期插件协议、清单模型与统一的默认拒绝 `Capability` 治理
 
 ## 目标平台
 
-| 平台                 | 状态         | Renderer                        |
-| -------------------- | ------------ | ------------------------------- |
-| Headless / CLI / MCP | Experimental | Agent Kernel + Protocol Adapter |
-| Windows              | Experimental | GPU / Native                    |
-| macOS                | Experimental | GPU / Native                    |
-| Linux                | Experimental | GPU / Native                    |
-| Android              | Experimental | GPU / Native                    |
-| iOS                  | Experimental | GPU / Native                    |
-| HarmonyOS            | Experimental | GPU / ArkUI                     |
-| Terminal             | Experimental | Terminal Cell                   |
+完整实证能力矩阵（`Verified` / `Partial` / `Scaffold` / `Unsupported`）见 [FEATURE_MATRIX.md](FEATURE_MATRIX.md)。
+
+| 平台                 | 状态     | Renderer                        |
+| -------------------- | -------- | ------------------------------- |
+| Headless / CLI / MCP | Verified | Agent Kernel + Protocol Adapter |
+| Windows              | Verified | GPU / Native                    |
+| macOS                | Verified | GPU / Native                    |
+| Linux                | Verified | GPU / Native                    |
+| Terminal             | Verified | Terminal Cell                   |
+| WebAssembly (Tier A) | Verified | Headless / Terminal Cell        |
+| Android              | Scaffold | GPU / Native（C-FFI 原生薄壳）  |
+| iOS                  | Scaffold | GPU / Native（C-FFI 原生薄壳）  |
+| HarmonyOS            | Scaffold | GPU / ArkUI（NAPI 原生薄壳）    |
 
 ## 项目结构
 
-按功能域组织的 13 包扁平 Cargo Workspace（五层单向依赖，详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
+按功能域组织的 16 包扁平 Cargo Workspace（五层单向依赖，详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
 
 ```text
 crates/
-├── reactivity/       # 第 1 层 · ironside-reactivity：独立零依赖响应式内核（Signal / Observer）
+├── reactivity/       # 第 1 层 · ironside-reactivity：独立零依赖响应式内核（Signal / Memo / Effect / Scope）
+├── debug/            # 第 1 层 · ironside-debug：零依赖调试事件、环形缓冲与零残留埋点宏
 ├── core/             # 第 2 层 · ironside-core：纯数据与协议内核（types / geometry / style / component / widget / scene / render / text / a11y / semantic / agent）
 ├── kernel/           # 第 3 层 · ironside-kernel：Sans-I/O 无头 Agent Kernel、Semantic Tree、Action/Revision/EditLease/Capability/Approval/Action Log
-├── engine/           # 第 3 层 · ironside-engine：核心引擎（runtime、Taffy layout、Hit Test、SceneBuilder、memory_renderer）
-├── platform/         # 第 4 层 · ironside-platform：平台宿主（winit、Window、Surface、Native View Island）
-├── render-gpu/       # 第 4 层 · ironside-render-gpu：wgpu + cosmic-text GPU 自绘渲染后端
+├── engine/           # 第 3 层 · ironside-engine：核心引擎（runtime、组件持久状态、Taffy layout、Hit Test、SceneBuilder、memory_renderer）
+├── platform/         # 第 4 层 · ironside-platform：平台宿主（可选 winit-host、Window、Surface、Native View Island、桌面系统服务）
+├── render-gpu/       # 第 4 层 · ironside-render-gpu：wgpu（WGSL）+ cosmic-text GPU 自绘渲染后端
 ├── render-terminal/  # 第 4 层 · ironside-render-terminal：crossterm 独立终端 Cell 渲染后端
 ├── widget/           # 第 4 层 · ironside-widget：标准 UI 控件库与 Semantic Tree 默认渲染映射（semantic_surface）
 ├── widget-macros/    # 第 4 层 · ironside-widget-macros：声明式界面过程宏（仅编译期依赖）
 ├── plugins/          # 第 4 层 · ironside-plugins：插件协议、清单模型与统一 Capability 运行时
-├── protocol/         # 第 4 层 · ironside-protocol：JSON Schema Draft 2020-12 校验、JSON-RPC 2.0 / MCP 适配与无头 CLI
+├── protocol/         # 第 4 层 · ironside-protocol：JSON Schema Draft 2020-12 校验、JSON-RPC 2.0 / MCP 2026-07-28 适配与无头 CLI
 ├── ui/               # 第 5 层 · ironside-ui：应用开发者统一门面（DesktopHost / AppController / TodoKernelApp / 示例）
-└── xtask/            # 第 5 层 · ironside-xtask：内部维护与一键发版 CLI（cargo release）
+├── devtools/         # 第 5 层 · ironside-devtools：Debug Mode Sink、Perfetto 导出、TreeDoctor、时间旅行回放与 Unix/Named-Pipe 本地 Inspector
+├── cli/              # 第 5 层 · ironside-cli（`is`）：统一开发者 CLI 与 MCP 2026-07-28 开发者服务
+└── xtask/            # 第 5 层 · ironside-xtask：内部维护、分层拓扑守卫与一键发版 CLI（cargo release）
 
 platform-shells/      # Android / iOS / HarmonyOS 原生薄壳模板（对接 AppController）
 ```

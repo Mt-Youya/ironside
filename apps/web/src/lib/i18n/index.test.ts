@@ -49,13 +49,14 @@ describe("i18next JSON namespaces", () => {
     expect(resources["zh-CN"].home.crates.items.filter((item) => item.published)).toHaveLength(10)
   })
 
-  it("stays aligned on v0.4.0 across English and Simplified Chinese bundles", () => {
+  it("stays aligned on v0.6.0 across English and Simplified Chinese bundles", () => {
     for (const bundle of [resources.en, resources["zh-CN"]]) {
       const serialized = JSON.stringify(bundle)
-      expect(serialized).toContain("v0.4.0")
-      expect(serialized).not.toContain("v0.3.")
-      expect(serialized).not.toContain("9 crates")
-      expect(serialized).not.toContain("ADR-012")
+      expect(serialized).toContain("v0.6.0")
+      expect(serialized).not.toContain("v0.4.")
+      expect(serialized).not.toContain("Slang")
+      expect(serialized).not.toContain("Ray Tracing")
+      expect(serialized).not.toContain("光追")
     }
   })
 

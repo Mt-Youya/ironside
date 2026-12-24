@@ -1,5 +1,6 @@
 mod batch;
 mod blur;
+mod buffer_pool;
 mod clip;
 pub(crate) mod color;
 mod effects;
@@ -7,7 +8,9 @@ mod encode;
 mod layer;
 mod pass;
 mod pipeline;
+mod present;
 mod readback;
+mod targets;
 
 use ironside_core::geometry::Size;
 use ironside_core::render::Renderer;
@@ -20,9 +23,11 @@ use crate::surface::{SurfaceLifecycle, SurfaceState};
 use crate::text::TextPipelineState;
 #[cfg(feature = "vector")]
 use crate::vector::VectorRasterizer;
+use buffer_pool::InstanceBufferPool;
 use clip::ClipUniformPool;
 use color::{negotiate_sample_count, select_surface_format};
 use layer::LayerPipelineState;
+use pass::PendingDraws;
 use pipeline::{create_rect_pipeline, create_shader_module, request_adapter, request_device};
 
 struct ActiveSurface {
@@ -38,6 +43,8 @@ pub struct GpuRenderer {
     target_format: wgpu::TextureFormat,
     sample_count: u32,
     clip_pool: ClipUniformPool,
+    buffer_pool: InstanceBufferPool,
+    pending_draws: PendingDraws,
     rect_pipeline: wgpu::RenderPipeline,
     text_state: TextPipelineState,
     image_state: ImagePipelineState,
@@ -263,6 +270,8 @@ impl GpuRenderer {
             target_format,
             sample_count,
             clip_pool,
+            buffer_pool: InstanceBufferPool::new(),
+            pending_draws: PendingDraws::new(),
             rect_pipeline,
             text_state,
             image_state,
@@ -283,95 +292,19 @@ impl GpuRenderer {
         self.sample_count
     }
 
-    /// Reconfigures the surface for a new logical size or scale factor and marks a full redraw.
-    pub fn resize(&mut self, logical_size: Size<f32>, scale_factor: f32) {
-        self.lifecycle.begin_resize(logical_size, scale_factor);
-        self.reconfigure_surface_if_active();
+    /// Returns total GPU buffer allocations performed by the persistent instance buffer pool.
+    pub fn instance_buffer_alloc_count(&self) -> u64 {
+        self.buffer_pool.total_alloc_count()
     }
 
-    /// Suspends surface submission while minimized or backgrounded.
-    pub fn pause(&mut self) {
-        self.lifecycle.pause();
+    /// Returns the number of currently resident offscreen layer slots.
+    pub fn active_layer_slot_count(&self) -> usize {
+        self.layer_state.active_layer_slot_count()
     }
 
-    /// Resumes rendering after minimization or backgrounding, reconfiguring the surface for a full redraw.
-    pub fn resume(&mut self, logical_size: Size<f32>, scale_factor: f32) {
-        self.lifecycle.begin_resume(logical_size, scale_factor);
-        self.reconfigure_surface_if_active();
-    }
-
-    /// Recovers from a lost or outdated surface by reconfiguring it and marking a full redraw.
-    pub fn handle_surface_lost(&mut self) {
-        self.lifecycle.mark_lost();
-        self.reconfigure_surface_if_active();
-    }
-
-    /// Presents `scene` to the active surface; returns `Ok(false)` without error when paused or timed out.
-    pub fn render_to_surface(&mut self, scene: &RenderScene) -> Result<bool, Error> {
-        if self.lifecycle.state() == SurfaceState::Paused {
-            return Ok(false);
-        }
-        if self.lifecycle.state() != SurfaceState::Ready {
-            self.reconfigure_surface_if_active();
-        }
-        if self.lifecycle.state() != SurfaceState::Ready {
-            return Ok(false);
-        }
-
-        let (output, supports_copy_src) = {
-            let Some(active) = self.surface.as_ref() else {
-                return Err(Error::RenderError(
-                    "render_to_surface called on headless GpuRenderer".into(),
-                ));
-            };
-            let copy_src = active.supports_copy_src;
-            let frame = match active.surface.get_current_texture() {
-                Ok(frame) => frame,
-                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                    self.handle_surface_lost();
-                    let active = self.surface.as_ref().expect("surface exists");
-                    active.surface.get_current_texture().map_err(|err| {
-                        Error::RenderError(format!("surface recovery failed: {err}"))
-                    })?
-                }
-                Err(wgpu::SurfaceError::Timeout) => return Ok(false),
-                Err(err) => {
-                    return Err(Error::RenderError(format!("surface acquire failed: {err}")));
-                }
-            };
-            (frame, copy_src)
-        };
-
-        let view = output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let (width, height) = self.lifecycle.physical_size().unwrap_or((1, 1));
-        let scale = self.lifecycle.scale_factor();
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("ironside-surface-encoder"),
-            });
-        let main_tex = supports_copy_src.then_some(&output.texture);
-        self.encode_scene(&mut encoder, &view, main_tex, scene, width, height, scale);
-        self.queue.submit(std::iter::once(encoder.finish()));
-        output.present();
-        self.lifecycle.mark_rendered();
-        Ok(true)
-    }
-
-    fn reconfigure_surface_if_active(&mut self) {
-        let Some((w, h)) = self.lifecycle.physical_size() else {
-            self.lifecycle.pause();
-            return;
-        };
-        if let Some(active) = self.surface.as_mut() {
-            active.config.width = w;
-            active.config.height = h;
-            active.surface.configure(&self.device, &active.config);
-        }
-        self.lifecycle.finish_reconfigure();
+    /// Returns `(hits, misses)` for the bounded text shaping LRU cache.
+    pub fn text_shaping_cache_stats(&self) -> (u64, u64) {
+        self.text_state.shaping_cache_stats()
     }
 
     /// Registers additional in-memory TTF/OTF font bytes with the text rasterizer.

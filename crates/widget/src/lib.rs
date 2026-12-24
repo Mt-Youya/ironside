@@ -1,6 +1,7 @@
 //! Standard UI component library and `SemanticTree` surface projection for Ironside (ADR-0015).
 
 pub mod controls;
+pub mod ergonomics;
 pub mod semantic_surface;
 pub mod surface_app;
 pub mod test_seam;
@@ -21,8 +22,12 @@ pub use controls::{
     highlight_code_line, max_scroll_offset, parse_inline_spans, parse_markdown_blocks,
     visible_row_range,
 };
+pub use ergonomics::{
+    Interactive, col, interactive, on_click, on_event, row, spacer, spacer_px, stack,
+};
 pub use ironside_core::component::{WidgetNode, WidgetSemantics};
 pub use ironside_core::rich_text::{TextSpan, TextSpanStyle, rich_text_plain};
+pub use ironside_core::style::Style;
 pub use ironside_widget_macros;
 pub use ironside_widget_macros::ui;
 

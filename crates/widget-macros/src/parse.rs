@@ -44,14 +44,31 @@ pub(crate) enum UiNode {
         attrs: Vec<UiAttr>,
         children: Vec<UiChild>,
     },
+    Row {
+        attrs: Vec<UiAttr>,
+        children: Vec<UiChild>,
+    },
+    Col {
+        attrs: Vec<UiAttr>,
+        children: Vec<UiChild>,
+    },
+    Stack {
+        attrs: Vec<UiAttr>,
+        children: Vec<UiChild>,
+    },
+    Spacer {
+        size: Option<Expr>,
+        attrs: Vec<UiAttr>,
+    },
     NodeExpr(Expr),
 }
 
 pub(crate) enum UiAttr {
     Style(Expr),
     Semantics(Expr),
-    OnEvent { ctx: Ident, handler: Expr },
-    Focusable { ctx: Ident, value: Expr },
+    OnEvent { ctx: Option<Ident>, handler: Expr },
+    OnClick { handler: Expr },
+    Focusable { ctx: Option<Ident>, value: Expr },
 }
 
 pub(crate) struct MatchArm {
@@ -200,10 +217,37 @@ impl Parse for UiNode {
                 let (attrs, children) = parse_block_items(&content, true)?;
                 Ok(Self::Container { attrs, children })
             }
+            "row" => {
+                let content;
+                braced!(content in input);
+                let (attrs, children) = parse_block_items(&content, true)?;
+                Ok(Self::Row { attrs, children })
+            }
+            "col" => {
+                let content;
+                braced!(content in input);
+                let (attrs, children) = parse_block_items(&content, true)?;
+                Ok(Self::Col { attrs, children })
+            }
+            "stack" => {
+                let content;
+                braced!(content in input);
+                let (attrs, children) = parse_block_items(&content, true)?;
+                Ok(Self::Stack { attrs, children })
+            }
+            "spacer" => {
+                let size = if input.peek(syn::token::Paren) {
+                    Some(parse_single_paren_expr(input, ident.span())?)
+                } else {
+                    None
+                };
+                let attrs = parse_optional_attr_block(input)?;
+                Ok(Self::Spacer { size, attrs })
+            }
             other => Err(syn::Error::new(
                 ident.span(),
                 format!(
-                    "unknown `ui!` element `{other}`; expected one of `container`, `text`, `rich_text`, `image`, `vector_graphic`, `overlay`, `empty`, `placeholder`, `component`, `keyed_component`, or `(node_expr)`"
+                    "unknown `ui!` element `{other}`; expected one of `container`, `row`, `col`, `stack`, `spacer`, `text`, `rich_text`, `image`, `vector_graphic`, `overlay`, `empty`, `placeholder`, `component`, `keyed_component`, or `(node_expr)`"
                 ),
             )),
         }
@@ -328,17 +372,30 @@ fn parse_attr(input: ParseStream<'_>) -> Result<UiAttr> {
             Ok(UiAttr::Semantics(expr))
         }
         "on_event" => {
-            let content;
-            parenthesized!(content in input);
-            let ctx: Ident = content.parse()?;
+            let ctx = if input.peek(syn::token::Paren) {
+                let content;
+                parenthesized!(content in input);
+                Some(content.parse::<Ident>()?)
+            } else {
+                None
+            };
             let _: Token![:] = input.parse()?;
             let handler: Expr = input.parse()?;
             Ok(UiAttr::OnEvent { ctx, handler })
         }
+        "on_click" => {
+            let _: Token![:] = input.parse()?;
+            let handler: Expr = input.parse()?;
+            Ok(UiAttr::OnClick { handler })
+        }
         "focusable" => {
-            let content;
-            parenthesized!(content in input);
-            let ctx: Ident = content.parse()?;
+            let ctx = if input.peek(syn::token::Paren) {
+                let content;
+                parenthesized!(content in input);
+                Some(content.parse::<Ident>()?)
+            } else {
+                None
+            };
             let _: Token![:] = input.parse()?;
             let value: Expr = input.parse()?;
             Ok(UiAttr::Focusable { ctx, value })
@@ -346,7 +403,7 @@ fn parse_attr(input: ParseStream<'_>) -> Result<UiAttr> {
         other => Err(syn::Error::new(
             ident.span(),
             format!(
-                "unknown `ui!` attribute `{other}`; expected `style`, `semantics`, `on_event(ctx)`, or `focusable(ctx)`"
+                "unknown `ui!` attribute `{other}`; expected `style`, `semantics`, `on_click`, `on_event`, `on_event(ctx)`, `focusable`, or `focusable(ctx)`"
             ),
         )),
     }

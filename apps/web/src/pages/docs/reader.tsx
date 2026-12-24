@@ -147,7 +147,7 @@ export function Reader({ slug }: { slug: string }) {
             <div className="flex flex-col gap-3">
               <div className="flex items-center gap-2">
                 <Badge variant="accent">{page.tag}</Badge>
-                <Badge variant="secondary">v0.4.0</Badge>
+                <Badge variant="secondary">v0.6.0</Badge>
               </div>
               <h1 className="text-[clamp(30px,2.2vw+22px,44px)] leading-[1.1] font-medium tracking-tight">
                 {page.title}

@@ -5,6 +5,7 @@ use std::time::Instant;
 use ironside_core::component::Component;
 use ironside_core::types::Error;
 use ironside_engine::runtime::Modifiers as KeyModifiers;
+use ironside_platform::desktop_services::query_system_visual_preferences;
 use ironside_platform::{
     DesktopNativeViewHost, NativeIslandManager, WindowConfig, WindowController, WindowHandle,
     map_winit_modifiers,
@@ -64,6 +65,19 @@ where
 }
 
 impl<E: Send + 'static> WinitRunner<E> {
+    fn dispatch_primary_hook(
+        &mut self,
+        f: impl FnOnce(&mut HostExtensionHooks<E>, &mut DesktopApp) -> bool,
+    ) {
+        if let Some(primary) = self.table.primary_handle()
+            && let Some(win) = self.table.get_mut_by_handle(primary)
+            && f(&mut self.hooks, &mut win.app)
+        {
+            win.window.request_redraw();
+            win.sync_a11y_if_active();
+        }
+    }
+
     fn sync_control_flow(&self, event_loop: &ActiveEventLoop) {
         if let Some(deadline) = self.table.earliest_deadline() {
             event_loop.set_control_flow(ControlFlow::WaitUntil(self.started_at + deadline));
@@ -192,7 +206,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
         };
         let handle = self.table.allocate_handle();
 
-        let host_window = match HostWindow::create(
+        let mut host_window = match HostWindow::create(
             event_loop,
             CreateWindowParams {
                 handle,
@@ -214,6 +228,12 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
             }
         };
 
+        if let Some(hook) = self.hooks.on_visual_preferences.as_mut() {
+            let prefs = query_system_visual_preferences();
+            if hook(prefs, &mut host_window.app) {
+                host_window.window.request_redraw();
+            }
+        }
         if let Some(hook) = self.hooks.on_window_ready.as_mut() {
             hook(&host_window.controller, self.proxy.clone());
         }
@@ -245,6 +265,35 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
             }
             DesktopWakeEvent::WindowCommand(cmd) => {
                 self.handle_window_command(event_loop, cmd);
+            }
+            DesktopWakeEvent::MenuItemClicked(item_id) => {
+                self.dispatch_primary_hook(|hooks, app| {
+                    hooks
+                        .on_menu_event
+                        .as_mut()
+                        .is_some_and(|h| h(item_id, app))
+                });
+            }
+            DesktopWakeEvent::TrayIconClicked => {
+                self.dispatch_primary_hook(|hooks, app| {
+                    hooks.on_tray_event.as_mut().is_some_and(|h| h(app))
+                });
+            }
+            DesktopWakeEvent::GlobalHotkeyTriggered(hotkey_id) => {
+                self.dispatch_primary_hook(|hooks, app| {
+                    hooks
+                        .on_global_hotkey
+                        .as_mut()
+                        .is_some_and(|h| h(hotkey_id, app))
+                });
+            }
+            DesktopWakeEvent::VisualPreferencesChanged(prefs) => {
+                self.dispatch_primary_hook(|hooks, app| {
+                    hooks
+                        .on_visual_preferences
+                        .as_mut()
+                        .is_some_and(|h| h(prefs, app))
+                });
             }
             DesktopWakeEvent::Custom(custom) => {
                 if let Some(mut hook) = self.hooks.on_multi_window_event.take() {
@@ -317,6 +366,13 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
             }
             WindowEvent::ThemeChanged(theme) => {
                 set_system_color_scheme(map_winit_theme(theme));
+                if let Some(hook) = self.hooks.on_visual_preferences.as_mut()
+                    && let Some(primary) = self.table.primary_handle()
+                    && let Some(win) = self.table.get_mut_by_handle(primary)
+                {
+                    let prefs = query_system_visual_preferences();
+                    let _ = hook(prefs, &mut win.app);
+                }
                 self.table.flush_all();
             }
             WindowEvent::ModifiersChanged(mods) => {
@@ -424,6 +480,13 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(mgr) = self.hooks.global_hotkeys.as_mut() {
+            for ev in mgr.poll_events() {
+                self.dispatch_primary_hook(|h, app| {
+                    h.on_global_hotkey.as_mut().is_some_and(|cb| cb(ev.id, app))
+                });
+            }
+        }
         let elapsed = self.started_at.elapsed();
         for win in self.table.values_mut() {
             win.advance_time_and_redraw(elapsed);

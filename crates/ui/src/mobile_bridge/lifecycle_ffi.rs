@@ -1,7 +1,9 @@
 //! Lifecycle and rendering C-FFI entry points for [`IronsideAppHandle`].
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use ironside_core::agent::Actor;
 use ironside_kernel::{AgentKernel, KernelHandle};
@@ -13,6 +15,53 @@ use crate::todo_app::{
 };
 
 use super::IronsideAppHandle;
+
+type MobileAppFactory = Arc<dyn Fn() -> AppController + Send + Sync>;
+
+fn mobile_app_factories() -> &'static RwLock<HashMap<String, MobileAppFactory>> {
+    static FACTORIES: OnceLock<RwLock<HashMap<String, MobileAppFactory>>> = OnceLock::new();
+    FACTORIES.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Registers a named business application factory callable from native mobile/HarmonyOS shells
+/// via [`ironside_app_create_registered`].
+pub fn register_mobile_app_factory(
+    name: impl Into<String>,
+    factory: impl Fn() -> AppController + Send + Sync + 'static,
+) {
+    if let Ok(mut guard) = mobile_app_factories().write() {
+        guard.insert(name.into(), Arc::new(factory));
+    }
+}
+
+/// Creates a handle by invoking a factory previously registered with
+/// [`register_mobile_app_factory`]. Returns `NULL` if `name_utf8` is invalid or unregistered.
+///
+/// # Safety
+/// `name_utf8` must be valid for reads of `name_len` bytes when `name_len > 0`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ironside_app_create_registered(
+    name_utf8: *const u8,
+    name_len: usize,
+) -> *mut IronsideAppHandle {
+    if name_utf8.is_null() || name_len == 0 {
+        return ptr::null_mut();
+    }
+    // SAFETY: Caller guarantees `name_utf8` points to `name_len` readable bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(name_utf8, name_len) };
+    let Ok(name) = std::str::from_utf8(bytes) else {
+        return ptr::null_mut();
+    };
+    let factory = mobile_app_factories()
+        .read()
+        .ok()
+        .and_then(|guard| guard.get(name).cloned());
+    match factory {
+        Some(f) => IronsideAppHandle::from_controller(f()),
+        None => ptr::null_mut(),
+    }
+}
 
 /// Creates and starts a handle mounting the standalone `TodoApp`. Free with [`ironside_app_destroy`].
 #[allow(unsafe_code)]

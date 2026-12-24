@@ -5,6 +5,8 @@
 
 mod a11y;
 mod debug_overlay;
+mod viewport;
+use viewport::sanitize_scale;
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 mod extensions;
 #[cfg(feature = "desktop-winit")]
@@ -19,7 +21,7 @@ mod winit_host;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use ironside_core::component::Component;
-use ironside_core::geometry::{Point, Rect, Size};
+use ironside_core::geometry::{Rect, Size};
 use ironside_core::scene::RenderScene;
 use ironside_core::types::{Error, WidgetId};
 use ironside_engine::bitmap::{BitmapSyncState, BitmapTextureRegistry};
@@ -62,6 +64,7 @@ pub struct DesktopApp {
     ui_proxy: UiProxy,
     ui_queue: UiTaskQueue,
     logical_size: Size<f32>,
+    safe_area: ironside_core::geometry::Insets<f32>,
     viewport_size: Signal<Size<f32>>,
     scale_factor: f32,
     needs_redraw: bool,
@@ -110,6 +113,7 @@ impl DesktopApp {
             ui_proxy,
             ui_queue,
             logical_size,
+            safe_area: ironside_core::geometry::Insets::all(0.0),
             viewport_size: Signal::new(logical_size),
             scale_factor: scale,
             needs_redraw: true,
@@ -172,7 +176,8 @@ impl DesktopApp {
         if ran > 0 && !changed {
             if let Some(tree) = self.runtime.widget_tree() {
                 self.layout.sync_widget_tree(tree);
-                self.layout.compute(self.logical_size, &self.measurer);
+                self.layout
+                    .compute(self.effective_layout_size(), &self.measurer);
             }
             self.needs_redraw = true;
         }
@@ -188,13 +193,6 @@ impl DesktopApp {
     /// Flushes runtime changes triggered outside input handlers (e.g., background `AgentKernel`).
     pub fn flush_external_updates(&mut self) -> bool {
         self.flush_changes()
-    }
-
-    fn logical_point(&self, px: f64, py: f64) -> Point<f32> {
-        Point::new(
-            (px as f32) / self.scale_factor,
-            (py as f32) / self.scale_factor,
-        )
     }
 
     /// Dispatches a pointer click at physical pixel coordinates and returns whether a redraw is needed.
@@ -224,7 +222,7 @@ impl DesktopApp {
         pointer_type: PointerType,
         modifiers: KeyModifiers,
     ) -> bool {
-        let logical = self.logical_point(physical_x, physical_y);
+        let logical = self.logical_content_point(physical_x, physical_y);
         if kind == PointerEventKind::Down
             && self
                 .runtime
@@ -277,7 +275,7 @@ impl DesktopApp {
         delta: ScrollDelta,
         modifiers: KeyModifiers,
     ) -> bool {
-        let logical = self.logical_point(physical_x, physical_y);
+        let logical = self.logical_content_point(physical_x, physical_y);
         if let Some(hit_id) = self.runtime.hit_test_with_overlays(&self.layout, logical) {
             let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
                 widget_id: hit_id,
@@ -306,7 +304,7 @@ impl DesktopApp {
         physical_y: f64,
         kind: ExternalDropKind,
     ) -> bool {
-        let logical = self.logical_point(physical_x, physical_y);
+        let logical = self.logical_content_point(physical_x, physical_y);
         let target_id = self
             .runtime
             .hit_test_with_overlays(&self.layout, logical)
@@ -397,7 +395,8 @@ impl DesktopApp {
                 self.layout.sync_changes(tree, &changes);
             }
             if self.logical_size.width > 0.0 && self.logical_size.height > 0.0 {
-                self.layout.compute(self.logical_size, &self.measurer);
+                self.layout
+                    .compute(self.effective_layout_size(), &self.measurer);
             }
         }
         self.needs_redraw = true;
@@ -478,19 +477,12 @@ impl DesktopApp {
             } else {
                 self.layout.sync_widget_tree(tree);
             }
-            self.layout.compute(self.logical_size, &self.measurer);
+            self.layout
+                .compute(self.effective_layout_size(), &self.measurer);
         }
         let redraw = has_changes || !dirty.is_empty();
         self.needs_redraw |= redraw;
         redraw
-    }
-}
-
-pub(super) fn sanitize_scale(scale: f32) -> f32 {
-    if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
     }
 }
 

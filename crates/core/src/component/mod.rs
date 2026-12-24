@@ -13,7 +13,7 @@ mod semantics;
 
 pub use clipboard::{Clipboard, ClipboardText};
 pub use component::{Component, VoidComponent};
-pub use context::BuildContext;
+pub use context::{BuildContext, LocalStateStore};
 pub use event::{
     DismissEvent, DragEvent, DragEventKind, DragPayload, DropPayload, DroppedFile, Event,
     EventHandler, EventPropagation, ExternalDropEvent, ExternalDropKind, FocusEvent, GestureEvent,

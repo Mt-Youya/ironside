@@ -6,6 +6,7 @@ use ironside_core::types::Error;
 use ironside_engine::bitmap::BitmapTextureRegistry;
 #[cfg(feature = "a11y-accesskit")]
 use ironside_platform::a11y::accesskit_winit;
+use ironside_platform::desktop_services::{GlobalHotkeyManager, SystemVisualPreferences};
 use ironside_platform::{WindowHandle, WinitWindowController};
 use winit::event_loop::EventLoopProxy;
 use winit::window::CursorIcon;
@@ -33,6 +34,10 @@ pub enum DesktopWakeEvent<E = ()> {
     KernelChanged,
     UiTasksPending,
     WindowCommand(WindowHostCommand),
+    MenuItemClicked(String),
+    TrayIconClicked,
+    GlobalHotkeyTriggered(u32),
+    VisualPreferencesChanged(SystemVisualPreferences),
     Custom(E),
     #[cfg(feature = "a11y-accesskit")]
     AccessKit(accesskit_winit::Event),
@@ -126,6 +131,33 @@ impl<E: Send + 'static> DesktopEventProxy<E> {
     pub fn exit_app(&self) -> std::result::Result<(), Error> {
         self.send_window_command(WindowHostCommand::ExitApp)
     }
+
+    pub fn send_menu_item(&self, item_id: impl Into<String>) -> std::result::Result<(), Error> {
+        self.proxy
+            .send_event(DesktopWakeEvent::MenuItemClicked(item_id.into()))
+            .map_err(|_| Error::PlatformError("desktop event loop is closed".into()))
+    }
+
+    pub fn send_tray_click(&self) -> std::result::Result<(), Error> {
+        self.proxy
+            .send_event(DesktopWakeEvent::TrayIconClicked)
+            .map_err(|_| Error::PlatformError("desktop event loop is closed".into()))
+    }
+
+    pub fn send_global_hotkey(&self, hotkey_id: u32) -> std::result::Result<(), Error> {
+        self.proxy
+            .send_event(DesktopWakeEvent::GlobalHotkeyTriggered(hotkey_id))
+            .map_err(|_| Error::PlatformError("desktop event loop is closed".into()))
+    }
+
+    pub fn send_visual_preferences(
+        &self,
+        prefs: SystemVisualPreferences,
+    ) -> std::result::Result<(), Error> {
+        self.proxy
+            .send_event(DesktopWakeEvent::VisualPreferencesChanged(prefs))
+            .map_err(|_| Error::PlatformError("desktop event loop is closed".into()))
+    }
 }
 
 pub type WindowReadyHook<E> = Box<dyn FnMut(&WinitWindowController, DesktopEventProxy<E>)>;
@@ -136,9 +168,14 @@ pub type WindowClosedHook = Box<dyn FnMut(WindowHandle)>;
 pub type WindowResizeHook = Box<dyn FnMut(WindowHandle, Size<f32>, f32)>;
 pub type CustomEventHook<E> = Box<dyn FnMut(E, &WinitWindowController, &mut DesktopApp) -> bool>;
 pub type MultiWindowEventHook<E> = Box<dyn FnMut(E, &mut MultiWindowContext<'_, E>)>;
+pub type MenuEventHook = Box<dyn FnMut(String, &mut DesktopApp) -> bool>;
+pub type TrayEventHook = Box<dyn FnMut(&mut DesktopApp) -> bool>;
+pub type GlobalHotkeyHook = Box<dyn FnMut(u32, &mut DesktopApp) -> bool>;
+pub type VisualPreferencesHook = Box<dyn FnMut(SystemVisualPreferences, &mut DesktopApp) -> bool>;
 
 /// Extension hooks exposed to desktop applications for raw window handles, window control,
-/// multi-window lifecycle, resize notifications, shared bitmap sync, and custom events.
+/// multi-window lifecycle, resize notifications, shared bitmap sync, desktop system services
+/// (menus, tray, global hotkeys, visual preferences), and custom events.
 pub struct HostExtensionHooks<E: Send + 'static = ()> {
     pub on_window_ready: Option<WindowReadyHook<E>>,
     pub on_custom_event: Option<CustomEventHook<E>>,
@@ -155,6 +192,16 @@ pub struct HostExtensionHooks<E: Send + 'static = ()> {
     pub on_window_closed: Option<WindowClosedHook>,
     /// Called whenever any host window resizes or changes DPI scale factor.
     pub on_window_resized: Option<WindowResizeHook>,
+    /// Native menu item activation callback dispatched on the UI thread.
+    pub on_menu_event: Option<MenuEventHook>,
+    /// System tray icon click callback dispatched on the UI thread.
+    pub on_tray_event: Option<TrayEventHook>,
+    /// Global hotkey activation callback dispatched on the UI thread.
+    pub on_global_hotkey: Option<GlobalHotkeyHook>,
+    /// Optional host-owned global hotkey manager polled automatically by the event loop.
+    pub global_hotkeys: Option<GlobalHotkeyManager>,
+    /// System accessibility & visual preferences callback invoked at startup and on theme changes.
+    pub on_visual_preferences: Option<VisualPreferencesHook>,
     /// Optional shared bitmap texture registry automatically synced to every window's `GpuRenderer`.
     pub bitmap_registry: Option<BitmapTextureRegistry>,
 }
@@ -169,6 +216,11 @@ impl<E: Send + 'static> Default for HostExtensionHooks<E> {
             on_window_close_requested: None,
             on_window_closed: None,
             on_window_resized: None,
+            on_menu_event: None,
+            on_tray_event: None,
+            on_global_hotkey: None,
+            global_hotkeys: None,
+            on_visual_preferences: None,
             bitmap_registry: None,
         }
     }

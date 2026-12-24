@@ -14,6 +14,8 @@ pub use server::{
     validate_mcp_protocol_version,
 };
 pub use tools::McpActionCache;
+#[cfg(windows)]
+pub use transport::serve_named_pipe;
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::serve_stream_with_push;
 #[cfg(unix)]

@@ -50,23 +50,33 @@ pub fn truncate_with_ellipsis(
     if width_of(ellipsis) > max_width {
         return String::new();
     }
-    let mut best = String::new();
-    let mut candidate = String::new();
-    for ch in single_line.chars() {
-        candidate.push(ch);
-        let mut with_ellipsis = candidate.clone();
-        with_ellipsis.push('…');
-        if width_of(&with_ellipsis) <= max_width {
-            best = with_ellipsis;
+    // Binary search over UTF-8 char boundary offsets to avoid O(N^2) measurement calls.
+    let mut boundaries: Vec<usize> = single_line.char_indices().map(|(i, _)| i).collect();
+    boundaries.push(single_line.len());
+    let mut lo = 0usize;
+    let mut hi = boundaries.len() - 1;
+    let mut best_end = 0usize;
+    let mut probe = String::with_capacity(single_line.len() + ellipsis.len());
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let end = boundaries[mid];
+        probe.clear();
+        probe.push_str(&single_line[..end]);
+        probe.push_str(ellipsis);
+        if width_of(&probe) <= max_width {
+            best_end = end;
+            lo = mid + 1;
         } else {
-            break;
+            if mid == 0 {
+                break;
+            }
+            hi = mid - 1;
         }
     }
-    if best.is_empty() {
-        ellipsis.to_string()
-    } else {
-        best
-    }
+    let mut out = String::with_capacity(best_end + ellipsis.len());
+    out.push_str(&single_line[..best_end]);
+    out.push_str(ellipsis);
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

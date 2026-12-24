@@ -3,9 +3,10 @@ use std::sync::Arc;
 use crate::geometry::{Point, Rect, Transform};
 use crate::semantic::VectorGraphicData;
 use crate::style::{
-    Border, BoxShadow, CaretShape, Color, CornerRadii, LinearGradient, RadialGradient,
+    Border, BoxShadow, CaretShape, Color, CornerRadii, FontWeight, LinearGradient, RadialGradient,
     TextModifiers,
 };
+use crate::text::TextAlign;
 
 /// Hardware text-caret placement emitted into a [`RenderScene`] for focused inputs.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -18,13 +19,21 @@ pub struct SceneCursor {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneTextStyle {
     pub font_family: Option<String>,
+    pub font_weight: Option<FontWeight>,
     pub line_height: Option<f32>,
     pub letter_spacing: Option<f32>,
+    pub text_align: Option<TextAlign>,
+    pub box_width: Option<f32>,
 }
 
 impl SceneTextStyle {
     pub fn is_default(&self) -> bool {
-        self.font_family.is_none() && self.line_height.is_none() && self.letter_spacing.is_none()
+        self.font_family.is_none()
+            && self.font_weight.is_none()
+            && self.line_height.is_none()
+            && self.letter_spacing.is_none()
+            && self.text_align.is_none()
+            && self.box_width.is_none()
     }
 }
 

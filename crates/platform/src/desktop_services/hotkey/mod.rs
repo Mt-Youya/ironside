@@ -34,9 +34,15 @@ impl GlobalHotkeySpec {
     }
 }
 
+/// Event emitted when a registered global hotkey is activated by the host OS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GlobalHotkeyEvent {
+    pub id: u32,
+}
+
 enum HotkeyBackend {
     Native(Box<platform::NativeHotkeyBackend>),
-    InMemory,
+    InMemory(Vec<u32>),
 }
 
 /// Cross-platform registry and OS hook coordinator for system-wide global hotkeys.
@@ -60,8 +66,32 @@ impl GlobalHotkeyManager {
     pub fn in_memory() -> Self {
         Self {
             specs: BTreeMap::new(),
-            backend: HotkeyBackend::InMemory,
+            backend: HotkeyBackend::InMemory(Vec::new()),
         }
+    }
+
+    /// Injects a synthetic trigger for an in-memory manager (returns `true` if `id` is registered).
+    pub fn emit_synthetic(&mut self, id: u32) -> bool {
+        if !self.specs.contains_key(&id) {
+            return false;
+        }
+        if let HotkeyBackend::InMemory(queue) = &mut self.backend {
+            queue.push(id);
+            return true;
+        }
+        false
+    }
+
+    /// Non-blockingly polls OS or synthetic global hotkey activations triggered since the last call.
+    pub fn poll_events(&mut self) -> Vec<GlobalHotkeyEvent> {
+        let ids = match &mut self.backend {
+            HotkeyBackend::Native(native) => native.poll_events(),
+            HotkeyBackend::InMemory(queue) => std::mem::take(queue),
+        };
+        ids.into_iter()
+            .filter(|id| self.specs.contains_key(id))
+            .map(|id| GlobalHotkeyEvent { id })
+            .collect()
     }
 
     /// Validates and registers a global hotkey specification.

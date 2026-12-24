@@ -189,8 +189,19 @@ final class IronsideViewController: UIViewController, UITextInput {
     // MARK: - Multi-Touch Forwarding
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        becomeFirstResponder()
         forwardTouches(touches, phase: 0)
+        syncFirstResponderWithSoftKeyboard()
+    }
+
+    private func syncFirstResponderWithSoftKeyboard() {
+        guard let handle = appHandle else { return }
+        if ironside_app_soft_keyboard_visible(handle) == 1 {
+            if !isFirstResponder {
+                _ = becomeFirstResponder()
+            }
+        } else if isFirstResponder {
+            _ = resignFirstResponder()
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {

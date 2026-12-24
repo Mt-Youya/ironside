@@ -124,19 +124,25 @@ impl DebugOverlayState {
     }
 
     /// Appends remote Inspector highlight, hovered/focused layout outlines, and the F12 HUD onto
-    /// `scene`; under `feature = "debug"`, also publishes the live headless snapshot and flushes
-    /// buffered `DebugEvent`s to all registered sinks.
+    /// `scene`; under `feature = "debug"`, publishes the live headless snapshot and runs
+    /// `TreeDoctor` on demand only when the F12 overlay is visible or an Inspector is attached.
     pub fn append_to_scene(&self, runtime: &Runtime, layout: &LayoutTree, scene: &mut RenderScene) {
         #[cfg(feature = "debug")]
         let doctor_count = {
-            let viewport = runtime
-                .widget_tree()
-                .and_then(|t| layout.geometry(t.root_id()))
-                .map(|g| ironside_core::geometry::Size::new(g.rect.width, g.rect.height))
-                .unwrap_or_else(|| ironside_core::geometry::Size::new(0.0, 0.0));
-            let snapshot = ironside_devtools::capture_ui_snapshot(runtime, layout, viewport);
-            let count = ironside_devtools::TreeDoctor::diagnose(&snapshot).len();
-            ironside_devtools::publish_ui_snapshot(snapshot);
+            let needs_snapshot = self.enabled || ironside_devtools::has_active_inspector();
+            let count = if needs_snapshot {
+                let viewport = runtime
+                    .widget_tree()
+                    .and_then(|t| layout.geometry(t.root_id()))
+                    .map(|g| ironside_core::geometry::Size::new(g.rect.width, g.rect.height))
+                    .unwrap_or_else(|| ironside_core::geometry::Size::new(0.0, 0.0));
+                let snapshot = ironside_devtools::capture_ui_snapshot(runtime, layout, viewport);
+                let count = ironside_devtools::TreeDoctor::diagnose(&snapshot).len();
+                ironside_devtools::publish_ui_snapshot(snapshot);
+                count
+            } else {
+                0
+            };
             let _ = ironside_devtools::flush_frame();
 
             // Render read-only remote Inspector highlight box (ADR-0019 §5).

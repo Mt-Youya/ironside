@@ -12,7 +12,7 @@ use ironside_core::style::{
     Border, BorderStyle, Color, CursorShape, FlexAlign, FlexDirection, FlexLayout, FontWeight,
     LayoutMode, Style,
 };
-use ironside_reactivity::Signal;
+use ironside_reactivity::{Effect, Signal};
 
 use crate::controls::slider::Slider;
 use crate::theme::current_theme_tokens;
@@ -44,9 +44,6 @@ fn is_activate_key(key: &Key) -> bool {
 /// three themed [`Slider`]s (`0..=255`), and clickable preset palette swatches.
 pub struct ColorPicker {
     color: Signal<Color>,
-    r_sig: Signal<f32>,
-    g_sig: Signal<f32>,
-    b_sig: Signal<f32>,
     palette: Vec<Color>,
     slider_width: f32,
     label: Option<String>,
@@ -56,12 +53,8 @@ pub struct ColorPicker {
 
 impl ColorPicker {
     pub fn new(color: Signal<Color>) -> Self {
-        let initial = color.get();
         Self {
             color,
-            r_sig: Signal::new(initial.r as f32),
-            g_sig: Signal::new(initial.g as f32),
-            b_sig: Signal::new(initial.b as f32),
             palette: DEFAULT_COLOR_PALETTE.to_vec(),
             slider_width: 180.0,
             label: None,
@@ -98,9 +91,6 @@ impl ColorPicker {
 
 struct ColorPreviewHeader {
     color: Signal<Color>,
-    r_sig: Signal<f32>,
-    g_sig: Signal<f32>,
-    b_sig: Signal<f32>,
     label: Option<String>,
     semantic_key: Option<SemanticKey>,
 }
@@ -109,15 +99,6 @@ impl Component for ColorPreviewHeader {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let tokens = current_theme_tokens();
         let cur = self.color.get();
-        if (self.r_sig.get().round() as u8) != cur.r {
-            self.r_sig.set(cur.r as f32);
-        }
-        if (self.g_sig.get().round() as u8) != cur.g {
-            self.g_sig.set(cur.g as f32);
-        }
-        if (self.b_sig.get().round() as u8) != cur.b {
-            self.b_sig.set(cur.b as f32);
-        }
 
         let hex = format_hex(cur);
         let swatch = WidgetNode::container(Vec::new()).with_style(Style {
@@ -261,16 +242,28 @@ impl Component for PaletteSwatchButton {
 }
 
 impl Component for ColorPicker {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+    fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let tokens = current_theme_tokens();
+        let (r_sig, g_sig, b_sig) = ctx.use_state("rgb_channels", || {
+            let initial = self.color.get_untracked();
+            let r = Signal::new(initial.r as f32);
+            let g = Signal::new(initial.g as f32);
+            let b = Signal::new(initial.b as f32);
+            let c_watch = self.color.clone();
+            let (r_w, g_w, b_w) = (r.clone(), g.clone(), b.clone());
+            let _ = Effect::new(move || {
+                let cur = c_watch.get();
+                r_w.set_if_changed(cur.r as f32);
+                g_w.set_if_changed(cur.g as f32);
+                b_w.set_if_changed(cur.b as f32);
+            });
+            (r, g, b)
+        });
 
         let header = WidgetNode::keyed_component(
             "color-preview",
             ColorPreviewHeader {
                 color: self.color.clone(),
-                r_sig: self.r_sig.clone(),
-                g_sig: self.g_sig.clone(),
-                b_sig: self.b_sig.clone(),
                 label: self.label.clone(),
                 semantic_key: self.semantic_key.clone(),
             },
@@ -330,9 +323,9 @@ impl Component for ColorPicker {
 
         let mut children = vec![
             header,
-            build_channel_row("R", "Red", self.r_sig.clone(), 0),
-            build_channel_row("G", "Green", self.g_sig.clone(), 1),
-            build_channel_row("B", "Blue", self.b_sig.clone(), 2),
+            build_channel_row("R", "Red", r_sig.clone(), 0),
+            build_channel_row("G", "Green", g_sig.clone(), 1),
+            build_channel_row("B", "Blue", b_sig.clone(), 2),
         ];
 
         if !self.palette.is_empty() {
@@ -346,9 +339,9 @@ impl Component for ColorPicker {
                         PaletteSwatchButton {
                             swatch,
                             color: self.color.clone(),
-                            r_sig: self.r_sig.clone(),
-                            g_sig: self.g_sig.clone(),
-                            b_sig: self.b_sig.clone(),
+                            r_sig: r_sig.clone(),
+                            g_sig: g_sig.clone(),
+                            b_sig: b_sig.clone(),
                             on_change: self.on_change.clone(),
                         },
                     )

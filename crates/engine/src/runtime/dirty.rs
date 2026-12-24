@@ -301,6 +301,45 @@ pub(crate) fn schedule_in_active_runtime(
     })
 }
 
+/// Schedules a Sans-I/O timer on the currently active [`super::Runtime`], if any.
+pub fn schedule_deferred_timer(delay: Duration, callback: impl FnOnce() + 'static) -> Option<u64> {
+    schedule_in_active_runtime(delay, callback)
+}
+
+/// Cancels a timer previously scheduled via [`schedule_deferred_timer`].
+pub fn cancel_deferred_timer(handle: u64) {
+    cancel_in_active_runtime(handle);
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PointerCaptureOp {
+    Capture(u64, WidgetId),
+    Release(u64),
+}
+
+thread_local! {
+    static PENDING_POINTER_CAPTURES: RefCell<Vec<PointerCaptureOp>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Requests pointer capture for `widget_id` on `pointer_id` during event dispatch.
+pub fn request_pointer_capture(pointer_id: u64, widget_id: WidgetId) {
+    PENDING_POINTER_CAPTURES.with(|ops| {
+        ops.borrow_mut()
+            .push(PointerCaptureOp::Capture(pointer_id, widget_id));
+    });
+}
+
+/// Releases pointer capture for `pointer_id` during event dispatch.
+pub fn release_pointer_capture(pointer_id: u64) {
+    PENDING_POINTER_CAPTURES.with(|ops| {
+        ops.borrow_mut().push(PointerCaptureOp::Release(pointer_id));
+    });
+}
+
+pub(crate) fn take_pending_pointer_captures() -> Vec<PointerCaptureOp> {
+    PENDING_POINTER_CAPTURES.with(|ops| std::mem::take(&mut *ops.borrow_mut()))
+}
+
 /// Cancels a timer previously scheduled via [`schedule_in_active_runtime`].
 pub(crate) fn cancel_in_active_runtime(handle: u64) {
     ACTIVE_TIMER_CTX.with(|slot| {

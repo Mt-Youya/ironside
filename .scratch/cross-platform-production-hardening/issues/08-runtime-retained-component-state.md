@@ -4,10 +4,10 @@
 
 **Blocked by:** 02 (`02-reactivity-glitch-free-and-zero-copy`)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] **Runtime** 按已挂载 `WidgetId` 维护类型化局部状态槽与关联 **Scope**，在 `BuildContext` 提供受控状态获取/初始化入口（支持按键索引并在调试期诊断类型冲突）
-- [ ] 父 **Component** 触发重建且子 **Widget** 被协调复用（同位置或同 Key）时，托管局部状态槽值保持不重置；子 **Widget** 卸载时自动释放状态槽与关联 **Scope**
-- [ ] 迁移 `TextInput`、`CodeEditor`、`DatePicker`、`ComboBox`、`DropdownMenu`、`Tooltip`、`DataTable` 的内部局部状态至 **Runtime** 托管槽（保留外部受控 Signal 模式不受影响）
-- [ ] 移除 `ColorPicker` 渲染期 `build()` 直接写外部 **Signal** 的反模式，改为事件驱动或派生读取
-- [ ] 新增父组件频繁重建下子控件状态持续性集成测试，覆盖焦点、弹层开关、高亮项、滚动位置与卸载回收，满足单文件 ≤ 500 行与 `clippy` 门禁
+- [x] **Runtime** 按已挂载 `WidgetId` 维护类型化局部状态槽与关联 **Scope**，在 `BuildContext` 提供受控状态获取/初始化入口（支持按键索引并在调试期诊断类型冲突）
+- [x] 父 **Component** 触发重建且子 **Widget** 被协调复用（同位置或同 Key）时，托管局部状态槽值保持不重置；子 **Widget** 卸载时自动释放状态槽与关联 **Scope**
+- [x] 迁移 `TextInput`、`CodeEditor`、`DatePicker`、`ComboBox`、`DropdownMenu`、`Tooltip`、`DataTable` 的内部局部状态至 **Runtime** 托管槽（保留外部受控 Signal 模式不受影响）
+- [x] 移除 `ColorPicker` 渲染期 `build()` 直接写外部 **Signal** 的反模式，改为事件驱动或派生读取
+- [x] 新增父组件频繁重建下子控件状态持续性集成测试，覆盖焦点、弹层开关、高亮项、滚动位置与卸载回收，满足单文件 ≤ 500 行与 `clippy` 门禁

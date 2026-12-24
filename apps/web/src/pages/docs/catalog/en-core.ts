@@ -17,7 +17,7 @@ export const DOC_PAGES_EN_CORE: DocPage[] = [
           "Ironside targets Rust 1.85 with Rust Edition 2024 and Cargo resolver 3. Clone the workspace and run headless Agent Kernel or native UI examples directly through Cargo with zero WebView or bundler setup.",
         ],
         bullets: [
-          "Workspace version: 0.4.0 (Apache-2.0 license)",
+          "Workspace version: 0.6.0 (Apache-2.0 license)",
           "Minimum Rust version: 1.85 (pinned in rust-toolchain.toml)",
           "Headless Agent CLI and MCP stdio run with zero display or GPU dependency",
           "Desktop GPU backend requires a wgpu-capable graphics adapter (Metal, Vulkan or DirectX 12)",
@@ -226,7 +226,7 @@ fn main() {
         ],
         bullets: [
           "JSON Schema Draft 2020-12: meta-schema verification and runtime parameter/output validation.",
-          "JSON-RPC 2.0 & MCP (2025-03-26): stdio server exposing Semantic Tree resources, schema-typed tools and revision subscriptions.",
+          "JSON-RPC 2.0 & MCP (2026-07-28, with 2025-03-26 fallback): stdio, Unix socket, Win32 Named Pipe and Streamable HTTP /mcp servers exposing Semantic Tree resources, schema-typed tools and revision subscriptions.",
           "Headless CLI (POSIX / clig.dev): --json machine-readable stdout, stderr diagnostics, standard exit codes and NDJSON replay.",
         ],
       },

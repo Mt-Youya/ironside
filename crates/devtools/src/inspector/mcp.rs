@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::doctor::{FrameAnalyzer, TreeDoctor, UiDebugSnapshot, explain_frame};
+use crate::inspector::frame_capture::{capture_frame_payload, capture_frame_tool_schema};
 use crate::trace::{TraceRecord, export_chrome_trace_json, summarize_trace};
 
 pub const URI_DEBUG_SUMMARY: &str = "ironside://debug/summary";
@@ -334,7 +335,8 @@ fn handle_tools_list(id: Value) -> Value {
             "description": "Highlight or clear a widget ID in the debug overlay without mutating business state or advancing Revision",
             "inputSchema": { "type": "object", "properties": { "widget_id": { "type": ["integer", "null"], "minimum": 0 } } },
             "annotations": read_only_annotations("Highlight Widget Overlay")
-        }
+        },
+        capture_frame_tool_schema(read_only_annotations("Capture Frame RGBA Snapshot"))
     ]);
     ok_response(id, json!({ "tools": tools }))
 }
@@ -396,6 +398,7 @@ fn handle_tools_call(state: &InspectorRpcState, id: Value, params: &Value) -> Va
             Ok(payload) => tool_json_result(id, &payload),
             Err(err) => err_response(id, -32602, err),
         },
+        "debug.capture_frame" => tool_json_result(id, &capture_frame_payload()),
         other => err_response(
             id,
             -32601,
@@ -482,6 +485,7 @@ pub fn handle_inspector_jsonrpc(state: &InspectorRpcState, request_line: &str) -
             Ok(payload) => ok_response(id, payload),
             Err(err) => err_response(id, -32602, err),
         },
+        "debug/capture_frame" => ok_response(id, capture_frame_payload()),
         other => err_response(id, -32601, format!("unknown read-only method: {other}")),
     }
 }

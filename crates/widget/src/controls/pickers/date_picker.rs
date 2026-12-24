@@ -26,9 +26,7 @@ fn is_activate_key(key: &Key) -> bool {
 /// and keyboard Arrow/Enter/Escape interaction.
 pub struct DatePicker {
     selected: Signal<SimpleDate>,
-    view_month: Signal<SimpleDate>,
-    focused_day: Signal<SimpleDate>,
-    open: Signal<bool>,
+    open: Option<Signal<bool>>,
     label: Option<String>,
     width: f32,
     on_change: Option<DateCallback>,
@@ -37,12 +35,9 @@ pub struct DatePicker {
 
 impl DatePicker {
     pub fn new(selected: Signal<SimpleDate>) -> Self {
-        let initial = selected.get();
         Self {
             selected,
-            view_month: Signal::new(SimpleDate::new(initial.year, initial.month, 1)),
-            focused_day: Signal::new(initial),
-            open: Signal::new(false),
+            open: None,
             label: None,
             width: 190.0,
             on_change: None,
@@ -51,7 +46,7 @@ impl DatePicker {
     }
 
     pub fn open_signal(mut self, open: Signal<bool>) -> Self {
-        self.open = open;
+        self.open = Some(open);
         self
     }
 
@@ -153,10 +148,20 @@ impl Component for DatePicker {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
 
+        let initial = self.selected.get_untracked();
+        let view_month_state = ctx.use_state("view_month", || {
+            Signal::new(SimpleDate::new(initial.year, initial.month, 1))
+        });
+        let focused_day_state = ctx.use_state("focused_day", || Signal::new(initial));
+        let open_state = self
+            .open
+            .clone()
+            .unwrap_or_else(|| ctx.use_state("open", || Signal::new(false)));
+
         let selected = self.selected.clone();
-        let view_month = self.view_month.clone();
-        let focused_day = self.focused_day.clone();
-        let open = self.open.clone();
+        let view_month = view_month_state.clone();
+        let focused_day = focused_day_state.clone();
+        let open = open_state.clone();
         let on_change = self.on_change.clone();
 
         ctx.on_event(move |event| match event {
@@ -225,7 +230,7 @@ impl Component for DatePicker {
         });
 
         let cur_selected = self.selected.get();
-        let is_open = self.open.get();
+        let is_open = open_state.get();
         let iso = cur_selected.format_iso();
 
         let trigger = WidgetNode::keyed_component(
@@ -236,9 +241,9 @@ impl Component for DatePicker {
                 width: self.width,
                 focused_ring: is_open || ctx.is_focused(),
                 selected: self.selected.clone(),
-                view_month: self.view_month.clone(),
-                focused_day: self.focused_day.clone(),
-                open: self.open.clone(),
+                view_month: view_month_state.clone(),
+                focused_day: focused_day_state.clone(),
+                open: open_state.clone(),
             },
         );
         let mut children = vec![trigger];
@@ -246,12 +251,12 @@ impl Component for DatePicker {
         if is_open {
             let popup = build_calendar_popup(CalendarPopupParams {
                 cur_selected,
-                view: self.view_month.get(),
-                focus: self.focused_day.get(),
+                view: view_month_state.get(),
+                focus: focused_day_state.get(),
                 selected: self.selected.clone(),
-                view_month: self.view_month.clone(),
-                focused_day: self.focused_day.clone(),
-                open: self.open.clone(),
+                view_month: view_month_state,
+                focused_day: focused_day_state,
+                open: open_state,
                 on_change: self.on_change.clone(),
                 semantic_key: self.semantic_key.as_ref(),
             });

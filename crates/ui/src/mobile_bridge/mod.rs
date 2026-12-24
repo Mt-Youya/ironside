@@ -30,11 +30,12 @@ pub use kernel_ffi::{
     ironside_string_free,
 };
 pub use lifecycle_ffi::{
-    ironside_app_attach_headless, ironside_app_attach_native_surface, ironside_app_create_todo,
-    ironside_app_create_todo_kernel, ironside_app_destroy, ironside_app_detach_surface,
-    ironside_app_on_background, ironside_app_render_frame, ironside_app_resize,
-    ironside_app_resume_headless, ironside_app_resume_native_surface, ironside_app_state,
-    ironside_app_sync_if_dirty, ironside_app_sync_kernel,
+    ironside_app_attach_headless, ironside_app_attach_native_surface,
+    ironside_app_create_registered, ironside_app_create_todo, ironside_app_create_todo_kernel,
+    ironside_app_destroy, ironside_app_detach_surface, ironside_app_on_background,
+    ironside_app_render_frame, ironside_app_resize, ironside_app_resume_headless,
+    ironside_app_resume_native_surface, ironside_app_state, ironside_app_sync_if_dirty,
+    ironside_app_sync_kernel, register_mobile_app_factory,
 };
 
 /// Opaque UI-thread-affine handle exposed to iOS/Swift, Android JNI, HarmonyOS N-API, and C hosts.

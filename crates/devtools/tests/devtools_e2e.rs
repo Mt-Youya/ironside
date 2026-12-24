@@ -1043,3 +1043,87 @@ fn inspector_tui_headless_render_displays_tabs_and_data_table() {
         "missing discovered app row: {frame}"
     );
 }
+
+#[test]
+fn mcp_capture_frame_is_read_only_and_returns_base64_rgba() {
+    use ironside_devtools::{clear_captured_frame, publish_captured_frame};
+
+    clear_captured_frame();
+    let state = InspectorRpcState::new(Vec::new(), None);
+
+    let tools =
+        handle_inspector_jsonrpc(&state, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    let capture_tool = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "debug.capture_frame")
+        .expect("debug.capture_frame must be listed");
+    assert_eq!(capture_tool["annotations"]["readOnlyHint"], true);
+    assert_eq!(capture_tool["annotations"]["destructiveHint"], false);
+
+    let rgba: [u8; 8] = [255, 0, 128, 255, 10, 20, 30, 255];
+    publish_captured_frame(2, 1, &rgba);
+
+    let resp = handle_inspector_jsonrpc(
+        &state,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"debug.capture_frame","arguments":{}}}"#,
+    );
+    let structured = &resp["result"]["structuredContent"];
+    assert_eq!(structured["available"], true);
+    assert_eq!(structured["width"], 2);
+    assert_eq!(structured["height"], 1);
+    assert_eq!(structured["format"], "rgba8");
+    assert_eq!(structured["byte_len"], 8);
+    assert_eq!(structured["read_only"], true);
+    assert_eq!(structured["data_base64"], "/wCA/woUHv8=");
+
+    let direct = handle_inspector_jsonrpc(
+        &state,
+        r#"{"jsonrpc":"2.0","id":3,"method":"debug/capture_frame"}"#,
+    );
+    assert_eq!(direct["result"]["data_base64"], "/wCA/woUHv8=");
+    clear_captured_frame();
+}
+
+#[cfg(unix)]
+#[test]
+fn persistent_local_attach_session_serves_multiple_requests_and_tracks_active_inspector() {
+    use ironside_devtools::{LocalAttachSession, has_active_inspector};
+
+    let dir = unique_temp_dir("persistent-attach");
+    let mut cfg = DebugModeConfig::new("persistent-demo");
+    cfg.pretty_stderr = false;
+    cfg.discovery_dir = Some(dir.clone());
+    let guard = DebugModeGuard::start(cfg).expect("start debug mode");
+
+    assert!(!has_active_inspector());
+    let mut session = LocalAttachSession::connect(guard.endpoint()).expect("connect persistent");
+
+    let r1 = session.query("ping", json!({})).expect("first ping");
+    assert_eq!(r1["ok"], true);
+    assert!(has_active_inspector());
+
+    let r2 = session
+        .query("server/discover", json!({}))
+        .expect("second discover on same socket");
+    assert_eq!(r2["resultType"], "complete");
+
+    let r3 = session
+        .query("debug/summary", json!({}))
+        .expect("third summary on same socket");
+    assert!(r3.is_object());
+
+    drop(session);
+    // Give the server thread a brief moment to observe EOF and decrement the counter.
+    for _ in 0..40 {
+        if !has_active_inspector() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!has_active_inspector());
+
+    drop(guard);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -511,7 +511,7 @@ fn fs_composite(in: LayerVertexOutput) -> @location(0) vec4<f32> {
     return out_color;
 }
 
-// Replaces backdrop inside 4-corner rounded rect with blurred snapshot, preserving edges.
+// Replaces backdrop inside 4-corner rounded rect with blurred ROI snapshot, preserving edges.
 @fragment
 fn fs_backdrop(in: LayerVertexOutput) -> @location(0) vec4<f32> {
     let clip_a = evaluate_rounded_clips(in.clip_position.xy);
@@ -519,7 +519,13 @@ fn fs_backdrop(in: LayerVertexOutput) -> @location(0) vec4<f32> {
     let p = in.local_pos - half_size;
     let d = sd_rounded_box_4(p, half_size, in.radii);
     let mask = clamp(0.5 - d, 0.0, 1.0) * clip_a * in.params.x;
-    let orig = textureSample(backdrop_orig_tex, layer_sampler, in.uv);
-    let blurred = textureSample(layer_tex, layer_sampler, in.uv);
+    let use_roi = in.texel.x > 0.0 && in.texel.y > 0.0;
+    let sample_uv = select(
+        in.uv,
+        clamp((in.clip_position.xy - in.params.zw) / in.texel, vec2<f32>(0.0), vec2<f32>(1.0)),
+        use_roi,
+    );
+    let orig = textureSample(backdrop_orig_tex, layer_sampler, sample_uv);
+    let blurred = textureSample(layer_tex, layer_sampler, sample_uv);
     return mix(orig, blurred, mask);
 }

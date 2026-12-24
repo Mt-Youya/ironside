@@ -145,10 +145,11 @@ impl Component for Button {
             base = base.merge(override_style);
         }
 
+        let label_color = base.color.unwrap_or(tokens.text_on_accent);
         let mut node =
             WidgetNode::container(vec![WidgetNode::text(self.label.clone()).with_style(
                 Style {
-                    color: Some(tokens.text_on_accent),
+                    color: Some(label_color),
                     ..Style::empty()
                 },
             )])

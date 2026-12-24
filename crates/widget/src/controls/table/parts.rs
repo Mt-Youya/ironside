@@ -10,6 +10,7 @@ use ironside_core::component::{
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{SemanticKey, SemanticRole};
 use ironside_core::style::{CursorShape, Overflow, Style, TextOverflow};
+use ironside_engine::runtime::{release_pointer_capture, request_pointer_capture};
 use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
@@ -30,6 +31,7 @@ impl Component for ColumnHeaderCell {
         let col_id = self.column.id.clone();
         let initial_w = self.column.width;
         let state_sig = self.state.clone();
+        let widget_id = ctx.widget_id();
 
         ctx.on_event(move |event| {
             let Event::Pointer(p) = event else {
@@ -40,6 +42,7 @@ impl Component for ColumnHeaderCell {
                     let mut st = state_sig.get();
                     if p.local_position().0 >= (initial_w - 8.0).max(0.0) {
                         st.resizing_column = Some((col_id.clone(), p.position.0, initial_w));
+                        request_pointer_capture(p.pointer_id, widget_id);
                     } else {
                         st.resizing_column = None;
                         st.toggle_sort(&col_id);
@@ -63,6 +66,7 @@ impl Component for ColumnHeaderCell {
                     let mut st = state_sig.get();
                     if st.resizing_column.is_some() {
                         st.resizing_column = None;
+                        release_pointer_capture(p.pointer_id);
                         state_sig.set(st);
                         EventPropagation::Stop
                     } else {

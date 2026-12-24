@@ -4,11 +4,11 @@
 
 **Blocked by:** 01 (`01-runtime-dirty-flags-and-event-loop`), 08 (`08-runtime-retained-component-state`)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `ToastHost` 改为通过非阻断覆盖层锚定在视口角落渲染（不挤占主文档流），并支持按条目 TTL 借助运行时 Sans-I/O 时钟自动移除
-- [ ] `DataTable` 列宽拖拽支持 **Pointer Capture**（鼠标移出列头不中断），排序支持数值/自定义比较器（修正 `"10" < "2"` 字符串字典序误排），且键盘 `ArrowUp`/`ArrowDown` 移动焦点时同步更新可视滚动区
-- [ ] `ComboBox` 下拉面板支持 `max_height` 与自动滚动，避免选项较多时撑破视口，并提供无匹配项空态提示
-- [ ] `DropdownMenu` 键盘上下导航自动跳过 `disabled` 项，鼠标悬停即时更新高亮项
-- [ ] `Button` 尊重调用方通过样式覆盖传入的文本前景色，不再无条件以主题强调文本色覆盖
-- [ ] 通过无头控件集成测试覆盖全部 5 个控件的行为契约，满足单文件 ≤ 500 行与 `clippy` 门禁
+- [x] `ToastHost` 改为通过非阻断覆盖层锚定在视口角落渲染（不挤占主文档流），并支持按条目 TTL 借助运行时 Sans-I/O 时钟自动移除
+- [x] `DataTable` 列宽拖拽支持 **Pointer Capture**（鼠标移出列头不中断），排序支持数值/自定义比较器（修正 `"10" < "2"` 字符串字典序误排），且键盘 `ArrowUp`/`ArrowDown` 移动焦点时同步更新可视滚动区
+- [x] `ComboBox` 下拉面板支持 `max_height` 与自动滚动，避免选项较多时撑破视口，并提供无匹配项空态提示
+- [x] `DropdownMenu` 键盘上下导航自动跳过 `disabled` 项，鼠标悬停即时更新高亮项
+- [x] `Button` 尊重调用方通过样式覆盖传入的文本前景色，不再无条件以主题强调文本色覆盖
+- [x] 通过无头控件集成测试覆盖全部 5 个控件的行为契约，满足单文件 ≤ 500 行与 `clippy` 门禁

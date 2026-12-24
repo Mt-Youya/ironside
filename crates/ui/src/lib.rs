@@ -110,7 +110,8 @@ pub use ironside_platform::{
 pub use ironside_plugins::api::{ExtensionPointId, PluginId, PluginMetadata, PluginVersion};
 pub use ironside_protocol as protocol;
 pub use ironside_reactivity::{
-    ReadSignal, Signal, Subscription, WriteSignal, signal, split_signal, with_observer,
+    Effect, Memo, ReadSignal, Scope, Signal, Subscription, WriteSignal, batch, on_cleanup, signal,
+    split_signal, untrack, with_observer,
 };
 pub use ironside_render_terminal::{
     ANSI_BSU, ANSI_CURSOR_STYLE_RESET, ANSI_ESU, ANSI_RESET, Cell, CellBuffer, CellPatch, CellRect,
@@ -121,6 +122,9 @@ pub use ironside_render_terminal::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use ironside_render_terminal::{TerminalHost, map_crossterm_event};
 pub use ironside_widget as widget;
+pub use ironside_widget::{
+    Interactive, col, interactive, on_click, on_event, row, spacer, spacer_px, stack, ui,
+};
 
 #[cfg(test)]
 mod tests {

@@ -16,7 +16,7 @@ export const DOC_PAGES_ZH_CORE: DocPage[] = [
           "Ironside 基于 Rust 1.85、Rust Edition 2024 与 Cargo Resolver 3。克隆工作区后可直接通过 Cargo 运行无头 Agent Kernel 或全端 UI 示例，无需 WebView 或前端打包环境。",
         ],
         bullets: [
-          "工作区版本：0.4.0（Apache-2.0 开源协议）",
+          "工作区版本：0.6.0（Apache-2.0 开源协议）",
           "最低 Rust 版本：1.85（已在 rust-toolchain.toml 中固定）",
           "无头 Agent CLI 与 MCP stdio 零图形、零窗口、零终端依赖即可直接运行",
           "桌面 GPU 后端需要支持 wgpu 的图形适配器（Metal、Vulkan 或 DirectX 12）",
@@ -188,7 +188,7 @@ fn main() {
         ],
         bullets: [
           "JSON Schema Draft 2020-12：同步校验元模式与真实 Action 入参/出参、Custom 节点与 CLI JSON 输出。",
-          "JSON-RPC 2.0 与 MCP（2025-03-26）：stdio 服务端暴露 Semantic Tree 资源、Schema 工具目录与 Revision 变更订阅。",
+          "JSON-RPC 2.0 与 MCP（2026-07-28，向后兼容 2025-03-26）：stdio、Unix Socket、Win32 Named Pipe 与 Streamable HTTP /mcp 服务端暴露 Semantic Tree 资源、Schema 工具目录与 Revision 变更订阅。",
           "标准化无头 CLI（POSIX / clig.dev）：--json 模式下 stdout 仅输出契约化 JSON、stderr 输出诊断日志并遵循标准退出码。",
         ],
       },

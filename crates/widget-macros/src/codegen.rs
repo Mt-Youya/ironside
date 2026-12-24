@@ -4,20 +4,20 @@ use quote::quote;
 use crate::parse::{UiAttr, UiChild, UiNode};
 
 pub(crate) fn expand_root(node: &UiNode) -> TokenStream {
-    expand_node(node)
+    expand_node(node, true)
 }
 
-fn expand_node(node: &UiNode) -> TokenStream {
+fn expand_node(node: &UiNode, is_root: bool) -> TokenStream {
     match node {
         UiNode::Empty => quote! { ::ironside_widget::WidgetNode::empty() },
         UiNode::NodeExpr(expr) => quote! { (#expr) },
         UiNode::Text { expr, attrs } => {
             let base = quote! { ::ironside_widget::WidgetNode::text(#expr) };
-            apply_attrs(base, attrs)
+            apply_attrs(base, None, attrs, is_root)
         }
         UiNode::RichText { expr, attrs } => {
             let base = quote! { ::ironside_widget::WidgetNode::rich_text(#expr) };
-            apply_attrs(base, attrs)
+            apply_attrs(base, None, attrs, is_root)
         }
         UiNode::Image { id, alt, attrs } => {
             let base = match alt {
@@ -26,48 +26,74 @@ fn expand_node(node: &UiNode) -> TokenStream {
                 }
                 None => quote! { ::ironside_widget::WidgetNode::image(#id) },
             };
-            apply_attrs(base, attrs)
+            apply_attrs(base, None, attrs, is_root)
         }
         UiNode::VectorGraphic { expr, attrs } => {
             let base = quote! { ::ironside_widget::WidgetNode::vector_graphic(#expr) };
-            apply_attrs(base, attrs)
+            apply_attrs(base, None, attrs, is_root)
         }
         UiNode::Overlay { spec, child, attrs } => {
-            let child_ts = expand_node(child);
+            let child_ts = expand_node(child, false);
             let base = quote! { ::ironside_widget::WidgetNode::overlay(#spec, #child_ts) };
-            apply_attrs(base, attrs)
+            apply_attrs(base, None, attrs, is_root)
         }
         UiNode::Placeholder { expr, attrs } => {
             let base = quote! { ::ironside_widget::WidgetNode::placeholder(#expr) };
-            apply_attrs(base, attrs)
+            apply_attrs(base, None, attrs, is_root)
         }
         UiNode::Component { expr, attrs } => {
             let base = quote! { ::ironside_widget::WidgetNode::component(#expr) };
-            apply_attrs(base, attrs)
+            apply_attrs(base, None, attrs, is_root)
         }
         UiNode::KeyedComponent { key, expr, attrs } => {
             let base = quote! { ::ironside_widget::WidgetNode::keyed_component(#key, #expr) };
-            apply_attrs(base, attrs)
+            apply_attrs(base, None, attrs, is_root)
         }
         UiNode::Container { attrs, children } => {
-            let child_stmts: Vec<TokenStream> = children.iter().map(expand_child_push).collect();
-            let base = quote! {
-                ::ironside_widget::WidgetNode::container({
-                    let mut __ironside_children: ::std::vec::Vec<::ironside_widget::WidgetNode> =
-                        ::std::vec::Vec::new();
-                    #(#child_stmts)*
-                    __ironside_children
-                })
-            };
-            apply_attrs(base, attrs)
+            let base = expand_container_vec(children);
+            apply_attrs(base, None, attrs, is_root)
         }
+        UiNode::Row { attrs, children } => {
+            let base = expand_container_vec(children);
+            let default_style = quote! { ::ironside_widget::Style::empty().flex_row() };
+            apply_attrs(base, Some(default_style), attrs, is_root)
+        }
+        UiNode::Col { attrs, children } => {
+            let base = expand_container_vec(children);
+            let default_style = quote! { ::ironside_widget::Style::empty().flex_col() };
+            apply_attrs(base, Some(default_style), attrs, is_root)
+        }
+        UiNode::Stack { attrs, children } => {
+            let base = expand_container_vec(children);
+            let default_style = quote! { ::ironside_widget::Style::empty().stack() };
+            apply_attrs(base, Some(default_style), attrs, is_root)
+        }
+        UiNode::Spacer { size, attrs } => {
+            let base = match size {
+                Some(sz) => quote! { ::ironside_widget::spacer_px(#sz) },
+                None => quote! { ::ironside_widget::spacer() },
+            };
+            apply_attrs(base, None, attrs, is_root)
+        }
+    }
+}
+
+fn expand_container_vec(children: &[UiChild]) -> TokenStream {
+    let child_stmts: Vec<TokenStream> = children.iter().map(expand_child_push).collect();
+    quote! {
+        ::ironside_widget::WidgetNode::container({
+            let mut __ironside_children: ::std::vec::Vec<::ironside_widget::WidgetNode> =
+                ::std::vec::Vec::new();
+            #(#child_stmts)*
+            __ironside_children
+        })
     }
 }
 
 fn expand_child_push(child: &UiChild) -> TokenStream {
     match child {
         UiChild::Node(node) => {
-            let expr = expand_node(node);
+            let expr = expand_node(node, false);
             quote! { __ironside_children.push(#expr); }
         }
         UiChild::If {
@@ -158,29 +184,64 @@ fn expand_child_push(child: &UiChild) -> TokenStream {
     }
 }
 
-fn apply_attrs(mut expr: TokenStream, attrs: &[UiAttr]) -> TokenStream {
-    let mut side_effects = Vec::new();
+fn apply_attrs(
+    mut expr: TokenStream,
+    default_style: Option<TokenStream>,
+    attrs: &[UiAttr],
+    is_root: bool,
+) -> TokenStream {
+    let mut root_side_effects = Vec::new();
+    let mut interactive_calls = Vec::new();
+    let mut merged_style = default_style;
+
     for attr in attrs {
         match attr {
             UiAttr::Style(style) => {
-                expr = quote! { (#expr).with_style(#style) };
+                merged_style = Some(match merged_style {
+                    Some(prev) => quote! { (#prev).merge(&(#style)) },
+                    None => quote! { (#style) },
+                });
             }
             UiAttr::Semantics(sem) => {
                 expr = quote! { (#expr).semantics(#sem) };
             }
             UiAttr::OnEvent { ctx, handler } => {
-                side_effects.push(quote! { (#ctx).on_event(#handler); });
+                if is_root && let Some(ctx_ident) = ctx {
+                    root_side_effects.push(quote! { (#ctx_ident).on_event(#handler); });
+                } else {
+                    interactive_calls.push(quote! { .on_event(#handler) });
+                }
+            }
+            UiAttr::OnClick { handler } => {
+                interactive_calls.push(quote! { .on_click(#handler) });
             }
             UiAttr::Focusable { ctx, value } => {
-                side_effects.push(quote! { (#ctx).set_focusable(#value); });
+                if is_root && let Some(ctx_ident) = ctx {
+                    root_side_effects.push(quote! { (#ctx_ident).set_focusable(#value); });
+                } else {
+                    interactive_calls.push(quote! { .focusable(#value) });
+                }
             }
         }
     }
-    if side_effects.is_empty() {
+
+    if let Some(style_ts) = merged_style {
+        expr = quote! { (#expr).with_style(#style_ts) };
+    }
+
+    if !interactive_calls.is_empty() {
+        expr = quote! {
+            ::ironside_widget::Interactive::new(#expr)
+                #(#interactive_calls)*
+                .into_node()
+        };
+    }
+
+    if root_side_effects.is_empty() {
         expr
     } else {
         quote! {{
-            #(#side_effects)*
+            #(#root_side_effects)*
             #expr
         }}
     }

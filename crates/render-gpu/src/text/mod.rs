@@ -1,21 +1,26 @@
 mod atlas;
 mod measurer;
 mod registry;
+mod shaping_cache;
 
 pub use measurer::CosmicTextMeasurer;
 pub use registry::SharedFontRegistry;
 
 use bytemuck::{Pod, Zeroable};
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style as FontStyle, SwashCache, Weight,
-    Wrap,
+    Attrs, Buffer, FontSystem, Metrics, Shaping, Style as FontStyle, SwashCache, Weight, Wrap,
 };
 use ironside_core::geometry::{Point, Rect};
 use ironside_core::scene::SceneTextStyle;
 use ironside_core::style::{Color, TextModifiers};
+use ironside_core::text::TextAlign;
 
 use crate::renderer::color::color_to_f32_with_opacity;
 use atlas::GlyphAtlas;
+use shaping_cache::{
+    CachedGlyph, CachedLine, CachedShapedText, ShapingCache, ShapingCacheKey, align_code,
+    build_cosmic_attrs, resolve_cosmic_weight, resolve_font_family_chain, sanitize_font_size,
+};
 
 pub(super) const DEFAULT_FONT_SIZE: f32 = 14.0;
 pub(super) const LINE_HEIGHT_RATIO: f32 = 1.4;
@@ -56,9 +61,11 @@ pub(crate) struct TextPipelineState {
     is_srgb: bool,
     registry: SharedFontRegistry,
     synced_chunks: usize,
+    font_generation: u64,
     font_system: FontSystem,
     swash_cache: SwashCache,
     atlas: GlyphAtlas,
+    shaping_cache: ShapingCache,
     pipeline: wgpu::RenderPipeline,
 }
 
@@ -120,15 +127,21 @@ impl TextPipelineState {
             is_srgb,
             registry,
             synced_chunks,
+            font_generation: 1,
             font_system,
             swash_cache: SwashCache::new(),
             atlas,
+            shaping_cache: ShapingCache::new(),
             pipeline,
         }
     }
 
     pub(crate) fn begin_frame(&mut self) {
         self.atlas.begin_frame();
+    }
+
+    pub(crate) fn shaping_cache_stats(&self) -> (u64, u64) {
+        self.shaping_cache.stats()
     }
 
     pub(crate) fn load_font_bytes(&mut self, bytes: Vec<u8>) {
@@ -141,7 +154,9 @@ impl TextPipelineState {
             .registry
             .sync_into(&mut self.font_system, &mut self.synced_chunks)
         {
+            self.font_generation = self.font_generation.wrapping_add(1);
             self.atlas.clear_glyph_cache();
+            self.shaping_cache.clear();
         }
     }
 
@@ -192,11 +207,132 @@ impl TextPipelineState {
             .and_then(|s| s.line_height)
             .filter(|v| v.is_finite() && *v > 0.5)
             .unwrap_or(LINE_HEIGHT_RATIO);
+        let letter_spacing = text_style
+            .and_then(|s| s.letter_spacing)
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0);
+        let logical_wrap = max_width.filter(|w| w.is_finite()).map(|w| w.max(1.0));
+        let box_width = text_style
+            .and_then(|s| s.box_width)
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .or(logical_wrap);
+        let align = text_style
+            .and_then(|s| s.text_align)
+            .unwrap_or(TextAlign::Left);
+        let weight = resolve_cosmic_weight(text_style.and_then(|s| s.font_weight), modifiers);
+        let family_str = text_style.and_then(|s| s.font_family.as_deref());
+
+        let cache_key = ShapingCacheKey {
+            text: text.to_string(),
+            font_size_bits: logical_fs.to_bits(),
+            line_height_bits: lh_ratio.to_bits(),
+            letter_spacing_bits: letter_spacing.to_bits(),
+            wrap_width_bits: logical_wrap.unwrap_or(-1.0).to_bits(),
+            box_width_bits: box_width.unwrap_or(-1.0).to_bits(),
+            scale_bits: scale.to_bits(),
+            family: family_str.map(str::to_string),
+            weight: weight.0,
+            italic: modifiers.italic,
+            align: align_code(align),
+            font_generation: self.font_generation,
+        };
+
+        let shaped = if let Some(hit) = self.shaping_cache.get(&cache_key) {
+            hit.clone()
+        } else {
+            let computed = self.shape_text(
+                text,
+                logical_fs,
+                lh_ratio,
+                letter_spacing,
+                logical_wrap,
+                box_width,
+                align,
+                family_str,
+                weight,
+                modifiers.italic,
+                scale,
+            );
+            self.shaping_cache.insert(cache_key, computed.clone());
+            computed
+        };
+
+        let origin_x = (position.x * scale).round() as i32;
+        let origin_y = (position.y * scale).round() as i32;
+        let bar_thickness = (logical_fs * 0.08 * scale).max(1.0);
+
+        for line in &shaped.lines {
+            if line.width_px > 0.0 {
+                let lx = origin_x as f32 + line.align_x_px;
+                let ly = (origin_y + line.line_y_px) as f32;
+                if modifiers.underline {
+                    out.decorations.push(Rect::new(
+                        lx,
+                        ly + (logical_fs * 0.12 * scale),
+                        line.width_px,
+                        bar_thickness,
+                    ));
+                }
+                if modifiers.strikethrough {
+                    out.decorations.push(Rect::new(
+                        lx,
+                        ly - (logical_fs * 0.30 * scale),
+                        line.width_px,
+                        bar_thickness,
+                    ));
+                }
+            }
+        }
+
+        for glyph in &shaped.glyphs {
+            let Some(region) = self.atlas.get_or_upload_glyph(
+                device,
+                queue,
+                &mut self.font_system,
+                &mut self.swash_cache,
+                glyph.cache_key,
+            ) else {
+                continue;
+            };
+            let gx = (origin_x + glyph.rel_x + region.left) as f32;
+            let gy = (origin_y + glyph.rel_y - region.top) as f32;
+            let instance_color = if region.is_color {
+                [1.0, 1.0, 1.0, rgba[3]]
+            } else {
+                rgba
+            };
+            out.glyphs.push((
+                region.page,
+                GlyphInstance {
+                    rect: [gx, gy, region.width as f32, region.height as f32],
+                    uv: region.uv,
+                    color: instance_color,
+                    viewport,
+                },
+            ));
+        }
+
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn shape_text(
+        &mut self,
+        text: &str,
+        logical_fs: f32,
+        lh_ratio: f32,
+        letter_spacing: f32,
+        logical_wrap: Option<f32>,
+        box_width: Option<f32>,
+        align: TextAlign,
+        family_str: Option<&str>,
+        weight: Weight,
+        italic: bool,
+        scale: f32,
+    ) -> CachedShapedText {
         let logical_lh = (logical_fs * lh_ratio).ceil();
         let metrics = Metrics::new(logical_fs, logical_lh);
-
         let mut buffer = Buffer::new(&mut self.font_system, metrics);
-        let logical_wrap = max_width.filter(|w| w.is_finite()).map(|w| w.max(1.0));
         buffer.set_wrap(
             &mut self.font_system,
             if logical_wrap.is_some() {
@@ -206,67 +342,57 @@ impl TextPipelineState {
             },
         );
         buffer.set_size(&mut self.font_system, logical_wrap, None);
-        let family_str = text_style.and_then(|s| s.font_family.as_deref());
-        let attrs = build_cosmic_attrs(family_str, modifiers);
+
+        let family = resolve_font_family_chain(self.font_system.db(), family_str);
+        let style = if italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        };
+        let attrs = Attrs::new().family(family).weight(weight).style(style);
         buffer.set_text(&mut self.font_system, text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.font_system, false);
 
-        let origin_x = position.x * scale;
-        let origin_y = position.y * scale;
-        let bar_thickness = (logical_fs * 0.08 * scale).max(1.0);
+        let mut lines = Vec::new();
+        let mut glyphs = Vec::new();
+        let apply_per_line_align =
+            matches!(align, TextAlign::Center | TextAlign::Right) && text.contains('\n');
+        let spacing_px = letter_spacing * scale;
 
         for run in buffer.layout_runs() {
-            let scaled_line_y = (run.line_y * scale).round() as i32;
-            if run.line_w > 0.0 {
-                let run_w = run.line_w * scale;
-                if modifiers.underline {
-                    out.decorations.push(Rect::new(
-                        origin_x,
-                        (scaled_line_y as f32) + (logical_fs * 0.12 * scale),
-                        run_w,
-                        bar_thickness,
-                    ));
+            let line_y_px = (run.line_y * scale).round() as i32;
+            let glyph_count = run.glyphs.len();
+            let extra_spacing_logical = letter_spacing * glyph_count.saturating_sub(1) as f32;
+            let effective_line_w = (run.line_w + extra_spacing_logical).max(0.0);
+            let align_x_px = if apply_per_line_align && let Some(bw) = box_width {
+                let slack = (bw - effective_line_w).max(0.0) * scale;
+                match align {
+                    TextAlign::Center => slack * 0.5,
+                    TextAlign::Right => slack,
+                    _ => 0.0,
                 }
-                if modifiers.strikethrough {
-                    out.decorations.push(Rect::new(
-                        origin_x,
-                        (scaled_line_y as f32) - (logical_fs * 0.30 * scale),
-                        run_w,
-                        bar_thickness,
-                    ));
-                }
-            }
-            for glyph in run.glyphs {
-                let physical = glyph.physical((origin_x, origin_y), scale);
-                let Some(region) = self.atlas.get_or_upload_glyph(
-                    device,
-                    queue,
-                    &mut self.font_system,
-                    &mut self.swash_cache,
-                    physical.cache_key,
-                ) else {
-                    continue;
-                };
-                let gx = (physical.x + region.left) as f32;
-                let gy = (scaled_line_y + physical.y - region.top) as f32;
-                let instance_color = if region.is_color {
-                    [1.0, 1.0, 1.0, rgba[3]]
-                } else {
-                    rgba
-                };
-                out.glyphs.push((
-                    region.page,
-                    GlyphInstance {
-                        rect: [gx, gy, region.width as f32, region.height as f32],
-                        uv: region.uv,
-                        color: instance_color,
-                        viewport,
-                    },
-                ));
+            } else {
+                0.0
+            };
+
+            lines.push(CachedLine {
+                line_y_px,
+                align_x_px,
+                width_px: effective_line_w * scale,
+            });
+
+            for (idx, glyph) in run.glyphs.iter().enumerate() {
+                let physical = glyph.physical((align_x_px, 0.0), scale);
+                let spacing_off = (idx as f32 * spacing_px).round() as i32;
+                glyphs.push(CachedGlyph {
+                    cache_key: physical.cache_key,
+                    rel_x: physical.x + spacing_off,
+                    rel_y: line_y_px + physical.y,
+                });
             }
         }
 
-        out
+        CachedShapedText { lines, glyphs }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -308,36 +434,4 @@ impl TextPipelineState {
         }
         instances
     }
-}
-
-pub(super) fn build_cosmic_attrs<'a>(
-    font_family: Option<&'a str>,
-    modifiers: TextModifiers,
-) -> Attrs<'a> {
-    let family = match font_family.map(str::trim) {
-        Some(f) if f.eq_ignore_ascii_case("monospace") => Family::Monospace,
-        Some(f) if f.eq_ignore_ascii_case("serif") => Family::Serif,
-        Some(f) if f.eq_ignore_ascii_case("sans-serif") || f.is_empty() => Family::SansSerif,
-        Some(custom) => Family::Name(custom),
-        None => Family::SansSerif,
-    };
-    let weight = if modifiers.bold {
-        Weight::BOLD
-    } else if modifiers.dim {
-        Weight::LIGHT
-    } else {
-        Weight::NORMAL
-    };
-    let style = if modifiers.italic {
-        FontStyle::Italic
-    } else {
-        FontStyle::Normal
-    };
-    Attrs::new().family(family).weight(weight).style(style)
-}
-
-pub(super) fn sanitize_font_size(font_size: Option<f32>) -> f32 {
-    font_size
-        .filter(|fs| fs.is_finite() && *fs > 0.0)
-        .unwrap_or(DEFAULT_FONT_SIZE)
 }

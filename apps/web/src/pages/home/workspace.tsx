@@ -236,7 +236,7 @@ export function WorkspaceIndex() {
               <ShineBorder duration={14} />
               <div className="flex items-center justify-between border-b border-border px-4 py-2.5 font-mono text-xs text-muted-foreground">
                 <span>{t("platforms.runExamplesHeader")}</span>
-                <span>v0.4.0 · Apache-2.0</span>
+                <span>v0.6.0 · Apache-2.0</span>
               </div>
               <div className="flex flex-col divide-y divide-border/70">
                 {examples.map((item) => {

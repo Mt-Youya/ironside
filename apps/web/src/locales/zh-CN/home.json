@@ -3,7 +3,7 @@
     "homeTitle": "Ironside：面向人类与 AI Agent 的 Rust 跨平台框架"
   },
   "hero": {
-    "versionTag": "IRONSIDE · v0.4.0",
+    "versionTag": "IRONSIDE · v0.6.0",
     "stageStack": "AGENT KERNEL · WGPU · SLANG · CROSSTERM",
     "headlineLine1": "Agent-First Rust 框架",
     "headlineLine2": "零 Web 运行时全端原生渲染",
@@ -102,10 +102,10 @@
     "act1ScrollCue": "继续向下滚动",
     "act2Eyebrow": "02 / 03 · 着色器与渲染管线",
     "act2Title": "一份 RenderScene，直达全部硬件后端",
-    "act2Body": "编写 WGSL 或 Slang 着色器，经 Naga 与 SPIR-V 编译为可缓存的图形、计算与光追管线，并原生并行输出至 crossterm 终端。",
-    "act3Eyebrow": "03 / 03 · 开箱即用的 CARGO 生态 · v0.4.0",
+    "act2Body": "基于纯 WGSL 着色器与 wgpu（MSAA 4x、圆角 SDF 裁剪、ROI Dual-Kawase 模糊与 cosmic-text 文本塑形缓存）构建 GPU 渲染管线，并原生并行输出至 crossterm 终端。",
+    "act3Eyebrow": "03 / 03 · 开箱即用的 CARGO 生态 · v0.6.0",
     "act3Title": "准备好交付 Agent-First 原生 Rust 应用了吗？",
-    "act3Body": "从可本地运行的 v0.4.0 工作区示例起步，完整覆盖无头 Agent CLI/MCP、wgpu 桌面、macOS AppKit 原生岛与终端字符网格渲染。",
+    "act3Body": "从可本地运行的 v0.6.0 工作区示例起步，完整覆盖无头 Agent CLI/MCP 2026-07-28、wgpu 桌面、macOS AppKit 原生岛与终端字符网格渲染。",
     "act3PrimaryCta": "阅读文档",
     "act3SecondaryCta": "查看 12 个核心 Crate"
   },
@@ -206,7 +206,7 @@
   "platforms": {
     "eyebrow": "// 05 · 目标宿主与快速上手",
     "title": "无头协议与七大原生平台，一套代码库",
-    "subtitle": "无头 Agent CLI/MCP、桌面 GPU、macOS AppKit Native Island 与终端示例已在 v0.4.0 本地可运行。Android、iOS 与 HarmonyOS 通过原生薄壳对接 AppController。",
+    "subtitle": "无头 Agent CLI/MCP、桌面 GPU、macOS AppKit Native Island 与终端示例已在 v0.6.0 本地可运行。Android、iOS 与 HarmonyOS 通过原生薄壳对接 AppController。",
     "runExamplesHeader": "运行工作区示例",
     "copy": "复制",
     "copied": "已复制",
@@ -254,8 +254,8 @@
       },
       {
         "id": "v040-status",
-        "q": "v0.4.0 当前的稳定性处于什么阶段？",
-        "a": "各目标平台目前均为实验阶段（Experimental）。无头 Agent CLI/MCP、桌面 GPU、macOS Native Island、无头内存渲染器与终端示例均已可本地运行并通过全量工作区 CI，10 个核心 Crate 已支持 crates.io 发布。"
+        "q": "v0.6.0 当前的稳定性处于什么阶段？",
+        "a": "无头 Agent CLI/MCP、桌面 GPU（macOS / Linux / Windows）、Terminal Cell 与 WebAssembly Tier A 均已通过自动化 CI 门禁验证（详见仓库根目录 FEATURE_MATRIX.md）；Android、iOS 与 HarmonyOS 原生薄壳处于 Scaffold 阶段，全仓为 16 包五层单向依赖架构。"
       }
     ]
   }

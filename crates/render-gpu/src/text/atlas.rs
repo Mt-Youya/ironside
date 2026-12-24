@@ -1,4 +1,4 @@
-//! Multi-page RGBA8 glyph atlas preventing mid-frame glyph overwrite corruption.
+//! Multi-page RGBA8 glyph atlas with Skyline packing and LRU page eviction (ADR-0021 §3).
 
 use std::collections::HashMap;
 
@@ -18,12 +18,110 @@ pub(super) struct AtlasRegion {
     pub(super) is_color: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SkylineNode {
+    x: u32,
+    y: u32,
+    width: u32,
+}
+
 struct AtlasPage {
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
-    cursor_x: u32,
-    cursor_y: u32,
-    shelf_height: u32,
+    skyline: Vec<SkylineNode>,
+    last_used_frame: u64,
+}
+
+impl AtlasPage {
+    fn reset(&mut self, frame: u64) {
+        self.skyline.clear();
+        self.skyline.push(SkylineNode {
+            x: 1,
+            y: 1,
+            width: ATLAS_SIZE - 2,
+        });
+        self.last_used_frame = frame;
+    }
+
+    fn allocate(&mut self, width: u32, height: u32) -> Option<(u32, u32)> {
+        let req_w = width + 1;
+        let req_h = height + 1;
+        let mut best: Option<(usize, u32, u32)> = None;
+
+        for i in 0..self.skyline.len() {
+            if let Some(y) = self.fit_at(i, req_w, req_h) {
+                let top = y + req_h;
+                if best.is_none_or(|(_, best_top, best_y)| {
+                    top < best_top || (top == best_top && y < best_y)
+                }) {
+                    best = Some((i, top, y));
+                }
+            }
+        }
+
+        let (idx, _, y) = best?;
+        let x = self.skyline[idx].x;
+        let new_node = SkylineNode {
+            x,
+            y: y + req_h,
+            width: req_w,
+        };
+        self.skyline.insert(idx, new_node);
+
+        // Shrink/remove overlapped skyline segments to the right.
+        let i = idx + 1;
+        while i < self.skyline.len() {
+            let prev_end = self.skyline[i - 1].x + self.skyline[i - 1].width;
+            if self.skyline[i].x < prev_end {
+                let shrink = prev_end - self.skyline[i].x;
+                if self.skyline[i].width <= shrink {
+                    self.skyline.remove(i);
+                    continue;
+                } else {
+                    self.skyline[i].x += shrink;
+                    self.skyline[i].width -= shrink;
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+
+        // Merge adjacent segments with identical height.
+        let mut m = 0;
+        while m + 1 < self.skyline.len() {
+            if self.skyline[m].y == self.skyline[m + 1].y {
+                self.skyline[m].width += self.skyline[m + 1].width;
+                self.skyline.remove(m + 1);
+            } else {
+                m += 1;
+            }
+        }
+
+        Some((x, y))
+    }
+
+    fn fit_at(&self, mut idx: usize, req_w: u32, req_h: u32) -> Option<u32> {
+        let x = self.skyline[idx].x;
+        if x + req_w >= ATLAS_SIZE {
+            return None;
+        }
+        let mut width_left = req_w;
+        let mut max_y = self.skyline[idx].y;
+        while width_left > 0 {
+            let node = self.skyline.get(idx)?;
+            max_y = max_y.max(node.y);
+            if max_y + req_h >= ATLAS_SIZE {
+                return None;
+            }
+            if node.width >= width_left {
+                return Some(max_y);
+            }
+            width_left -= node.width;
+            idx += 1;
+        }
+        Some(max_y)
+    }
 }
 
 pub(super) struct GlyphAtlas {
@@ -33,6 +131,8 @@ pub(super) struct GlyphAtlas {
     pages: Vec<AtlasPage>,
     glyph_cache: HashMap<CacheKey, Option<AtlasRegion>>,
     fallback_cache: HashMap<char, AtlasRegion>,
+    frame_index: u64,
+    page_evictions: u64,
 }
 
 impl GlyphAtlas {
@@ -71,7 +171,7 @@ impl GlyphAtlas {
             ],
         });
 
-        let first_page = create_atlas_page(device, &bind_group_layout, &sampler, format);
+        let first_page = create_atlas_page(device, &bind_group_layout, &sampler, format, 0);
         Self {
             bind_group_layout,
             sampler,
@@ -79,6 +179,8 @@ impl GlyphAtlas {
             pages: vec![first_page],
             glyph_cache: HashMap::new(),
             fallback_cache: HashMap::new(),
+            frame_index: 1,
+            page_evictions: 0,
         }
     }
 
@@ -90,22 +192,58 @@ impl GlyphAtlas {
         self.pages.get(page).map(|p| &p.bind_group)
     }
 
+    /// Clears all cached glyphs and resets every page's Skyline packer (e.g. after font registration).
     pub(super) fn clear_glyph_cache(&mut self) {
         self.glyph_cache.clear();
+        self.fallback_cache.clear();
+        for page in &mut self.pages {
+            page.reset(self.frame_index);
+        }
     }
 
-    /// Reclaims excess atlas pages safely between frames so mid-frame glyph overwrites never occur.
+    /// Advances frame counter and performs single-page LRU reclamation when exceeding retention cap.
     pub(super) fn begin_frame(&mut self) {
-        if self.pages.len() > MAX_RETAINED_PAGES {
-            self.pages.truncate(1);
-            if let Some(p0) = self.pages.first_mut() {
-                p0.cursor_x = 1;
-                p0.cursor_y = 1;
-                p0.shelf_height = 0;
+        self.frame_index = self.frame_index.wrapping_add(1);
+        while self.pages.len() > MAX_RETAINED_PAGES {
+            // Find the least recently used page (excluding the newest page) and reclaim only it.
+            let victim = self
+                .pages
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, p)| p.last_used_frame)
+                .map(|(idx, _)| idx)
+                .unwrap_or(0);
+            self.evict_page(victim);
+            if self.pages.len() > MAX_RETAINED_PAGES {
+                let last_idx = self.pages.len() - 1;
+                if victim != last_idx {
+                    self.pages.swap_remove(victim);
+                    // Remap cached regions that pointed to `last_idx` onto `victim`.
+                    for region in self.glyph_cache.values_mut().flatten() {
+                        if region.page == last_idx {
+                            region.page = victim;
+                        }
+                    }
+                    for region in self.fallback_cache.values_mut() {
+                        if region.page == last_idx {
+                            region.page = victim;
+                        }
+                    }
+                } else {
+                    self.pages.pop();
+                }
             }
-            self.glyph_cache.clear();
-            self.fallback_cache.clear();
         }
+    }
+
+    fn evict_page(&mut self, page_idx: usize) {
+        self.glyph_cache
+            .retain(|_, v| v.is_none_or(|r| r.page != page_idx));
+        self.fallback_cache.retain(|_, r| r.page != page_idx);
+        if let Some(page) = self.pages.get_mut(page_idx) {
+            page.reset(self.frame_index);
+        }
+        self.page_evictions += 1;
     }
 
     pub(super) fn get_or_upload_glyph(
@@ -117,6 +255,11 @@ impl GlyphAtlas {
         key: CacheKey,
     ) -> Option<AtlasRegion> {
         if let Some(cached) = self.glyph_cache.get(&key).copied() {
+            if let Some(region) = cached
+                && let Some(page) = self.pages.get_mut(region.page)
+            {
+                page.last_used_frame = self.frame_index;
+            }
             return cached;
         }
 
@@ -168,6 +311,9 @@ impl GlyphAtlas {
         ch: char,
     ) -> Option<AtlasRegion> {
         if let Some(cached) = self.fallback_cache.get(&ch).copied() {
+            if let Some(page) = self.pages.get_mut(cached.page) {
+                page.last_used_frame = self.frame_index;
+            }
             return Some(cached);
         }
         let bitmap = [255u8; 4 * 6 * 4];
@@ -192,27 +338,60 @@ impl GlyphAtlas {
             return None;
         }
 
-        let needs_new_page = {
-            let page = self.pages.last_mut()?;
-            if page.cursor_x + width + 1 >= ATLAS_SIZE {
-                page.cursor_x = 1;
-                page.cursor_y = page.cursor_y.saturating_add(page.shelf_height + 1);
-                page.shelf_height = 0;
+        // Try fitting into any existing page first (starting from the newest).
+        let mut target: Option<(usize, u32, u32)> = None;
+        for idx in (0..self.pages.len()).rev() {
+            if let Some((x, y)) = self.pages[idx].allocate(width, height) {
+                target = Some((idx, x, y));
+                break;
             }
-            page.cursor_y + height + 1 >= ATLAS_SIZE
-        };
-        if needs_new_page {
-            let next_page =
-                create_atlas_page(device, &self.bind_group_layout, &self.sampler, self.format);
-            self.pages.push(next_page);
         }
 
-        let page_idx = self.pages.len() - 1;
+        let (page_idx, x, y) = if let Some(found) = target {
+            found
+        } else if self.pages.len() < MAX_RETAINED_PAGES {
+            let next_page = create_atlas_page(
+                device,
+                &self.bind_group_layout,
+                &self.sampler,
+                self.format,
+                self.frame_index,
+            );
+            self.pages.push(next_page);
+            let idx = self.pages.len() - 1;
+            let (x, y) = self.pages[idx].allocate(width, height)?;
+            (idx, x, y)
+        } else {
+            // Try recycling an older LRU page not touched in the current frame; if all pages were
+            // touched this frame, grow temporarily and let begin_frame() reclaim cleanly next frame.
+            let candidate = self
+                .pages
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.last_used_frame < self.frame_index)
+                .min_by_key(|(_, p)| p.last_used_frame)
+                .map(|(idx, _)| idx);
+            if let Some(victim) = candidate {
+                self.evict_page(victim);
+                let (x, y) = self.pages[victim].allocate(width, height)?;
+                (victim, x, y)
+            } else {
+                let next_page = create_atlas_page(
+                    device,
+                    &self.bind_group_layout,
+                    &self.sampler,
+                    self.format,
+                    self.frame_index,
+                );
+                self.pages.push(next_page);
+                let idx = self.pages.len() - 1;
+                let (x, y) = self.pages[idx].allocate(width, height)?;
+                (idx, x, y)
+            }
+        };
+
         let page = &mut self.pages[page_idx];
-        let x = page.cursor_x;
-        let y = page.cursor_y;
-        page.cursor_x += width + 1;
-        page.shelf_height = page.shelf_height.max(height);
+        page.last_used_frame = self.frame_index;
 
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -257,6 +436,7 @@ fn create_atlas_page(
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
     format: wgpu::TextureFormat,
+    frame_index: u64,
 ) -> AtlasPage {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("ironside-glyph-atlas-page"),
@@ -287,11 +467,12 @@ fn create_atlas_page(
             },
         ],
     });
-    AtlasPage {
+    let mut page = AtlasPage {
         texture,
         bind_group,
-        cursor_x: 1,
-        cursor_y: 1,
-        shelf_height: 0,
-    }
+        skyline: Vec::new(),
+        last_used_frame: frame_index,
+    };
+    page.reset(frame_index);
+    page
 }

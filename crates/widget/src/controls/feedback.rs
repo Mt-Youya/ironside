@@ -1,10 +1,13 @@
 //! Feedback and surface primitives: [`ToastHost`], [`Badge`], [`Card`], [`Divider`], and [`Spinner`].
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Duration;
 
 use ironside_core::component::{
-    BuildContext, Component, Event, EventPropagation, PointerButton, PointerEventKind, WidgetNode,
-    WidgetSemantics,
+    BuildContext, Component, Event, EventPropagation, OverlaySpec, PointerButton, PointerEventKind,
+    WidgetNode, WidgetSemantics,
 };
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{SemanticKey, SemanticRole};
@@ -12,6 +15,7 @@ use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, FontWeight, LayoutMode,
     Style,
 };
+use ironside_engine::runtime::schedule_deferred_timer;
 use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
@@ -35,6 +39,7 @@ pub struct ToastItem {
     pub id: String,
     pub message: String,
     pub tone: Tone,
+    pub ttl: Option<Duration>,
 }
 
 impl ToastItem {
@@ -43,7 +48,19 @@ impl ToastItem {
             id: id.into(),
             message: message.into(),
             tone,
+            ttl: None,
         }
+    }
+
+    /// Configures an auto-dismiss duration driven by the runtime's Sans-I/O clock.
+    pub fn with_ttl(mut self, ttl: Duration) -> Self {
+        self.ttl = Some(ttl);
+        self
+    }
+
+    /// Convenience helper setting auto-dismiss TTL in milliseconds.
+    pub fn ttl_ms(self, ms: u64) -> Self {
+        self.with_ttl(Duration::from_millis(ms))
     }
 }
 
@@ -189,10 +206,33 @@ impl ToastHost {
 }
 
 impl Component for ToastHost {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+    fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let items = self.queue.signal().get();
+        let scheduled = ctx.use_state("ttl_scheduled", || {
+            Rc::new(RefCell::new(HashSet::<String>::new()))
+        });
+        {
+            let active_ids: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+            scheduled
+                .borrow_mut()
+                .retain(|id| active_ids.contains(id.as_str()));
+        }
         if items.is_empty() {
             return WidgetNode::empty();
+        }
+        for item in &items {
+            if let Some(ttl) = item.ttl {
+                let mut set = scheduled.borrow_mut();
+                if set.insert(item.id.clone()) {
+                    let id = item.id.clone();
+                    let queue = self.queue.clone();
+                    let scheduled_cb = Rc::clone(&scheduled);
+                    let _ = schedule_deferred_timer(ttl, move || {
+                        scheduled_cb.borrow_mut().remove(&id);
+                        queue.dismiss(&id);
+                    });
+                }
+            }
         }
         let rows: Vec<WidgetNode> = items
             .into_iter()
@@ -212,15 +252,17 @@ impl Component for ToastHost {
                 )
             })
             .collect();
-        WidgetNode::container(rows).with_style(Style {
+        let panel = WidgetNode::container(rows).with_style(Style {
             layout: Some(LayoutMode::Flex(FlexLayout {
                 direction: FlexDirection::Column,
                 main_align: FlexAlign::Start,
                 cross_align: FlexAlign::Stretch,
                 gap: 6.0,
             })),
+            padding: Some(Insets::all(12.0)),
             ..Style::default()
-        })
+        });
+        WidgetNode::container(vec![WidgetNode::overlay(OverlaySpec::tooltip(), panel)])
     }
 }
 

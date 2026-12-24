@@ -1,15 +1,59 @@
-//! Separable Gaussian/Kawase backdrop blur passes and layer pipeline builders.
+//! ROI-cropped, downsampled Dual-Kawase backdrop blur passes and layer pipeline builders.
 
+use super::buffer_pool::DynamicVertexBuffer;
 use super::layer::{LayerInstance, OffscreenTex};
-use super::pipeline::{ScissorRect, upload_vertex_slice};
+use super::pipeline::ScissorRect;
 
 pub(super) struct BlurScratch {
-    pub(super) width: u32,
-    pub(super) height: u32,
+    pub(super) src_w: u32,
+    pub(super) src_h: u32,
+    pub(super) down_w: u32,
+    pub(super) down_h: u32,
     pub(super) src: OffscreenTex,
-    pub(super) tmp: OffscreenTex,
-    pub(super) out: OffscreenTex,
+    pub(super) down_a: OffscreenTex,
+    pub(super) down_b: OffscreenTex,
     pub(super) backdrop_bg: wgpu::BindGroup,
+    pub(super) idle_frames: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct BlurRoi {
+    pub(super) x: u32,
+    pub(super) y: u32,
+    pub(super) w: u32,
+    pub(super) h: u32,
+    pub(super) downsample: u32,
+}
+
+impl BlurRoi {
+    /// Computes the clamped physical-pixel ROI covering `rect_px` plus blur spread padding.
+    pub(super) fn from_rect(
+        rect_px: [f32; 4],
+        blur_px: f32,
+        target_w: u32,
+        target_h: u32,
+    ) -> Option<Self> {
+        let pad = (blur_px * 2.0).ceil().clamp(4.0, 96.0);
+        let x0 = (rect_px[0] - pad).floor().max(0.0) as u32;
+        let y0 = (rect_px[1] - pad).floor().max(0.0) as u32;
+        let x1 = (rect_px[0] + rect_px[2] + pad)
+            .ceil()
+            .clamp(0.0, target_w as f32) as u32;
+        let y1 = (rect_px[1] + rect_px[3] + pad)
+            .ceil()
+            .clamp(0.0, target_h as f32) as u32;
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let downsample = if blur_px > 16.0 { 8 } else { 4 };
+        Some(Self {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+            downsample,
+        })
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -17,25 +61,30 @@ pub(super) fn encode_backdrop_passes(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     encoder: &mut wgpu::CommandEncoder,
+    layer_buf: &mut DynamicVertexBuffer,
     blur_pipeline: &wgpu::RenderPipeline,
     backdrop_pipeline: &wgpu::RenderPipeline,
     scratch: &BlurScratch,
     src_texture: &wgpu::Texture,
     dst_view: &wgpu::TextureView,
     dst_resolve: Option<&wgpu::TextureView>,
-    width: u32,
-    height: u32,
+    roi: BlurRoi,
     blur_px: f32,
-    instance: LayerInstance,
+    mut instance: LayerInstance,
     scissor: ScissorRect,
     clip_bg: &wgpu::BindGroup,
     clip_offset: u32,
 ) {
+    // Copy only the padded local ROI instead of the entire framebuffer.
     encoder.copy_texture_to_texture(
         wgpu::TexelCopyTextureInfo {
             texture: src_texture,
             mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
+            origin: wgpu::Origin3d {
+                x: roi.x,
+                y: roi.y,
+                z: 0,
+            },
             aspect: wgpu::TextureAspect::All,
         },
         wgpu::TexelCopyTextureInfo {
@@ -45,60 +94,98 @@ pub(super) fn encode_backdrop_passes(
             aspect: wgpu::TextureAspect::All,
         },
         wgpu::Extent3d {
-            width,
-            height,
+            width: roi.w,
+            height: roi.h,
             depth_or_array_layers: 1,
         },
     );
 
-    let full_rect = [0.0, 0.0, width as f32, height as f32];
-    let texel = [1.0 / width.max(1) as f32, 1.0 / height.max(1) as f32];
-    let mut steps = vec![(blur_px * 0.25).clamp(0.5, 1.5)];
-    if blur_px > 4.0 {
-        steps.push((blur_px * 0.4).clamp(1.5, 4.0));
-    }
-    if blur_px > 16.0 {
-        steps.push((blur_px * 0.5).clamp(4.0, 8.0));
-    }
+    let dw = scratch.down_w.max(1);
+    let dh = scratch.down_h.max(1);
+    let down_rect = [0.0, 0.0, dw as f32, dh as f32];
+    let down_vp = [dw as f32, dh as f32];
+    let src_texel = [
+        1.0 / scratch.src_w.max(1) as f32,
+        1.0 / scratch.src_h.max(1) as f32,
+    ];
+    let down_texel = [1.0 / dw as f32, 1.0 / dh as f32];
+    let scaled_step = (blur_px / roi.downsample as f32).clamp(0.5, 4.0);
 
-    for (iter_idx, step) in steps.into_iter().enumerate() {
-        let h_src_bg = if iter_idx == 0 {
-            &scratch.src.bind_group
-        } else {
-            &scratch.out.bind_group
-        };
+    // Downsample + horizontal blur from ROI src into down_a, then vertical blur into down_b.
+    run_blur_pass(
+        device,
+        queue,
+        encoder,
+        layer_buf,
+        blur_pipeline,
+        clip_bg,
+        &scratch.src.bind_group,
+        &scratch.down_a.view,
+        down_rect,
+        down_vp,
+        [1.0, 0.0],
+        src_texel,
+        scaled_step * (roi.downsample as f32 * 0.5),
+    );
+    run_blur_pass(
+        device,
+        queue,
+        encoder,
+        layer_buf,
+        blur_pipeline,
+        clip_bg,
+        &scratch.down_a.bind_group,
+        &scratch.down_b.view,
+        down_rect,
+        down_vp,
+        [0.0, 1.0],
+        down_texel,
+        scaled_step,
+    );
+
+    // Second Dual-Kawase refinement pass at reduced resolution for smooth large radii.
+    if blur_px > 6.0 {
+        let step2 = (scaled_step * 1.5).clamp(1.0, 6.0);
         run_blur_pass(
             device,
             queue,
             encoder,
+            layer_buf,
             blur_pipeline,
             clip_bg,
-            h_src_bg,
-            &scratch.tmp.view,
-            full_rect,
-            [width as f32, height as f32],
+            &scratch.down_b.bind_group,
+            &scratch.down_a.view,
+            down_rect,
+            down_vp,
             [1.0, 0.0],
-            texel,
-            step,
+            down_texel,
+            step2,
         );
         run_blur_pass(
             device,
             queue,
             encoder,
+            layer_buf,
             blur_pipeline,
             clip_bg,
-            &scratch.tmp.bind_group,
-            &scratch.out.view,
-            full_rect,
-            [width as f32, height as f32],
+            &scratch.down_a.bind_group,
+            &scratch.down_b.view,
+            down_rect,
+            down_vp,
             [0.0, 1.0],
-            texel,
-            step,
+            down_texel,
+            step2,
         );
     }
 
-    let Some(buf) = upload_vertex_slice(device, queue, "ironside-backdrop-inst", &[instance])
-    else {
+    // Map fragment pixel coordinates into the ROI texture's normalized UV space.
+    instance.extra = [
+        roi.x as f32,
+        roi.y as f32,
+        scratch.src_w as f32,
+        scratch.src_h as f32,
+    ];
+    let Some((buf, offset, len)) = layer_buf.write(device, queue, &[instance]) else {
         return;
     };
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -119,7 +206,7 @@ pub(super) fn encode_backdrop_passes(
     pass.set_pipeline(backdrop_pipeline);
     pass.set_bind_group(0, clip_bg, &[clip_offset]);
     pass.set_bind_group(1, &scratch.backdrop_bg, &[]);
-    pass.set_vertex_buffer(0, buf.slice(..));
+    pass.set_vertex_buffer(0, buf.slice(offset..(offset + len)));
     pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
     pass.draw(0..6, 0..1);
 }
@@ -129,6 +216,7 @@ fn run_blur_pass(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     encoder: &mut wgpu::CommandEncoder,
+    layer_buf: &mut DynamicVertexBuffer,
     pipeline: &wgpu::RenderPipeline,
     clip_bg: &wgpu::BindGroup,
     src_bg: &wgpu::BindGroup,
@@ -145,7 +233,7 @@ fn run_blur_pass(
         params: [viewport[0], viewport[1], 1.0, step],
         extra: [dir[0], dir[1], texel[0], texel[1]],
     };
-    let Some(buf) = upload_vertex_slice(device, queue, "ironside-blur-inst", &[inst]) else {
+    let Some((buf, offset, len)) = layer_buf.write(device, queue, &[inst]) else {
         return;
     };
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -166,7 +254,7 @@ fn run_blur_pass(
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, clip_bg, &[0]);
     pass.set_bind_group(1, src_bg, &[]);
-    pass.set_vertex_buffer(0, buf.slice(..));
+    pass.set_vertex_buffer(0, buf.slice(offset..(offset + len)));
     pass.draw(0..6, 0..1);
 }
 

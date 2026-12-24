@@ -15,8 +15,9 @@ use ironside_core::semantic::{SemanticKey, SemanticRole};
 use ironside_core::style::{Color, FlexDirection, FlexLayout, LayoutMode, Style};
 use ironside_debug::{DebugEventKind, DebugLayer};
 use ironside_devtools::{
-    DebugModeConfig, DebugModeGuard, FrameAnalyzer, TreeDoctor, capture_ui_snapshot, explain_frame,
-    export_chrome_trace_json, flush_frame, set_highlighted_widget,
+    DebugModeConfig, DebugModeGuard, FrameAnalyzer, TreeDoctor, capture_ui_snapshot,
+    clear_captured_frame, clear_ui_snapshot, explain_frame, export_chrome_trace_json, flush_frame,
+    latest_ui_snapshot, publish_captured_frame, set_highlighted_widget,
 };
 use ironside_engine::runtime::{Modifiers, PointerButton, PointerEventKind, PointerType};
 use ironside_reactivity::Signal;
@@ -72,6 +73,8 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
 
     ironside_debug::clear_sinks();
     set_highlighted_widget(None);
+    clear_ui_snapshot();
+    clear_captured_frame();
     let _ = ironside_debug::drain_events();
 
     let mut cfg = DebugModeConfig::new("debug-e2e-app");
@@ -110,10 +113,17 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
     assert_eq!(count.get(), 1);
 
     let scene1 = app.take_scene_if_needed().expect("updated scene");
-    let _ = gpu
+    let frame1_rgba = gpu
         .render_to_rgba(&scene1, Size::new(320.0, 200.0), 1.0)
         .expect("gpu frame 1");
     let _ = flush_frame();
+
+    // On-demand diagnostics: with F12 overlay off and no attached inspector, normal frames must
+    // skip cloning/publishing the full UI snapshot and running synchronous TreeDoctor.
+    assert!(
+        latest_ui_snapshot().is_none(),
+        "snapshot must not be published when F12 overlay is off and no inspector is attached"
+    );
 
     // 1. Verify multi-layer structured events, counters, and spans captured.
     let records = guard.snapshot_records();
@@ -158,10 +168,13 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
         "TreeDoctor must flag unlabeled interactive button: {findings:?}"
     );
 
-    // 4. Verify live read-only MCP 2026-07-28 Inspector over local Unix socket.
+    // 4. Verify live read-only MCP 2026-07-28 Inspector over persistent local Unix socket.
     #[cfg(unix)]
     {
-        use ironside_devtools::send_raw_jsonrpc_to_endpoint;
+        use ironside_devtools::{LocalAttachSession, has_active_inspector};
+
+        let mut session =
+            LocalAttachSession::connect(guard.endpoint()).expect("connect persistent inspector");
 
         let discover_req = serde_json::json!({
             "jsonrpc": "2.0",
@@ -172,7 +185,7 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
             }
         })
         .to_string();
-        let discover_resp = send_raw_jsonrpc_to_endpoint(guard.endpoint(), &discover_req).unwrap();
+        let discover_resp = session.send_raw(&discover_req).unwrap();
         assert_eq!(discover_resp["result"]["resultType"], "complete");
         assert!(
             discover_resp["result"]["supportedVersions"]
@@ -181,6 +194,13 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
                 .iter()
                 .any(|v| v == "2026-07-28")
         );
+        assert!(has_active_inspector());
+
+        // Now that an inspector is actively attached, the next frame publishes the snapshot on demand.
+        app.request_redraw();
+        let _ = app.take_scene_if_needed().expect("attached scene");
+        assert!(latest_ui_snapshot().is_some());
+        publish_captured_frame(frame1_rgba.width, frame1_rgba.height, &frame1_rgba.pixels);
 
         let bad_ver_req = serde_json::json!({
             "jsonrpc": "2.0",
@@ -191,7 +211,7 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
             }
         })
         .to_string();
-        let bad_ver_resp = send_raw_jsonrpc_to_endpoint(guard.endpoint(), &bad_ver_req).unwrap();
+        let bad_ver_resp = session.send_raw(&bad_ver_req).unwrap();
         assert_eq!(bad_ver_resp["error"]["code"], -32022);
 
         let doctor_req = serde_json::json!({
@@ -201,11 +221,29 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
             "params": { "uri": "ironside://debug/doctor" }
         })
         .to_string();
-        let doctor_resp = send_raw_jsonrpc_to_endpoint(guard.endpoint(), &doctor_req).unwrap();
+        let doctor_resp = session.send_raw(&doctor_req).unwrap();
         let doctor_text = doctor_resp["result"]["contents"][0]["text"]
             .as_str()
             .unwrap();
         assert!(doctor_text.contains("INTERACTIVE_NOT_FOCUSABLE"));
+
+        // Capture frame pixels via read-only MCP tool without mutating business state.
+        let cap_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "debug.capture_frame", "arguments": {} }
+        })
+        .to_string();
+        let cap_resp = session.send_raw(&cap_req).unwrap();
+        assert_eq!(cap_resp["result"]["structuredContent"]["available"], true);
+        assert_eq!(cap_resp["result"]["structuredContent"]["width"], 320);
+        assert_eq!(cap_resp["result"]["structuredContent"]["height"], 200);
+        assert_eq!(
+            cap_resp["result"]["structuredContent"]["byte_len"],
+            frame1_rgba.pixels.len()
+        );
+        assert_eq!(count.get(), 1);
 
         // Highlight increment button remotely via MCP tool without mutating business state.
         let snap = capture_ui_snapshot(app.runtime(), app.layout(), app.logical_size());
@@ -226,7 +264,7 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
             }
         })
         .to_string();
-        let _ = send_raw_jsonrpc_to_endpoint(guard.endpoint(), &hi_req).unwrap();
+        let _ = session.send_raw(&hi_req).unwrap();
         app.request_redraw();
         let hi_scene = app.take_scene_if_needed().expect("highlighted scene");
         assert!(
@@ -268,6 +306,8 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
 
     drop(guard);
     set_highlighted_widget(None);
+    clear_ui_snapshot();
+    clear_captured_frame();
     ironside_debug::clear_sinks();
     let _ = std::fs::remove_dir_all(&tmp);
 }

@@ -34,27 +34,27 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
       },
       {
         id: "shader-system",
-        heading: "着色器体系架构（WGSL、Slang 与 SPIR-V）",
+        heading: "GPU 渲染管线架构（WGSL 与 wgpu）",
         paragraphs: [
-          "Ironside 将着色器编写与执行划分为源码层、中间层与运行层三层结构：以 WGSL 为主力语言，可选 Slang 编写跨平台高级着色器，通过 Naga / SPIR-V 反射驱动独立的图形、计算与光追管线。",
+          "Ironside 的 GPU 后端（`ironside-render-gpu`）直接构建在 `wgpu` 与纯 WGSL 着色器之上，提供线性/sRGB 色彩空间、4x MSAA、圆角 SDF 裁剪、lyon 路径三角化、持久化顶点/实例缓冲池、ROI Dual-Kawase 背景模糊与 64px 分桶图层池。",
         ],
         table: {
-          headers: ["层级", "格式 / 组件", "职责"],
+          headers: ["阶段", "实现组件", "职责"],
           rows: [
             [
-              "源码层",
-              "WGSL (.wgsl，主力)、GLSL (.vert/.frag/.geom/.tesc/.tese/.comp)、HLSL (.hlsl)、Slang (.slang，可选)",
-              "着色器编写格式与共享头文件（.inc、.glslinc、.shader、.material）",
+              "着色器",
+              "纯 WGSL（`shader.wgsl`），由 wgpu / Naga 编译",
+              "圆角矩形、渐变、圆角 SDF 裁剪、纹理与字形图集采样及 ROI 背景模糊",
             ],
             [
-              "中间层",
-              "SPIR-V (.spv)、DXIL (.dxil)",
-              "通过 Naga 或 Slang 编译器生成的可移植 Vulkan / DX12 二进制中间表示",
+              "文本与图集",
+              "cosmic-text + 512 项 LRU 塑形缓存 + Skyline LRU 字形图集",
+              "字体回退链、文本排版缓存与有界显存字形图集管理",
             ],
             [
-              "运行层",
-              "Shader Modules、Naga / SPIR-V 反射、Pipeline Layout、图形/计算/光追管线与缓存",
-              "独立管线管理以及编译产物与 Pipeline Cache 复用",
+              "图形后端",
+              "Metal（macOS/iOS）、Vulkan（Linux/Android/Windows）、DX12（Windows）",
+              "零 Web 运行时的原生跨平台硬件加速渲染",
             ],
           ],
         },
@@ -279,7 +279,7 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
     order: 9,
     tag: "09 // 质量门禁",
     title: "CI 质量门禁与发布包清单",
-    summary: "在本地复现全量工作区质量门禁，并了解按拓扑顺序发布到 crates.io 的 10 个核心 Crate。",
+    summary: "在本地复现 16 包全量工作区质量门禁，并了解按五层单向拓扑顺序发布到 crates.io 的核心 Crate。",
     sections: [
       {
         id: "quality-gates",
@@ -302,7 +302,7 @@ cargo build -p ironside-ui --examples --locked`,
         id: "published-crates",
         heading: "crates.io 发布包清单",
         paragraphs: [
-          "10 个核心 Crate 按分层拓扑顺序发布至 crates.io：ironside-reactivity、ironside-core、ironside-kernel、ironside-engine、ironside-platform、ironside-render-gpu、ironside-render-terminal、ironside-widget-macros、ironside-widget 与 ironside-protocol；ironside-plugins 与 ironside-ui 通过 publish = false 保持工作区内部使用。",
+          "全仓采用五层单向依赖架构（详见 .agents/rules/ironside-architecture.md 与 FEATURE_MATRIX.md），核心 Crate 按分层拓扑顺序发布至 crates.io；第 5 层的 ironside-devtools、ironside-cli 与 ironside-ui 各自职责独立，第 4 层彼此零横向依赖（仅豁免 ironside-widget -> ironside-widget-macros）。",
         ],
         code: {
           filename: "package-check.sh",

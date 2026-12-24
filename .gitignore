@@ -6,6 +6,7 @@ target
 target/
 
 node_modules/
+.pnpm-store/
 
 .taste-skill/
 .tanstack/

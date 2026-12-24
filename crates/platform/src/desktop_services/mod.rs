@@ -5,6 +5,7 @@ pub mod deep_link;
 pub mod hotkey;
 pub mod menu_tray;
 pub mod notify;
+pub mod preferences;
 
 #[cfg(test)]
 mod deep_link_tests;
@@ -22,8 +23,12 @@ use ironside_core::component::{Clipboard, ClipboardText};
 
 pub use deep_link::{DeepLinkUri, UrlSchemeRegistration, parse_launch_deep_links, percent_decode};
 pub use hotkey::{
-    GlobalHotkeyManager, GlobalHotkeySpec, map_macos_keycode, map_macos_modifiers,
-    map_windows_modifiers, map_windows_virtual_key, map_x11_keysym, map_x11_modifiers,
+    GlobalHotkeyEvent, GlobalHotkeyManager, GlobalHotkeySpec, map_macos_keycode,
+    map_macos_modifiers, map_windows_modifiers, map_windows_virtual_key, map_x11_keysym,
+    map_x11_modifiers,
+};
+pub use preferences::{
+    PreferredColorScheme, SystemVisualPreferences, query_system_visual_preferences,
 };
 
 #[cfg(all(
@@ -185,4 +190,60 @@ pub fn pick_folder(req: &FileDialogRequest) -> Option<PathBuf> {
 #[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
 pub fn save_file(req: &FileDialogRequest) -> Option<PathBuf> {
     build_rfd_dialog(req).save_file()
+}
+
+/// Opens a native single-file chooser dialog asynchronously without blocking the UI thread.
+#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
+pub fn pick_file_async(
+    req: FileDialogRequest,
+    on_complete: impl FnOnce(Option<PathBuf>) + Send + 'static,
+) {
+    let _ = std::thread::Builder::new()
+        .name("ironside-file-dialog".into())
+        .spawn(move || {
+            let result = pick_file(&req);
+            on_complete(result);
+        });
+}
+
+/// Opens a native multi-file chooser dialog asynchronously without blocking the UI thread.
+#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
+pub fn pick_files_async(
+    req: FileDialogRequest,
+    on_complete: impl FnOnce(Option<Vec<PathBuf>>) + Send + 'static,
+) {
+    let _ = std::thread::Builder::new()
+        .name("ironside-file-dialog".into())
+        .spawn(move || {
+            let result = pick_files(&req);
+            on_complete(result);
+        });
+}
+
+/// Opens a native folder chooser dialog asynchronously without blocking the UI thread.
+#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
+pub fn pick_folder_async(
+    req: FileDialogRequest,
+    on_complete: impl FnOnce(Option<PathBuf>) + Send + 'static,
+) {
+    let _ = std::thread::Builder::new()
+        .name("ironside-file-dialog".into())
+        .spawn(move || {
+            let result = pick_folder(&req);
+            on_complete(result);
+        });
+}
+
+/// Opens a native save-file chooser dialog asynchronously without blocking the UI thread.
+#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
+pub fn save_file_async(
+    req: FileDialogRequest,
+    on_complete: impl FnOnce(Option<PathBuf>) + Send + 'static,
+) {
+    let _ = std::thread::Builder::new()
+        .name("ironside-file-dialog".into())
+        .spawn(move || {
+            let result = save_file(&req);
+            on_complete(result);
+        });
 }

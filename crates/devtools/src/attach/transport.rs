@@ -1,0 +1,334 @@
+//! Cross-platform local Debug Mode IPC transport: Unix Domain Sockets (macOS/Linux) and
+//! Win32 Named Pipes (Windows), both supporting persistent multi-request attach sessions.
+
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use crate::doctor::UiDebugSnapshot;
+use crate::mcp_inspector::{InspectorRpcState, handle_inspector_jsonrpc};
+use crate::trace::TraceRecord;
+
+pub(crate) struct ActiveClientGuard<'a>(&'a AtomicUsize);
+
+impl<'a> ActiveClientGuard<'a> {
+    pub(crate) fn enter(counter: &'a AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for ActiveClientGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Serves multiple newline-delimited JSON-RPC / MCP requests over a single persistent stream.
+pub(crate) fn serve_persistent_stream<R: BufRead, W: Write>(
+    mut reader: R,
+    mut writer: W,
+    live_buffer: &Arc<Mutex<VecDeque<TraceRecord>>>,
+    snapshot_slot: &Arc<Mutex<Option<UiDebugSnapshot>>>,
+    highlight_slot: &Arc<Mutex<Option<u64>>>,
+    stop_flag: &AtomicBool,
+    active_clients: &AtomicUsize,
+) {
+    let _guard = ActiveClientGuard::enter(active_clients);
+    let mut line = String::new();
+    loop {
+        if stop_flag.load(Ordering::SeqCst) {
+            break;
+        }
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let records: Vec<TraceRecord> = live_buffer
+                    .lock()
+                    .map(|b| b.iter().cloned().collect())
+                    .unwrap_or_default();
+                let state = InspectorRpcState::with_shared_slots(
+                    records,
+                    Arc::clone(snapshot_slot),
+                    Arc::clone(highlight_slot),
+                );
+                let resp = handle_inspector_jsonrpc(&state, &line);
+                if writeln!(writer, "{resp}").is_err() || writer.flush().is_err() {
+                    break;
+                }
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+/// Persistent client connection to a live local Debug Mode endpoint (Unix Socket or Windows Named Pipe)
+/// supporting multiple sequential JSON-RPC / MCP requests without reconnecting.
+pub struct LocalAttachSession {
+    #[cfg(unix)]
+    reader: BufReader<std::os::unix::net::UnixStream>,
+    #[cfg(unix)]
+    writer: std::os::unix::net::UnixStream,
+    #[cfg(windows)]
+    reader: BufReader<std::fs::File>,
+    #[cfg(windows)]
+    writer: std::fs::File,
+    #[cfg(not(any(unix, windows)))]
+    _unsupported: (),
+}
+
+impl LocalAttachSession {
+    /// Connects to a live local Debug Mode endpoint (`*.sock` on Unix or `\\.\pipe\ironside-*` on Windows).
+    pub fn connect(endpoint: &str) -> Result<Self, String> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::net::UnixStream;
+            use std::time::Duration;
+
+            let stream = UnixStream::connect(endpoint)
+                .map_err(|e| format!("failed to connect to {endpoint}: {e}"))?;
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let writer = stream
+                .try_clone()
+                .map_err(|e| format!("failed to clone unix stream: {e}"))?;
+            Ok(Self {
+                reader: BufReader::new(stream),
+                writer,
+            })
+        }
+        #[cfg(windows)]
+        {
+            use std::fs::OpenOptions;
+
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(endpoint)
+                .map_err(|e| format!("failed to connect to named pipe {endpoint}: {e}"))?;
+            let writer = file
+                .try_clone()
+                .map_err(|e| format!("failed to clone named pipe handle: {e}"))?;
+            Ok(Self {
+                reader: BufReader::new(file),
+                writer,
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = endpoint;
+            Err("local attach is only supported on Unix and Windows".to_string())
+        }
+    }
+
+    /// Sends one JSON-RPC / MCP request line on this persistent session and reads the response.
+    pub fn send_raw(&mut self, request_line: &str) -> Result<Value, String> {
+        #[cfg(any(unix, windows))]
+        {
+            writeln!(self.writer, "{}", request_line.trim())
+                .map_err(|e| format!("failed to send request: {e}"))?;
+            self.writer
+                .flush()
+                .map_err(|e| format!("failed to flush request: {e}"))?;
+            let mut line = String::new();
+            self.reader
+                .read_line(&mut line)
+                .map_err(|e| format!("failed to read response: {e}"))?;
+            serde_json::from_str(&line).map_err(|e| format!("invalid JSON response: {e}"))
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = request_line;
+            Err("local attach is only supported on Unix and Windows".to_string())
+        }
+    }
+
+    /// Sends a JSON-RPC method call with `params` over this persistent session.
+    pub fn query(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": params,
+        });
+        let line =
+            serde_json::to_string(&req).map_err(|e| format!("failed to serialize request: {e}"))?;
+        let resp = self.send_raw(&line)?;
+        if let Some(err) = resp.get("error") {
+            return Err(format!("inspector RPC error: {err}"));
+        }
+        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn spawn_unix_server(
+    endpoint: &str,
+    live_buffer: Arc<Mutex<VecDeque<TraceRecord>>>,
+    snapshot_slot: Arc<Mutex<Option<UiDebugSnapshot>>>,
+    highlight_slot: Arc<Mutex<Option<u64>>>,
+    stop_flag: Arc<AtomicBool>,
+    active_clients: Arc<AtomicUsize>,
+) -> (
+    Option<std::path::PathBuf>,
+    Option<std::thread::JoinHandle<()>>,
+) {
+    use std::fs;
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+
+    let path = PathBuf::from(endpoint);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::remove_file(&path);
+    let Ok(listener) = UnixListener::bind(&path) else {
+        return (None, None);
+    };
+    let _ = listener.set_nonblocking(true);
+
+    let handle = std::thread::spawn(move || {
+        while !stop_flag.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(100)));
+                    let Ok(writer) = stream.try_clone() else {
+                        continue;
+                    };
+                    let reader = BufReader::new(stream);
+                    let live_buffer = Arc::clone(&live_buffer);
+                    let snapshot_slot = Arc::clone(&snapshot_slot);
+                    let highlight_slot = Arc::clone(&highlight_slot);
+                    let stop_flag = Arc::clone(&stop_flag);
+                    let active_clients = Arc::clone(&active_clients);
+                    std::thread::spawn(move || {
+                        serve_persistent_stream(
+                            reader,
+                            writer,
+                            &live_buffer,
+                            &snapshot_slot,
+                            &highlight_slot,
+                            &stop_flag,
+                            &active_clients,
+                        );
+                    });
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    (Some(path), Some(handle))
+}
+
+#[cfg(windows)]
+pub(crate) fn spawn_windows_pipe_server(
+    endpoint: &str,
+    live_buffer: Arc<Mutex<VecDeque<TraceRecord>>>,
+    snapshot_slot: Arc<Mutex<Option<UiDebugSnapshot>>>,
+    highlight_slot: Arc<Mutex<Option<u64>>>,
+    stop_flag: Arc<AtomicBool>,
+    active_clients: Arc<AtomicUsize>,
+) -> Option<std::thread::JoinHandle<()>> {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::os::windows::io::FromRawHandle;
+    use std::ptr;
+
+    const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+    const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
+    const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
+    const PIPE_WAIT: u32 = 0x0000_0000;
+    const PIPE_UNLIMITED_INSTANCES: u32 = 255;
+    const ERROR_PIPE_CONNECTED: u32 = 535;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    #[allow(unsafe_code)]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateNamedPipeW(
+            lp_name: *const u16,
+            dw_open_mode: u32,
+            dw_pipe_mode: u32,
+            n_max_instances: u32,
+            n_out_buffer_size: u32,
+            n_in_buffer_size: u32,
+            n_default_time_out: u32,
+            lp_security_attributes: *mut c_void,
+        ) -> *mut c_void;
+        fn ConnectNamedPipe(h_named_pipe: *mut c_void, lp_overlapped: *mut c_void) -> i32;
+        fn DisconnectNamedPipe(h_named_pipe: *mut c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    let wide_name: Vec<u16> = endpoint.encode_utf16().chain(std::iter::once(0)).collect();
+
+    let handle = std::thread::spawn(move || {
+        while !stop_flag.load(Ordering::SeqCst) {
+            #[allow(unsafe_code)]
+            let pipe = unsafe {
+                CreateNamedPipeW(
+                    wide_name.as_ptr(),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                    PIPE_UNLIMITED_INSTANCES,
+                    65_536,
+                    65_536,
+                    0,
+                    ptr::null_mut(),
+                )
+            };
+            if pipe.is_null() || (pipe as isize) == INVALID_HANDLE_VALUE {
+                break;
+            }
+            #[allow(unsafe_code)]
+            let connected = unsafe {
+                let rc = ConnectNamedPipe(pipe, ptr::null_mut());
+                rc != 0 || GetLastError() == ERROR_PIPE_CONNECTED
+            };
+            if stop_flag.load(Ordering::SeqCst) || !connected {
+                #[allow(unsafe_code)]
+                unsafe {
+                    let _ = DisconnectNamedPipe(pipe);
+                    drop(File::from_raw_handle(pipe));
+                }
+                break;
+            }
+            // SAFETY: `pipe` is a valid, connected named pipe handle owned exclusively here.
+            #[allow(unsafe_code)]
+            let file = unsafe { File::from_raw_handle(pipe) };
+            if let Ok(writer) = file.try_clone() {
+                let reader = BufReader::new(file);
+                serve_persistent_stream(
+                    reader,
+                    writer,
+                    &live_buffer,
+                    &snapshot_slot,
+                    &highlight_slot,
+                    &stop_flag,
+                    &active_clients,
+                );
+            }
+        }
+    });
+
+    Some(handle)
+}

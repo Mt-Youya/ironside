@@ -34,27 +34,27 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
       },
       {
         id: "shader-system",
-        heading: "Shader system architecture (WGSL, Slang & SPIR-V)",
+        heading: "GPU rendering pipeline (WGSL & wgpu)",
         paragraphs: [
-          "Ironside structures shader authoring and execution into three layers—Source, Intermediate and Runtime—with WGSL as the primary language, optional Slang for cross-platform advanced shaders, and Naga / SPIR-V reflection driving independent Graphics, Compute and Ray Tracing pipelines.",
+          "Ironside's GPU backend (`ironside-render-gpu`) is built directly on `wgpu` with pure WGSL shaders, linear/sRGB color management, 4x MSAA, rounded SDF clip masks, lyon path tessellation, persistent vertex/instance buffer pools, ROI Dual-Kawase backdrop blur, and a 64px-bucketed layer pool.",
         ],
         table: {
-          headers: ["Layer", "Formats / Components", "Role"],
+          headers: ["Stage", "Implementation", "Role"],
           rows: [
             [
-              "Source Layer",
-              "WGSL (.wgsl, primary), GLSL (.vert/.frag/.geom/.tesc/.tese/.comp), HLSL (.hlsl), Slang (.slang, optional)",
-              "Authoring formats and shared includes (.inc, .glslinc, .shader, .material)",
+              "Shading",
+              "Pure WGSL (`shader.wgsl`) compiled by wgpu / Naga",
+              "Solid shapes, gradients, rounded SDF clips, textured quads, glyph atlas & ROI backdrop blur",
             ],
             [
-              "Intermediate Layer",
-              "SPIR-V (.spv), DXIL (.dxil)",
-              "Portable Vulkan / DX12 binary IR compiled via Naga or Slang Compiler",
+              "Text & Atlas",
+              "cosmic-text + 512-entry LRU shaping cache + Skyline LRU glyph atlas",
+              "Subpixel-aligned text layout, font fallback chains, and bounded GPU atlas memory",
             ],
             [
-              "Runtime Layer",
-              "Shader Modules, Naga / SPIR-V Reflection, Pipeline Layout, Graphics / Compute / Ray Tracing Pipelines, Cache",
-              "Independent pipeline management with compiled artifact and Pipeline Cache",
+              "Backends",
+              "Metal (macOS/iOS), Vulkan (Linux/Android/Windows), DX12 (Windows)",
+              "Cross-platform hardware-accelerated rendering with zero Web runtime",
             ],
           ],
         },

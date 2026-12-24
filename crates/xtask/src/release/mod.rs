@@ -1,3 +1,4 @@
+pub(crate) mod layering;
 pub(crate) mod residue;
 pub(crate) mod version;
 
@@ -186,6 +187,7 @@ fn run_quality_gates(root: &Path) -> Result<(), String> {
         &["build", "-p", "ironside-ui", "--examples", "--locked"],
     )?;
 
+    layering::verify_layer4_no_lateral_deps(root)?;
     residue::verify_workspace_release_residue(root)?;
 
     println!("\n[5/6] 执行 crates.io 打包干跑（不上传）...");

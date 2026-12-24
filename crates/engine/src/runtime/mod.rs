@@ -23,7 +23,10 @@ mod ui_proxy;
 pub use caret::CARET_BLINK_INTERVAL;
 pub use change::{ChangeSubscription, WidgetChanges};
 pub use clock::{DoubleClickConfig, TimerId};
-pub use dirty::RuntimeDirtyFlags;
+pub use dirty::{
+    RuntimeDirtyFlags, cancel_deferred_timer, release_pointer_capture, request_pointer_capture,
+    schedule_deferred_timer,
+};
 pub use gesture::GestureRecognizer;
 pub use ironside_core::component::{
     Clipboard, ClipboardText, DismissEvent, DismissPolicy, DismissReason, DragEvent, DragEventKind,

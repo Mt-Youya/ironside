@@ -171,9 +171,8 @@ impl Component for Dialog {
 pub struct Tooltip {
     text: String,
     child: NodeBuilder,
-    visible: Signal<bool>,
+    visible: Option<Signal<bool>>,
     delay: Duration,
-    delay_controller: Rc<RefCell<TooltipDelay>>,
     semantic_key: Option<SemanticKey>,
 }
 
@@ -182,15 +181,11 @@ impl Tooltip {
         text: impl Into<String>,
         child: impl Fn(&mut BuildContext) -> WidgetNode + 'static,
     ) -> Self {
-        let visible = Signal::new(false);
-        let delay = TooltipDelay::DEFAULT_DELAY;
-        let delay_controller = Rc::new(RefCell::new(TooltipDelay::new(delay, visible.clone())));
         Self {
             text: text.into(),
             child: Rc::new(child),
-            visible,
-            delay,
-            delay_controller,
+            visible: None,
+            delay: TooltipDelay::DEFAULT_DELAY,
             semantic_key: None,
         }
     }
@@ -198,8 +193,6 @@ impl Tooltip {
     /// Sets the hover delay before showing the tooltip (defaults to [`TooltipDelay::DEFAULT_DELAY`]).
     pub fn delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
-        self.delay_controller =
-            Rc::new(RefCell::new(TooltipDelay::new(delay, self.visible.clone())));
         self
     }
 
@@ -209,11 +202,7 @@ impl Tooltip {
     }
 
     pub fn visible_signal(mut self, visible: Signal<bool>) -> Self {
-        self.visible = visible;
-        self.delay_controller = Rc::new(RefCell::new(TooltipDelay::new(
-            self.delay,
-            self.visible.clone(),
-        )));
+        self.visible = Some(visible);
         self
     }
 
@@ -225,8 +214,18 @@ impl Tooltip {
 
 impl Component for Tooltip {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let delay_ctrl = Rc::clone(&self.delay_controller);
-        let vis = self.visible.clone();
+        let visible_state = self
+            .visible
+            .clone()
+            .unwrap_or_else(|| ctx.use_state("visible", || Signal::new(false)));
+        let delay = self.delay;
+        let delay_ctrl = ctx.use_state("delay_controller", || {
+            Rc::new(RefCell::new(TooltipDelay::new(
+                delay,
+                visible_state.clone(),
+            )))
+        });
+        let vis = visible_state.clone();
         ctx.on_event(move |event| match event {
             Event::Pointer(p) if p.kind == PointerEventKind::Enter => {
                 delay_ctrl.borrow_mut().on_hover_enter_deferred();
@@ -259,7 +258,7 @@ impl Component for Tooltip {
 
         let tokens = current_theme_tokens();
         let mut children = vec![(self.child)(ctx)];
-        if self.visible.get() {
+        if visible_state.get() {
             let mut tip =
                 WidgetNode::container(vec![WidgetNode::text(self.text.clone()).with_style(
                     Style {

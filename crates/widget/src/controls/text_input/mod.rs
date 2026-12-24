@@ -142,9 +142,11 @@ impl Component for TextInput {
         ctx.set_focusable(true);
 
         let editor_sig = self.editor.clone();
-        let focused_sig = self.focused.clone();
-        let dragging_sig = self.dragging.clone();
-        let scroll_x_sig = self.scroll_x_chars.clone();
+        let focused_sig = ctx.use_state("focused", || self.focused.clone());
+        let dragging_sig = ctx.use_state("dragging", || self.dragging.clone());
+        let scroll_x_sig = ctx.use_state("scroll_x_chars", || self.scroll_x_chars.clone());
+        let focused_read = focused_sig.clone();
+        let scroll_x_read = scroll_x_sig.clone();
         let mode = self.mode;
         let font_size = self.font_size;
         let visible_chars = render::visible_char_capacity(self.width, PADDING_X, font_size);
@@ -176,44 +178,44 @@ impl Component for TextInput {
         ctx.on_event(move |event| match event {
             Event::Pointer(p) => match p.kind {
                 PointerEventKind::Down if p.button == PointerButton::Left => {
-                    let mut ed = editor_sig.get();
                     let local = p.local_position();
-                    let byte_pos = render::byte_offset_for_point(
-                        &ed.text,
-                        (local.0 - PADDING_X).max(0.0),
-                        (local.1 - PADDING_Y).max(0.0),
-                        font_size,
-                        mode == TextInputMode::MultiLine,
-                        scroll_x_sig.get(),
-                    );
-                    if p.click_count >= 3 {
-                        ed.select_all();
-                        dragging_sig.set(false);
-                    } else if p.click_count == 2 {
-                        ed.select_word_at_byte(byte_pos);
-                        dragging_sig.set(false);
-                    } else {
-                        ed.set_cursor_at_byte(byte_pos, p.modifiers.shift);
-                        dragging_sig.set(true);
-                    }
-                    sync_scroll_x(&ed);
-                    editor_sig.set(ed);
+                    editor_sig.update(|ed| {
+                        let byte_pos = render::byte_offset_for_point(
+                            &ed.text,
+                            (local.0 - PADDING_X).max(0.0),
+                            (local.1 - PADDING_Y).max(0.0),
+                            font_size,
+                            mode == TextInputMode::MultiLine,
+                            scroll_x_sig.get(),
+                        );
+                        if p.click_count >= 3 {
+                            ed.select_all();
+                            dragging_sig.set(false);
+                        } else if p.click_count == 2 {
+                            ed.select_word_at_byte(byte_pos);
+                            dragging_sig.set(false);
+                        } else {
+                            ed.set_cursor_at_byte(byte_pos, p.modifiers.shift);
+                            dragging_sig.set(true);
+                        }
+                        sync_scroll_x(ed);
+                    });
                     EventPropagation::Stop
                 }
                 PointerEventKind::Move if dragging_sig.get() => {
-                    let mut ed = editor_sig.get();
                     let local = p.local_position();
-                    let byte_pos = render::byte_offset_for_point(
-                        &ed.text,
-                        (local.0 - PADDING_X).max(0.0),
-                        (local.1 - PADDING_Y).max(0.0),
-                        font_size,
-                        mode == TextInputMode::MultiLine,
-                        scroll_x_sig.get(),
-                    );
-                    ed.set_cursor_at_byte(byte_pos, true);
-                    sync_scroll_x(&ed);
-                    editor_sig.set(ed);
+                    editor_sig.update(|ed| {
+                        let byte_pos = render::byte_offset_for_point(
+                            &ed.text,
+                            (local.0 - PADDING_X).max(0.0),
+                            (local.1 - PADDING_Y).max(0.0),
+                            font_size,
+                            mode == TextInputMode::MultiLine,
+                            scroll_x_sig.get(),
+                        );
+                        ed.set_cursor_at_byte(byte_pos, true);
+                        sync_scroll_x(ed);
+                    });
                     EventPropagation::Stop
                 }
                 PointerEventKind::Up | PointerEventKind::Cancel if dragging_sig.get() => {
@@ -226,132 +228,153 @@ impl Component for TextInput {
                 focused_sig.set(f.focused);
                 if !f.focused {
                     dragging_sig.set(false);
-                    let mut ed = editor_sig.get();
-                    if ed.preedit.is_some() {
-                        ed.clear_preedit();
-                        editor_sig.set(ed);
-                    }
+                    editor_sig.update_if_changed(|ed| {
+                        if ed.preedit.is_some() {
+                            ed.clear_preedit();
+                            true
+                        } else {
+                            false
+                        }
+                    });
                 }
                 EventPropagation::Stop
             }
             Event::Ime(ime) => {
-                let mut ed = editor_sig.get();
-                match &ime.kind {
+                let mut committed: Option<String> = None;
+                editor_sig.update_if_changed(|ed| match &ime.kind {
                     ImeEventKind::Preedit { text, cursor } => {
                         ed.set_preedit(text.clone(), *cursor);
-                        sync_scroll_x(&ed);
-                        editor_sig.set(ed);
+                        sync_scroll_x(ed);
+                        true
                     }
                     ImeEventKind::Commit(text) => {
                         let filtered = filter_for_mode(text, mode);
                         ed.commit_ime(&filtered);
-                        let new_text = ed.text.clone();
-                        sync_scroll_x(&ed);
-                        editor_sig.set(ed);
-                        if let Some(cb) = &on_change {
-                            cb(&new_text);
-                        }
+                        committed = Some(ed.text.clone());
+                        sync_scroll_x(ed);
+                        true
                     }
                     ImeEventKind::Disabled => {
                         ed.clear_preedit();
-                        sync_scroll_x(&ed);
-                        editor_sig.set(ed);
+                        sync_scroll_x(ed);
+                        true
                     }
-                    _ => {}
+                    _ => false,
+                });
+                if let (Some(new_text), Some(cb)) = (committed, &on_change) {
+                    cb(&new_text);
                 }
                 EventPropagation::Stop
             }
             Event::Keyboard(kb) => {
-                let mut ed = editor_sig.get();
-                let before_text = ed.text.clone();
-                let mut submitted = false;
+                let mut handled = true;
+                let mut changed_text: Option<String> = None;
+                let mut submitted_text: Option<String> = None;
+                editor_sig.update_if_changed(|ed| {
+                    let before_text = ed.text.clone();
+                    let mut submitted = false;
 
-                if let Some(cmd) = keymap.resolve(&kb.key, kb.modifiers) {
-                    match cmd {
-                        EditCommand::SelectAll => ed.select_all(),
-                        EditCommand::Copy => {
-                            if mode != TextInputMode::Password
-                                && let Some(sel) = ed.selected_text()
-                            {
-                                clipboard.write_text(sel);
+                    if let Some(cmd) = keymap.resolve(&kb.key, kb.modifiers) {
+                        match cmd {
+                            EditCommand::SelectAll => ed.select_all(),
+                            EditCommand::Copy => {
+                                if mode != TextInputMode::Password
+                                    && let Some(sel) = ed.selected_text()
+                                {
+                                    clipboard.write_text(sel);
+                                }
                             }
-                        }
-                        EditCommand::Cut => {
-                            if mode != TextInputMode::Password
-                                && let Some(sel) = ed.selected_text()
-                            {
-                                clipboard.write_text(sel);
-                                ed.delete_backward();
+                            EditCommand::Cut => {
+                                if mode != TextInputMode::Password
+                                    && let Some(sel) = ed.selected_text()
+                                {
+                                    clipboard.write_text(sel);
+                                    ed.delete_backward();
+                                }
                             }
+                            EditCommand::Paste => {
+                                if let ClipboardText::Ready(Some(pasted)) = clipboard.read_text() {
+                                    let filtered = filter_for_mode(&pasted, mode);
+                                    ed.insert(&filtered);
+                                }
+                            }
+                            EditCommand::Undo => {
+                                ed.undo();
+                            }
+                            EditCommand::Redo => {
+                                ed.redo();
+                            }
+                            EditCommand::MoveLeft => ed.move_left(false),
+                            EditCommand::MoveRight => ed.move_right(false),
+                            EditCommand::SelectLeft => ed.move_left(true),
+                            EditCommand::SelectRight => ed.move_right(true),
+                            EditCommand::MoveWordLeft => ed.move_word_left(false),
+                            EditCommand::MoveWordRight => ed.move_word_right(false),
+                            EditCommand::SelectWordLeft => ed.move_word_left(true),
+                            EditCommand::SelectWordRight => ed.move_word_right(true),
+                            EditCommand::MoveLineStart => ed.move_line_start(false),
+                            EditCommand::MoveLineEnd => ed.move_line_end(false),
+                            EditCommand::SelectLineStart => ed.move_line_start(true),
+                            EditCommand::SelectLineEnd => ed.move_line_end(true),
+                            EditCommand::DeleteBackward => ed.delete_backward(),
+                            EditCommand::DeleteForward => ed.delete_forward(),
+                            EditCommand::DeleteWordBackward => ed.delete_word_backward(),
+                            EditCommand::DeleteWordForward => ed.delete_word_forward(),
+                            EditCommand::NewLine if mode == TextInputMode::MultiLine => {
+                                ed.insert("\n");
+                            }
+                            EditCommand::Submit => {
+                                submitted = true;
+                            }
+                            _ => {}
                         }
-                        EditCommand::Paste => {
-                            if let ClipboardText::Ready(Some(pasted)) = clipboard.read_text() {
-                                let filtered = filter_for_mode(&pasted, mode);
+                    } else {
+                        match &kb.key {
+                            Key::ArrowUp if mode == TextInputMode::MultiLine => {
+                                ed.move_up(kb.modifiers.shift);
+                            }
+                            Key::ArrowDown if mode == TextInputMode::MultiLine => {
+                                ed.move_down(kb.modifiers.shift);
+                            }
+                            Key::Space
+                                if !kb.modifiers.ctrl
+                                    && !kb.modifiers.alt
+                                    && !kb.modifiers.meta =>
+                            {
+                                ed.insert(" ");
+                            }
+                            Key::Character(ch)
+                                if !kb.modifiers.ctrl
+                                    && !kb.modifiers.alt
+                                    && !kb.modifiers.meta =>
+                            {
+                                let filtered = filter_for_mode(ch, mode);
                                 ed.insert(&filtered);
                             }
+                            _ => {
+                                handled = false;
+                                return false;
+                            }
                         }
-                        EditCommand::Undo => {
-                            ed.undo();
-                        }
-                        EditCommand::Redo => {
-                            ed.redo();
-                        }
-                        EditCommand::MoveLeft => ed.move_left(false),
-                        EditCommand::MoveRight => ed.move_right(false),
-                        EditCommand::SelectLeft => ed.move_left(true),
-                        EditCommand::SelectRight => ed.move_right(true),
-                        EditCommand::MoveWordLeft => ed.move_word_left(false),
-                        EditCommand::MoveWordRight => ed.move_word_right(false),
-                        EditCommand::SelectWordLeft => ed.move_word_left(true),
-                        EditCommand::SelectWordRight => ed.move_word_right(true),
-                        EditCommand::MoveLineStart => ed.move_line_start(false),
-                        EditCommand::MoveLineEnd => ed.move_line_end(false),
-                        EditCommand::SelectLineStart => ed.move_line_start(true),
-                        EditCommand::SelectLineEnd => ed.move_line_end(true),
-                        EditCommand::DeleteBackward => ed.delete_backward(),
-                        EditCommand::DeleteForward => ed.delete_forward(),
-                        EditCommand::DeleteWordBackward => ed.delete_word_backward(),
-                        EditCommand::DeleteWordForward => ed.delete_word_forward(),
-                        EditCommand::NewLine if mode == TextInputMode::MultiLine => {
-                            ed.insert("\n");
-                        }
-                        EditCommand::Submit => {
-                            submitted = true;
-                        }
-                        _ => {}
                     }
-                } else {
-                    match &kb.key {
-                        Key::ArrowUp if mode == TextInputMode::MultiLine => {
-                            ed.move_up(kb.modifiers.shift);
-                        }
-                        Key::ArrowDown if mode == TextInputMode::MultiLine => {
-                            ed.move_down(kb.modifiers.shift);
-                        }
-                        Key::Space
-                            if !kb.modifiers.ctrl && !kb.modifiers.alt && !kb.modifiers.meta =>
-                        {
-                            ed.insert(" ");
-                        }
-                        Key::Character(ch)
-                            if !kb.modifiers.ctrl && !kb.modifiers.alt && !kb.modifiers.meta =>
-                        {
-                            let filtered = filter_for_mode(ch, mode);
-                            ed.insert(&filtered);
-                        }
-                        _ => return EventPropagation::Continue,
-                    }
-                }
 
-                let after_text = ed.text.clone();
-                sync_scroll_x(&ed);
-                editor_sig.set(ed);
-                if after_text != before_text
-                    && let Some(cb) = &on_change
-                {
+                    if ed.text != before_text {
+                        changed_text = Some(ed.text.clone());
+                    }
+                    if submitted {
+                        submitted_text = Some(ed.text.clone());
+                    }
+                    sync_scroll_x(ed);
+                    true
+                });
+
+                if !handled {
+                    return EventPropagation::Continue;
+                }
+                if let (Some(after_text), Some(cb)) = (changed_text, &on_change) {
                     cb(&after_text);
                 }
-                if submitted && let Some(cb) = &on_submit {
+                if let (Some(after_text), Some(cb)) = (submitted_text, &on_submit) {
                     cb(&after_text);
                 }
                 EventPropagation::Stop
@@ -360,34 +383,45 @@ impl Component for TextInput {
         });
 
         let tokens = current_theme_tokens();
-        let ed = self.editor.get();
-        let _ = self.focused.get();
+        let _ = focused_read.get();
         let is_focused = ctx.is_focused();
         let is_password = self.mode == TextInputMode::Password;
-        let display = ed.display_text(is_password);
-        let placeholder =
-            (display.is_empty() && !self.placeholder.is_empty()).then_some(&*self.placeholder);
-        let single_line_window = (self.mode != TextInputMode::MultiLine).then(|| {
-            let scroll = render::compute_scroll_x_chars(
-                &display,
-                render::display_cursor(&ed, is_password),
-                self.scroll_x_chars.get(),
-                visible_chars,
-            );
-            (scroll, visible_chars)
-        });
+        let caret_visible = ctx.caret_visible();
+        let scroll_x_current = scroll_x_read.get();
+        let (children, sem_value) = self.editor.with(|ed| {
+            let display = ed.display_text(is_password);
+            let placeholder =
+                (display.is_empty() && !self.placeholder.is_empty()).then_some(&*self.placeholder);
+            let single_line_window = (self.mode != TextInputMode::MultiLine).then(|| {
+                let scroll = render::compute_scroll_x_chars(
+                    &display,
+                    render::display_cursor(ed, is_password),
+                    scroll_x_current,
+                    visible_chars,
+                );
+                (scroll, visible_chars)
+            });
 
-        let children = render::build_input_lines(
-            &ed,
-            &display,
-            is_focused,
-            ctx.caret_visible(),
-            is_password,
-            placeholder,
-            self.font_size,
-            single_line_window,
-            tokens,
-        );
+            let children = render::build_input_lines(
+                ed,
+                &display,
+                is_focused,
+                caret_visible,
+                is_password,
+                placeholder,
+                self.font_size,
+                single_line_window,
+                tokens,
+            );
+            let sem_value = self.semantic_key.as_ref().map(|_| {
+                if is_password {
+                    "•".repeat(ed.text.chars().count())
+                } else {
+                    ed.text.clone()
+                }
+            });
+            (children, sem_value)
+        });
 
         let height = self.height.unwrap_or(match self.mode {
             TextInputMode::MultiLine => 96.0,
@@ -428,13 +462,8 @@ impl Component for TextInput {
                 TextInputMode::MultiLine => SemanticRole::TextArea,
                 TextInputMode::SingleLine | TextInputMode::Password => SemanticRole::TextInput,
             };
-            let sem_value = if is_password {
-                "•".repeat(ed.text.chars().count())
-            } else {
-                ed.text
-            };
             let mut sem = WidgetSemantics::new(key.clone(), role)
-                .with_value(sem_value)
+                .with_value(sem_value.unwrap_or_default())
                 .with_state(SemanticState {
                     focused: is_focused,
                     ..SemanticState::default()

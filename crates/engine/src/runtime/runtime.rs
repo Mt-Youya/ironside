@@ -73,15 +73,18 @@ impl Runtime {
     /// Mounts a root component, unmounting any existing tree first, and returns its `WidgetId`.
     pub fn mount<C: Component>(&mut self, root: C) -> WidgetId {
         self.unmount();
-        let (root_id, plan) = Reconciler::new(
-            &self.id_generator,
-            &self.adapter,
-            None,
-            &self.mounted,
-            None,
-            &self.clock.caret,
-        )
-        .plan_mount(Box::new(root));
+        let (root_id, plan) = {
+            let _timer_scope = DeferredTimerScope::enter(&self.deferred_timers, self.clock.now());
+            Reconciler::new(
+                &self.id_generator,
+                &self.adapter,
+                None,
+                &self.mounted,
+                None,
+                &self.clock.caret,
+            )
+            .plan_mount(Box::new(root))
+        };
 
         self.widget_tree = Some(WidgetTree::new(root_id, plan.nodes));
         let mount_order = self.register_mounted(plan.new_components);
@@ -176,6 +179,10 @@ impl Runtime {
 
     fn upsert_mounted(&mut self, entry: BuiltComponent) -> WidgetId {
         let id = entry.id;
+        let scope = entry
+            .scope
+            .or_else(|| self.mounted.remove(&id).map(|old| old.scope))
+            .unwrap_or_default();
         self.adapter.set_dependencies(id, entry.deps);
         self.mounted.insert(
             id,
@@ -185,6 +192,8 @@ impl Runtime {
                 outer_style: entry.outer_style,
                 event_handlers: entry.event_handlers,
                 focusable: entry.focusable,
+                local_state: entry.local_state,
+                scope,
             },
         );
         id
@@ -270,24 +279,27 @@ impl Runtime {
             "reconcile dirty widgets"
         );
 
-        for _ in 0..MAX_UPDATE_PASSES {
-            let mut dirty_ids = self.adapter.dirty_snapshot();
-            if dirty_ids.is_empty() {
-                break;
-            }
-            let Some(tree) = self.widget_tree.as_ref() else {
-                self.adapter.clear();
-                return;
-            };
-            // Rebuild top-down by tree depth so dirty ancestors reconcile or unmount descendants before doomed children can rebuild.
-            dirty_ids.sort_by_key(|&id| (tree.depth(id), id.as_u64()));
-
-            let mut rebuilt_in_pass = WidgetSet::default();
-            for id in dirty_ids {
-                if rebuilt_in_pass.contains(&id) {
-                    continue;
+        {
+            let _timer_scope = DeferredTimerScope::enter(&self.deferred_timers, self.clock.now());
+            for _ in 0..MAX_UPDATE_PASSES {
+                let mut dirty_ids = self.adapter.dirty_snapshot();
+                if dirty_ids.is_empty() {
+                    break;
                 }
-                self.rebuild_widget(id, &mut rebuilt_in_pass);
+                let Some(tree) = self.widget_tree.as_ref() else {
+                    self.adapter.clear();
+                    return;
+                };
+                // Rebuild top-down by tree depth so dirty ancestors reconcile or unmount descendants before doomed children can rebuild.
+                dirty_ids.sort_by_key(|&id| (tree.depth(id), id.as_u64()));
+
+                let mut rebuilt_in_pass = WidgetSet::default();
+                for id in dirty_ids {
+                    if rebuilt_in_pass.contains(&id) {
+                        continue;
+                    }
+                    self.rebuild_widget(id, &mut rebuilt_in_pass);
+                }
             }
         }
 

@@ -1,3 +1,6 @@
+use super::layering::{
+    extract_normal_dep_names, validate_layer4_deps, verify_layer4_no_lateral_deps,
+};
 use super::residue::{
     find_debug_in_cargo_tree, scan_bytes_for_debug_residue, verify_binary_no_debug_residue,
 };
@@ -109,4 +112,35 @@ fn release_residue_scanner_detects_debug_markers_and_passes_clean_artifacts() {
     assert!(verify_binary_no_debug_residue(&tmp).is_err());
 
     let _ = std::fs::remove_file(&tmp);
+}
+
+#[test]
+fn layer4_topology_guard_allows_widget_macros_and_blocks_lateral_or_upward_deps() {
+    let sample = r#"
+[package]
+name = "ironside-widget"
+
+[dependencies]
+ironside-core = { workspace = true }
+ironside-widget-macros = { workspace = true }
+
+[dev-dependencies]
+ironside-devtools = { workspace = true }
+"#;
+    let deps = extract_normal_dep_names(sample);
+    assert_eq!(deps, vec!["ironside-core", "ironside-widget-macros"]);
+    assert!(validate_layer4_deps("ironside-widget", &deps).is_empty());
+
+    let bad_lateral = vec!["ironside-render-gpu".to_string()];
+    assert!(!validate_layer4_deps("ironside-widget", &bad_lateral).is_empty());
+
+    let bad_upward = vec!["ironside-devtools".to_string()];
+    assert!(!validate_layer4_deps("ironside-protocol", &bad_upward).is_empty());
+
+    let workspace_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf();
+    verify_layer4_no_lateral_deps(&workspace_root).expect("real workspace Layer 4 must be clean");
 }

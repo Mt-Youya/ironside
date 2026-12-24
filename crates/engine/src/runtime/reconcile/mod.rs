@@ -1,97 +1,23 @@
 mod build;
 mod leaf;
+mod plan;
 
 use std::any::TypeId;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
-use leaf::{build_leaf_widget, inline_kind_matches, merge_styles};
-use std::collections::{HashMap, HashSet, VecDeque};
+use leaf::{build_leaf_widget, inline_kind_matches};
+pub(crate) use plan::{BuiltComponent, MountedEntry, OuterMeta, RebuildPlan, ReconcilePlan};
 
-use ironside_core::component::{Component, EventHandler, WidgetNode};
-use ironside_core::semantic::SemanticKey;
-use ironside_core::style::Style;
+use ironside_core::component::{Component, LocalStateStore, WidgetNode};
 use ironside_core::types::{IdGenerator, WidgetId};
 use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
+use ironside_reactivity::Scope;
 
 use crate::{WidgetMap, WidgetSet};
 
-use super::adapter::{ReactiveAdapter, TrackedDependencies};
+use super::adapter::ReactiveAdapter;
 use super::caret::CaretBlink;
-
-pub(crate) struct MountedEntry {
-    pub(crate) component: Box<dyn Component>,
-    pub(crate) key: Option<String>,
-    pub(crate) outer_style: Option<Style>,
-    pub(crate) event_handlers: Vec<EventHandler>,
-    pub(crate) focusable: bool,
-}
-
-pub(crate) struct BuiltComponent {
-    pub(crate) id: WidgetId,
-    pub(crate) component: Box<dyn Component>,
-    pub(crate) key: Option<String>,
-    pub(crate) outer_style: Option<Style>,
-    pub(crate) deps: TrackedDependencies,
-    pub(crate) event_handlers: Vec<EventHandler>,
-    pub(crate) focusable: bool,
-}
-
-pub(crate) struct RebuildPlan {
-    pub(crate) deps: TrackedDependencies,
-    pub(crate) event_handlers: Vec<EventHandler>,
-    pub(crate) focusable: bool,
-    pub(crate) plan: ReconcilePlan,
-}
-
-#[derive(Default)]
-pub(crate) struct ReconcilePlan {
-    pub(crate) nodes: HashMap<WidgetId, Widget>,
-    pub(crate) updated_components: Vec<BuiltComponent>,
-    pub(crate) new_components: Vec<BuiltComponent>,
-    pub(crate) unclaimed_old_subtrees: Vec<WidgetId>,
-    pub(crate) rebuilt_ids: HashSet<WidgetId>,
-    pub(crate) added_ids: HashSet<WidgetId>,
-    track_added: bool,
-}
-
-impl ReconcilePlan {
-    fn new(track_added: bool) -> Self {
-        Self {
-            track_added,
-            ..Self::default()
-        }
-    }
-}
-
-#[derive(Default)]
-struct OuterMeta {
-    style: Option<Style>,
-    semantic_key: Option<SemanticKey>,
-    prefer_inner_key: bool,
-}
-
-impl OuterMeta {
-    fn outer(style: Option<Style>, semantic_key: Option<SemanticKey>) -> Self {
-        Self {
-            style,
-            semantic_key,
-            prefer_inner_key: false,
-        }
-    }
-
-    fn merge(
-        self,
-        inner_style: Option<Style>,
-        inner_key: Option<SemanticKey>,
-    ) -> (Option<Style>, Option<SemanticKey>) {
-        let style = merge_styles(inner_style, self.style);
-        let key = if self.prefer_inner_key {
-            inner_key.or(self.semantic_key)
-        } else {
-            self.semantic_key.or(inner_key)
-        };
-        (style, key)
-    }
-}
 
 // Builds into a staged ReconcilePlan so panics in Component::build() drop new subscriptions without mutating live Runtime state.
 pub(crate) struct Reconciler<'a> {
@@ -138,7 +64,12 @@ impl<'a> Reconciler<'a> {
             prefer_inner_key: true,
         };
 
-        let (node, deps, event_handlers, focusable) = self.run_build(id, entry.component.as_ref());
+        let (node, deps, event_handlers, focusable) = self.run_build(
+            id,
+            entry.component.as_ref(),
+            &entry.local_state,
+            &entry.scope,
+        );
 
         let mut plan = ReconcilePlan::new(true);
         self.reconcile_node(id, parent, node, outer, true, &mut plan);
@@ -159,7 +90,10 @@ impl<'a> Reconciler<'a> {
         plan: &mut ReconcilePlan,
     ) -> WidgetId {
         let id = self.id_generator.next_widget_id();
-        let (node, deps, event_handlers, focusable) = self.run_build(id, component.as_ref());
+        let local_state = Rc::new(LocalStateStore::new());
+        let scope = Scope::new();
+        let (node, deps, event_handlers, focusable) =
+            self.run_build(id, component.as_ref(), &local_state, &scope);
         let outer_style = outer.style.clone();
         self.instantiate_new_node(id, parent, node, outer, plan);
         plan.new_components.push(BuiltComponent {
@@ -170,6 +104,8 @@ impl<'a> Reconciler<'a> {
             deps,
             event_handlers,
             focusable,
+            local_state,
+            scope: Some(scope),
         });
         id
     }
@@ -401,8 +337,17 @@ impl<'a> Reconciler<'a> {
 
                     if let Some(old_id) = matched_id {
                         claimed.insert(old_id);
-                        let (built_node, child_deps, event_handlers, focusable) =
-                            self.run_build(old_id, component.as_ref());
+                        let old_entry = self
+                            .mounted
+                            .get(&old_id)
+                            .expect("matched_id exists in mounted map");
+                        let local_state = Rc::clone(&old_entry.local_state);
+                        let (built_node, child_deps, event_handlers, focusable) = self.run_build(
+                            old_id,
+                            component.as_ref(),
+                            &local_state,
+                            &old_entry.scope,
+                        );
                         let outer = OuterMeta::outer(child_outer_style.clone(), child_semantic_key);
                         self.reconcile_node(old_id, Some(parent_id), built_node, outer, true, plan);
                         plan.updated_components.push(BuiltComponent {
@@ -413,6 +358,8 @@ impl<'a> Reconciler<'a> {
                             deps: child_deps,
                             event_handlers,
                             focusable,
+                            local_state,
+                            scope: None,
                         });
                         old_id
                     } else {

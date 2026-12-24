@@ -26,7 +26,7 @@
     "closeMenu": "关闭"
   },
   "footer": {
-    "eyebrow": "IRONSIDE · v0.4.0",
+    "eyebrow": "IRONSIDE · v0.6.0",
     "headlineLine1": "用纯 Rust 构建原生应用",
     "versionMeta": "Apache 2.0 协议 · Rust 1.85 · Edition 2024",
     "readDocs": "阅读文档",

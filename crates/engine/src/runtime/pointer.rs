@@ -8,7 +8,9 @@ use ironside_core::widget::WidgetTree;
 use crate::layout::LayoutTree;
 use crate::{WidgetMap, WidgetSet};
 
-use super::dirty::{DeferredTimerScope, RuntimeDirtyFlags};
+use super::dirty::{
+    DeferredTimerScope, PointerCaptureOp, RuntimeDirtyFlags, take_pending_pointer_captures,
+};
 use super::dispatch;
 use super::reconcile::MountedEntry;
 use super::scroll::ScrollOffset;
@@ -81,6 +83,19 @@ impl PointerTracker {
         self.captures.get(&pointer_id).copied()
     }
 
+    fn apply_pending_captures(&mut self, tree: Option<&WidgetTree>) {
+        for op in take_pending_pointer_captures() {
+            match op {
+                PointerCaptureOp::Capture(pid, wid) => {
+                    let _ = self.capture_pointer(tree, pid, wid);
+                }
+                PointerCaptureOp::Release(pid) => {
+                    self.release_pointer_capture(pid);
+                }
+            }
+        }
+    }
+
     pub(crate) fn widget_state(
         &self,
         id: WidgetId,
@@ -127,6 +142,7 @@ impl PointerTracker {
                         scroll_offsets,
                         Event::Pointer(event),
                     )?;
+                    self.apply_pending_captures(tree);
                     return Ok(false);
                 }
                 let new_path = match (tree, hit_target) {
@@ -186,6 +202,7 @@ impl PointerTracker {
                         scroll_offsets,
                         Event::Pointer(event),
                     )?;
+                    self.apply_pending_captures(tree);
                     changed
                 } else {
                     self.pressed_by_pointer

@@ -13,10 +13,11 @@ use super::super::hit_test::children_ordered_by_z;
 use super::super::text::{TextMeasurer, truncate_with_ellipsis};
 use super::super::tree::LayoutTree;
 use super::helpers::{
-    compose_transforms, emit_rect_if_visible, emit_rich_text_wrapped, emit_scrollbars_if_needed,
-    plan_container_layer, record_caret_if_present, resolve_scene_text_style,
-    resolve_text_modifiers, sanitize_corner_radius, sanitize_font_size, text_align_offset_x,
+    compose_transforms, emit_rect_if_visible, emit_rich_text_wrapped, plan_container_layer,
+    record_caret_if_present, resolve_scene_text_style, resolve_text_modifiers,
+    sanitize_corner_radius, sanitize_font_size, text_align_offset_x,
 };
+use super::scrollbars::emit_scrollbars_if_needed;
 
 struct LeafDraw<'w> {
     rect: Rect<f32>,
@@ -138,7 +139,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 let rect = self.shifted_rect(geom.rect);
                 let resolved = self.effective_style(widget);
                 let style = resolved.as_deref();
-                let plan = plan_container_layer(self.opacity, style);
+                let plan = plan_container_layer(self.opacity, style, widget.children().len());
                 let next_transform = self.effective_transform(style);
                 if plan.push_layer {
                     let layer_idx = self.scene.add_draw_call(DrawCall::PushLayer {
@@ -233,10 +234,10 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     let color = style.and_then(|s| s.color).unwrap_or(Color::black());
                     let font_size = sanitize_font_size(style);
                     let modifiers = resolve_text_modifiers(style);
-                    let text_style = resolve_scene_text_style(style);
                     let padding = style.and_then(|s| s.padding);
                     let inner_w =
                         (leaf.rect.width - padding.map_or(0.0, |p| p.left + p.right)).max(0.0);
+                    let text_style = resolve_scene_text_style(style, Some(inner_w));
                     let rendered_text =
                         if style.and_then(|s| s.text_overflow) == Some(TextOverflow::Ellipsis) {
                             let spacing = style.and_then(|s| s.letter_spacing).unwrap_or(0.0);
@@ -324,8 +325,40 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
         })
     }
 
+    fn active_clip_intersection(&self) -> Option<Rect<f32>> {
+        let mut iter = self.clip_stack.iter().copied();
+        let mut acc = iter.next()?;
+        for c in iter {
+            let x0 = acc.x.max(c.x);
+            let y0 = acc.y.max(c.y);
+            let x1 = (acc.x + acc.width).min(c.x + c.width);
+            let y1 = (acc.y + acc.height).min(c.y + c.height);
+            acc = Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0));
+        }
+        Some(acc)
+    }
+
     fn visit_children(&mut self, widget: &Widget) {
+        let cull_clip = (self.transform == Transform::identity())
+            .then(|| self.active_clip_intersection())
+            .flatten();
         for &child_id in children_ordered_by_z(self.tree, widget.children()).iter() {
+            if let Some(clip) = cull_clip
+                && let Some(entry) = self.layout.computed.get(&child_id)
+                && let Some(bounds) = entry.subtree_bounds
+            {
+                let min_x = bounds.min_x - self.scroll_offset.0;
+                let max_x = bounds.max_x - self.scroll_offset.0;
+                let min_y = bounds.min_y - self.scroll_offset.1;
+                let max_y = bounds.max_y - self.scroll_offset.1;
+                if max_x <= clip.x
+                    || min_x >= clip.x + clip.width
+                    || max_y <= clip.y
+                    || min_y >= clip.y + clip.height
+                {
+                    continue;
+                }
+            }
             if let Some(child) = self.tree.get(child_id) {
                 self.visit(child);
             }

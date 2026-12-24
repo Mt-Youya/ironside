@@ -134,8 +134,9 @@ impl Component for CodeEditor {
         ctx.set_focusable(true);
 
         let editor_sig = self.editor.clone();
-        let focused_sig = self.focused.clone();
-        let dragging_sig = self.dragging.clone();
+        let focused_sig = ctx.use_state("focused", || self.focused.clone());
+        let dragging_sig = ctx.use_state("dragging", || self.dragging.clone());
+        let focused_read = focused_sig.clone();
         let tab_size = self.tab_size;
         let show_nums = self.show_line_numbers;
         let font_size = self.font_size;
@@ -146,26 +147,28 @@ impl Component for CodeEditor {
         ctx.on_event(move |event| match event {
             Event::Pointer(p) => match p.kind {
                 PointerEventKind::Down if p.button == PointerButton::Left => {
-                    let mut ed = editor_sig.get();
-                    let pos = render::hit_byte(&ed.text, p.local_position(), font_size, show_nums);
-                    if p.click_count >= 3 {
-                        ed.select_all();
-                        dragging_sig.set(false);
-                    } else if p.click_count == 2 {
-                        ed.select_word_at_byte(pos);
-                        dragging_sig.set(false);
-                    } else {
-                        ed.set_cursor_at_byte(pos, p.modifiers.shift);
-                        dragging_sig.set(true);
-                    }
-                    editor_sig.set(ed);
+                    let local = p.local_position();
+                    editor_sig.update(|ed| {
+                        let pos = render::hit_byte(&ed.text, local, font_size, show_nums);
+                        if p.click_count >= 3 {
+                            ed.select_all();
+                            dragging_sig.set(false);
+                        } else if p.click_count == 2 {
+                            ed.select_word_at_byte(pos);
+                            dragging_sig.set(false);
+                        } else {
+                            ed.set_cursor_at_byte(pos, p.modifiers.shift);
+                            dragging_sig.set(true);
+                        }
+                    });
                     EventPropagation::Stop
                 }
                 PointerEventKind::Move if dragging_sig.get() => {
-                    let mut ed = editor_sig.get();
-                    let pos = render::hit_byte(&ed.text, p.local_position(), font_size, show_nums);
-                    ed.set_cursor_at_byte(pos, true);
-                    editor_sig.set(ed);
+                    let local = p.local_position();
+                    editor_sig.update(|ed| {
+                        let pos = render::hit_byte(&ed.text, local, font_size, show_nums);
+                        ed.set_cursor_at_byte(pos, true);
+                    });
                     EventPropagation::Stop
                 }
                 PointerEventKind::Up | PointerEventKind::Cancel if dragging_sig.get() => {
@@ -178,55 +181,58 @@ impl Component for CodeEditor {
                 focused_sig.set(f.focused);
                 if !f.focused {
                     dragging_sig.set(false);
-                    let mut ed = editor_sig.get();
-                    if ed.preedit.is_some() {
-                        ed.clear_preedit();
-                        editor_sig.set(ed);
-                    }
+                    editor_sig.update_if_changed(|ed| {
+                        if ed.preedit.is_some() {
+                            ed.clear_preedit();
+                            true
+                        } else {
+                            false
+                        }
+                    });
                 }
                 EventPropagation::Stop
             }
             Event::Ime(ime) => {
-                let mut ed = editor_sig.get();
-                match &ime.kind {
+                let mut committed: Option<String> = None;
+                editor_sig.update_if_changed(|ed| match &ime.kind {
                     ImeEventKind::Preedit { text, cursor } => {
                         ed.set_preedit(text.clone(), *cursor);
-                        editor_sig.set(ed);
+                        true
                     }
                     ImeEventKind::Commit(text) => {
                         ed.commit_ime(text);
-                        let after = ed.text.clone();
-                        editor_sig.set(ed);
-                        if let Some(cb) = &on_change {
-                            cb(&after);
-                        }
+                        committed = Some(ed.text.clone());
+                        true
                     }
                     ImeEventKind::Disabled => {
                         ed.clear_preedit();
-                        editor_sig.set(ed);
+                        true
                     }
-                    _ => {}
+                    _ => false,
+                });
+                if let (Some(after), Some(cb)) = (committed, &on_change) {
+                    cb(&after);
                 }
                 EventPropagation::Stop
             }
             Event::Keyboard(kb) => {
-                let mut ed = editor_sig.get();
-                let before = ed.text.clone();
-                if !handle_code_key(
-                    &mut ed,
-                    &kb.key,
-                    kb.modifiers,
-                    &keymap,
-                    &*clipboard,
-                    tab_size,
-                ) {
+                let mut handled = false;
+                let mut changed_text: Option<String> = None;
+                editor_sig.update_if_changed(|ed| {
+                    let before = ed.text.clone();
+                    if !handle_code_key(ed, &kb.key, kb.modifiers, &keymap, &*clipboard, tab_size) {
+                        return false;
+                    }
+                    handled = true;
+                    if ed.text != before {
+                        changed_text = Some(ed.text.clone());
+                    }
+                    true
+                });
+                if !handled {
                     return EventPropagation::Continue;
                 }
-                let after = ed.text.clone();
-                editor_sig.set(ed);
-                if after != before
-                    && let Some(cb) = &on_change
-                {
+                if let (Some(after), Some(cb)) = (changed_text, &on_change) {
                     cb(&after);
                 }
                 EventPropagation::Stop
@@ -235,25 +241,29 @@ impl Component for CodeEditor {
         });
 
         let tokens = current_theme_tokens();
-        let ed = self.editor.get();
-        let _ = self.focused.get();
+        let _ = focused_read.get();
         let is_focused = ctx.is_focused();
-        let display = ed.display_text(false);
-        let cursor = (ed.cursor_position.min(ed.text.len())
-            + ed.preedit.as_ref().map_or(0, String::len))
-        .min(display.len());
-        let sel = (is_focused && ed.has_selection()).then(|| ed.selection_range());
-        let rows = render::build_code_rows(
-            &display,
-            cursor,
-            sel,
-            is_focused,
-            ctx.caret_visible(),
-            self.language,
-            self.show_line_numbers,
-            self.font_size,
-            tokens,
-        );
+        let caret_visible = ctx.caret_visible();
+        let (rows, sem_value) = self.editor.with(|ed| {
+            let display = ed.display_text(false);
+            let cursor = (ed.cursor_position.min(ed.text.len())
+                + ed.preedit.as_ref().map_or(0, String::len))
+            .min(display.len());
+            let sel = (is_focused && ed.has_selection()).then(|| ed.selection_range());
+            let rows = render::build_code_rows(
+                &display,
+                cursor,
+                sel,
+                is_focused,
+                caret_visible,
+                self.language,
+                self.show_line_numbers,
+                self.font_size,
+                tokens,
+            );
+            let sem_value = self.semantic_key.as_ref().map(|_| ed.text.clone());
+            (rows, sem_value)
+        });
 
         let mut node = WidgetNode::container(rows).with_style(Style {
             layout: Some(LayoutMode::Flex(FlexLayout {
@@ -283,7 +293,7 @@ impl Component for CodeEditor {
 
         if let Some(key) = &self.semantic_key {
             let mut sem = WidgetSemantics::new(key.clone(), SemanticRole::TextArea)
-                .with_value(ed.text)
+                .with_value(sem_value.unwrap_or_default())
                 .with_state(SemanticState {
                     focused: is_focused,
                     ..SemanticState::default()

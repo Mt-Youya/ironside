@@ -131,26 +131,6 @@ pub(super) enum DrawBatch {
     },
 }
 
-pub(super) fn upload_vertex_slice<T: Pod>(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    label: &str,
-    items: &[T],
-) -> Option<wgpu::Buffer> {
-    if items.is_empty() {
-        return None;
-    }
-    let raw = bytemuck::cast_slice(items);
-    let buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: raw.len() as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&buf, 0, raw);
-    Some(buf)
-}
-
 pub(super) async fn request_adapter(
     instance: &wgpu::Instance,
     compatible_surface: Option<&wgpu::Surface<'_>>,

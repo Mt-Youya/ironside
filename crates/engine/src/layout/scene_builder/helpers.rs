@@ -1,13 +1,10 @@
 use ironside_core::geometry::{Point, Rect, Transform};
 use ironside_core::rich_text::TextSpan;
 use ironside_core::scene::{DrawCall, RenderScene, SceneCursor, SceneTextStyle};
-use ironside_core::style::{Border, Color, Overflow, Style, TextModifiers};
+use ironside_core::style::{Border, Color, Style, TextModifiers};
 use ironside_core::text::TextAlign;
-use ironside_core::types::WidgetId;
-use ironside_core::widget::WidgetTree;
 
 use super::super::text::{DEFAULT_FONT_SIZE, TextMeasurer};
-use super::super::tree::LayoutTree;
 
 pub(super) fn text_align_offset_x(
     text: &str,
@@ -15,6 +12,9 @@ pub(super) fn text_align_offset_x(
     style: Option<&Style>,
     measurer: &dyn TextMeasurer,
 ) -> f32 {
+    if text.contains('\n') {
+        return 0.0;
+    }
     let align = style.and_then(|s| s.text_align).unwrap_or(TextAlign::Left);
     match align {
         TextAlign::Left | TextAlign::Justify => 0.0,
@@ -50,6 +50,7 @@ pub(super) struct ContainerLayerPlan {
 pub(super) fn plan_container_layer(
     parent_opacity: f32,
     style: Option<&Style>,
+    child_count: usize,
 ) -> ContainerLayerPlan {
     let local_opacity = style
         .and_then(|s| s.opacity)
@@ -59,7 +60,9 @@ pub(super) fn plan_container_layer(
         .and_then(|s| s.backdrop_blur)
         .filter(|b| b.is_finite() && *b > 0.0)
         .unwrap_or(0.0);
-    let is_opacity_group = style.and_then(|s| s.opacity_group) == Some(true) && local_opacity < 1.0;
+    let explicit_group = style.and_then(|s| s.opacity_group);
+    let is_opacity_group = local_opacity < 1.0
+        && (explicit_group == Some(true) || (explicit_group != Some(false) && child_count > 1));
     let combined = (parent_opacity * local_opacity).clamp(0.0, 1.0);
     ContainerLayerPlan {
         push_layer: (backdrop_blur > 0.0 || is_opacity_group) && combined > 0.0,
@@ -87,14 +90,20 @@ pub(super) fn resolve_text_modifiers(style: Option<&Style>) -> TextModifiers {
     mods
 }
 
-pub(super) fn resolve_scene_text_style(style: Option<&Style>) -> SceneTextStyle {
+pub(super) fn resolve_scene_text_style(
+    style: Option<&Style>,
+    box_width: Option<f32>,
+) -> SceneTextStyle {
     let Some(style) = style else {
         return SceneTextStyle::default();
     };
     SceneTextStyle {
         font_family: style.font_family.clone(),
+        font_weight: style.font_weight,
         line_height: style.line_height.filter(|v| v.is_finite() && *v > 0.0),
         letter_spacing: style.letter_spacing.filter(|v| v.is_finite()),
+        text_align: style.text_align,
+        box_width: box_width.filter(|w| w.is_finite() && *w > 0.0),
     }
 }
 
@@ -279,7 +288,7 @@ pub(super) fn emit_rich_text_wrapped(
     let base_color = style.and_then(|s| s.color).unwrap_or(Color::black());
     let base_font_size = sanitize_font_size(style);
     let base_modifiers = resolve_text_modifiers(style);
-    let base_text_style = resolve_scene_text_style(style);
+    let base_text_style = resolve_scene_text_style(style, None);
     let padding = style.and_then(|s| s.padding);
     let left_x = rect.x + padding.map_or(0.0, |p| p.left);
     let inner_w = (rect.width - padding.map_or(0.0, |p| p.left + p.right)).max(0.0);
@@ -393,106 +402,35 @@ pub(super) fn emit_rich_text_wrapped(
 }
 
 fn split_fit_prefix(text: &str, avail_w: f32, style: &Style, measurer: &dyn TextMeasurer) -> usize {
-    if avail_w <= 0.0 {
-        return text.chars().next().map_or(0, char::len_utf8);
+    let first_len = text.chars().next().map_or(0, char::len_utf8);
+    if avail_w <= 0.0 || text.len() <= first_len {
+        return first_len;
     }
-    let mut last_fit = 0usize;
-    let mut last_ws = 0usize;
-    for (byte_idx, ch) in text.char_indices() {
-        let next = byte_idx + ch.len_utf8();
-        let w = measurer.measure(&text[..next], Some(style), None).width;
-        if w > avail_w && last_fit > 0 {
-            break;
-        }
-        last_fit = next;
-        if ch.is_whitespace() {
-            last_ws = next;
-        }
-    }
-    if last_ws > 0 && last_ws < text.len() {
-        last_ws
-    } else {
-        last_fit.max(text.chars().next().map_or(0, char::len_utf8))
-    }
-}
-
-/// Emits vertical and horizontal scrollbars when content overflows `rect`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn emit_scrollbars_if_needed(
-    scene: &mut RenderScene,
-    tree: &WidgetTree,
-    layout: &LayoutTree,
-    id: WidgetId,
-    rect: Rect<f32>,
-    overflow: Overflow,
-    scroll: (f32, f32),
-    is_cell_grid: bool,
-) {
-    let Some((content_w, content_h)) = crate::runtime::scroll::content_extent(tree, layout, id)
-    else {
-        return;
-    };
-    let min_span = if is_cell_grid { 3.0 } else { 6.0 };
-    let bar_size = if is_cell_grid {
-        1.0
-    } else {
-        8.0_f32.min(rect.width * 0.25).min(rect.height * 0.25)
-    };
-    let radius = if is_cell_grid { 0.0 } else { bar_size * 0.5 };
-    let min_thumb = if is_cell_grid { 1.0 } else { 16.0 };
-
-    // Vertical scrollbar
-    let v_overflows = content_h > rect.height + 0.5;
-    if rect.height > 0.0 && rect.width >= min_span && (v_overflows || overflow == Overflow::Scroll)
-    {
-        let track_x = rect.x + rect.width - bar_size;
-        scene.add_draw_call(DrawCall::Rectangle {
-            rect: Rect::new(track_x, rect.y, bar_size, rect.height),
-            color: Color::rgba(120, 130, 145, 50),
-            corner_radius: radius,
-            border: None,
-        });
-        if v_overflows {
-            let ratio = (rect.height / content_h).clamp(0.1, 1.0);
-            let thumb_h = (rect.height * ratio).max(min_thumb).min(rect.height);
-            let max_scroll = (content_h - rect.height).max(1.0);
-            let thumb_y =
-                rect.y + (scroll.1 / max_scroll).clamp(0.0, 1.0) * (rect.height - thumb_h);
-            scene.add_draw_call(DrawCall::Rectangle {
-                rect: Rect::new(track_x, thumb_y, bar_size, thumb_h),
-                color: Color::rgba(160, 170, 185, 160),
-                corner_radius: radius,
-                border: None,
-            });
-        }
-    }
-
-    // Horizontal scrollbar
-    let h_overflows = content_w > rect.width + 0.5;
-    if rect.width > 0.0 && rect.height >= min_span && h_overflows {
-        let track_y = rect.y + rect.height - bar_size;
-        let track_w = if v_overflows {
-            (rect.width - bar_size).max(0.0)
+    let mut bounds: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    bounds.push(text.len());
+    let (mut lo, mut hi, mut best) = (1usize, bounds.len() - 1, first_len);
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let end = bounds[mid];
+        if measurer.measure(&text[..end], Some(style), None).width <= avail_w {
+            best = end;
+            lo = mid + 1;
         } else {
-            rect.width
-        };
-        if track_w > 0.0 {
-            scene.add_draw_call(DrawCall::Rectangle {
-                rect: Rect::new(rect.x, track_y, track_w, bar_size),
-                color: Color::rgba(120, 130, 145, 50),
-                corner_radius: radius,
-                border: None,
-            });
-            let ratio = (rect.width / content_w).clamp(0.1, 1.0);
-            let thumb_w = (track_w * ratio).max(min_thumb).min(track_w);
-            let max_scroll = (content_w - rect.width).max(1.0);
-            let thumb_x = rect.x + (scroll.0 / max_scroll).clamp(0.0, 1.0) * (track_w - thumb_w);
-            scene.add_draw_call(DrawCall::Rectangle {
-                rect: Rect::new(thumb_x, track_y, thumb_w, bar_size),
-                color: Color::rgba(160, 170, 185, 160),
-                corner_radius: radius,
-                border: None,
-            });
+            if mid <= 1 {
+                break;
+            }
+            hi = mid - 1;
         }
     }
+    if best < text.len()
+        && let Some((ws_idx, ws_ch)) = text[..best]
+            .char_indices()
+            .rfind(|(_, c)| c.is_whitespace())
+    {
+        let after_ws = ws_idx + ws_ch.len_utf8();
+        if after_ws > 0 {
+            return after_ws;
+        }
+    }
+    best.max(first_len)
 }

@@ -3,7 +3,9 @@
 mod parts;
 mod state;
 
-pub use state::{ContextMenuItem, SortDirection, TableColumn, TableRowData, TableState};
+pub use state::{
+    ColumnSortMode, ContextMenuItem, SortDirection, TableColumn, TableRowData, TableState,
+};
 
 use std::rc::Rc;
 
@@ -28,7 +30,7 @@ use parts::{ColumnHeaderCell, ColumnToggleItem, ContextActionCallback, ContextMe
 pub struct DataTable {
     rows: Rc<Vec<TableRowData>>,
     state: Signal<TableState>,
-    scroll_y: Signal<f32>,
+    scroll_y: Option<Signal<f32>>,
     row_height: f32,
     viewport_height: f32,
     context_menu_items: Vec<ContextMenuItem>,
@@ -46,7 +48,7 @@ impl DataTable {
         Self {
             rows: Rc::new(rows),
             state,
-            scroll_y: Signal::new(0.0),
+            scroll_y: None,
             row_height: row_height.max(20.0),
             viewport_height: viewport_height.max(40.0),
             context_menu_items: Vec::new(),
@@ -56,7 +58,7 @@ impl DataTable {
     }
 
     pub fn scroll_y(mut self, scroll_y: Signal<f32>) -> Self {
-        self.scroll_y = scroll_y;
+        self.scroll_y = Some(scroll_y);
         self
     }
 
@@ -234,8 +236,16 @@ impl Component for DataTable {
                 .collect(),
         );
 
+        let scroll_y = self
+            .scroll_y
+            .clone()
+            .unwrap_or_else(|| ctx.use_state("scroll_y", || Signal::new(0.0f32)));
+
         let ids_ev = Rc::clone(&ordered_ids);
         let state_ev = self.state.clone();
+        let scroll_y_ev = scroll_y.clone();
+        let row_h = self.row_height;
+        let vp_h = self.viewport_height;
         ctx.on_event(move |event| match event {
             Event::Dismiss(_) => {
                 let mut st = state_ev.get();
@@ -254,6 +264,21 @@ impl Component for DataTable {
                     Key::ArrowDown => st.move_focus(&ids_ev, 1, k.modifiers.shift),
                     Key::ArrowUp => st.move_focus(&ids_ev, -1, k.modifiers.shift),
                     _ => return EventPropagation::Continue,
+                }
+                if let Some(focused_idx) = st.focused_row {
+                    let row_top = (focused_idx as f32) * row_h;
+                    let row_bottom = row_top + row_h;
+                    let cur_scroll = scroll_y_ev.get();
+                    let next_scroll = if row_top < cur_scroll {
+                        row_top
+                    } else if row_bottom > cur_scroll + vp_h {
+                        (row_bottom - vp_h).max(0.0)
+                    } else {
+                        cur_scroll
+                    };
+                    if (next_scroll - cur_scroll).abs() > 1e-4 {
+                        scroll_y_ev.set(next_scroll);
+                    }
                 }
                 state_ev.set(st);
                 EventPropagation::Stop
@@ -320,13 +345,8 @@ impl Component for DataTable {
         });
 
         let body = WidgetNode::component(
-            VirtualList::new(
-                source,
-                self.row_height,
-                self.viewport_height,
-                self.scroll_y.clone(),
-            )
-            .width(total_width),
+            VirtualList::new(source, self.row_height, self.viewport_height, scroll_y)
+                .width(total_width),
         );
 
         let mut children = vec![header_row, body];

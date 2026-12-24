@@ -46,11 +46,17 @@ jobs:
 
       - name: Run Clippy (WebAssembly Tier A & facade)
         run: |
-          cargo clippy -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
-          cargo clippy -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
+          cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
+          cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
           cargo clippy -p ironside-render-terminal --target wasm32-unknown-unknown --locked -- -D warnings
           cargo clippy -p ironside-render-terminal --target wasm32-wasip2 --locked -- -D warnings
           cargo clippy -p ironside-ui --target wasm32-unknown-unknown --locked -- -D warnings
+
+      - name: Verify minimal no-default-features builds (zero winit-host)
+        run: |
+          cargo check -p ironside-platform --no-default-features --locked
+          cargo check -p ironside-ui --no-default-features --features bitmap --locked
+          ! cargo tree -p ironside-ui --no-default-features --features bitmap --locked | grep -q "winit "
 
       - name: Run WebAssembly Tier A tests (wasm32-wasip2 via wasmtime)
         run: |
@@ -64,8 +70,10 @@ jobs:
       - name: Run test suite
         run: cargo test --workspace --locked
 
-      - name: Run optional-feature test suites (SQLite / HTTP / OTel / WASM Sandbox / AccessKit / Desktop Services)
+      - name: Run optional-feature test suites (Debug / SQLite / HTTP / OTel / WASM Sandbox / AccessKit / Desktop Services)
         run: |
+          cargo test -p ironside-reactivity --features debug --locked
+          cargo test -p ironside-ui --features debug --locked
           cargo test -p ironside-kernel --features "sqlite-store,async-handle" --locked
           cargo test -p ironside-protocol --features "http,otel,otel-otlp" --locked
           cargo test -p ironside-plugins --features wasm-sandbox --locked
@@ -104,11 +112,12 @@ jobs:
       - name: Run Clippy on native host
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Run native platform, widget, and facade tests
+      - name: Run native platform, widget, devtools, and facade tests
         run: |
           cargo test -p ironside-platform --features "a11y-accesskit,desktop-services,desktop-menus,desktop-tray" --locked
-          cargo test -p ironside-engine -p ironside-widget -p ironside-render-terminal --locked
+          cargo test -p ironside-engine -p ironside-widget -p ironside-render-terminal -p ironside-protocol -p ironside-devtools --locked
           cargo test -p ironside-ui --lib --locked
+          cargo test -p ironside-ui --features debug --test debug_mode_e2e --locked
 
   coverage:
     name: Rust Code Coverage (cargo-llvm-cov)

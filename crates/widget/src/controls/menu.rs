@@ -44,7 +44,6 @@ impl MenuItem {
 pub struct DropdownMenu {
     open: Signal<bool>,
     items: Vec<MenuItem>,
-    highlighted: Signal<usize>,
     anchor: Option<Point<f32>>,
     on_select: Option<MenuActionCallback>,
     semantic_key: Option<SemanticKey>,
@@ -55,7 +54,6 @@ impl DropdownMenu {
         Self {
             open,
             items,
-            highlighted: Signal::new(0),
             anchor: None,
             on_select: None,
             semantic_key: None,
@@ -79,8 +77,10 @@ impl DropdownMenu {
 }
 
 struct MenuItemRow {
+    index: usize,
     item: MenuItem,
     highlighted: bool,
+    highlighted_sig: Signal<usize>,
     open: Signal<bool>,
     on_select: Option<MenuActionCallback>,
     semantic_key: Option<SemanticKey>,
@@ -88,26 +88,33 @@ struct MenuItemRow {
 
 impl Component for MenuItemRow {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+        let index = self.index;
         let id = self.item.id.clone();
         let disabled = self.item.disabled;
+        let highlighted_sig = self.highlighted_sig.clone();
         let open = self.open.clone();
         let on_select = self.on_select.clone();
         ctx.on_event(move |event| {
             if disabled {
                 return EventPropagation::Continue;
             }
-            if let Event::Pointer(p) = event
-                && p.kind == PointerEventKind::Down
-                && p.button == PointerButton::Left
-            {
-                open.set(false);
-                if let Some(cb) = &on_select {
-                    cb(id.clone());
+            if let Event::Pointer(p) = event {
+                match p.kind {
+                    PointerEventKind::Enter => {
+                        highlighted_sig.set_if_changed(index);
+                        return EventPropagation::Continue;
+                    }
+                    PointerEventKind::Down if p.button == PointerButton::Left => {
+                        open.set(false);
+                        if let Some(cb) = &on_select {
+                            cb(id.clone());
+                        }
+                        return EventPropagation::Stop;
+                    }
+                    _ => {}
                 }
-                EventPropagation::Stop
-            } else {
-                EventPropagation::Continue
             }
+            EventPropagation::Continue
         });
 
         let tokens = current_theme_tokens();
@@ -156,9 +163,10 @@ impl Component for MenuItemRow {
 impl Component for DropdownMenu {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
+        let highlighted_state = ctx.use_state("highlighted", || Signal::new(0usize));
         let open = self.open.clone();
         let items = self.items.clone();
-        let highlighted = self.highlighted.clone();
+        let highlighted = highlighted_state.clone();
         let on_select = self.on_select.clone();
 
         ctx.on_event(move |event| match event {
@@ -172,12 +180,15 @@ impl Component for DropdownMenu {
             }
             Event::Keyboard(k) if open.get() && !items.is_empty() => match k.key {
                 Key::ArrowDown => {
-                    highlighted.set((highlighted.get() + 1) % items.len());
+                    if let Some(next) = next_enabled_index(&items, highlighted.get(), 1) {
+                        highlighted.set(next);
+                    }
                     EventPropagation::Stop
                 }
                 Key::ArrowUp => {
-                    let cur = highlighted.get();
-                    highlighted.set(if cur == 0 { items.len() - 1 } else { cur - 1 });
+                    if let Some(next) = next_enabled_index(&items, highlighted.get(), -1) {
+                        highlighted.set(next);
+                    }
                     EventPropagation::Stop
                 }
                 Key::Enter | Key::Space => {
@@ -204,7 +215,7 @@ impl Component for DropdownMenu {
         }
 
         let tokens = current_theme_tokens();
-        let hi = self.highlighted.get();
+        let hi = highlighted_state.get();
         let rows: Vec<WidgetNode> = self
             .items
             .iter()
@@ -217,8 +228,10 @@ impl Component for DropdownMenu {
                 WidgetNode::keyed_component(
                     format!("menu-item-{}", item.id),
                     MenuItemRow {
+                        index: idx,
                         item: item.clone(),
                         highlighted: idx == hi,
+                        highlighted_sig: highlighted_state.clone(),
                         open: self.open.clone(),
                         on_select: self.on_select.clone(),
                         semantic_key: item_key,
@@ -254,4 +267,19 @@ impl Component for DropdownMenu {
         };
         WidgetNode::overlay(spec, panel)
     }
+}
+
+fn next_enabled_index(items: &[MenuItem], current: usize, delta: isize) -> Option<usize> {
+    let len = items.len();
+    if len == 0 {
+        return None;
+    }
+    let start = current.min(len - 1) as isize;
+    for step in 1..=len {
+        let candidate = (start + delta * (step as isize)).rem_euclid(len as isize) as usize;
+        if !items[candidate].disabled {
+            return Some(candidate);
+        }
+    }
+    None
 }

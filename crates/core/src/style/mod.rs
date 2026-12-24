@@ -1,5 +1,6 @@
 //! Typed layout and visual style definitions.
 
+mod builder;
 mod color;
 mod layout;
 #[allow(clippy::module_inception)]

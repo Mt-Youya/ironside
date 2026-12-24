@@ -238,3 +238,74 @@ pub fn serve_unix_socket(
     let reader = BufReader::new(stream.try_clone()?);
     serve_stream_with_push(adapter, reader, stream)
 }
+
+/// Creates a Win32 Named Pipe at `pipe_name` (for example `\\.\pipe\ironside-1234`), accepts a
+/// client connection, and serves MCP over it using the same push-capable framing as Unix sockets.
+#[cfg(windows)]
+pub fn serve_named_pipe(adapter: &mut McpServerAdapter, pipe_name: &str) -> io::Result<()> {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::os::windows::io::FromRawHandle;
+    use std::ptr;
+
+    const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+    const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
+    const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
+    const PIPE_WAIT: u32 = 0x0000_0000;
+    const PIPE_UNLIMITED_INSTANCES: u32 = 255;
+    const ERROR_PIPE_CONNECTED: u32 = 535;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    #[allow(unsafe_code)]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateNamedPipeW(
+            lp_name: *const u16,
+            dw_open_mode: u32,
+            dw_pipe_mode: u32,
+            n_max_instances: u32,
+            n_out_buffer_size: u32,
+            n_in_buffer_size: u32,
+            n_default_time_out: u32,
+            lp_security_attributes: *mut c_void,
+        ) -> *mut c_void;
+        fn ConnectNamedPipe(h_named_pipe: *mut c_void, lp_overlapped: *mut c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    let wide_name: Vec<u16> = pipe_name.encode_utf16().chain(std::iter::once(0)).collect();
+    #[allow(unsafe_code)]
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            wide_name.as_ptr(),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            PIPE_UNLIMITED_INSTANCES,
+            65_536,
+            65_536,
+            0,
+            ptr::null_mut(),
+        )
+    };
+    if pipe.is_null() || (pipe as isize) == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    #[allow(unsafe_code)]
+    let connected = unsafe {
+        let rc = ConnectNamedPipe(pipe, ptr::null_mut());
+        rc != 0 || GetLastError() == ERROR_PIPE_CONNECTED
+    };
+    if !connected {
+        let err = io::Error::last_os_error();
+        #[allow(unsafe_code)]
+        unsafe {
+            drop(File::from_raw_handle(pipe));
+        }
+        return Err(err);
+    }
+    // SAFETY: `pipe` is a valid, connected Win32 named pipe handle owned exclusively here.
+    #[allow(unsafe_code)]
+    let file = unsafe { File::from_raw_handle(pipe) };
+    let writer = file.try_clone()?;
+    serve_stream_with_push(adapter, BufReader::new(file), writer)
+}

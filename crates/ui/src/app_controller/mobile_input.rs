@@ -82,6 +82,14 @@ impl AppController {
     /// the resulting viewport offset to `Runtime`.
     pub fn set_safe_area_insets(&mut self, insets: SafeAreaInsets) {
         self.mobile.safe_area = insets.sanitized();
+        if let Some(app) = self.app.as_mut() {
+            app.set_safe_area_insets(ironside_core::geometry::Insets::new(
+                self.mobile.safe_area.top,
+                self.mobile.safe_area.right,
+                self.mobile.safe_area.bottom,
+                self.mobile.safe_area.left,
+            ));
+        }
         self.apply_mobile_viewport_offset();
     }
 
@@ -237,9 +245,10 @@ impl AppController {
         if !gestures.is_empty()
             && let Some(app) = self.app.as_mut()
         {
+            let (vx, vy) = app.runtime().viewport_offset();
             let target = app
                 .runtime()
-                .hit_test_with_overlays(app.layout(), Point::new(logical.0, logical.1))
+                .hit_test_with_overlays(app.layout(), Point::new(logical.0 - vx, logical.1 - vy))
                 .or_else(|| app.runtime().widget_tree().map(|t| t.root().id()));
             if let Some(widget_id) = target {
                 for kind in gestures {

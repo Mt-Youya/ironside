@@ -9,7 +9,8 @@ use ironside_core::component::{
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
-    Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
+    Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow,
+    Style,
 };
 use ironside_core::text::TextEditor;
 use ironside_reactivity::Signal;
@@ -25,11 +26,12 @@ type ComboCallback = Rc<dyn Fn(String)>;
 pub struct ComboBox {
     options: Vec<SelectOption>,
     selected: Signal<String>,
-    query: Signal<TextEditor>,
-    open: Signal<bool>,
-    highlighted: Signal<usize>,
+    query: Option<Signal<TextEditor>>,
+    open: Option<Signal<bool>>,
     placeholder: String,
+    empty_text: String,
     width: f32,
+    max_height: f32,
     on_change: Option<ComboCallback>,
     semantic_key: Option<SemanticKey>,
 }
@@ -39,23 +41,24 @@ impl ComboBox {
         Self {
             options,
             selected,
-            query: Signal::new(TextEditor::new()),
-            open: Signal::new(false),
-            highlighted: Signal::new(0),
+            query: None,
+            open: None,
             placeholder: "Search...".into(),
+            empty_text: "No matches".into(),
             width: 220.0,
+            max_height: 220.0,
             on_change: None,
             semantic_key: None,
         }
     }
 
     pub fn query_signal(mut self, query: Signal<TextEditor>) -> Self {
-        self.query = query;
+        self.query = Some(query);
         self
     }
 
     pub fn open_signal(mut self, open: Signal<bool>) -> Self {
-        self.open = open;
+        self.open = Some(open);
         self
     }
 
@@ -64,8 +67,18 @@ impl ComboBox {
         self
     }
 
+    pub fn empty_text(mut self, text: impl Into<String>) -> Self {
+        self.empty_text = text.into();
+        self
+    }
+
     pub fn width(mut self, width: f32) -> Self {
         self.width = width.max(80.0);
+        self
+    }
+
+    pub fn max_height(mut self, max_height: f32) -> Self {
+        self.max_height = max_height.max(48.0);
         self
     }
 
@@ -138,7 +151,17 @@ impl Component for ComboOptionRow {
 
 impl Component for ComboBox {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let needle = self.query.get().text.to_lowercase();
+        let query_state = self
+            .query
+            .clone()
+            .unwrap_or_else(|| ctx.use_state("query", || Signal::new(TextEditor::new())));
+        let open_state = self
+            .open
+            .clone()
+            .unwrap_or_else(|| ctx.use_state("open", || Signal::new(false)));
+        let highlighted_state = ctx.use_state("highlighted", || Signal::new(0usize));
+
+        let needle = query_state.with(|ed| ed.text.to_lowercase());
         let filtered: Vec<SelectOption> = self
             .options
             .iter()
@@ -148,9 +171,9 @@ impl Component for ComboBox {
 
         let filtered_ev = filtered.clone();
         let selected = self.selected.clone();
-        let query = self.query.clone();
-        let open = self.open.clone();
-        let highlighted = self.highlighted.clone();
+        let query = query_state.clone();
+        let open = open_state.clone();
+        let highlighted = highlighted_state.clone();
         let on_change = self.on_change.clone();
 
         ctx.on_event(move |event| match event {
@@ -198,15 +221,15 @@ impl Component for ComboBox {
             _ => EventPropagation::Continue,
         });
 
-        let open_on_change = self.open.clone();
-        let hi_reset = self.highlighted.clone();
+        let open_on_change = open_state.clone();
+        let hi_reset = highlighted_state.clone();
         let filtered_submit = filtered.clone();
         let selected_submit = self.selected.clone();
-        let query_submit = self.query.clone();
-        let open_submit = self.open.clone();
-        let hi_submit = self.highlighted.clone();
+        let query_submit = query_state.clone();
+        let open_submit = open_state.clone();
+        let hi_submit = highlighted_state.clone();
         let on_change_submit = self.on_change.clone();
-        let input = TextInput::new(self.query.clone())
+        let input = TextInput::new(query_state.clone())
             .placeholder(self.placeholder.clone())
             .width(self.width)
             .on_change(move |_| {
@@ -228,27 +251,44 @@ impl Component for ComboBox {
 
         let tokens = current_theme_tokens();
         let mut children = vec![WidgetNode::component(input)];
-        if self.open.get() && !filtered.is_empty() {
-            let hi = self.highlighted.get().min(filtered.len() - 1);
-            let rows: Vec<WidgetNode> = filtered
-                .into_iter()
-                .enumerate()
-                .map(|(idx, opt)| {
-                    WidgetNode::keyed_component(
-                        format!("combo-opt-{}", opt.value),
-                        ComboOptionRow {
-                            option: opt,
-                            highlighted: idx == hi,
-                            selected: self.selected.clone(),
-                            query: self.query.clone(),
-                            open: self.open.clone(),
-                            on_change: self.on_change.clone(),
-                        },
-                    )
-                })
-                .collect();
+        if open_state.get() {
+            let rows: Vec<WidgetNode> = if filtered.is_empty() {
+                vec![
+                    WidgetNode::container(vec![
+                        WidgetNode::text(self.empty_text.clone()).with_style(Style {
+                            color: Some(tokens.text_muted),
+                            ..Style::empty()
+                        }),
+                    ])
+                    .with_style(Style {
+                        padding: Some(Insets::new(6.0, 8.0, 6.0, 8.0)),
+                        ..Style::default()
+                    }),
+                ]
+            } else {
+                let hi = highlighted_state.get().min(filtered.len() - 1);
+                filtered
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, opt)| {
+                        WidgetNode::keyed_component(
+                            format!("combo-opt-{}", opt.value),
+                            ComboOptionRow {
+                                option: opt,
+                                highlighted: idx == hi,
+                                selected: self.selected.clone(),
+                                query: query_state.clone(),
+                                open: open_state.clone(),
+                                on_change: self.on_change.clone(),
+                            },
+                        )
+                    })
+                    .collect()
+            };
             let popup = WidgetNode::container(rows).with_style(Style {
                 width: Some(self.width),
+                max_height: Some(self.max_height),
+                overflow_y: Some(Overflow::Auto),
                 layout: Some(LayoutMode::Flex(FlexLayout {
                     direction: FlexDirection::Column,
                     main_align: FlexAlign::Start,
@@ -273,7 +313,7 @@ impl Component for ComboBox {
                 WidgetSemantics::new(key.clone(), SemanticRole::Select)
                     .with_value(self.selected.get())
                     .with_state(SemanticState {
-                        expanded: Some(self.open.get()),
+                        expanded: Some(open_state.get()),
                         ..SemanticState::default()
                     }),
             );

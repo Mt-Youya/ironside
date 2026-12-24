@@ -5,16 +5,19 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ironside_debug::{DebugEvent, DebugSink, LayerMask, parse_filter};
 use serde_json::{Value, json};
 
+use crate::attach::transport::LocalAttachSession;
+#[cfg(unix)]
+use crate::attach::transport::spawn_unix_server;
+#[cfg(windows)]
+use crate::attach::transport::spawn_windows_pipe_server;
 use crate::discovery::{DiscoveryEntry, DiscoveryRegistry};
 use crate::doctor::UiDebugSnapshot;
-#[cfg(unix)]
-use crate::mcp_inspector::{InspectorRpcState, handle_inspector_jsonrpc};
 use crate::sink::TerminalPrettySink;
 use crate::trace::TraceRecord;
 
@@ -22,6 +25,7 @@ const LIVE_BUFFER_CAP: usize = 4_096;
 
 static LIVE_UI_SNAPSHOT: OnceLock<Arc<Mutex<Option<UiDebugSnapshot>>>> = OnceLock::new();
 static HIGHLIGHTED_WIDGET: OnceLock<Arc<Mutex<Option<u64>>>> = OnceLock::new();
+static ACTIVE_ATTACH_CLIENTS: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
 
 fn shared_snapshot_slot() -> Arc<Mutex<Option<UiDebugSnapshot>>> {
     Arc::clone(LIVE_UI_SNAPSHOT.get_or_init(|| Arc::new(Mutex::new(None))))
@@ -29,6 +33,27 @@ fn shared_snapshot_slot() -> Arc<Mutex<Option<UiDebugSnapshot>>> {
 
 fn shared_highlight_slot() -> Arc<Mutex<Option<u64>>> {
     Arc::clone(HIGHLIGHTED_WIDGET.get_or_init(|| Arc::new(Mutex::new(None))))
+}
+
+fn shared_active_clients() -> Arc<AtomicUsize> {
+    Arc::clone(ACTIVE_ATTACH_CLIENTS.get_or_init(|| Arc::new(AtomicUsize::new(0))))
+}
+
+/// Returns the number of currently connected local Inspector attach clients.
+pub fn active_inspector_count() -> usize {
+    shared_active_clients().load(Ordering::SeqCst)
+}
+
+/// Returns `true` when at least one local Inspector client is actively attached.
+pub fn has_active_inspector() -> bool {
+    active_inspector_count() > 0
+}
+
+/// Clears any previously published [`UiDebugSnapshot`].
+pub fn clear_ui_snapshot() {
+    if let Ok(mut guard) = shared_snapshot_slot().lock() {
+        *guard = None;
+    }
 }
 
 /// Publishes the latest per-frame [`UiDebugSnapshot`] for live local & MCP inspector queries.
@@ -119,7 +144,7 @@ pub struct DebugModeGuard {
     stop_flag: Arc<AtomicBool>,
     #[cfg(unix)]
     socket_path: Option<PathBuf>,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     listener_thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -189,9 +214,29 @@ impl DebugModeGuard {
 
         #[cfg(unix)]
         let (socket_path, listener_thread) = if config.enable_local_socket {
-            spawn_unix_inspector_server(&endpoint, Arc::clone(&live_buffer), Arc::clone(&stop_flag))
+            spawn_unix_server(
+                &endpoint,
+                Arc::clone(&live_buffer),
+                shared_snapshot_slot(),
+                shared_highlight_slot(),
+                Arc::clone(&stop_flag),
+                shared_active_clients(),
+            )
         } else {
             (None, None)
+        };
+        #[cfg(windows)]
+        let listener_thread = if config.enable_local_socket {
+            spawn_windows_pipe_server(
+                &endpoint,
+                Arc::clone(&live_buffer),
+                shared_snapshot_slot(),
+                shared_highlight_slot(),
+                Arc::clone(&stop_flag),
+                shared_active_clients(),
+            )
+        } else {
+            None
         };
 
         let _ = registry.register(&entry);
@@ -204,7 +249,7 @@ impl DebugModeGuard {
             stop_flag,
             #[cfg(unix)]
             socket_path,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             listener_thread,
         })
     }
@@ -237,6 +282,17 @@ impl Drop for DebugModeGuard {
                 let _ = handle.join();
             }
         }
+        #[cfg(windows)]
+        {
+            // Wake a blocked `ConnectNamedPipe` call cleanly so the server thread exits.
+            let _ = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&self.endpoint);
+            if let Some(handle) = self.listener_thread.take() {
+                let _ = handle.join();
+            }
+        }
         let _ = self.registry.unregister(self.pid);
     }
 }
@@ -251,31 +307,8 @@ pub fn flush_frame() -> usize {
 /// Sends a raw JSON-RPC 2.0 / MCP `2026-07-28` request line to a live local Debug Mode endpoint
 /// and returns the full JSON-RPC response object.
 pub fn send_raw_jsonrpc_to_endpoint(endpoint: &str, request_line: &str) -> Result<Value, String> {
-    #[cfg(unix)]
-    {
-        use std::io::{BufRead, BufReader};
-        use std::os::unix::net::UnixStream;
-        use std::time::Duration;
-
-        let mut stream = UnixStream::connect(endpoint)
-            .map_err(|e| format!("failed to connect to {endpoint}: {e}"))?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-        writeln!(stream, "{}", request_line.trim())
-            .map_err(|e| format!("failed to send request: {e}"))?;
-        let _ = stream.flush();
-
-        let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        reader
-            .read_line(&mut line)
-            .map_err(|e| format!("failed to read response: {e}"))?;
-        serde_json::from_str(&line).map_err(|e| format!("invalid JSON response: {e}"))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (endpoint, request_line);
-        Err("local Unix socket attach is only supported on macOS/Linux".to_string())
-    }
+    let mut session = LocalAttachSession::connect(endpoint)?;
+    session.send_raw(request_line)
 }
 
 /// Queries a live read-only local Debug Mode endpoint with explicit JSON-RPC `params`.
@@ -284,74 +317,11 @@ pub fn query_live_endpoint_with_params(
     method: &str,
     params: Value,
 ) -> Result<Value, String> {
-    let req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": method,
-        "params": params,
-    });
-    let line =
-        serde_json::to_string(&req).map_err(|e| format!("failed to serialize request: {e}"))?;
-    let resp = send_raw_jsonrpc_to_endpoint(endpoint, &line)?;
-    if let Some(err) = resp.get("error") {
-        return Err(format!("inspector RPC error: {err}"));
-    }
-    Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+    let mut session = LocalAttachSession::connect(endpoint)?;
+    session.query(method, params)
 }
 
 /// Queries a live read-only local Debug Mode endpoint with empty JSON-RPC parameters.
 pub fn query_live_endpoint(endpoint: &str, method: &str) -> Result<Value, String> {
     query_live_endpoint_with_params(endpoint, method, json!({}))
-}
-
-#[cfg(unix)]
-fn spawn_unix_inspector_server(
-    endpoint: &str,
-    live_buffer: Arc<Mutex<VecDeque<TraceRecord>>>,
-    stop_flag: Arc<AtomicBool>,
-) -> (Option<PathBuf>, Option<std::thread::JoinHandle<()>>) {
-    use std::io::{BufRead, BufReader};
-    use std::os::unix::net::UnixListener;
-
-    let path = PathBuf::from(endpoint);
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::remove_file(&path);
-    let Ok(listener) = UnixListener::bind(&path) else {
-        return (None, None);
-    };
-
-    let snapshot_slot = shared_snapshot_slot();
-    let highlight_slot = shared_highlight_slot();
-
-    let handle = std::thread::spawn(move || {
-        for incoming in listener.incoming() {
-            if stop_flag.load(Ordering::SeqCst) {
-                break;
-            }
-            let Ok(mut stream) = incoming else {
-                continue;
-            };
-            let mut line = String::new();
-            let mut reader = BufReader::new(&stream);
-            if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
-                continue;
-            }
-            let records: Vec<TraceRecord> = live_buffer
-                .lock()
-                .map(|b| b.iter().cloned().collect())
-                .unwrap_or_default();
-            let state = InspectorRpcState::with_shared_slots(
-                records,
-                Arc::clone(&snapshot_slot),
-                Arc::clone(&highlight_slot),
-            );
-            let resp = handle_inspector_jsonrpc(&state, &line);
-            let _ = writeln!(stream, "{resp}");
-            let _ = stream.flush();
-        }
-    });
-
-    (Some(path), Some(handle))
 }

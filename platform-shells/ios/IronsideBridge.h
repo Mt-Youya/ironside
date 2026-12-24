@@ -47,6 +47,7 @@ typedef void (*IronsideUserDataRelease)(void *user_data);
 
 IronsideAppHandle *ironside_app_create_todo(void);
 IronsideAppHandle *ironside_app_create_todo_kernel(void);
+IronsideAppHandle *ironside_app_create_registered(const uint8_t *name_utf8, size_t name_len);
 int32_t ironside_app_state(const IronsideAppHandle *handle);
 int32_t ironside_app_attach_headless(
     IronsideAppHandle *handle,
