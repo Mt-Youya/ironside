@@ -1040,3 +1040,91 @@ fn scene_builder_emits_image_and_vector_graphic_draw_calls_with_hit_test() {
         ]
     );
 }
+
+#[cfg(all(feature = "debug", debug_assertions))]
+#[test]
+fn debug_probes_emit_otel_spans_fields_and_counters_across_engine_pipeline() {
+    use ironside_debug::{DebugEventKind, DebugLayer, LayerMask};
+
+    ironside_debug::set_layer_mask(LayerMask::ALL);
+    let _ = ironside_debug::drain_events();
+    let frame_id = ironside_debug::begin_frame();
+
+    let count = Signal::new(0u32);
+    struct ProbeApp(Signal<u32>);
+    impl Component for ProbeApp {
+        fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+            WidgetNode::container(vec![WidgetNode::text(format!("v={}", self.0.get()))]).with_style(
+                Style {
+                    width: Some(120.0),
+                    height: Some(40.0),
+                    background_color: Some(Color::rgb(20, 30, 40)),
+                    ..Style::empty()
+                },
+            )
+        }
+    }
+
+    let mut runtime = Runtime::new();
+    runtime.mount(ProbeApp(count.clone()));
+    count.set(1);
+    runtime.update();
+
+    let tree = runtime.widget_tree().expect("mounted");
+    let mut layout = LayoutTree::new();
+    layout.sync_widget_tree(tree);
+    layout.compute(Size::new(200.0, 100.0), &MonospaceTextMeasurer::default());
+    let _ = layout.hit_test(tree, Point::new(10.0, 10.0));
+    let _ = SceneBuilder::build(tree, &layout);
+
+    let events = ironside_debug::drain_events();
+    let find = |target: &str| events.iter().find(|e| e.target == target);
+
+    let update_span = find("ui.runtime.update").expect("ui.runtime.update");
+    assert_eq!(update_span.layer, DebugLayer::Engine);
+    assert_eq!(update_span.frame_id, frame_id);
+    assert!(update_span.span_id.is_some() && update_span.duration_us.is_some());
+
+    for counter in [
+        "ui.widgets.rebuilt",
+        "ui.widgets.added",
+        "ui.widgets.removed",
+    ] {
+        let ev = find(counter).expect(counter);
+        assert_eq!(ev.kind, DebugEventKind::Counter);
+    }
+
+    let layout_span = find("ui.layout.compute").expect("ui.layout.compute");
+    assert!(layout_span.span_id.is_some() && layout_span.duration_us.is_some());
+    assert!(layout_span.fields.iter().any(|(k, _)| k == "layout.nodes"));
+    assert!(layout_span.fields.iter().any(|(k, _)| k == "layout.dirty"));
+    assert!(
+        layout_span
+            .fields
+            .iter()
+            .any(|(k, _)| k == "layout.structure_changed")
+    );
+    assert_eq!(
+        find("ui.layout.nodes").expect("ui.layout.nodes").kind,
+        DebugEventKind::Counter
+    );
+
+    let hit_ev = find("ui.layout.hit_test").expect("ui.layout.hit_test");
+    assert!(hit_ev.fields.iter().any(|(k, _)| k == "pointer.x"));
+    assert!(hit_ev.fields.iter().any(|(k, _)| k == "pointer.y"));
+    assert!(hit_ev.fields.iter().any(|(k, _)| k == "hit.widget_id"));
+
+    let scene_span = find("ui.scene.build").expect("ui.scene.build");
+    assert!(scene_span.span_id.is_some() && scene_span.duration_us.is_some());
+    assert!(
+        scene_span
+            .fields
+            .iter()
+            .any(|(k, _)| k == "scene.draw_calls")
+    );
+    assert!(scene_span.fields.iter().any(|(k, _)| k == "scene.overlays"));
+    assert_eq!(
+        find("scene.draw_calls").expect("scene.draw_calls").kind,
+        DebugEventKind::Counter
+    );
+}

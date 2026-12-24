@@ -4,22 +4,34 @@ use ironside_core::scene::ImageId;
 use ironside_core::style::Color;
 use ironside_core::types::Error;
 
+pub(super) const RECT_MODE_SOLID: f32 = 0.0;
+pub(super) const RECT_MODE_GRADIENT: f32 = 1.0;
+pub(super) const RECT_MODE_SHADOW: f32 = 2.0;
+pub(super) const RECT_MODE_RADIAL: f32 = 3.0;
+pub(super) const RECT_MODE_INSET_SHADOW: f32 = 4.0;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(super) struct RectInstance {
     pub(super) rect: [f32; 4],
     pub(super) fill_color: [f32; 4],
     pub(super) border_color: [f32; 4],
+    pub(super) radii: [f32; 4],
     pub(super) params: [f32; 4],
+    pub(super) extra: [f32; 4],
+    pub(super) clip_rect: [f32; 4],
 }
 
 impl RectInstance {
     pub(super) fn layout() -> wgpu::VertexBufferLayout<'static> {
-        const ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        const ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
             0 => Float32x4,
             1 => Float32x4,
             2 => Float32x4,
             3 => Float32x4,
+            4 => Float32x4,
+            5 => Float32x4,
+            6 => Float32x4,
         ];
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<RectInstance>() as wgpu::BufferAddress,
@@ -107,6 +119,7 @@ pub(super) enum DrawBatch {
     },
     Glyphs {
         scissor: ScissorRect,
+        page: usize,
         start: u32,
         count: u32,
     },
@@ -145,6 +158,12 @@ pub(super) fn color_to_f32(color: Color) -> [f32; 4] {
         f32::from(color.b) / 255.0,
         f32::from(color.a) / 255.0,
     ]
+}
+
+pub(super) fn color_to_f32_with_opacity(color: Color, opacity: f32) -> [f32; 4] {
+    let mut c = color_to_f32(color);
+    c[3] *= opacity.clamp(0.0, 1.0);
+    c
 }
 
 pub(super) async fn request_adapter(
@@ -199,6 +218,7 @@ pub(super) fn create_rect_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     target_format: wgpu::TextureFormat,
+    sample_count: u32,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("ironside-rect-pipeline-layout"),
@@ -230,7 +250,10 @@ pub(super) fn create_rect_pipeline(
             ..Default::default()
         },
         depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
+        multisample: wgpu::MultisampleState {
+            count: sample_count,
+            ..Default::default()
+        },
         multiview: None,
         cache: None,
     })

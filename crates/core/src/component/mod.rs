@@ -15,9 +15,10 @@ pub use clipboard::{Clipboard, ClipboardText};
 pub use component::{Component, VoidComponent};
 pub use context::BuildContext;
 pub use event::{
-    DismissEvent, DropPayload, DroppedFile, Event, EventHandler, EventPropagation,
-    ExternalDropEvent, ExternalDropKind, FocusEvent, ImeEvent, ImeEventKind, Key, KeyboardEvent,
-    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType, ScrollDelta, WheelEvent,
+    DismissEvent, DragEvent, DragEventKind, DragPayload, DropPayload, DroppedFile, Event,
+    EventHandler, EventPropagation, ExternalDropEvent, ExternalDropKind, FocusEvent, GestureEvent,
+    GestureKind, ImeEvent, ImeEventKind, Key, KeyboardEvent, Modifiers, PointerButton,
+    PointerEvent, PointerEventKind, PointerType, ScrollDelta, SwipeDirection, WheelEvent,
     WindowEvent,
 };
 pub use node::WidgetNode;

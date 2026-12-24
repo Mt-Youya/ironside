@@ -17,10 +17,12 @@ pub type EventHandler = Box<dyn Fn(&Event) -> EventPropagation>;
 #[non_exhaustive]
 pub enum Event {
     Pointer(PointerEvent),
+    Gesture(GestureEvent),
     Wheel(WheelEvent),
     Keyboard(KeyboardEvent),
     Ime(ImeEvent),
     ExternalDrop(ExternalDropEvent),
+    Drag(DragEvent),
     Focus(FocusEvent),
     Dismiss(DismissEvent),
     Window(WindowEvent),
@@ -31,10 +33,12 @@ impl Event {
     pub fn target_widget_id(&self) -> Option<WidgetId> {
         match self {
             Event::Pointer(e) => Some(e.widget_id),
+            Event::Gesture(e) => Some(e.widget_id),
             Event::Wheel(e) => Some(e.widget_id),
             Event::Keyboard(e) => Some(e.widget_id),
             Event::Ime(e) => Some(e.widget_id),
             Event::ExternalDrop(e) => Some(e.widget_id),
+            Event::Drag(e) => Some(e.widget_id),
             Event::Focus(e) => Some(e.widget_id),
             Event::Dismiss(e) => Some(e.widget_id),
             Event::Window(_) => None,
@@ -72,7 +76,10 @@ pub enum PointerType {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PointerEvent {
     pub widget_id: WidgetId,
+    /// Pointer position in root viewport logical coordinates.
     pub position: (f32, f32),
+    /// Pointer position relative to the receiving widget's layout origin when resolved by runtime.
+    pub local_position: Option<(f32, f32)>,
     pub button: PointerButton,
     pub kind: PointerEventKind,
     pub pointer_type: PointerType,
@@ -87,6 +94,7 @@ impl PointerEvent {
         Self {
             widget_id,
             position,
+            local_position: None,
             button,
             kind: PointerEventKind::Down,
             pointer_type: PointerType::Mouse,
@@ -95,6 +103,61 @@ impl PointerEvent {
             modifiers: Modifiers::default(),
         }
     }
+
+    /// Returns widget-local logical coordinates when available, falling back to [`Self::position`].
+    pub fn local_position(&self) -> (f32, f32) {
+        self.local_position.unwrap_or(self.position)
+    }
+
+    /// Attaches resolved widget-local coordinates to this pointer event.
+    pub fn with_local_position(mut self, local: (f32, f32)) -> Self {
+        self.local_position = Some(local);
+        self
+    }
+}
+
+/// Cardinal swipe direction recognized by multi-touch and trackpad gesture recognizers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SwipeDirection {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// High-level recognized multi-touch or pointer gesture payload.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum GestureKind {
+    Pinch {
+        scale: f32,
+        delta: f32,
+        center: (f32, f32),
+    },
+    Pan {
+        delta: (f32, f32),
+        velocity: (f32, f32),
+        center: (f32, f32),
+    },
+    Rotate {
+        angle_rad: f32,
+        center: (f32, f32),
+    },
+    LongPress {
+        position: (f32, f32),
+    },
+    Swipe {
+        direction: SwipeDirection,
+        velocity: f32,
+    },
+}
+
+/// High-level gesture event targeting a widget.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GestureEvent {
+    pub widget_id: WidgetId,
+    pub kind: GestureKind,
+    pub modifiers: Modifiers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,6 +287,51 @@ pub enum ExternalDropKind {
 pub struct ExternalDropEvent {
     pub widget_id: WidgetId,
     pub kind: ExternalDropKind,
+}
+
+/// MIME-typed payload transferred by an internal widget Drag-and-Drop operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DragPayload {
+    pub mime: String,
+    pub data: String,
+}
+
+impl DragPayload {
+    /// Constructs a `text/plain` drag payload.
+    pub fn text(data: impl Into<String>) -> Self {
+        Self {
+            mime: "text/plain".to_string(),
+            data: data.into(),
+        }
+    }
+}
+
+/// Lifecycle phase of an internal widget [`DragEvent`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum DragEventKind {
+    Start {
+        payload: DragPayload,
+        position: (f32, f32),
+    },
+    Over {
+        payload: DragPayload,
+        position: (f32, f32),
+    },
+    Leave,
+    Drop {
+        payload: DragPayload,
+        position: (f32, f32),
+    },
+    End {
+        dropped: bool,
+    },
+}
+
+/// Internal widget-to-widget Drag-and-Drop event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragEvent {
+    pub widget_id: WidgetId,
+    pub kind: DragEventKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

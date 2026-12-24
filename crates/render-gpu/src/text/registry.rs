@@ -7,10 +7,13 @@ use cosmic_text::FontSystem;
 
 const BASE_FINGERPRINT: u64 = 0x434F_534D_4943_0001;
 
+type FontRegisterCallback = Arc<dyn Fn(u64) + Send + Sync>;
+
 struct FontRegistryInner {
     chunks: Vec<Arc<Vec<u8>>>,
     generation: u64,
     fingerprint: u64,
+    listeners: Vec<FontRegisterCallback>,
 }
 
 /// Thread-safe font registry shared between layout measurers and GPU renderers.
@@ -36,7 +39,16 @@ impl SharedFontRegistry {
                 chunks: Vec::new(),
                 generation: 0,
                 fingerprint: BASE_FINGERPRINT,
+                listeners: Vec::new(),
             })),
+        }
+    }
+
+    /// Registers a listener invoked whenever new font bytes are registered (e.g., to wake hosts
+    /// for relayout and redraw after asynchronous web font fetches).
+    pub fn on_font_registered(&self, callback: impl Fn(u64) + Send + Sync + 'static) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.listeners.push(Arc::new(callback));
         }
     }
 
@@ -44,17 +56,23 @@ impl SharedFontRegistry {
     pub fn register_font_bytes(&self, bytes: impl Into<Vec<u8>>) -> u64 {
         let data = Arc::new(bytes.into());
         let len = data.len() as u64;
-        let Ok(mut guard) = self.inner.lock() else {
-            return 0;
+        let (generation, listeners) = {
+            let Ok(mut guard) = self.inner.lock() else {
+                return 0;
+            };
+            guard.chunks.push(data);
+            guard.generation = guard.generation.wrapping_add(1);
+            guard.fingerprint = guard
+                .fingerprint
+                .wrapping_mul(31)
+                .wrapping_add(len)
+                .wrapping_add(guard.generation);
+            (guard.generation, guard.listeners.clone())
         };
-        guard.chunks.push(data);
-        guard.generation = guard.generation.wrapping_add(1);
-        guard.fingerprint = guard
-            .fingerprint
-            .wrapping_mul(31)
-            .wrapping_add(len)
-            .wrapping_add(guard.generation);
-        guard.generation
+        for listener in listeners {
+            listener(generation);
+        }
+        generation
     }
 
     pub fn generation(&self) -> u64 {

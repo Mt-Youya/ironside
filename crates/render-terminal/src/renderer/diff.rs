@@ -125,7 +125,7 @@ fn encode_full_rows(
                 cell.modifiers,
                 mode,
             );
-            out.push(cell.ch);
+            cell.write_grapheme(out);
         }
     }
 
@@ -163,7 +163,7 @@ fn encode_patches(
             patch.cell.modifiers,
             mode,
         );
-        out.push(patch.cell.ch);
+        patch.cell.write_grapheme(out);
 
         let advance = UnicodeWidthChar::width(patch.cell.ch).unwrap_or(1).max(1);
         cursor_pos = Some((patch.col + advance, patch.row));

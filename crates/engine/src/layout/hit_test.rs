@@ -1,8 +1,48 @@
+use std::borrow::Cow;
+
 use ironside_core::geometry::{Point, Rect};
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{WidgetKind, WidgetTree};
 
 use super::tree::LayoutTree;
+
+/// Resolves a child's effective `z_index` (default `0`), unwrapping transparent `Component` nodes.
+pub(crate) fn widget_z_index(tree: &WidgetTree, id: WidgetId) -> i32 {
+    let mut current = id;
+    let max_steps = tree.len();
+    for _ in 0..=max_steps {
+        let Some(widget) = tree.get(current) else {
+            return 0;
+        };
+        if let Some(z) = widget.style().and_then(|s| s.z_index) {
+            return z;
+        }
+        match widget.kind() {
+            WidgetKind::Component => {
+                let Some(&next) = widget.children().first() else {
+                    return 0;
+                };
+                current = next;
+            }
+            _ => return 0,
+        }
+    }
+    0
+}
+
+/// Returns `children` stably sorted by ascending `z_index` (paint order: lowest first, highest
+/// last, ties preserve declaration order). Borrows without allocation when all `z_index` are `0`.
+pub(crate) fn children_ordered_by_z<'a>(
+    tree: &WidgetTree,
+    children: &'a [WidgetId],
+) -> Cow<'a, [WidgetId]> {
+    if children.len() <= 1 || children.iter().all(|&cid| widget_z_index(tree, cid) == 0) {
+        return Cow::Borrowed(children);
+    }
+    let mut ordered = children.to_vec();
+    ordered.sort_by_key(|&cid| widget_z_index(tree, cid));
+    Cow::Owned(ordered)
+}
 
 impl LayoutTree {
     /// Returns the topmost concrete `WidgetId` hit by a point in global logical coordinates.
@@ -17,7 +57,21 @@ impl LayoutTree {
         point: Point<f32>,
         scroll_for: impl Fn(WidgetId) -> (f32, f32),
     ) -> Option<WidgetId> {
-        self.hit_test_node(tree, tree.root_id(), point, None, &scroll_for, tree.len())
+        let hit = self.hit_test_node(tree, tree.root_id(), point, None, &scroll_for, tree.len());
+        #[cfg(feature = "debug")]
+        ironside_debug::debug_event!(
+            ironside_debug::DebugLayer::Layout,
+            ironside_debug::DebugEventKind::HitTest,
+            "ui.layout.hit_test",
+            match hit {
+                Some(id) => format!("({:.1},{:.1}) -> widget:{}", point.x, point.y, id.as_u64()),
+                None => format!("({:.1},{:.1}) -> none", point.x, point.y),
+            };
+            "pointer.x" => point.x,
+            "pointer.y" => point.y,
+            "hit.widget_id" => hit.map_or(-1i64, |id| i64::try_from(id.as_u64()).unwrap_or(i64::MAX)),
+        );
+        hit
     }
 
     /// Hit-tests a specific overlay subtree rooted at `overlay_id` (skipping nested overlays).
@@ -29,7 +83,7 @@ impl LayoutTree {
         scroll_for: impl Fn(WidgetId) -> (f32, f32),
     ) -> Option<WidgetId> {
         let widget = tree.get(overlay_id)?;
-        for &child_id in widget.children().iter().rev() {
+        for &child_id in children_ordered_by_z(tree, widget.children()).iter().rev() {
             if let Some(hit) =
                 self.hit_test_node(tree, child_id, point, None, &scroll_for, tree.len())
             {
@@ -104,7 +158,7 @@ impl LayoutTree {
                     (clip, point)
                 };
 
-                for &child_id in widget.children().iter().rev() {
+                for &child_id in children_ordered_by_z(tree, widget.children()).iter().rev() {
                     if let Some(hit) = self.hit_test_node(
                         tree,
                         child_id,

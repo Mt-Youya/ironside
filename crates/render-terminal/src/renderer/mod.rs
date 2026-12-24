@@ -151,7 +151,7 @@ impl TerminalRenderer {
                     cell.modifiers,
                     self.color_mode,
                 );
-                out.push(cell.ch);
+                cell.write_grapheme(&mut out);
             }
 
             if active_fg.is_some() || active_bg.is_some() || !active_mods.is_empty() {
@@ -182,6 +182,21 @@ impl TerminalRenderer {
 
 impl Renderer for TerminalRenderer {
     fn render(&mut self, scene: &RenderScene) {
+        #[cfg(feature = "debug")]
+        let _debug_span = ironside_debug::debug_span!(
+            ironside_debug::DebugLayer::Render,
+            ironside_debug::DebugEventKind::FrameTiming,
+            "ui.render.terminal.render",
+            format!(
+                "draw_calls={} grid={}x{}",
+                scene.draw_calls.len(),
+                self.buffer.width(),
+                self.buffer.height()
+            );
+            "render.draw_calls" => scene.draw_calls.len(),
+            "render.cols" => self.buffer.width(),
+            "render.rows" => self.buffer.height(),
+        );
         self.buffer.clear();
         self.diagnostics.clear();
         self.cursor = None;
@@ -320,6 +335,46 @@ impl Renderer for TerminalRenderer {
                         paint::render_gradient_rect(&mut self.buffer, *rect, *gradient, clip);
                     }
                 }
+                DrawCall::RadialGradientRect {
+                    rect,
+                    gradient,
+                    corner_radius,
+                } => {
+                    if self.diagnostic_mode {
+                        self.diagnostics.push(
+                            "TerminalRenderer degraded RadialGradientRect to solid fill".into(),
+                        );
+                    }
+                    if let Some(clip) = active_clip {
+                        paint::render_rectangle(
+                            &mut self.buffer,
+                            *rect,
+                            gradient.start,
+                            *corner_radius,
+                            None,
+                            clip,
+                        );
+                    }
+                }
+                DrawCall::InsetShadow { .. } => {
+                    if self.diagnostic_mode {
+                        self.diagnostics.push(
+                            "TerminalRenderer does not support InsetShadow and ignored it".into(),
+                        );
+                    }
+                }
+                DrawCall::PushLayer {
+                    opacity,
+                    backdrop_blur,
+                    ..
+                } => {
+                    if self.diagnostic_mode {
+                        self.diagnostics.push(format!(
+                            "TerminalRenderer does not support PushLayer (opacity={opacity}, backdrop_blur={backdrop_blur}) and flattened children"
+                        ));
+                    }
+                }
+                DrawCall::PopLayer => {}
                 DrawCall::VectorGraphic { data, .. } => {
                     if self.diagnostic_mode {
                         self.diagnostics.push(format!(

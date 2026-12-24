@@ -5,7 +5,9 @@ mod caret;
 mod change;
 mod clock;
 mod dispatch;
+mod dnd;
 mod focus;
+mod gesture;
 mod keymap;
 mod overlay;
 mod pointer;
@@ -20,12 +22,14 @@ mod ui_proxy;
 pub use caret::CARET_BLINK_INTERVAL;
 pub use change::{ChangeSubscription, WidgetChanges};
 pub use clock::{DoubleClickConfig, TimerId};
+pub use gesture::GestureRecognizer;
 pub use ironside_core::component::{
-    Clipboard, ClipboardText, DismissEvent, DismissPolicy, DismissReason, DropPayload, DroppedFile,
-    Event, EventPropagation, ExternalDropEvent, ExternalDropKind, FocusEvent, ImeEvent,
-    ImeEventKind, Key, KeyboardEvent, Modifiers, OverlayAnchor, OverlaySpec, Placement,
-    PlacementAlign, PlacementSide, PointerButton, PointerEvent, PointerEventKind, PointerType,
-    ScrollDelta, WheelEvent, WidgetSemantics, WindowEvent,
+    Clipboard, ClipboardText, DismissEvent, DismissPolicy, DismissReason, DragEvent, DragEventKind,
+    DragPayload, DropPayload, DroppedFile, Event, EventPropagation, ExternalDropEvent,
+    ExternalDropKind, FocusEvent, GestureEvent, GestureKind, ImeEvent, ImeEventKind, Key,
+    KeyboardEvent, Modifiers, OverlayAnchor, OverlaySpec, Placement, PlacementAlign, PlacementSide,
+    PointerButton, PointerEvent, PointerEventKind, PointerType, ScrollDelta, SwipeDirection,
+    WheelEvent, WidgetSemantics, WindowEvent,
 };
 pub use ironside_core::style::WidgetInteractionState;
 pub use keymap::{EditCommand, Keymap, MemoryClipboard};

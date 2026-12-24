@@ -6,13 +6,15 @@ mod placement;
 mod scene_builder;
 mod sync;
 mod taffy_map;
+#[cfg(test)]
+mod taffy_map_tests;
 mod text;
 mod tree;
 
 pub use geometry::{ComputedGeometry, Constraints};
 pub use ironside_core::style::{
-    FlexAlign, FlexDirection, FlexLayout, GridLayout, GridTrack, LayoutMode, Overflow, Position,
-    StackAlign, StackLayout,
+    FlexAlign, FlexDirection, FlexLayout, FlexWrap, GridLayout, GridTrack, LayoutMode, Overflow,
+    Position, StackAlign, StackLayout,
 };
 pub use placement::{Placement, PlacementAlign, PlacementSide, place};
 pub use scene_builder::SceneBuilder;

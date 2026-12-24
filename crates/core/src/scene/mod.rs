@@ -3,8 +3,10 @@
 #[allow(clippy::module_inception)]
 mod scene;
 
-pub use crate::style::Color;
-pub use scene::{Clip, DrawCall, ImageId, PathOp, RenderScene, SceneCursor, TransformOp};
+pub use crate::style::{Color, RadialGradient};
+pub use scene::{
+    Clip, DrawCall, ImageId, PathOp, RenderScene, SceneCursor, SceneTextStyle, TransformOp,
+};
 
 #[cfg(test)]
 mod tests {

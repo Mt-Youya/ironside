@@ -204,6 +204,7 @@ impl ImagePipelineState {
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
         target_format: wgpu::TextureFormat,
+        sample_count: u32,
     ) -> Self {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("ironside-image-sampler"),
@@ -268,7 +269,10 @@ impl ImagePipelineState {
                 ..Default::default()
             },
             depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            multisample: wgpu::MultisampleState {
+                count: sample_count,
+                ..Default::default()
+            },
             multiview: None,
             cache: None,
         });

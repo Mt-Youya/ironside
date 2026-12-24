@@ -6,17 +6,19 @@ use ironside_core::style::WidgetInteractionState;
 use ironside_core::types::{Error, IdGenerator, WidgetId};
 use ironside_core::widget::{Widget, WidgetTree};
 
+use crate::layout::LayoutTree;
 use crate::{WidgetMap, WidgetSet};
 
 use super::adapter::ReactiveAdapter;
 use super::change::{ChangeNotifier, ChangeSubscription, WidgetChanges};
 use super::clock::RuntimeClock;
 use super::dispatch;
+use super::dnd::DragDropState;
 use super::keymap::{Keymap, MemoryClipboard};
 use super::overlay::OverlayEntry;
 use super::pointer::PointerTracker;
 use super::reconcile::{BuiltComponent, MountedEntry, Reconciler};
-use super::scroll::ScrollOffset;
+use super::scroll::{ScrollOffset, ScrollbarDragState};
 use super::transition::TransitionManager;
 
 pub struct Runtime {
@@ -25,13 +27,16 @@ pub struct Runtime {
     change_notifier: ChangeNotifier,
     pending_changes: WidgetChanges,
     widget_tree: Option<WidgetTree>,
-    mounted: WidgetMap<MountedEntry>,
+    pub(super) mounted: WidgetMap<MountedEntry>,
     pub(super) focused_widget: Option<WidgetId>,
     pointer: PointerTracker,
+    pub(super) active_drag: Option<DragDropState>,
     pub(super) clock: RuntimeClock,
     pub(super) clipboard: Arc<dyn Clipboard>,
     pub(super) keymap: Keymap,
     pub(super) scroll_offsets: WidgetMap<ScrollOffset>,
+    pub(super) scrollbar_drag: Option<ScrollbarDragState>,
+    pub(super) viewport_offset: (f32, f32),
     pub(super) transitions: TransitionManager,
     pub(super) overlay_stack: Vec<OverlayEntry>,
 }
@@ -47,10 +52,13 @@ impl Runtime {
             mounted: WidgetMap::default(),
             focused_widget: None,
             pointer: PointerTracker::default(),
+            active_drag: None,
             clock: RuntimeClock::default(),
             clipboard: Arc::new(MemoryClipboard::new()),
             keymap: Keymap::default(),
             scroll_offsets: WidgetMap::default(),
+            scrollbar_drag: None,
+            viewport_offset: (0.0, 0.0),
             transitions: TransitionManager::default(),
             overlay_stack: Vec::new(),
         }
@@ -80,8 +88,11 @@ impl Runtime {
     pub fn unmount(&mut self) {
         self.focused_widget = None;
         self.pointer.clear();
+        self.active_drag = None;
         self.clock.clear();
         self.scroll_offsets.clear();
+        self.scrollbar_drag = None;
+        self.viewport_offset = (0.0, 0.0);
         self.transitions.clear();
         self.overlay_stack.clear();
         let mut unmounted = Vec::new();
@@ -129,6 +140,7 @@ impl Runtime {
 
         self.adapter.remove_widget(id);
         self.pointer.remove_widget(id);
+        self.clear_drag_on_detach(id);
         self.scroll_offsets.remove(&id);
         self.transitions.remove_widget(id);
         if self.focused_widget == Some(id) {
@@ -221,6 +233,43 @@ impl Runtime {
             .dispatch_pointer(self.widget_tree.as_ref(), &self.mounted, hit_target, event)
     }
 
+    /// Layout-aware pointer dispatch: handles interactive scrollbar drags first, then populates
+    /// widget-local coordinates (`PointerEvent::local_position`) for every widget in the bubble chain.
+    pub fn dispatch_pointer_with_layout(
+        &mut self,
+        layout: &LayoutTree,
+        hit_target: Option<WidgetId>,
+        mut event: PointerEvent,
+    ) -> Result<(), Error> {
+        if self.handle_scrollbar_pointer(layout, event.kind, event.button, event.position) {
+            return Ok(());
+        }
+        if event.kind == PointerEventKind::Down && event.click_count <= 1 {
+            event.click_count =
+                self.clock
+                    .record_click(event.pointer_id, event.button, event.position);
+        }
+        self.pointer.dispatch_pointer_with_layout(
+            self.widget_tree.as_ref(),
+            &self.mounted,
+            Some(layout),
+            Some(&self.scroll_offsets),
+            hit_target,
+            event,
+        )
+    }
+
+    pub fn set_viewport_offset(&mut self, offset: (f32, f32)) {
+        self.viewport_offset = (
+            if offset.0.is_finite() { offset.0 } else { 0.0 },
+            if offset.1.is_finite() { offset.1 } else { 0.0 },
+        );
+    }
+
+    pub fn viewport_offset(&self) -> (f32, f32) {
+        self.viewport_offset
+    }
+
     pub fn capture_pointer(&mut self, pointer_id: u64, widget_id: WidgetId) -> Result<(), Error> {
         self.pointer
             .capture_pointer(self.widget_tree.as_ref(), pointer_id, widget_id)
@@ -263,84 +312,6 @@ impl Runtime {
         self.pointer.widget_state(id, self.focused_widget)
     }
 
-    pub fn focused_widget(&self) -> Option<WidgetId> {
-        self.focused_widget
-    }
-
-    pub fn is_focusable(&self, id: WidgetId) -> bool {
-        self.mounted.get(&id).is_some_and(|entry| entry.focusable)
-    }
-
-    /// Walks upward from `id` (inclusive) to the root and returns the nearest focusable `WidgetId`.
-    pub fn nearest_focusable(&self, id: WidgetId) -> Option<WidgetId> {
-        let tree = self.widget_tree.as_ref()?;
-        let mut current = Some(id);
-        while let Some(cur) = current {
-            let widget = tree.get(cur)?;
-            if self.is_focusable(cur) {
-                return Some(cur);
-            }
-            current = widget.parent();
-        }
-        None
-    }
-
-    /// Advances focus to the next focusable widget in pre-order traversal, wrapping from last to first.
-    pub fn focus_next(&mut self) -> Option<WidgetId> {
-        self.cycle_focus(true)
-    }
-
-    /// Moves focus to the previous focusable widget in pre-order traversal, wrapping from first to last.
-    pub fn focus_prev(&mut self) -> Option<WidgetId> {
-        self.cycle_focus(false)
-    }
-
-    pub(super) fn cycle_focus(&mut self, forward: bool) -> Option<WidgetId> {
-        let focusables = self.collect_focusable_preorder();
-        if focusables.is_empty() {
-            let _ = self.set_focus(None);
-            return None;
-        }
-        let current_idx = self
-            .focused_widget
-            .and_then(|cur| focusables.iter().position(|&id| id == cur));
-        let next = match (forward, current_idx) {
-            (true, Some(idx)) => focusables[(idx + 1) % focusables.len()],
-            (true, None) => focusables[0],
-            (false, Some(0)) | (false, None) => focusables[focusables.len() - 1],
-            (false, Some(idx)) => focusables[idx - 1],
-        };
-        let _ = self.set_focus(Some(next));
-        Some(next)
-    }
-
-    fn collect_focusable_preorder(&self) -> Vec<WidgetId> {
-        let Some(tree) = self.widget_tree.as_ref() else {
-            return Vec::new();
-        };
-        let start = self.top_modal_overlay().unwrap_or_else(|| tree.root_id());
-        let mut out = Vec::new();
-        self.collect_focusable_node(tree, start, &mut out);
-        out
-    }
-
-    pub(super) fn collect_focusable_node(
-        &self,
-        tree: &WidgetTree,
-        id: WidgetId,
-        out: &mut Vec<WidgetId>,
-    ) {
-        let Some(widget) = tree.get(id) else {
-            return;
-        };
-        if self.is_focusable(id) {
-            out.push(id);
-        }
-        for &child_id in widget.children() {
-            self.collect_focusable_node(tree, child_id, out);
-        }
-    }
-
     /// Rebuilds all widgets dirtied by signal writes, converging cascading hook updates up to a fixed pass limit.
     pub fn update(&mut self) {
         const MAX_UPDATE_PASSES: usize = 64;
@@ -349,6 +320,14 @@ impl Runtime {
             self.adapter.clear();
             return;
         }
+
+        #[cfg(feature = "debug")]
+        let _debug_span = ironside_debug::debug_span!(
+            ironside_debug::DebugLayer::Engine,
+            ironside_debug::DebugEventKind::WidgetRebuild,
+            "ui.runtime.update",
+            "reconcile dirty widgets"
+        );
 
         for _ in 0..MAX_UPDATE_PASSES {
             let mut dirty_ids = self.adapter.dirty_snapshot();
@@ -373,6 +352,32 @@ impl Runtime {
 
         self.sync_overlay_stack();
         let changes = std::mem::take(&mut self.pending_changes);
+        #[cfg(feature = "debug")]
+        {
+            ironside_debug::debug_span_record!(
+                _debug_span;
+                "widgets.added" => changes.added.len(),
+                "widgets.rebuilt" => changes.rebuilt.len(),
+                "widgets.removed" => changes.removed.len(),
+            );
+            if !changes.is_empty() {
+                ironside_debug::debug_counter!(
+                    ironside_debug::DebugLayer::Engine,
+                    "ui.widgets.rebuilt",
+                    changes.rebuilt.len() as f64
+                );
+                ironside_debug::debug_counter!(
+                    ironside_debug::DebugLayer::Engine,
+                    "ui.widgets.added",
+                    changes.added.len() as f64
+                );
+                ironside_debug::debug_counter!(
+                    ironside_debug::DebugLayer::Engine,
+                    "ui.widgets.removed",
+                    changes.removed.len() as f64
+                );
+            }
+        }
         self.change_notifier.notify(&changes);
     }
 

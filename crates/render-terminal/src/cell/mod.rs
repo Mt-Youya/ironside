@@ -105,6 +105,8 @@ impl CellBuffer {
                 let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
                 self.cells[idx] = Cell {
                     ch,
+                    extra: ['\0'; 6],
+                    extra_len: 0,
                     fg: effective_fg,
                     bg: effective_bg,
                     modifiers,
@@ -120,6 +122,8 @@ impl CellBuffer {
                     let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
                     self.cells[idx] = Cell {
                         ch,
+                        extra: ['\0'; 6],
+                        extra_len: 0,
                         fg: effective_fg,
                         bg: effective_bg,
                         modifiers,
@@ -127,6 +131,8 @@ impl CellBuffer {
                     };
                     self.cells[idx + 1] = Cell {
                         ch: ' ',
+                        extra: ['\0'; 6],
+                        extra_len: 0,
                         fg: None,
                         bg: effective_bg,
                         modifiers: TextModifiers::NONE,
@@ -163,6 +169,8 @@ impl CellBuffer {
         if bg.a == 255 {
             let fill_cell = Cell {
                 ch: ' ',
+                extra: ['\0'; 6],
+                extra_len: 0,
                 fg: None,
                 bg: Some(bg),
                 modifiers: TextModifiers::NONE,
@@ -241,10 +249,35 @@ impl CellBuffer {
         }
 
         let mut cursor = col;
+        let mut last_written_col: Option<usize> = None;
+        let mut pending_zwj = false;
 
         for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
             let char_width = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if char_width == 0 {
+            if ch == '\u{200D}' {
+                if let Some(prev_col) = last_written_col {
+                    let idx = self.index(prev_col, row);
+                    self.cells[idx].push_combining(ch);
+                    pending_zwj = true;
+                }
+                continue;
+            }
+            if pending_zwj {
+                pending_zwj = false;
+                if let Some(prev_col) = last_written_col {
+                    let idx = self.index(prev_col, row);
+                    self.cells[idx].push_combining(ch);
+                    continue;
+                }
+            }
+            if char_width == 0 || is_emoji_modifier(ch) {
+                if let Some(prev_col) = last_written_col {
+                    let idx = self.index(prev_col, row);
+                    self.cells[idx].push_combining(ch);
+                }
                 continue;
             }
             if cursor >= effective_clip.right() {
@@ -260,11 +293,16 @@ impl CellBuffer {
                         let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
                         self.cells[idx] = Cell {
                             ch,
+                            extra: ['\0'; 6],
+                            extra_len: 0,
                             fg: effective_fg,
                             bg: effective_bg,
                             modifiers,
                             continuation: false,
                         };
+                        last_written_col = Some(cursor);
+                    } else {
+                        last_written_col = None;
                     }
                     cursor = cursor.saturating_add(1);
                 }
@@ -287,6 +325,8 @@ impl CellBuffer {
                         let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
                         self.cells[idx] = Cell {
                             ch,
+                            extra: ['\0'; 6],
+                            extra_len: 0,
                             fg: effective_fg,
                             bg: effective_bg,
                             modifiers,
@@ -294,14 +334,20 @@ impl CellBuffer {
                         };
                         self.cells[idx + 1] = Cell {
                             ch: ' ',
+                            extra: ['\0'; 6],
+                            extra_len: 0,
                             fg: None,
                             bg: effective_bg,
                             modifiers: TextModifiers::NONE,
                             continuation: true,
                         };
+                        last_written_col = Some(cursor);
                     } else if next_col == effective_clip.x {
                         // Wide char straddles the left clip boundary; clear the visible cell instead of leaving a half-glyph.
                         self.clear_cell_preserving_bg(next_col, row);
+                        last_written_col = None;
+                    } else {
+                        last_written_col = None;
                     }
                     cursor = cursor.saturating_add(2);
                 }
@@ -365,7 +411,7 @@ impl CellBuffer {
             let row_start = row * self.width;
             for cell in &self.cells[row_start..row_start + self.width] {
                 if !cell.continuation {
-                    out.push(cell.ch);
+                    cell.write_grapheme(&mut out);
                 }
             }
         }
@@ -382,6 +428,7 @@ impl CellBuffer {
         if self.cells[idx].continuation && col > 0 {
             let prev = &mut self.cells[idx - 1];
             prev.ch = ' ';
+            prev.extra_len = 0;
             prev.fg = None;
             prev.modifiers = TextModifiers::NONE;
             prev.continuation = false;
@@ -389,6 +436,7 @@ impl CellBuffer {
         if col + 1 < self.width && self.cells[idx + 1].continuation {
             let next = &mut self.cells[idx + 1];
             next.ch = ' ';
+            next.extra_len = 0;
             next.fg = None;
             next.modifiers = TextModifiers::NONE;
             next.continuation = false;
@@ -400,6 +448,7 @@ impl CellBuffer {
         let idx = self.index(col, row);
         let cell = &mut self.cells[idx];
         cell.ch = ' ';
+        cell.extra_len = 0;
         cell.fg = None;
         cell.modifiers = TextModifiers::NONE;
         cell.continuation = false;
@@ -413,6 +462,10 @@ impl CellBuffer {
             self.clear_cell_preserving_bg(col, row);
         }
     }
+}
+
+fn is_emoji_modifier(c: char) -> bool {
+    matches!(c as u32, 0x1F3FB..=0x1F3FF | 0xFE00..=0xFE0F)
 }
 
 fn resolve_overlay_bg(incoming: Option<Color>, existing: Option<Color>) -> Option<Color> {

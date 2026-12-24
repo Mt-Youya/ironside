@@ -10,11 +10,13 @@ readme = "README.md"
 
 [features]
 default = ["vector", "svg"]
+debug = ["dep:ironside-debug", "ironside-debug/debug", "ironside-engine/debug"]
 vector = ["dep:tiny-skia", "dep:svgtypes"]
 svg = ["ironside-engine/svg"]
 
 [dependencies]
 ironside-core.workspace = true
+ironside-debug = { workspace = true, optional = true }
 ironside-engine.workspace = true
 wgpu = "26"
 bytemuck = { version = "1", features = ["derive"] }

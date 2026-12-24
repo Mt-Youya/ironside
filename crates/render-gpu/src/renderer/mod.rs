@@ -1,6 +1,11 @@
+mod batch;
+mod blur;
 mod effects;
 mod encode;
+mod layer;
+mod pass;
 mod pipeline;
+mod readback;
 
 use ironside_core::geometry::Size;
 use ironside_core::render::Renderer;
@@ -8,17 +13,18 @@ use ironside_core::scene::{ImageId, RenderScene};
 use ironside_core::semantic::{MediaCapabilityMatrix, MediaRenderMode};
 use ironside_core::types::Error;
 
-use crate::frame::HeadlessFrame;
 use crate::image::{ImagePipelineState, VECTOR_CACHE_ID_BIT};
-use crate::surface::{SurfaceLifecycle, SurfaceState, sanitize_scale};
+use crate::surface::{SurfaceLifecycle, SurfaceState};
 use crate::text::TextPipelineState;
 #[cfg(feature = "vector")]
 use crate::vector::VectorRasterizer;
+use layer::LayerPipelineState;
 use pipeline::{create_rect_pipeline, create_shader_module, request_adapter, request_device};
 
 struct ActiveSurface {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    supports_copy_src: bool,
 }
 
 /// `wgpu`-based renderer supporting both headless offscreen RGBA readback and windowed surface presentation.
@@ -26,9 +32,11 @@ pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     target_format: wgpu::TextureFormat,
+    sample_count: u32,
     rect_pipeline: wgpu::RenderPipeline,
     text_state: TextPipelineState,
     image_state: ImagePipelineState,
+    layer_state: LayerPipelineState,
     #[cfg(feature = "vector")]
     vector_rasterizer: VectorRasterizer,
     surface: Option<ActiveSurface>,
@@ -37,31 +45,48 @@ pub struct GpuRenderer {
 }
 
 impl GpuRenderer {
-    /// Creates a headless renderer synchronously on native targets by blocking on
-    /// [`Self::new_headless_async`].
+    /// Creates a headless renderer synchronously (`sample_count = 1`) on native targets.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_headless() -> Result<Self, Error> {
-        pollster::block_on(Self::new_headless_async())
+        Self::new_headless_msaa(1)
     }
 
-    /// Asynchronously creates a headless renderer, preferring a hardware adapter and falling back
-    /// to a software adapter.
+    /// Creates a headless renderer synchronously with explicit MSAA `sample_count` (`1` or `4`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_headless_msaa(sample_count: u32) -> Result<Self, Error> {
+        pollster::block_on(Self::new_headless_msaa_async(sample_count))
+    }
+
+    /// Asynchronously creates a headless renderer (`sample_count = 1`).
     pub async fn new_headless_async() -> Result<Self, Error> {
+        Self::new_headless_msaa_async(1).await
+    }
+
+    /// Asynchronously creates a headless renderer with explicit MSAA `sample_count` (`1` or `4`).
+    pub async fn new_headless_msaa_async(sample_count: u32) -> Result<Self, Error> {
+        if !matches!(sample_count, 1 | 4) {
+            return Err(Error::RenderError(format!(
+                "unsupported MSAA sample_count {sample_count}; expected 1 or 4"
+            )));
+        }
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let adapter = request_adapter(&instance, None).await?;
         let (device, queue) = request_device(&adapter).await?;
         let target_format = wgpu::TextureFormat::Rgba8Unorm;
         let shader = create_shader_module(&device);
-        let rect_pipeline = create_rect_pipeline(&device, &shader, target_format);
-        let text_state = TextPipelineState::new(&device, &shader, target_format);
-        let image_state = ImagePipelineState::new(&device, &shader, target_format);
+        let rect_pipeline = create_rect_pipeline(&device, &shader, target_format, sample_count);
+        let text_state = TextPipelineState::new(&device, &shader, target_format, sample_count);
+        let image_state = ImagePipelineState::new(&device, &shader, target_format, sample_count);
+        let layer_state = LayerPipelineState::new(&device, &shader, target_format, sample_count);
         Ok(Self {
             device,
             queue,
             target_format,
+            sample_count,
             rect_pipeline,
             text_state,
             image_state,
+            layer_state,
             #[cfg(feature = "vector")]
             vector_rasterizer: VectorRasterizer::new(),
             surface: None,
@@ -70,8 +95,7 @@ impl GpuRenderer {
         })
     }
 
-    /// Creates a windowed renderer synchronously on native targets by blocking on
-    /// [`Self::new_with_surface_async`].
+    /// Creates a windowed renderer synchronously on native targets.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_with_surface(
         target: impl Into<wgpu::SurfaceTarget<'static>>,
@@ -80,6 +104,31 @@ impl GpuRenderer {
     ) -> Result<Self, Error> {
         pollster::block_on(Self::new_with_surface_async(
             target,
+            logical_size,
+            scale_factor,
+        ))
+    }
+
+    /// Creates a windowed renderer synchronously from a platform-provided unsafe raw surface
+    /// target (e.g. iOS `CAMetalLayer`, Android `ANativeWindow`, or HarmonyOS `OHNativeWindow`).
+    ///
+    /// # Safety
+    /// The underlying native surface handle inside `target` must outlive the returned `GpuRenderer`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(unsafe_code)]
+    pub unsafe fn new_with_surface_unsafe(
+        target: wgpu::SurfaceTargetUnsafe,
+        logical_size: Size<f32>,
+        scale_factor: f32,
+    ) -> Result<Self, Error> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        // SAFETY: Caller guarantees the native surface handle outlives the created surface.
+        let surface = unsafe { instance.create_surface_unsafe(target) }.map_err(|err| {
+            Error::RenderError(format!("failed to create unsafe wgpu surface: {err}"))
+        })?;
+        pollster::block_on(Self::finish_surface_init(
+            instance,
+            surface,
             logical_size,
             scale_factor,
         ))
@@ -96,6 +145,15 @@ impl GpuRenderer {
         let surface = instance
             .create_surface(target)
             .map_err(|err| Error::RenderError(format!("failed to create wgpu surface: {err}")))?;
+        Self::finish_surface_init(instance, surface, logical_size, scale_factor).await
+    }
+
+    async fn finish_surface_init(
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'static>,
+        logical_size: Size<f32>,
+        scale_factor: f32,
+    ) -> Result<Self, Error> {
         let adapter = request_adapter(&instance, Some(&surface)).await?;
         let (device, queue) = request_device(&adapter).await?;
 
@@ -107,11 +165,17 @@ impl GpuRenderer {
             .find(|fmt| !fmt.is_srgb())
             .or_else(|| caps.formats.first().copied())
             .ok_or_else(|| Error::RenderError("surface supports no texture formats".into()))?;
+        let supports_copy_src = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+        let usage = if supports_copy_src {
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+        } else {
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+        };
 
         let mut lifecycle = SurfaceLifecycle::new(logical_size, scale_factor);
         let (phys_w, phys_h) = lifecycle.physical_size().unwrap_or((1, 1));
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage,
             format: target_format,
             width: phys_w,
             height: phys_h,
@@ -129,21 +193,29 @@ impl GpuRenderer {
             lifecycle.finish_reconfigure();
         }
 
+        let sample_count = 1;
         let shader = create_shader_module(&device);
-        let rect_pipeline = create_rect_pipeline(&device, &shader, target_format);
-        let text_state = TextPipelineState::new(&device, &shader, target_format);
-        let image_state = ImagePipelineState::new(&device, &shader, target_format);
+        let rect_pipeline = create_rect_pipeline(&device, &shader, target_format, sample_count);
+        let text_state = TextPipelineState::new(&device, &shader, target_format, sample_count);
+        let image_state = ImagePipelineState::new(&device, &shader, target_format, sample_count);
+        let layer_state = LayerPipelineState::new(&device, &shader, target_format, sample_count);
 
         Ok(Self {
             device,
             queue,
             target_format,
+            sample_count,
             rect_pipeline,
             text_state,
             image_state,
+            layer_state,
             #[cfg(feature = "vector")]
             vector_rasterizer: VectorRasterizer::new(),
-            surface: Some(ActiveSurface { surface, config }),
+            surface: Some(ActiveSurface {
+                surface,
+                config,
+                supports_copy_src,
+            }),
             lifecycle,
             last_scene: None,
         })
@@ -151,6 +223,10 @@ impl GpuRenderer {
 
     pub fn surface_lifecycle(&self) -> &SurfaceLifecycle {
         &self.lifecycle
+    }
+
+    pub fn sample_count(&self) -> u32 {
+        self.sample_count
     }
 
     /// Reconfigures the surface for a new logical size or scale factor and marks a full redraw.
@@ -188,13 +264,14 @@ impl GpuRenderer {
             return Ok(false);
         }
 
-        let output = {
+        let (output, supports_copy_src) = {
             let Some(active) = self.surface.as_ref() else {
                 return Err(Error::RenderError(
                     "render_to_surface called on headless GpuRenderer".into(),
                 ));
             };
-            match active.surface.get_current_texture() {
+            let copy_src = active.supports_copy_src;
+            let frame = match active.surface.get_current_texture() {
                 Ok(frame) => frame,
                 Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                     self.handle_surface_lost();
@@ -207,7 +284,8 @@ impl GpuRenderer {
                 Err(err) => {
                     return Err(Error::RenderError(format!("surface acquire failed: {err}")));
                 }
-            }
+            };
+            (frame, copy_src)
         };
 
         let view = output
@@ -221,7 +299,8 @@ impl GpuRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("ironside-surface-encoder"),
             });
-        self.encode_scene(&mut encoder, &view, scene, width, height, scale);
+        let main_tex = supports_copy_src.then_some(&output.texture);
+        self.encode_scene(&mut encoder, &view, main_tex, scene, width, height, scale);
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
         self.lifecycle.mark_rendered();
@@ -325,106 +404,6 @@ impl GpuRenderer {
     pub fn texture_format(&self) -> wgpu::TextureFormat {
         self.target_format
     }
-
-    /// Renders `scene` to an offscreen `Rgba8Unorm` texture scaled by `scale_factor` and reads back pixels.
-    pub fn render_to_rgba(
-        &mut self,
-        scene: &RenderScene,
-        logical_size: Size<f32>,
-        scale_factor: f32,
-    ) -> Result<HeadlessFrame, Error> {
-        let scale = sanitize_scale(scale_factor);
-        let width = ((logical_size.width * scale).round().max(1.0)) as u32;
-        let height = ((logical_size.height * scale).round().max(1.0)) as u32;
-
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("ironside-headless-target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: self.target_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("ironside-headless-encoder"),
-            });
-
-        self.encode_scene(&mut encoder, &view, scene, width, height, scale);
-
-        let bytes_per_pixel = 4u32;
-        let unpadded_bytes_per_row = width * bytes_per_pixel;
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
-
-        let readback_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ironside-headless-readback"),
-            size: u64::from(padded_bytes_per_row) * u64::from(height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback_buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded_bytes_per_row),
-                    rows_per_image: Some(height),
-                },
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-
-        self.queue.submit(std::iter::once(encoder.finish()));
-
-        let slice = readback_buffer.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        self.device
-            .poll(wgpu::PollType::Wait)
-            .map_err(|err| Error::RenderError(format!("device poll failed: {err}")))?;
-        rx.recv()
-            .map_err(|err| Error::RenderError(format!("readback channel error: {err}")))?
-            .map_err(|err| Error::RenderError(format!("buffer map failed: {err}")))?;
-
-        let mapped = slice.get_mapped_range();
-        let mut pixels = Vec::with_capacity((unpadded_bytes_per_row * height) as usize);
-        for row in 0..height {
-            let start = (row * padded_bytes_per_row) as usize;
-            let end = start + unpadded_bytes_per_row as usize;
-            pixels.extend_from_slice(&mapped[start..end]);
-        }
-        drop(mapped);
-        readback_buffer.unmap();
-
-        Ok(HeadlessFrame {
-            width,
-            height,
-            pixels,
-        })
-    }
 }
 
 impl Renderer for GpuRenderer {
@@ -447,6 +426,11 @@ impl Renderer for GpuRenderer {
                 | "hidpi"
                 | "headless"
                 | "image"
+                | "radial_gradient"
+                | "inset_shadow"
+                | "backdrop_blur"
+                | "opacity_group"
+                | "msaa"
         ) || (cfg!(feature = "vector") && matches!(feature, "path" | "vector_graphic"))
     }
 }

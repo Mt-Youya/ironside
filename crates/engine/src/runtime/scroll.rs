@@ -1,4 +1,6 @@
-use ironside_core::component::ScrollDelta;
+use ironside_core::component::{PointerButton, PointerEventKind, ScrollDelta};
+use ironside_core::geometry::Rect;
+use ironside_core::style::Overflow;
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{Widget, WidgetTree};
 
@@ -7,12 +9,39 @@ use crate::layout::LayoutTree;
 use super::Runtime;
 
 const LINE_SCROLL_PX: f32 = 24.0;
+const SCROLLBAR_THICKNESS_PX: f32 = 8.0;
+const MIN_THUMB_PX: f32 = 16.0;
 
 /// View-local scroll offset `(x, y)` in logical pixels for a scrollable container.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ScrollOffset {
     pub x: f32,
     pub y: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScrollAxis {
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ScrollbarDragState {
+    pub(crate) container_id: WidgetId,
+    pub(crate) axis: ScrollAxis,
+    pub(crate) grab_offset: f32,
+    pub(crate) track_start: f32,
+    pub(crate) track_len: f32,
+    pub(crate) thumb_len: f32,
+    pub(crate) max_scroll: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ScrollbarMetrics {
+    track: Rect<f32>,
+    thumb_start: f32,
+    thumb_len: f32,
+    max_scroll: f32,
 }
 
 impl Runtime {
@@ -37,6 +66,131 @@ impl Runtime {
             self.scroll_offsets.remove(&id);
         } else {
             self.scroll_offsets.insert(id, clamped);
+        }
+    }
+
+    /// Handles pointer interactions (thumb drag & track jump) on vertical or horizontal scrollbars.
+    ///
+    /// Returns `true` when the pointer event was consumed by a scrollbar.
+    pub fn handle_scrollbar_pointer(
+        &mut self,
+        layout: &LayoutTree,
+        kind: PointerEventKind,
+        button: PointerButton,
+        pos: (f32, f32),
+    ) -> bool {
+        match kind {
+            PointerEventKind::Move => {
+                let Some(drag) = self.scrollbar_drag else {
+                    return false;
+                };
+                self.apply_scrollbar_drag(drag, pos);
+                true
+            }
+            PointerEventKind::Up | PointerEventKind::Cancel => self.scrollbar_drag.take().is_some(),
+            PointerEventKind::Down if button == PointerButton::Left => {
+                let Some(tree) = self.widget_tree() else {
+                    return false;
+                };
+                let Some((container_id, axis, metrics)) =
+                    self.hit_test_scrollbar(tree, layout, pos)
+                else {
+                    return false;
+                };
+                let (coord, track_start, track_len) = match axis {
+                    ScrollAxis::Vertical => (pos.1, metrics.track.y, metrics.track.height),
+                    ScrollAxis::Horizontal => (pos.0, metrics.track.x, metrics.track.width),
+                };
+                let grab_offset = if coord >= metrics.thumb_start
+                    && coord <= metrics.thumb_start + metrics.thumb_len
+                {
+                    coord - metrics.thumb_start
+                } else {
+                    metrics.thumb_len * 0.5
+                };
+                let drag = ScrollbarDragState {
+                    container_id,
+                    axis,
+                    grab_offset,
+                    track_start,
+                    track_len,
+                    thumb_len: metrics.thumb_len,
+                    max_scroll: metrics.max_scroll,
+                };
+                self.scrollbar_drag = Some(drag);
+                self.apply_scrollbar_drag(drag, pos);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn apply_scrollbar_drag(&mut self, drag: ScrollbarDragState, pos: (f32, f32)) {
+        let coord = match drag.axis {
+            ScrollAxis::Vertical => pos.1,
+            ScrollAxis::Horizontal => pos.0,
+        };
+        let travel = (drag.track_len - drag.thumb_len).max(1.0);
+        let ratio = ((coord - drag.track_start - drag.grab_offset) / travel).clamp(0.0, 1.0);
+        let target = ratio * drag.max_scroll;
+        let mut cur = self.scroll_offset(drag.container_id);
+        match drag.axis {
+            ScrollAxis::Vertical => cur.y = target,
+            ScrollAxis::Horizontal => cur.x = target,
+        }
+        self.set_scroll_offset(drag.container_id, cur);
+    }
+
+    fn hit_test_scrollbar(
+        &self,
+        tree: &WidgetTree,
+        layout: &LayoutTree,
+        pos: (f32, f32),
+    ) -> Option<(WidgetId, ScrollAxis, ScrollbarMetrics)> {
+        let mut hit = None;
+        self.visit_scrollbars(tree, layout, tree.root_id(), (0.0, 0.0), pos, &mut hit);
+        hit
+    }
+
+    fn visit_scrollbars(
+        &self,
+        tree: &WidgetTree,
+        layout: &LayoutTree,
+        id: WidgetId,
+        anc_scroll: (f32, f32),
+        pos: (f32, f32),
+        best: &mut Option<(WidgetId, ScrollAxis, ScrollbarMetrics)>,
+    ) {
+        let Some(widget) = tree.get(id) else {
+            return;
+        };
+        let mut next_scroll = anc_scroll;
+        if is_scrollable(widget)
+            && let Some(geom) = layout.geometry(id)
+        {
+            let rect = Rect::new(
+                geom.rect.x - anc_scroll.0,
+                geom.rect.y - anc_scroll.1,
+                geom.rect.width,
+                geom.rect.height,
+            );
+            if let Some((cw, ch)) = content_extent(tree, layout, id) {
+                let off = self.scroll_offset(id);
+                if let Some(m) = vertical_bar_metrics(rect, ch, off.y)
+                    && rect_contains_pt(m.track, pos)
+                {
+                    *best = Some((id, ScrollAxis::Vertical, m));
+                }
+                if let Some(m) = horizontal_bar_metrics(rect, cw, off.x)
+                    && rect_contains_pt(m.track, pos)
+                {
+                    *best = Some((id, ScrollAxis::Horizontal, m));
+                }
+                next_scroll = (anc_scroll.0 + off.x, anc_scroll.1 + off.y);
+            }
+        }
+        for &child_id in widget.children() {
+            self.visit_scrollbars(tree, layout, child_id, next_scroll, pos, best);
         }
     }
 
@@ -134,6 +288,55 @@ impl Runtime {
     }
 }
 
+fn rect_contains_pt(rect: Rect<f32>, pos: (f32, f32)) -> bool {
+    pos.0 >= rect.x
+        && pos.0 <= rect.x + rect.width
+        && pos.1 >= rect.y
+        && pos.1 <= rect.y + rect.height
+}
+
+fn vertical_bar_metrics(
+    rect: Rect<f32>,
+    content_h: f32,
+    scroll_y: f32,
+) -> Option<ScrollbarMetrics> {
+    if rect.height <= 0.0 || rect.width < 6.0 || content_h <= rect.height + 0.5 {
+        return None;
+    }
+    let bar_w = SCROLLBAR_THICKNESS_PX.min(rect.width * 0.25);
+    let max_scroll = (content_h - rect.height).max(1.0);
+    let ratio = (rect.height / content_h).clamp(0.1, 1.0);
+    let thumb_len = (rect.height * ratio).max(MIN_THUMB_PX).min(rect.height);
+    let thumb_start = rect.y + (scroll_y / max_scroll).clamp(0.0, 1.0) * (rect.height - thumb_len);
+    Some(ScrollbarMetrics {
+        track: Rect::new(rect.x + rect.width - bar_w, rect.y, bar_w, rect.height),
+        thumb_start,
+        thumb_len,
+        max_scroll,
+    })
+}
+
+fn horizontal_bar_metrics(
+    rect: Rect<f32>,
+    content_w: f32,
+    scroll_x: f32,
+) -> Option<ScrollbarMetrics> {
+    if rect.width <= 0.0 || rect.height < 6.0 || content_w <= rect.width + 0.5 {
+        return None;
+    }
+    let bar_h = SCROLLBAR_THICKNESS_PX.min(rect.height * 0.25);
+    let max_scroll = (content_w - rect.width).max(1.0);
+    let ratio = (rect.width / content_w).clamp(0.1, 1.0);
+    let thumb_len = (rect.width * ratio).max(MIN_THUMB_PX).min(rect.width);
+    let thumb_start = rect.x + (scroll_x / max_scroll).clamp(0.0, 1.0) * (rect.width - thumb_len);
+    Some(ScrollbarMetrics {
+        track: Rect::new(rect.x, rect.y + rect.height - bar_h, rect.width, bar_h),
+        thumb_start,
+        thumb_len,
+        max_scroll,
+    })
+}
+
 pub(crate) fn content_extent(
     tree: &WidgetTree,
     layout: &LayoutTree,
@@ -180,5 +383,5 @@ fn is_scrollable(widget: &Widget) -> bool {
     widget
         .style()
         .and_then(|s| s.overflow)
-        .is_some_and(ironside_core::style::Overflow::is_scrollable)
+        .is_some_and(Overflow::is_scrollable)
 }

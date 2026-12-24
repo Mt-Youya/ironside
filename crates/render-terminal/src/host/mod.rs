@@ -5,6 +5,8 @@
 mod config;
 #[cfg(not(target_arch = "wasm32"))]
 mod tty;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tty_tests;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -41,6 +43,13 @@ pub enum TerminalInput {
         row: u16,
         button: PointerButton,
     },
+    /// Mouse click carrying keyboard modifiers (e.g., Shift+Click or Ctrl+Click multi-select).
+    ModifiedClick {
+        col: u16,
+        row: u16,
+        button: PointerButton,
+        modifiers: Modifiers,
+    },
     PointerUp {
         col: u16,
         row: u16,
@@ -54,6 +63,11 @@ pub enum TerminalInput {
         col: u16,
         row: u16,
         delta_y: i16,
+    },
+    ScrollHorizontal {
+        col: u16,
+        row: u16,
+        delta_x: i16,
     },
     Paste(String),
     Resize {
@@ -184,23 +198,19 @@ impl TerminalApp {
                 }
             }
             TerminalInput::Click { col, row, button } => {
-                let hit = self.hit_test_cell(col, row);
-                let focus_target = hit.and_then(|id| self.runtime.nearest_focusable(id));
-                let _ = self.runtime.set_focus(focus_target);
-                let target_id = hit.unwrap_or_else(|| self.fallback_root_id());
-                let _ = self.runtime.dispatch_pointer(
-                    hit,
-                    PointerEvent::down(target_id, (f32::from(col), f32::from(row)), button),
-                );
-                InputOutcome {
-                    handled: hit.is_some(),
-                    rendered: self.flush_frame(),
-                }
+                self.dispatch_click(col, row, button, Modifiers::default())
             }
+            TerminalInput::ModifiedClick {
+                col,
+                row,
+                button,
+                modifiers,
+            } => self.dispatch_click(col, row, button, modifiers),
             TerminalInput::PointerUp { col, row, button } => {
                 let hit = self.hit_test_cell(col, row);
                 let target_id = hit.unwrap_or_else(|| self.fallback_root_id());
-                let _ = self.runtime.dispatch_pointer(
+                let _ = self.runtime.dispatch_pointer_with_layout(
+                    &self.layout,
                     hit,
                     PointerEvent {
                         kind: PointerEventKind::Up,
@@ -215,7 +225,8 @@ impl TerminalApp {
             TerminalInput::PointerMove { col, row } => {
                 let hit = self.hit_test_cell(col, row);
                 let target_id = hit.unwrap_or_else(|| self.fallback_root_id());
-                let _ = self.runtime.dispatch_pointer(
+                let _ = self.runtime.dispatch_pointer_with_layout(
+                    &self.layout,
                     hit,
                     PointerEvent {
                         kind: PointerEventKind::Move,
@@ -238,6 +249,21 @@ impl TerminalApp {
                     let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
                         widget_id: hit_id,
                         delta: ScrollDelta::Lines(0.0, f32::from(delta_y)),
+                        position: (f32::from(col), f32::from(row)),
+                        modifiers: Modifiers::default(),
+                    }));
+                }
+                InputOutcome {
+                    handled: hit.is_some(),
+                    rendered: self.flush_frame(),
+                }
+            }
+            TerminalInput::ScrollHorizontal { col, row, delta_x } => {
+                let hit = self.hit_test_cell(col, row);
+                if let Some(hit_id) = hit {
+                    let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
+                        widget_id: hit_id,
+                        delta: ScrollDelta::Lines(f32::from(delta_x), 0.0),
                         position: (f32::from(col), f32::from(row)),
                         modifiers: Modifiers::default(),
                     }));
@@ -270,6 +296,28 @@ impl TerminalApp {
                     rendered: self.flush_frame(),
                 }
             }
+        }
+    }
+
+    fn dispatch_click(
+        &mut self,
+        col: u16,
+        row: u16,
+        button: PointerButton,
+        modifiers: Modifiers,
+    ) -> InputOutcome {
+        let hit = self.hit_test_cell(col, row);
+        let focus_target = hit.and_then(|id| self.runtime.nearest_focusable(id));
+        let _ = self.runtime.set_focus(focus_target);
+        let target_id = hit.unwrap_or_else(|| self.fallback_root_id());
+        let mut ev = PointerEvent::down(target_id, (f32::from(col), f32::from(row)), button);
+        ev.modifiers = modifiers;
+        let _ = self
+            .runtime
+            .dispatch_pointer_with_layout(&self.layout, hit, ev);
+        InputOutcome {
+            handled: hit.is_some(),
+            rendered: self.flush_frame(),
         }
     }
 

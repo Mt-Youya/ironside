@@ -1,43 +1,13 @@
-use crate::style::{Color, FontWeight};
+//! UTF-8 and grapheme-safe editable text buffer with bounded undo coalescing and IME preedit.
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextStyle {
-    pub font_size: f32,
-    pub font_family: String,
-    pub color: Color,
-    pub font_weight: FontWeight,
-    pub text_align: TextAlign,
-    pub line_height: f32,
-}
+use std::collections::VecDeque;
 
-impl Default for TextStyle {
-    fn default() -> Self {
-        Self {
-            font_size: 14.0,
-            font_family: "sans-serif".to_string(),
-            color: Color::rgb(0, 0, 0),
-            font_weight: FontWeight::Normal,
-            text_align: TextAlign::Left,
-            line_height: 1.5,
-        }
-    }
-}
+use super::boundaries::{
+    byte_offset_for_char_col, next_grapheme_boundary, next_word_boundary, prev_grapheme_boundary,
+    prev_word_boundary, word_range_at,
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextAlign {
-    #[default]
-    Left,
-    Center,
-    Right,
-    Justify,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextMetrics {
-    pub width: f32,
-    pub height: f32,
-    pub baseline: f32,
-}
+const MAX_UNDO_SNAPSHOTS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EditSnapshot {
@@ -47,7 +17,15 @@ struct EditSnapshot {
     selection_end: usize,
 }
 
-/// UTF-8 safe editable text buffer with selection, word/line navigation, undo/redo, and IME preedit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CoalesceOp {
+    None,
+    Insert(usize),
+    DeleteBackward(usize),
+}
+
+/// UTF-8 safe editable text buffer with selection, word/line navigation, bounded undo/redo,
+/// mouse hit helpers, and IME preedit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextEditor {
     pub text: String,
@@ -56,8 +34,9 @@ pub struct TextEditor {
     pub cursor_position: usize,
     pub preedit: Option<String>,
     pub preedit_cursor: Option<(usize, usize)>,
-    undo_stack: Vec<EditSnapshot>,
+    undo_stack: VecDeque<EditSnapshot>,
     redo_stack: Vec<EditSnapshot>,
+    last_op: CoalesceOp,
 }
 
 impl TextEditor {
@@ -69,8 +48,9 @@ impl TextEditor {
             cursor_position: 0,
             preedit: None,
             preedit_cursor: None,
-            undo_stack: Vec::new(),
+            undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
+            last_op: CoalesceOp::None,
         }
     }
 
@@ -84,8 +64,9 @@ impl TextEditor {
             cursor_position: len,
             preedit: None,
             preedit_cursor: None,
-            undo_stack: Vec::new(),
+            undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
+            last_op: CoalesceOp::None,
         }
     }
 
@@ -110,21 +91,63 @@ impl TextEditor {
         self.selection_start = 0;
         self.selection_end = self.text.len();
         self.cursor_position = self.text.len();
+        self.last_op = CoalesceOp::None;
+    }
+
+    /// Moves the caret to `byte_index` (clamped to a valid UTF-8 boundary), optionally extending
+    /// selection from the current anchor.
+    pub fn set_cursor_at_byte(&mut self, byte_index: usize, extend_selection: bool) {
+        self.last_op = CoalesceOp::None;
+        self.move_cursor_to(byte_index, extend_selection);
+    }
+
+    /// Selects the word or token surrounding `byte_index` (e.g. on double-click).
+    pub fn select_word_at_byte(&mut self, byte_index: usize) {
+        let (start, end) = word_range_at(&self.text, byte_index);
+        self.selection_start = start;
+        self.selection_end = end;
+        self.cursor_position = end;
+        self.last_op = CoalesceOp::None;
+    }
+
+    /// Converts a Unicode scalar index into a UTF-8 byte offset within `self.text`.
+    pub fn byte_index_for_char_index(&self, char_idx: usize) -> usize {
+        self.text
+            .char_indices()
+            .nth(char_idx)
+            .map_or(self.text.len(), |(b, _)| b)
     }
 
     pub fn insert(&mut self, incoming: &str) {
         if incoming.is_empty() {
             return;
         }
-        self.push_undo();
-        self.delete_selection_inner();
         let pos = self.clamp_boundary(self.cursor_position);
-        self.text.insert_str(pos, incoming);
-        self.cursor_position = pos + incoming.len();
+        let single_word_char = incoming.chars().count() == 1
+            && incoming
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace() && !c.is_control());
+        let coalesce =
+            !self.has_selection() && single_word_char && self.last_op == CoalesceOp::Insert(pos);
+        if !coalesce {
+            self.push_undo();
+        } else {
+            self.redo_stack.clear();
+        }
+        self.delete_selection_inner();
+        let insert_pos = self.clamp_boundary(self.cursor_position);
+        self.text.insert_str(insert_pos, incoming);
+        self.cursor_position = insert_pos + incoming.len();
         self.collapse_selection();
+        self.last_op = if single_word_char {
+            CoalesceOp::Insert(self.cursor_position)
+        } else {
+            CoalesceOp::None
+        };
     }
 
-    /// Backward delete (Backspace): deletes selection if active, otherwise previous character.
+    /// Backward delete (Backspace): deletes selection if active, otherwise previous grapheme.
     pub fn delete(&mut self) {
         self.delete_backward();
     }
@@ -133,20 +156,27 @@ impl TextEditor {
         if self.has_selection() {
             self.push_undo();
             self.delete_selection_inner();
+            self.last_op = CoalesceOp::None;
             return;
         }
         let pos = self.clamp_boundary(self.cursor_position);
         if pos == 0 {
             return;
         }
-        let prev = prev_char_boundary(&self.text, pos);
-        self.push_undo();
+        let prev = prev_grapheme_boundary(&self.text, pos);
+        if self.last_op != CoalesceOp::DeleteBackward(pos) {
+            self.push_undo();
+        } else {
+            self.redo_stack.clear();
+        }
         self.text.replace_range(prev..pos, "");
         self.cursor_position = prev;
         self.collapse_selection();
+        self.last_op = CoalesceOp::DeleteBackward(prev);
     }
 
     pub fn delete_forward(&mut self) {
+        self.last_op = CoalesceOp::None;
         if self.has_selection() {
             self.push_undo();
             self.delete_selection_inner();
@@ -156,7 +186,7 @@ impl TextEditor {
         if pos >= self.text.len() {
             return;
         }
-        let next = next_char_boundary(&self.text, pos);
+        let next = next_grapheme_boundary(&self.text, pos);
         self.push_undo();
         self.text.replace_range(pos..next, "");
         self.cursor_position = pos;
@@ -164,6 +194,7 @@ impl TextEditor {
     }
 
     pub fn delete_word_backward(&mut self) {
+        self.last_op = CoalesceOp::None;
         if self.has_selection() {
             self.delete_backward();
             return;
@@ -180,6 +211,7 @@ impl TextEditor {
     }
 
     pub fn delete_word_forward(&mut self) {
+        self.last_op = CoalesceOp::None;
         if self.has_selection() {
             self.delete_forward();
             return;
@@ -196,6 +228,7 @@ impl TextEditor {
     }
 
     pub fn move_left(&mut self, extend_selection: bool) {
+        self.last_op = CoalesceOp::None;
         let pos = self.clamp_boundary(self.cursor_position);
         if !extend_selection && self.has_selection() {
             let (start, _) = self.selection_range();
@@ -203,11 +236,12 @@ impl TextEditor {
             self.collapse_selection();
             return;
         }
-        let target = prev_char_boundary(&self.text, pos);
+        let target = prev_grapheme_boundary(&self.text, pos);
         self.move_cursor_to(target, extend_selection);
     }
 
     pub fn move_right(&mut self, extend_selection: bool) {
+        self.last_op = CoalesceOp::None;
         let pos = self.clamp_boundary(self.cursor_position);
         if !extend_selection && self.has_selection() {
             let (_, end) = self.selection_range();
@@ -215,29 +249,33 @@ impl TextEditor {
             self.collapse_selection();
             return;
         }
-        let target = next_char_boundary(&self.text, pos);
+        let target = next_grapheme_boundary(&self.text, pos);
         self.move_cursor_to(target, extend_selection);
     }
 
     pub fn move_word_left(&mut self, extend_selection: bool) {
+        self.last_op = CoalesceOp::None;
         let pos = self.clamp_boundary(self.cursor_position);
         let target = prev_word_boundary(&self.text, pos);
         self.move_cursor_to(target, extend_selection);
     }
 
     pub fn move_word_right(&mut self, extend_selection: bool) {
+        self.last_op = CoalesceOp::None;
         let pos = self.clamp_boundary(self.cursor_position);
         let target = next_word_boundary(&self.text, pos);
         self.move_cursor_to(target, extend_selection);
     }
 
     pub fn move_line_start(&mut self, extend_selection: bool) {
+        self.last_op = CoalesceOp::None;
         let pos = self.clamp_boundary(self.cursor_position);
         let line_start = self.text[..pos].rfind('\n').map_or(0, |i| i + 1);
         self.move_cursor_to(line_start, extend_selection);
     }
 
     pub fn move_line_end(&mut self, extend_selection: bool) {
+        self.last_op = CoalesceOp::None;
         let pos = self.clamp_boundary(self.cursor_position);
         let line_end = self.text[pos..]
             .find('\n')
@@ -246,6 +284,7 @@ impl TextEditor {
     }
 
     pub fn move_up(&mut self, extend_selection: bool) {
+        self.last_op = CoalesceOp::None;
         let pos = self.clamp_boundary(self.cursor_position);
         let cur_line_start = self.text[..pos].rfind('\n').map_or(0, |i| i + 1);
         if cur_line_start == 0 {
@@ -261,6 +300,7 @@ impl TextEditor {
     }
 
     pub fn move_down(&mut self, extend_selection: bool) {
+        self.last_op = CoalesceOp::None;
         let pos = self.clamp_boundary(self.cursor_position);
         let cur_line_start = self.text[..pos].rfind('\n').map_or(0, |i| i + 1);
         let Some(rel_nl) = self.text[pos..].find('\n') else {
@@ -278,7 +318,8 @@ impl TextEditor {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo_stack.pop() else {
+        self.last_op = CoalesceOp::None;
+        let Some(prev) = self.undo_stack.pop_back() else {
             return false;
         };
         self.redo_stack.push(self.snapshot());
@@ -287,10 +328,11 @@ impl TextEditor {
     }
 
     pub fn redo(&mut self) -> bool {
+        self.last_op = CoalesceOp::None;
         let Some(next) = self.redo_stack.pop() else {
             return false;
         };
-        self.undo_stack.push(self.snapshot());
+        self.push_undo_snapshot(self.snapshot());
         self.restore(next);
         true
     }
@@ -312,6 +354,7 @@ impl TextEditor {
 
     pub fn commit_ime(&mut self, committed: &str) {
         self.clear_preedit();
+        self.last_op = CoalesceOp::None;
         self.insert(committed);
     }
 
@@ -334,6 +377,11 @@ impl TextEditor {
             out.insert_str(pos.min(out.len()), pre);
         }
         out
+    }
+
+    /// Returns the current number of stored undo snapshots (bounded to `256`).
+    pub fn undo_len(&self) -> usize {
+        self.undo_stack.len()
     }
 
     fn move_cursor_to(&mut self, target: usize, extend_selection: bool) {
@@ -387,107 +435,20 @@ impl TextEditor {
     }
 
     fn push_undo(&mut self) {
-        self.undo_stack.push(self.snapshot());
+        self.push_undo_snapshot(self.snapshot());
         self.redo_stack.clear();
+    }
+
+    fn push_undo_snapshot(&mut self, snap: EditSnapshot) {
+        if self.undo_stack.len() >= MAX_UNDO_SNAPSHOTS {
+            self.undo_stack.pop_front();
+        }
+        self.undo_stack.push_back(snap);
     }
 }
 
 impl Default for TextEditor {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-fn prev_char_boundary(s: &str, pos: usize) -> usize {
-    if pos == 0 {
-        return 0;
-    }
-    let mut i = pos - 1;
-    while i > 0 && !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
-
-fn next_char_boundary(s: &str, pos: usize) -> usize {
-    if pos >= s.len() {
-        return s.len();
-    }
-    let mut i = pos + 1;
-    while i < s.len() && !s.is_char_boundary(i) {
-        i += 1;
-    }
-    i
-}
-
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-fn prev_word_boundary(s: &str, mut pos: usize) -> usize {
-    while pos > 0 {
-        let prev = prev_char_boundary(s, pos);
-        if s[prev..pos].chars().next().is_some_and(is_word_char) {
-            break;
-        }
-        pos = prev;
-    }
-    while pos > 0 {
-        let prev = prev_char_boundary(s, pos);
-        if !s[prev..pos].chars().next().is_some_and(is_word_char) {
-            break;
-        }
-        pos = prev;
-    }
-    pos
-}
-
-fn next_word_boundary(s: &str, mut pos: usize) -> usize {
-    while pos < s.len() {
-        let next = next_char_boundary(s, pos);
-        if !s[pos..next].chars().next().is_some_and(is_word_char) {
-            break;
-        }
-        pos = next;
-    }
-    while pos < s.len() {
-        let next = next_char_boundary(s, pos);
-        if s[pos..next].chars().next().is_some_and(is_word_char) {
-            break;
-        }
-        pos = next;
-    }
-    pos
-}
-
-fn byte_offset_for_char_col(s: &str, line_start: usize, line_end: usize, col: usize) -> usize {
-    let mut offset = line_start;
-    for (idx, ch) in s[line_start..line_end].chars().enumerate() {
-        if idx == col {
-            return offset;
-        }
-        offset += ch.len_utf8();
-    }
-    line_end
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_text_editor_insert() {
-        let mut editor = TextEditor::new();
-        editor.insert("Hello");
-        assert_eq!(editor.text, "Hello");
-        assert_eq!(editor.cursor_position, 5);
-    }
-
-    #[test]
-    fn test_text_editor_delete() {
-        let mut editor = TextEditor::new();
-        editor.insert("Hello");
-        editor.delete();
-        assert_eq!(editor.text, "Hell");
     }
 }

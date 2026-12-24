@@ -274,6 +274,22 @@ impl Renderer for MemoryRenderer {
                         active_clip,
                     );
                 }
+                DrawCall::RadialGradientRect { rect, gradient, .. } => {
+                    self.fill_rect_clipped(
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        [
+                            gradient.start.r,
+                            gradient.start.g,
+                            gradient.start.b,
+                            gradient.start.a,
+                        ],
+                        active_clip,
+                    );
+                }
+                DrawCall::InsetShadow { .. } | DrawCall::PushLayer { .. } | DrawCall::PopLayer => {}
                 DrawCall::VectorGraphic { rect, .. } => {
                     self.fill_rect_clipped(
                         rect.x,

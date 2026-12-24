@@ -5,10 +5,12 @@ use ironside_core::style::WidgetInteractionState;
 use ironside_core::types::{Error, WidgetId};
 use ironside_core::widget::WidgetTree;
 
+use crate::layout::LayoutTree;
 use crate::{WidgetMap, WidgetSet};
 
 use super::dispatch;
 use super::reconcile::MountedEntry;
+use super::scroll::ScrollOffset;
 
 /// Tracks hover ancestor path, pressed/disabled flags, and active pointer captures.
 #[derive(Default)]
@@ -99,23 +101,54 @@ impl PointerTracker {
         tree: Option<&WidgetTree>,
         mounted: &WidgetMap<MountedEntry>,
         hit_target: Option<WidgetId>,
+        event: PointerEvent,
+    ) -> Result<(), Error> {
+        self.dispatch_pointer_with_layout(tree, mounted, None, None, hit_target, event)
+    }
+
+    pub(crate) fn dispatch_pointer_with_layout(
+        &mut self,
+        tree: Option<&WidgetTree>,
+        mounted: &WidgetMap<MountedEntry>,
+        layout: Option<&LayoutTree>,
+        scroll_offsets: Option<&WidgetMap<ScrollOffset>>,
+        hit_target: Option<WidgetId>,
         mut event: PointerEvent,
     ) -> Result<(), Error> {
         match event.kind {
             PointerEventKind::Move => {
                 if let Some(captor) = self.captures.get(&event.pointer_id).copied() {
                     event.widget_id = captor;
-                    return dispatch::dispatch_event_direct(tree, mounted, Event::Pointer(event));
+                    return dispatch::dispatch_event_direct_with_layout(
+                        tree,
+                        mounted,
+                        layout,
+                        scroll_offsets,
+                        Event::Pointer(event),
+                    );
                 }
                 let new_path = match (tree, hit_target) {
                     (Some(t), Some(target)) => ancestor_path_root_to_target(t, target),
                     _ => Vec::new(),
                 };
-                self.emit_hover_transitions(tree, mounted, &new_path, &event)?;
+                self.emit_hover_transitions(
+                    tree,
+                    mounted,
+                    layout,
+                    scroll_offsets,
+                    &new_path,
+                    &event,
+                )?;
                 self.hovered_path = new_path;
                 if let Some(target) = hit_target {
                     event.widget_id = target;
-                    dispatch::dispatch_event(tree, mounted, Event::Pointer(event))?;
+                    dispatch::dispatch_event_with_layout(
+                        tree,
+                        mounted,
+                        layout,
+                        scroll_offsets,
+                        Event::Pointer(event),
+                    )?;
                 }
                 Ok(())
             }
@@ -126,7 +159,13 @@ impl PointerTracker {
                             .insert(event.pointer_id, ancestor_path_root_to_target(t, target));
                     }
                     event.widget_id = target;
-                    dispatch::dispatch_event(tree, mounted, Event::Pointer(event))?;
+                    dispatch::dispatch_event_with_layout(
+                        tree,
+                        mounted,
+                        layout,
+                        scroll_offsets,
+                        Event::Pointer(event),
+                    )?;
                 } else {
                     self.pressed_by_pointer.remove(&event.pointer_id);
                 }
@@ -136,25 +175,49 @@ impl PointerTracker {
                 self.pressed_by_pointer.remove(&event.pointer_id);
                 if let Some(captor) = self.captures.remove(&event.pointer_id) {
                     event.widget_id = captor;
-                    return dispatch::dispatch_event_direct(tree, mounted, Event::Pointer(event));
+                    return dispatch::dispatch_event_direct_with_layout(
+                        tree,
+                        mounted,
+                        layout,
+                        scroll_offsets,
+                        Event::Pointer(event),
+                    );
                 }
                 if let Some(target) = hit_target {
                     event.widget_id = target;
-                    dispatch::dispatch_event(tree, mounted, Event::Pointer(event))?;
+                    dispatch::dispatch_event_with_layout(
+                        tree,
+                        mounted,
+                        layout,
+                        scroll_offsets,
+                        Event::Pointer(event),
+                    )?;
                 }
                 Ok(())
             }
             PointerEventKind::Enter | PointerEventKind::Leave => {
                 if let Some(target) = hit_target {
                     event.widget_id = target;
-                    dispatch::dispatch_event_direct(tree, mounted, Event::Pointer(event))?;
+                    dispatch::dispatch_event_direct_with_layout(
+                        tree,
+                        mounted,
+                        layout,
+                        scroll_offsets,
+                        Event::Pointer(event),
+                    )?;
                 }
                 Ok(())
             }
             _ => {
                 if let Some(target) = hit_target {
                     event.widget_id = target;
-                    dispatch::dispatch_event(tree, mounted, Event::Pointer(event))?;
+                    dispatch::dispatch_event_with_layout(
+                        tree,
+                        mounted,
+                        layout,
+                        scroll_offsets,
+                        Event::Pointer(event),
+                    )?;
                 }
                 Ok(())
             }
@@ -165,6 +228,8 @@ impl PointerTracker {
         &self,
         tree: Option<&WidgetTree>,
         mounted: &WidgetMap<MountedEntry>,
+        layout: Option<&LayoutTree>,
+        scroll_offsets: Option<&WidgetMap<ScrollOffset>>,
         new_path: &[WidgetId],
         template: &PointerEvent,
     ) -> Result<(), Error> {
@@ -182,7 +247,13 @@ impl PointerTracker {
                     kind: PointerEventKind::Leave,
                     ..template.clone()
                 };
-                dispatch::dispatch_event_direct(tree, mounted, Event::Pointer(leave_evt))?;
+                dispatch::dispatch_event_direct_with_layout(
+                    tree,
+                    mounted,
+                    layout,
+                    scroll_offsets,
+                    Event::Pointer(leave_evt),
+                )?;
             }
         }
         for &entering_id in &new_path[lcp..] {
@@ -192,7 +263,13 @@ impl PointerTracker {
                     kind: PointerEventKind::Enter,
                     ..template.clone()
                 };
-                dispatch::dispatch_event_direct(tree, mounted, Event::Pointer(enter_evt))?;
+                dispatch::dispatch_event_direct_with_layout(
+                    tree,
+                    mounted,
+                    layout,
+                    scroll_offsets,
+                    Event::Pointer(enter_evt),
+                )?;
             }
         }
         Ok(())

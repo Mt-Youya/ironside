@@ -5,6 +5,7 @@ pub mod a11y;
 pub mod agent;
 pub mod component;
 pub mod geometry;
+pub mod i18n;
 pub mod render;
 pub mod rich_text;
 pub mod scene;

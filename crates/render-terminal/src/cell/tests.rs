@@ -51,6 +51,7 @@ fn buffer_creation_clear_resize_and_oob_safety() {
             bg,
             modifiers: TextModifiers::NONE,
             continuation: false,
+            ..Cell::blank()
         })
     );
 
@@ -243,7 +244,7 @@ fn write_str_skips_zero_width_and_handles_left_clip_wide_char() {
     let mut buf = CellBuffer::new(6, 1);
     let adv = buf.write_str(0, 0, "a\0\u{0301}b", None, None, None);
     assert_eq!(adv, 2);
-    assert_eq!(buf.to_plain_text(), "ab    ");
+    assert_eq!(buf.to_plain_text(), "a\u{0301}b    ");
 
     buf.clear();
     buf.write_str(0, 0, "012345", None, None, None);
@@ -280,6 +281,17 @@ fn translucent_fill_rect_blends_over_existing_cells_and_preserves_glyphs() {
     assert_eq!(cell.modifiers, TextModifiers::BOLD);
     assert!(cell.bg.unwrap().r < 60 && cell.bg.unwrap().r > 40);
     assert!(cell.fg.unwrap().r < 110 && cell.fg.unwrap().r > 90);
+}
+
+#[test]
+fn combining_marks_variation_selectors_and_zwj_emoji_are_preserved_in_cells() {
+    let mut buf = CellBuffer::new(10, 1);
+    buf.write_str(0, 0, "e\u{0301}👍🏽", None, None, None);
+    let plain = buf.to_plain_text();
+    assert!(
+        plain.starts_with("e\u{0301}👍🏽"),
+        "expected preserved grapheme clusters, got {plain:?}"
+    );
 }
 
 #[test]

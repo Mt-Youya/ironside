@@ -1,7 +1,8 @@
 use crate::geometry::{Insets, Transform};
+use crate::text::TextAlign;
 
 use super::color::Color;
-use super::layout::{LayoutMode, Overflow, Position};
+use super::layout::{FlexAlign, FlexWrap, LayoutMode, Overflow, Position};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Style {
@@ -10,17 +11,29 @@ pub struct Style {
     pub inset: Option<Insets<Option<f32>>>,
     pub width: Option<f32>,
     pub height: Option<f32>,
+    /// Width as a CSS percentage (`0.0..=100.0`), mapped to `taffy::Dimension::percent(pct / 100.0)`.
+    pub width_percent: Option<f32>,
+    /// Height as a CSS percentage (`0.0..=100.0`), mapped to `taffy::Dimension::percent(pct / 100.0)`.
+    pub height_percent: Option<f32>,
     pub min_width: Option<f32>,
     pub min_height: Option<f32>,
     pub max_width: Option<f32>,
     pub max_height: Option<f32>,
+    pub aspect_ratio: Option<f32>,
+    pub flex_wrap: Option<FlexWrap>,
     pub flex_grow: Option<f32>,
     pub flex_shrink: Option<f32>,
+    pub flex_basis: Option<f32>,
+    pub align_self: Option<FlexAlign>,
+    pub z_index: Option<i32>,
+    pub grid_column_span: Option<u16>,
+    pub grid_row_span: Option<u16>,
     pub padding: Option<Insets<f32>>,
     pub margin: Option<Insets<f32>>,
     pub overflow: Option<Overflow>,
     pub background_color: Option<Color>,
     pub background_gradient: Option<LinearGradient>,
+    pub background_radial_gradient: Option<RadialGradient>,
     pub color: Option<Color>,
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
@@ -29,6 +42,7 @@ pub struct Style {
     pub line_height: Option<f32>,
     pub letter_spacing: Option<f32>,
     pub text_overflow: Option<TextOverflow>,
+    pub text_align: Option<TextAlign>,
     pub cursor: Option<CursorShape>,
     pub caret_shape: Option<CaretShape>,
     pub border: Option<Border>,
@@ -36,8 +50,12 @@ pub struct Style {
     pub corner_radius: Option<f32>,
     pub corner_radii: Option<CornerRadii>,
     pub box_shadow: Option<BoxShadow>,
+    pub inset_shadow: Option<BoxShadow>,
+    pub backdrop_blur: Option<f32>,
     pub opacity: Option<f32>,
+    pub opacity_group: Option<bool>,
     pub transform: Option<Transform>,
+    pub transition: Option<StyleTransition>,
     pub states: Option<Box<StateStyle>>,
 }
 
@@ -60,17 +78,29 @@ impl Style {
             inset: source.inset.or(self.inset),
             width: source.width.or(self.width),
             height: source.height.or(self.height),
+            width_percent: source.width_percent.or(self.width_percent),
+            height_percent: source.height_percent.or(self.height_percent),
             min_width: source.min_width.or(self.min_width),
             min_height: source.min_height.or(self.min_height),
             max_width: source.max_width.or(self.max_width),
             max_height: source.max_height.or(self.max_height),
+            aspect_ratio: source.aspect_ratio.or(self.aspect_ratio),
+            flex_wrap: source.flex_wrap.or(self.flex_wrap),
             flex_grow: source.flex_grow.or(self.flex_grow),
             flex_shrink: source.flex_shrink.or(self.flex_shrink),
+            flex_basis: source.flex_basis.or(self.flex_basis),
+            align_self: source.align_self.or(self.align_self),
+            z_index: source.z_index.or(self.z_index),
+            grid_column_span: source.grid_column_span.or(self.grid_column_span),
+            grid_row_span: source.grid_row_span.or(self.grid_row_span),
             padding: source.padding.or(self.padding),
             margin: source.margin.or(self.margin),
             overflow: source.overflow.or(self.overflow),
             background_color: source.background_color.or(self.background_color),
             background_gradient: source.background_gradient.or(self.background_gradient),
+            background_radial_gradient: source
+                .background_radial_gradient
+                .or(self.background_radial_gradient),
             color: source.color.or(self.color),
             font_family: source
                 .font_family
@@ -87,6 +117,7 @@ impl Style {
             line_height: source.line_height.or(self.line_height),
             letter_spacing: source.letter_spacing.or(self.letter_spacing),
             text_overflow: source.text_overflow.or(self.text_overflow),
+            text_align: source.text_align.or(self.text_align),
             cursor: source.cursor.or(self.cursor),
             caret_shape: source.caret_shape.or(self.caret_shape),
             border: source.border.or(self.border),
@@ -94,8 +125,12 @@ impl Style {
             corner_radius: source.corner_radius.or(self.corner_radius),
             corner_radii: source.corner_radii.or(self.corner_radii),
             box_shadow: source.box_shadow.or(self.box_shadow),
+            inset_shadow: source.inset_shadow.or(self.inset_shadow),
+            backdrop_blur: source.backdrop_blur.or(self.backdrop_blur),
             opacity: source.opacity.or(self.opacity),
+            opacity_group: source.opacity_group.or(self.opacity_group),
             transform: source.transform.or(self.transform),
+            transition: source.transition.or(self.transition),
             states,
         }
     }
@@ -309,6 +344,65 @@ pub struct LinearGradient {
     pub angle_deg: f32,
     pub start: Color,
     pub end: Color,
+}
+
+/// Two-stop radial background gradient with `center` in normalized `[0.0, 1.0]` UV coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadialGradient {
+    pub center: (f32, f32),
+    pub start: Color,
+    pub end: Color,
+}
+
+impl RadialGradient {
+    pub const fn new(center: (f32, f32), start: Color, end: Color) -> Self {
+        Self { center, start, end }
+    }
+
+    pub const fn centered(start: Color, end: Color) -> Self {
+        Self {
+            center: (0.5, 0.5),
+            start,
+            end,
+        }
+    }
+}
+
+impl Default for RadialGradient {
+    fn default() -> Self {
+        Self::centered(Color::white(), Color::black())
+    }
+}
+
+/// Declarative easing function attached to [`StyleTransition`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum TransitionEasing {
+    #[default]
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    CubicBezier(f32, f32, f32, f32),
+    Spring {
+        stiffness: f32,
+        damping: f32,
+    },
+}
+
+/// Declarative style transition hint interpolated by the engine's `TransitionManager`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StyleTransition {
+    pub duration_ms: u32,
+    pub easing: TransitionEasing,
+}
+
+impl StyleTransition {
+    pub const fn new(duration_ms: u32, easing: TransitionEasing) -> Self {
+        Self {
+            duration_ms,
+            easing,
+        }
+    }
 }
 
 /// Runtime interaction flags driving [`StateStyle`] resolution during scene construction.

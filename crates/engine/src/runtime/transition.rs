@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use ironside_core::style::Color;
+use ironside_core::style::{Color, TransitionEasing};
 use ironside_core::types::WidgetId;
 
 use super::Runtime;
@@ -11,13 +11,31 @@ use super::Runtime;
 const FRAME_STEP: Duration = Duration::from_millis(16);
 
 /// Easing curve applied to normalized transition progress `t ∈ [0.0, 1.0]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Easing {
     #[default]
     Linear,
     EaseIn,
     EaseOut,
     EaseInOut,
+    CubicBezier(f32, f32, f32, f32),
+    Spring {
+        stiffness: f32,
+        damping: f32,
+    },
+}
+
+impl From<TransitionEasing> for Easing {
+    fn from(value: TransitionEasing) -> Self {
+        match value {
+            TransitionEasing::Linear => Self::Linear,
+            TransitionEasing::EaseIn => Self::EaseIn,
+            TransitionEasing::EaseOut => Self::EaseOut,
+            TransitionEasing::EaseInOut => Self::EaseInOut,
+            TransitionEasing::CubicBezier(x1, y1, x2, y2) => Self::CubicBezier(x1, y1, x2, y2),
+            TransitionEasing::Spring { stiffness, damping } => Self::Spring { stiffness, damping },
+        }
+    }
 }
 
 impl Easing {
@@ -34,13 +52,65 @@ impl Easing {
                     1.0 - (-2.0 * t + 2.0).powi(2) * 0.5
                 }
             }
+            Self::CubicBezier(x1, y1, x2, y2) => sample_cubic_bezier(x1, y1, x2, y2, t),
+            Self::Spring { stiffness, damping } => sample_spring(stiffness, damping, t),
         }
     }
 }
 
-/// Interpolates two finite scalars linearly at `t ∈ [0.0, 1.0]`.
+fn cubic_bezier_coord(p1: f32, p2: f32, u: f32) -> f32 {
+    let inv = 1.0 - u;
+    3.0 * inv * inv * u * p1 + 3.0 * inv * u * u * p2 + u * u * u
+}
+
+fn sample_cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, target_x: f32) -> f32 {
+    if target_x <= 0.0 {
+        return 0.0;
+    }
+    if target_x >= 1.0 {
+        return 1.0;
+    }
+    let mut lo = 0.0_f32;
+    let mut hi = 1.0_f32;
+    let mut u = target_x;
+    for _ in 0..12 {
+        let x = cubic_bezier_coord(x1, x2, u);
+        if (x - target_x).abs() < 1e-4 {
+            break;
+        }
+        if x < target_x {
+            lo = u;
+        } else {
+            hi = u;
+        }
+        u = (lo + hi) * 0.5;
+    }
+    cubic_bezier_coord(y1, y2, u)
+}
+
+fn sample_spring(stiffness: f32, damping: f32, t: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    let k = stiffness.max(1.0);
+    let c = damping.max(0.1);
+    let omega = k.sqrt();
+    let zeta = c / (2.0 * omega);
+    let decay = (-zeta * omega * t).exp();
+    let response = if zeta < 1.0 {
+        let wd = omega * (1.0 - zeta * zeta).sqrt();
+        1.0 - decay * ((wd * t).cos() + (zeta * omega / wd) * (wd * t).sin())
+    } else {
+        1.0 - decay * (1.0 + omega * t)
+    };
+    response.clamp(0.0, 1.25)
+}
+
+/// Interpolates two finite scalars linearly at `t ∈ [0.0, 1.0]` (spring overshoot allowed).
 pub fn lerp_f32(from: f32, to: f32, t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
     from + (to - from) * t
 }
 
@@ -60,7 +130,7 @@ pub fn lerp_color(from: Color, to: Color, t: f32) -> Color {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TransitionSpec {
     pub duration: Duration,
     pub easing: Easing,
@@ -104,18 +174,27 @@ impl ActiveTransition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LastObservedStyle {
+    opacity: f32,
+    background_color: Option<Color>,
+}
+
 #[derive(Default)]
 pub(crate) struct TransitionManager {
     tracks: HashMap<(WidgetId, String), ActiveTransition>,
+    observed: HashMap<WidgetId, LastObservedStyle>,
 }
 
 impl TransitionManager {
     pub(crate) fn clear(&mut self) {
         self.tracks.clear();
+        self.observed.clear();
     }
 
     pub(crate) fn remove_widget(&mut self, id: WidgetId) {
         self.tracks.retain(|(w, _), _| *w != id);
+        self.observed.remove(&id);
     }
 
     pub(crate) fn start_scalar(
@@ -154,6 +233,43 @@ impl TransitionManager {
                 value: TransitionValue::Color { from, to },
             },
         );
+    }
+
+    pub(crate) fn observe_declarative(
+        &mut self,
+        now: Duration,
+        id: WidgetId,
+        opacity: f32,
+        background_color: Option<Color>,
+        spec: TransitionSpec,
+    ) {
+        let current = LastObservedStyle {
+            opacity,
+            background_color,
+        };
+        if let Some(prev) = self.observed.insert(id, current) {
+            if (prev.opacity - opacity).abs() > 1e-3 {
+                let start = self
+                    .sample_scalar(now, id, "opacity")
+                    .unwrap_or(prev.opacity);
+                self.start_scalar(now, id, "opacity".to_string(), start, opacity, spec);
+            }
+            if let (Some(prev_bg), Some(next_bg)) = (prev.background_color, background_color)
+                && prev_bg != next_bg
+            {
+                let start = self
+                    .sample_color(now, id, "background_color")
+                    .unwrap_or(prev_bg);
+                self.start_color(
+                    now,
+                    id,
+                    "background_color".to_string(),
+                    start,
+                    next_bg,
+                    spec,
+                );
+            }
+        }
     }
 
     pub(crate) fn sample_scalar(&self, now: Duration, id: WidgetId, property: &str) -> Option<f32> {
@@ -238,5 +354,48 @@ impl Runtime {
 
     pub fn has_active_transitions(&self) -> bool {
         self.transitions.has_active(self.clock.now())
+    }
+
+    /// Scans the mounted widget tree for widgets with declarative [`ironside_core::style::StyleTransition`]
+    /// and starts/updates animations whenever their resolved `opacity` or `background_color` changes.
+    pub fn sync_declarative_transitions(&mut self) {
+        let Some(tree) = self.widget_tree() else {
+            return;
+        };
+        let now = self.clock.now();
+        let mut stack = vec![tree.root_id()];
+        let mut updates = Vec::new();
+        while let Some(id) = stack.pop() {
+            let Some(widget) = tree.get(id) else {
+                continue;
+            };
+            stack.extend_from_slice(widget.children());
+            let Some(style) = widget.style() else {
+                continue;
+            };
+            let resolved = if style.states.is_some() {
+                style.resolve_for_state(self.widget_state(id))
+            } else {
+                style.clone()
+            };
+            if let Some(tr) = resolved.transition
+                && tr.duration_ms > 0
+            {
+                let spec = TransitionSpec::new(
+                    Duration::from_millis(u64::from(tr.duration_ms)),
+                    Easing::from(tr.easing),
+                );
+                updates.push((
+                    id,
+                    resolved.opacity.unwrap_or(1.0),
+                    resolved.background_color,
+                    spec,
+                ));
+            }
+        }
+        for (id, opacity, bg, spec) in updates {
+            self.transitions
+                .observe_declarative(now, id, opacity, bg, spec);
+        }
     }
 }

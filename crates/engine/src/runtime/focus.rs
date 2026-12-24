@@ -2,8 +2,87 @@
 
 use ironside_core::component::{Event, FocusEvent, Key, KeyboardEvent, Modifiers};
 use ironside_core::types::{Error, WidgetId};
+use ironside_core::widget::WidgetTree;
 
 impl super::Runtime {
+    pub fn focused_widget(&self) -> Option<WidgetId> {
+        self.focused_widget
+    }
+
+    pub fn is_focusable(&self, id: WidgetId) -> bool {
+        self.mounted.get(&id).is_some_and(|entry| entry.focusable)
+    }
+
+    /// Walks upward from `id` (inclusive) to the root and returns the nearest focusable `WidgetId`.
+    pub fn nearest_focusable(&self, id: WidgetId) -> Option<WidgetId> {
+        let tree = self.widget_tree()?;
+        let mut current = Some(id);
+        while let Some(cur) = current {
+            let widget = tree.get(cur)?;
+            if self.is_focusable(cur) {
+                return Some(cur);
+            }
+            current = widget.parent();
+        }
+        None
+    }
+
+    /// Advances focus to the next focusable widget in pre-order traversal, wrapping from last to first.
+    pub fn focus_next(&mut self) -> Option<WidgetId> {
+        self.cycle_focus(true)
+    }
+
+    /// Moves focus to the previous focusable widget in pre-order traversal, wrapping from first to last.
+    pub fn focus_prev(&mut self) -> Option<WidgetId> {
+        self.cycle_focus(false)
+    }
+
+    pub(super) fn cycle_focus(&mut self, forward: bool) -> Option<WidgetId> {
+        let focusables = self.collect_focusable_preorder();
+        if focusables.is_empty() {
+            let _ = self.set_focus(None);
+            return None;
+        }
+        let current_idx = self
+            .focused_widget
+            .and_then(|cur| focusables.iter().position(|&id| id == cur));
+        let next = match (forward, current_idx) {
+            (true, Some(idx)) => focusables[(idx + 1) % focusables.len()],
+            (true, None) => focusables[0],
+            (false, Some(0)) | (false, None) => focusables[focusables.len() - 1],
+            (false, Some(idx)) => focusables[idx - 1],
+        };
+        let _ = self.set_focus(Some(next));
+        Some(next)
+    }
+
+    fn collect_focusable_preorder(&self) -> Vec<WidgetId> {
+        let Some(tree) = self.widget_tree() else {
+            return Vec::new();
+        };
+        let start = self.top_modal_overlay().unwrap_or_else(|| tree.root_id());
+        let mut out = Vec::new();
+        self.collect_focusable_node(tree, start, &mut out);
+        out
+    }
+
+    pub(super) fn collect_focusable_node(
+        &self,
+        tree: &WidgetTree,
+        id: WidgetId,
+        out: &mut Vec<WidgetId>,
+    ) {
+        let Some(widget) = tree.get(id) else {
+            return;
+        };
+        if self.is_focusable(id) {
+            out.push(id);
+        }
+        for &child_id in widget.children() {
+            self.collect_focusable_node(tree, child_id, out);
+        }
+    }
+
     /// Moves focus to `target`, dispatching a blur `FocusEvent` to the previous target and a focus event to the new one.
     pub fn set_focus(&mut self, target: Option<WidgetId>) -> Result<(), Error> {
         if let Some(id) = target {

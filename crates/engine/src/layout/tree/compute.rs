@@ -44,6 +44,28 @@ impl LayoutTree {
         if self.structure_changed {
             self.computed.clear();
         }
+        #[cfg(feature = "debug")]
+        let _debug_span = ironside_debug::debug_span!(
+            ironside_debug::DebugLayer::Layout,
+            ironside_debug::DebugEventKind::LayoutPass,
+            "ui.layout.compute",
+            format!(
+                "root={} nodes={} dirty={} structure_changed={}",
+                root_id.as_u64(),
+                self.nodes.len(),
+                self.dirty_subtrees.len(),
+                self.structure_changed
+            );
+            "layout.nodes" => self.nodes.len(),
+            "layout.dirty" => self.dirty_subtrees.len(),
+            "layout.structure_changed" => self.structure_changed,
+        );
+        #[cfg(feature = "debug")]
+        ironside_debug::debug_counter!(
+            ironside_debug::DebugLayer::Layout,
+            "ui.layout.nodes",
+            self.nodes.len() as f64
+        );
         if self.computed.capacity() < self.nodes.len() {
             self.computed
                 .reserve(self.nodes.len().saturating_sub(self.computed.len()));

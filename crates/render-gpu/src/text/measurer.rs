@@ -2,11 +2,11 @@ use std::cell::RefCell;
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Wrap};
 use ironside_core::geometry::Size;
-use ironside_core::style::Style;
+use ironside_core::style::{Style, TextModifiers};
 use ironside_engine::layout::{MonospaceTextMeasurer, TextMeasurer};
 
 use super::registry::SharedFontRegistry;
-use super::{LINE_HEIGHT_RATIO, sanitize_font_size};
+use super::{LINE_HEIGHT_RATIO, build_cosmic_attrs, sanitize_font_size};
 
 /// Desktop/Web text measurer backed by `cosmic-text` and synchronized with [`SharedFontRegistry`].
 ///
@@ -146,7 +146,11 @@ impl TextMeasurer for CosmicTextMeasurer {
         }
 
         let font_size = sanitize_font_size(style.and_then(|s| s.font_size));
-        let line_height = (font_size * LINE_HEIGHT_RATIO).ceil();
+        let lh_ratio = style
+            .and_then(|s| s.line_height)
+            .filter(|v| v.is_finite() && *v > 0.5)
+            .unwrap_or(LINE_HEIGHT_RATIO);
+        let line_height = (font_size * lh_ratio).ceil();
         let metrics = Metrics::new(font_size, line_height);
 
         let mut buffer = Buffer::new(&mut guard.font_system, metrics);
@@ -160,10 +164,17 @@ impl TextMeasurer for CosmicTextMeasurer {
             },
         );
         buffer.set_size(&mut guard.font_system, wrap_width, None);
+        let mut mods = style
+            .and_then(|s| s.text_modifiers)
+            .unwrap_or(TextModifiers::NONE);
+        if let Some(weight) = style.and_then(|s| s.font_weight) {
+            mods = mods.union(TextModifiers::from_font_weight(weight));
+        }
+        let attrs = build_cosmic_attrs(style.and_then(|s| s.font_family.as_deref()), mods);
         buffer.set_text(
             &mut guard.font_system,
             text,
-            &Attrs::new().family(Family::SansSerif),
+            &attrs,
             Shaping::Advanced,
             None,
         );

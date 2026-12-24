@@ -66,6 +66,10 @@ impl CellRect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     pub ch: char,
+    /// Inline trailing combining marks / variation selectors / ZWJ scalars preserving grapheme clusters.
+    pub extra: [char; 6],
+    /// Number of valid scalars stored in [`Self::extra`] (`0..=6`).
+    pub extra_len: u8,
     pub fg: Option<Color>,
     pub bg: Option<Color>,
     pub modifiers: TextModifiers,
@@ -77,10 +81,27 @@ impl Cell {
     pub const fn blank() -> Self {
         Self {
             ch: ' ',
+            extra: ['\0'; 6],
+            extra_len: 0,
             fg: None,
             bg: None,
             modifiers: TextModifiers::NONE,
             continuation: false,
+        }
+    }
+
+    pub fn push_combining(&mut self, ch: char) {
+        let len = usize::from(self.extra_len);
+        if len < self.extra.len() {
+            self.extra[len] = ch;
+            self.extra_len += 1;
+        }
+    }
+
+    pub fn write_grapheme(&self, out: &mut String) {
+        out.push(self.ch);
+        for &c in &self.extra[..usize::from(self.extra_len)] {
+            out.push(c);
         }
     }
 }

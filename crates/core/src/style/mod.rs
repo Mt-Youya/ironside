@@ -8,17 +8,20 @@ mod style;
 pub use crate::geometry::{Insets, Transform};
 pub use color::Color;
 pub use layout::{
-    FlexAlign, FlexDirection, FlexLayout, GridLayout, GridTrack, LayoutMode, Overflow, Position,
-    StackAlign, StackLayout,
+    FlexAlign, FlexDirection, FlexLayout, FlexWrap, GridLayout, GridTrack, LayoutMode, Overflow,
+    Position, StackAlign, StackLayout,
 };
 pub use style::{
     Border, BorderSides, BorderStyle, BoxShadow, CaretShape, CornerRadii, CursorShape, FontWeight,
-    LinearGradient, StateStyle, Style, TextModifiers, TextOverflow, WidgetInteractionState,
+    LinearGradient, RadialGradient, StateStyle, Style, StyleTransition, TextModifiers,
+    TextOverflow, TransitionEasing, WidgetInteractionState,
 };
 
 #[cfg(test)]
 mod tests {
     use std::any::TypeId;
+
+    use crate::text::TextAlign;
 
     use super::*;
 
@@ -30,17 +33,27 @@ mod tests {
             inset: None,
             width: Some(100.0),
             height: Some(40.0),
+            width_percent: Some(50.0),
+            height_percent: None,
             min_width: Some(50.0),
             min_height: Some(20.0),
             max_width: Some(200.0),
             max_height: Some(80.0),
+            aspect_ratio: Some(16.0 / 9.0),
+            flex_wrap: Some(FlexWrap::NoWrap),
             flex_grow: Some(0.0),
             flex_shrink: Some(1.0),
+            flex_basis: Some(80.0),
+            align_self: Some(FlexAlign::Start),
+            z_index: Some(1),
+            grid_column_span: Some(2),
+            grid_row_span: None,
             padding: Some(Insets::all(4.0)),
             margin: Some(Insets::horizontal(8.0)),
             overflow: Some(Overflow::Visible),
             background_color: Some(Color::rgb(255, 0, 0)),
             background_gradient: None,
+            background_radial_gradient: None,
             color: Some(Color::white()),
             font_family: None,
             font_size: Some(14.0),
@@ -49,6 +62,7 @@ mod tests {
             line_height: None,
             letter_spacing: None,
             text_overflow: None,
+            text_align: Some(TextAlign::Left),
             cursor: None,
             caret_shape: None,
             border: Some(Border {
@@ -60,8 +74,12 @@ mod tests {
             corner_radius: Some(4.0),
             corner_radii: None,
             box_shadow: None,
+            inset_shadow: None,
+            backdrop_blur: None,
             opacity: Some(1.0),
+            opacity_group: None,
             transform: Some(Transform::translate(1.0, 2.0)),
+            transition: None,
             states: None,
         };
 
@@ -73,17 +91,30 @@ mod tests {
             inset: Some(Insets::new(Some(4.0), None, None, Some(8.0))),
             width: None,
             height: Some(60.0),
+            width_percent: None,
+            height_percent: Some(75.0),
             min_width: None,
             min_height: Some(30.0),
             max_width: Some(300.0),
             max_height: None,
+            aspect_ratio: None,
+            flex_wrap: Some(FlexWrap::Wrap),
             flex_grow: Some(2.0),
             flex_shrink: None,
+            flex_basis: None,
+            align_self: Some(FlexAlign::End),
+            z_index: Some(10),
+            grid_column_span: None,
+            grid_row_span: Some(3),
             padding: None,
             margin: Some(Insets::vertical(12.0)),
             overflow: Some(Overflow::Clip),
             background_color: None,
             background_gradient: None,
+            background_radial_gradient: Some(RadialGradient::centered(
+                Color::white(),
+                Color::black(),
+            )),
             color: Some(Color::black()),
             font_family: Some("monospace".into()),
             font_size: None,
@@ -92,6 +123,7 @@ mod tests {
             line_height: Some(1.4),
             letter_spacing: Some(0.5),
             text_overflow: Some(TextOverflow::Ellipsis),
+            text_align: Some(TextAlign::Center),
             cursor: Some(CursorShape::Pointer),
             caret_shape: Some(CaretShape::Bar),
             border: None,
@@ -99,8 +131,18 @@ mod tests {
             corner_radius: Some(8.0),
             corner_radii: None,
             box_shadow: None,
+            inset_shadow: Some(BoxShadow {
+                offset_x: 0.0,
+                offset_y: 2.0,
+                blur_radius: 6.0,
+                spread_radius: 0.0,
+                color: Color::rgba(0, 0, 0, 128),
+            }),
+            backdrop_blur: Some(8.0),
             opacity: Some(0.5),
+            opacity_group: Some(true),
             transform: Some(Transform::rotate(0.5)),
+            transition: Some(StyleTransition::new(180, TransitionEasing::EaseOut)),
             states: None,
         };
 
@@ -113,12 +155,21 @@ mod tests {
         );
         assert_eq!(merged.width, Some(100.0));
         assert_eq!(merged.height, Some(60.0));
+        assert_eq!(merged.width_percent, Some(50.0));
+        assert_eq!(merged.height_percent, Some(75.0));
         assert_eq!(merged.min_width, Some(50.0));
         assert_eq!(merged.min_height, Some(30.0));
         assert_eq!(merged.max_width, Some(300.0));
         assert_eq!(merged.max_height, Some(80.0));
+        assert_eq!(merged.aspect_ratio, Some(16.0 / 9.0));
+        assert_eq!(merged.flex_wrap, Some(FlexWrap::Wrap));
         assert_eq!(merged.flex_grow, Some(2.0));
         assert_eq!(merged.flex_shrink, Some(1.0));
+        assert_eq!(merged.flex_basis, Some(80.0));
+        assert_eq!(merged.align_self, Some(FlexAlign::End));
+        assert_eq!(merged.z_index, Some(10));
+        assert_eq!(merged.grid_column_span, Some(2));
+        assert_eq!(merged.grid_row_span, Some(3));
         assert_eq!(merged.padding, Some(Insets::all(4.0)));
         assert_eq!(merged.margin, Some(Insets::vertical(12.0)));
         assert_eq!(merged.overflow, Some(Overflow::Clip));
@@ -130,10 +181,18 @@ mod tests {
             merged.text_modifiers,
             Some(TextModifiers::UNDERLINE.union(TextModifiers::ITALIC))
         );
+        assert_eq!(merged.text_align, Some(TextAlign::Center));
         assert_eq!(merged.caret_shape, Some(CaretShape::Bar));
         assert_eq!(merged.border, base.border);
         assert_eq!(merged.corner_radius, Some(8.0));
+        assert_eq!(
+            merged.background_radial_gradient,
+            override_style.background_radial_gradient
+        );
+        assert_eq!(merged.inset_shadow, override_style.inset_shadow);
+        assert_eq!(merged.backdrop_blur, Some(8.0));
         assert_eq!(merged.opacity, Some(0.5));
+        assert_eq!(merged.opacity_group, Some(true));
         assert_eq!(merged.transform, Some(Transform::rotate(0.5)));
     }
 
@@ -151,6 +210,7 @@ mod tests {
         );
         assert_eq!(StackLayout::new().align, StackAlign::TopStart);
         assert_eq!(Overflow::default(), Overflow::Visible);
+        assert_eq!(FlexWrap::default(), FlexWrap::NoWrap);
     }
 
     #[test]

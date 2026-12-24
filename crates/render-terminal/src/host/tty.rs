@@ -62,33 +62,64 @@ pub fn map_crossterm_event(event: CrosstermEvent) -> Option<TerminalInput> {
             Some(TerminalInput::Key { key, modifiers })
         }
         CrosstermEvent::Mouse(MouseEvent {
-            kind, column, row, ..
-        }) => match kind {
-            MouseEventKind::Down(btn) => Some(TerminalInput::Click {
-                col: column,
-                row,
-                button: map_mouse_btn(btn),
-            }),
-            MouseEventKind::Up(btn) => Some(TerminalInput::PointerUp {
-                col: column,
-                row,
-                button: map_mouse_btn(btn),
-            }),
-            MouseEventKind::Moved | MouseEventKind::Drag(_) => {
-                Some(TerminalInput::PointerMove { col: column, row })
+            kind,
+            column,
+            row,
+            modifiers,
+        }) => {
+            let mods = Modifiers {
+                shift: modifiers.contains(KeyModifiers::SHIFT),
+                ctrl: modifiers.contains(KeyModifiers::CONTROL),
+                alt: modifiers.contains(KeyModifiers::ALT),
+                meta: modifiers.contains(KeyModifiers::SUPER),
+            };
+            match kind {
+                MouseEventKind::Down(btn) => {
+                    if mods == Modifiers::default() {
+                        Some(TerminalInput::Click {
+                            col: column,
+                            row,
+                            button: map_mouse_btn(btn),
+                        })
+                    } else {
+                        Some(TerminalInput::ModifiedClick {
+                            col: column,
+                            row,
+                            button: map_mouse_btn(btn),
+                            modifiers: mods,
+                        })
+                    }
+                }
+                MouseEventKind::Up(btn) => Some(TerminalInput::PointerUp {
+                    col: column,
+                    row,
+                    button: map_mouse_btn(btn),
+                }),
+                MouseEventKind::Moved | MouseEventKind::Drag(_) => {
+                    Some(TerminalInput::PointerMove { col: column, row })
+                }
+                MouseEventKind::ScrollUp => Some(TerminalInput::Scroll {
+                    col: column,
+                    row,
+                    delta_y: -1,
+                }),
+                MouseEventKind::ScrollDown => Some(TerminalInput::Scroll {
+                    col: column,
+                    row,
+                    delta_y: 1,
+                }),
+                MouseEventKind::ScrollLeft => Some(TerminalInput::ScrollHorizontal {
+                    col: column,
+                    row,
+                    delta_x: -1,
+                }),
+                MouseEventKind::ScrollRight => Some(TerminalInput::ScrollHorizontal {
+                    col: column,
+                    row,
+                    delta_x: 1,
+                }),
             }
-            MouseEventKind::ScrollUp => Some(TerminalInput::Scroll {
-                col: column,
-                row,
-                delta_y: -1,
-            }),
-            MouseEventKind::ScrollDown => Some(TerminalInput::Scroll {
-                col: column,
-                row,
-                delta_y: 1,
-            }),
-            _ => None,
-        },
+        }
         CrosstermEvent::Paste(text) => Some(TerminalInput::Paste(text)),
         CrosstermEvent::Resize(cols, rows) => Some(TerminalInput::Resize { cols, rows }),
         _ => None,
@@ -268,6 +299,10 @@ impl TerminalHost {
                 write_diff_frame(&mut stdout, &mut app, guard.origin_row, config)?;
             }
 
+            if app.drain_ui_tasks() {
+                write_diff_frame(&mut stdout, &mut app, guard.origin_row, config)?;
+            }
+
             if app.advance_time(started_at.elapsed()) {
                 write_diff_frame(&mut stdout, &mut app, guard.origin_row, config)?;
             }
@@ -348,6 +383,20 @@ fn translate_input_for_viewport(
                 row: row.saturating_sub(guard.origin_row),
             }
         }
+        (
+            TerminalViewportMode::Inline { .. },
+            TerminalInput::ModifiedClick {
+                col,
+                row,
+                button,
+                modifiers,
+            },
+        ) => TerminalInput::ModifiedClick {
+            col,
+            row: row.saturating_sub(guard.origin_row),
+            button,
+            modifiers,
+        },
         (TerminalViewportMode::Inline { .. }, TerminalInput::Scroll { col, row, delta_y }) => {
             TerminalInput::Scroll {
                 col,
@@ -355,6 +404,14 @@ fn translate_input_for_viewport(
                 delta_y,
             }
         }
+        (
+            TerminalViewportMode::Inline { .. },
+            TerminalInput::ScrollHorizontal { col, row, delta_x },
+        ) => TerminalInput::ScrollHorizontal {
+            col,
+            row: row.saturating_sub(guard.origin_row),
+            delta_x,
+        },
         (_, other) => other,
     }
 }
@@ -366,7 +423,7 @@ fn compute_poll_timeout(app: &TerminalApp, elapsed: Duration) -> Duration {
     }
 }
 
-fn is_ctrl_c(input: &TerminalInput) -> bool {
+pub(super) fn is_ctrl_c(input: &TerminalInput) -> bool {
     matches!(
         input,
         TerminalInput::Key {
@@ -376,7 +433,7 @@ fn is_ctrl_c(input: &TerminalInput) -> bool {
     )
 }
 
-fn is_escape(input: &TerminalInput) -> bool {
+pub(super) fn is_escape(input: &TerminalInput) -> bool {
     matches!(
         input,
         TerminalInput::Key {
@@ -386,7 +443,7 @@ fn is_escape(input: &TerminalInput) -> bool {
     )
 }
 
-fn write_diff_frame(
+pub(super) fn write_diff_frame(
     out: &mut impl Write,
     app: &mut TerminalApp,
     origin_row: u16,
@@ -406,71 +463,4 @@ fn write_diff_frame(
     }
     out.write_all(payload.as_bytes())?;
     out.flush()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::color::{ANSI_BSU, ANSI_ESU};
-    use ironside_core::component::{BuildContext, Component, WidgetNode};
-
-    struct BlankApp;
-    impl Component for BlankApp {
-        fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-            WidgetNode::text("Hi")
-        }
-    }
-
-    #[test]
-    fn exit_key_predicates_distinguish_ctrl_c_and_escape() {
-        let esc = TerminalInput::Key {
-            key: Key::Escape,
-            modifiers: Modifiers::default(),
-        };
-        let ctrl_c = TerminalInput::Key {
-            key: Key::Character("c".into()),
-            modifiers: Modifiers {
-                ctrl: true,
-                ..Modifiers::default()
-            },
-        };
-        let ctrl_shift_c = TerminalInput::Key {
-            key: Key::Character("C".into()),
-            modifiers: Modifiers {
-                ctrl: true,
-                shift: true,
-                ..Modifiers::default()
-            },
-        };
-        let plain_c = TerminalInput::Key {
-            key: Key::Character("c".into()),
-            modifiers: Modifiers::default(),
-        };
-
-        assert!(is_escape(&esc));
-        assert!(!is_ctrl_c(&esc));
-        assert!(is_ctrl_c(&ctrl_c));
-        assert!(is_ctrl_c(&ctrl_shift_c));
-        assert!(!is_ctrl_c(&plain_c));
-        assert!(!is_escape(&plain_c));
-    }
-
-    #[test]
-    fn write_diff_frame_wraps_synchronized_output_and_skips_unchanged_frames() {
-        let mut app = TerminalApp::new(BlankApp, 4, 2, TerminalColorMode::TrueColor);
-        let cfg = TerminalHostConfig::default();
-
-        let mut first = Vec::new();
-        write_diff_frame(&mut first, &mut app, 0, cfg).unwrap();
-        let first_str = String::from_utf8(first).unwrap();
-        assert!(first_str.starts_with(ANSI_BSU));
-        assert!(first_str.ends_with(ANSI_ESU));
-        assert!(first_str.contains("\x1b[1;1H"));
-        assert!(first_str.contains("Hi"));
-
-        // Second flush with zero changes writes zero bytes.
-        let mut second = Vec::new();
-        write_diff_frame(&mut second, &mut app, 0, cfg).unwrap();
-        assert!(second.is_empty());
-    }
 }

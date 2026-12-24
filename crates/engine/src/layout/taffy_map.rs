@@ -1,7 +1,7 @@
 use ironside_core::geometry::Insets;
 use ironside_core::style::{
-    FlexAlign, FlexDirection, FlexLayout, GridLayout, GridTrack, LayoutMode, Overflow, Position,
-    StackAlign, StackLayout, Style,
+    FlexAlign, FlexDirection, FlexLayout, FlexWrap, GridLayout, GridTrack, LayoutMode, Overflow,
+    Position, StackAlign, StackLayout, Style,
 };
 use taffy::prelude as tp;
 
@@ -24,8 +24,8 @@ pub(crate) fn to_taffy_style(style: Option<&Style>, parent_is_stack: bool) -> ta
 
     if let Some(s) = style {
         taffy_style.size = taffy::Size {
-            width: opt_dimension(s.width),
-            height: opt_dimension(s.height),
+            width: opt_dimension_or_percent(s.width, s.width_percent),
+            height: opt_dimension_or_percent(s.height, s.height_percent),
         };
         taffy_style.min_size = taffy::Size {
             width: opt_length_auto(s.min_width),
@@ -35,10 +35,24 @@ pub(crate) fn to_taffy_style(style: Option<&Style>, parent_is_stack: bool) -> ta
             width: opt_length_auto(s.max_width),
             height: opt_length_auto(s.max_height),
         };
+        taffy_style.aspect_ratio = s.aspect_ratio.filter(|v| v.is_finite() && *v > 0.0);
         taffy_style.padding = map_padding(s.padding);
         taffy_style.margin = map_margin(s.margin);
+        if let Some(wrap) = s.flex_wrap {
+            taffy_style.flex_wrap = match wrap {
+                FlexWrap::NoWrap => taffy::FlexWrap::NoWrap,
+                FlexWrap::Wrap => taffy::FlexWrap::Wrap,
+                FlexWrap::WrapReverse => taffy::FlexWrap::WrapReverse,
+            };
+        }
         taffy_style.flex_grow = s.flex_grow.unwrap_or(0.0);
         taffy_style.flex_shrink = s.flex_shrink.unwrap_or(1.0);
+        if let Some(basis) = s.flex_basis.filter(|v| v.is_finite()) {
+            taffy_style.flex_basis = taffy::Dimension::length(basis);
+        }
+        if let Some(align_self) = s.align_self {
+            taffy_style.align_self = Some(map_align_self(align_self));
+        }
         taffy_style.overflow = map_overflow(s.overflow);
         if let Some(pos) = s.position {
             taffy_style.position = match pos {
@@ -66,6 +80,13 @@ pub(crate) fn to_taffy_style(style: Option<&Style>, parent_is_stack: bool) -> ta
     if parent_is_stack {
         taffy_style.grid_column = tp::line(1);
         taffy_style.grid_row = tp::line(1);
+    } else if let Some(s) = style {
+        if let Some(span) = s.grid_column_span {
+            taffy_style.grid_column = tp::span(span.max(1));
+        }
+        if let Some(span) = s.grid_row_span {
+            taffy_style.grid_row = tp::span(span.max(1));
+        }
     }
 
     taffy_style
@@ -164,7 +185,7 @@ fn update_stack_tracks(taffy_style: &mut taffy::Style) {
     // past the container, and auto() on auto axes to shrink-wrap the largest child and wrap text.
     let col_track = if matches!(
         taffy_style.size.width.expand(),
-        taffy::ExpandedDimension::Length(_)
+        taffy::ExpandedDimension::Length(_) | taffy::ExpandedDimension::Percent(_)
     ) {
         tp::minmax(tp::zero(), tp::fr(1.0_f32))
     } else {
@@ -172,7 +193,7 @@ fn update_stack_tracks(taffy_style: &mut taffy::Style) {
     };
     let row_track = if matches!(
         taffy_style.size.height.expand(),
-        taffy::ExpandedDimension::Length(_)
+        taffy::ExpandedDimension::Length(_) | taffy::ExpandedDimension::Percent(_)
     ) {
         tp::minmax(tp::zero(), tp::fr(1.0_f32))
     } else {
@@ -232,10 +253,11 @@ fn length_auto_value(dim: taffy::LengthPercentageAuto) -> Option<f32> {
     }
 }
 
-fn opt_dimension(value: Option<f32>) -> taffy::Dimension {
-    match value {
-        Some(v) => taffy::Dimension::length(v),
-        None => taffy::Dimension::auto(),
+fn opt_dimension_or_percent(px: Option<f32>, percent: Option<f32>) -> taffy::Dimension {
+    match (px, percent) {
+        (Some(v), _) => taffy::Dimension::length(v),
+        (None, Some(pct)) if pct.is_finite() => taffy::Dimension::percent(pct / 100.0),
+        _ => taffy::Dimension::auto(),
     }
 }
 
@@ -283,7 +305,7 @@ fn map_overflow(overflow: Option<Overflow>) -> taffy::Point<taffy::Overflow> {
     }
 }
 
-fn map_main_align(align: FlexAlign) -> taffy::JustifyContent {
+pub(super) fn map_main_align(align: FlexAlign) -> taffy::JustifyContent {
     match align {
         FlexAlign::Start => taffy::JustifyContent::FLEX_START,
         FlexAlign::Center => taffy::JustifyContent::CENTER,
@@ -294,7 +316,7 @@ fn map_main_align(align: FlexAlign) -> taffy::JustifyContent {
     }
 }
 
-fn map_cross_align(align: FlexAlign) -> taffy::AlignItems {
+pub(super) fn map_cross_align(align: FlexAlign) -> taffy::AlignItems {
     match align {
         FlexAlign::Start => taffy::AlignItems::FLEX_START,
         FlexAlign::Center => taffy::AlignItems::CENTER,
@@ -305,7 +327,17 @@ fn map_cross_align(align: FlexAlign) -> taffy::AlignItems {
     }
 }
 
-fn map_stack_align(align: StackAlign) -> (taffy::AlignItems, taffy::AlignItems) {
+fn map_align_self(align: FlexAlign) -> taffy::AlignSelf {
+    match align {
+        FlexAlign::Start => taffy::AlignSelf::FLEX_START,
+        FlexAlign::Center => taffy::AlignSelf::CENTER,
+        FlexAlign::End => taffy::AlignSelf::FLEX_END,
+        FlexAlign::Stretch => taffy::AlignSelf::STRETCH,
+        FlexAlign::SpaceBetween | FlexAlign::SpaceAround => taffy::AlignSelf::FLEX_START,
+    }
+}
+
+pub(super) fn map_stack_align(align: StackAlign) -> (taffy::AlignItems, taffy::AlignItems) {
     match align {
         StackAlign::TopStart => (taffy::AlignItems::START, taffy::AlignItems::START),
         StackAlign::TopCenter => (taffy::AlignItems::CENTER, taffy::AlignItems::START),
@@ -316,172 +348,5 @@ fn map_stack_align(align: StackAlign) -> (taffy::AlignItems, taffy::AlignItems) 
         StackAlign::BottomStart => (taffy::AlignItems::START, taffy::AlignItems::END),
         StackAlign::BottomCenter => (taffy::AlignItems::CENTER, taffy::AlignItems::END),
         StackAlign::BottomEnd => (taffy::AlignItems::END, taffy::AlignItems::END),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use ironside_core::geometry::Size;
-
-    use super::*;
-
-    #[test]
-    fn dimension_and_box_spacing_mappings_use_taffy_016_compact_types() {
-        let style = Style {
-            width: Some(120.0),
-            height: None,
-            min_width: Some(40.0),
-            min_height: None,
-            max_width: Some(300.0),
-            max_height: Some(200.0),
-            padding: Some(Insets {
-                top: 4.0,
-                right: 8.0,
-                bottom: 12.0,
-                left: 16.0,
-            }),
-            margin: Some(Insets::all(6.0)),
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Row,
-                main_align: FlexAlign::SpaceBetween,
-                cross_align: FlexAlign::Center,
-                gap: 10.0,
-            })),
-            ..Style::empty()
-        };
-
-        let mapped = to_taffy_style(Some(&style), false);
-        assert_eq!(mapped.size.width, taffy::Dimension::length(120.0));
-        assert_eq!(mapped.size.height, taffy::Dimension::auto());
-        assert_eq!(
-            mapped.min_size.width,
-            taffy::LengthPercentageAuto::length(40.0)
-        );
-        assert_eq!(mapped.min_size.height, taffy::LengthPercentageAuto::auto());
-        assert_eq!(
-            mapped.max_size.width,
-            taffy::LengthPercentageAuto::length(300.0)
-        );
-        assert_eq!(
-            mapped.max_size.height,
-            taffy::LengthPercentageAuto::length(200.0)
-        );
-        assert_eq!(mapped.padding.left, taffy::LengthPercentage::length(16.0));
-        assert_eq!(mapped.padding.top, taffy::LengthPercentage::length(4.0));
-        assert_eq!(mapped.margin.left, taffy::LengthPercentageAuto::length(6.0));
-        assert_eq!(mapped.gap.width, taffy::LengthPercentage::length(10.0));
-        assert_eq!(mapped.gap.height, taffy::LengthPercentage::length(10.0));
-    }
-
-    #[test]
-    fn flex_and_stack_alignment_mappings_preserve_semantics() {
-        assert_eq!(
-            map_main_align(FlexAlign::Start),
-            taffy::JustifyContent::FLEX_START
-        );
-        assert_eq!(
-            map_main_align(FlexAlign::Center),
-            taffy::JustifyContent::CENTER
-        );
-        assert_eq!(
-            map_main_align(FlexAlign::End),
-            taffy::JustifyContent::FLEX_END
-        );
-        assert_eq!(
-            map_main_align(FlexAlign::Stretch),
-            taffy::JustifyContent::STRETCH
-        );
-        assert_eq!(
-            map_main_align(FlexAlign::SpaceBetween),
-            taffy::JustifyContent::SPACE_BETWEEN
-        );
-        assert_eq!(
-            map_main_align(FlexAlign::SpaceAround),
-            taffy::JustifyContent::SPACE_AROUND
-        );
-
-        assert_eq!(
-            map_cross_align(FlexAlign::Start),
-            taffy::AlignItems::FLEX_START
-        );
-        assert_eq!(
-            map_cross_align(FlexAlign::Center),
-            taffy::AlignItems::CENTER
-        );
-        assert_eq!(map_cross_align(FlexAlign::End), taffy::AlignItems::FLEX_END);
-        assert_eq!(
-            map_cross_align(FlexAlign::Stretch),
-            taffy::AlignItems::STRETCH
-        );
-        assert_eq!(
-            map_cross_align(FlexAlign::SpaceBetween),
-            taffy::AlignItems::FLEX_START
-        );
-        assert_eq!(
-            map_cross_align(FlexAlign::SpaceAround),
-            taffy::AlignItems::FLEX_START
-        );
-
-        assert_eq!(
-            map_stack_align(StackAlign::TopStart),
-            (taffy::AlignItems::START, taffy::AlignItems::START)
-        );
-        assert_eq!(
-            map_stack_align(StackAlign::Center),
-            (taffy::AlignItems::CENTER, taffy::AlignItems::CENTER)
-        );
-        assert_eq!(
-            map_stack_align(StackAlign::BottomEnd),
-            (taffy::AlignItems::END, taffy::AlignItems::END)
-        );
-    }
-
-    #[test]
-    fn root_constraint_merging_handles_tight_and_bounded_clamping() {
-        let base = Style {
-            min_width: Some(50.0),
-            max_width: Some(500.0),
-            min_height: Some(300.0),
-            max_height: Some(600.0),
-            ..Style::empty()
-        };
-
-        let tight = to_root_taffy_style(Some(&base), Constraints::tight(Size::new(200.0, 150.0)));
-        assert_eq!(tight.size.width, taffy::Dimension::length(200.0));
-        assert_eq!(
-            tight.min_size.width,
-            taffy::LengthPercentageAuto::length(200.0)
-        );
-        assert_eq!(
-            tight.max_size.width,
-            taffy::LengthPercentageAuto::length(200.0)
-        );
-        assert_eq!(tight.size.height, taffy::Dimension::length(150.0));
-
-        let ranged = to_root_taffy_style(
-            Some(&base),
-            Constraints {
-                min_width: 80.0,
-                max_width: 400.0,
-                min_height: 0.0,
-                max_height: 250.0,
-            },
-        );
-        assert_eq!(
-            ranged.min_size.width,
-            taffy::LengthPercentageAuto::length(80.0)
-        );
-        assert_eq!(
-            ranged.max_size.width,
-            taffy::LengthPercentageAuto::length(400.0)
-        );
-        assert_eq!(
-            ranged.min_size.height,
-            taffy::LengthPercentageAuto::length(250.0)
-        );
-        assert_eq!(
-            ranged.max_size.height,
-            taffy::LengthPercentageAuto::length(250.0)
-        );
     }
 }
