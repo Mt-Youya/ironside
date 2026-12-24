@@ -233,3 +233,65 @@ fn headless_gpu_renders_color_emoji_as_rgba_texture() {
     );
     let _ = chromatic;
 }
+
+#[test]
+fn headless_gpu_clips_text_glyphs_to_rounded_clip_corners() {
+    use ironside_core::geometry::Rect;
+    use ironside_core::scene::Clip;
+
+    let build_scene = |clip_radius: f32| {
+        let mut scene = RenderScene::new();
+        scene.add_draw_call(DrawCall::PushClip(Clip {
+            rect: Rect::new(10.0, 10.0, 100.0, 60.0),
+            corner_radius: clip_radius,
+        }));
+        // Dense multi-line glyphs covering the entire clip box including its top-left corner.
+        for row in 0..4 {
+            scene.add_draw_call(DrawCall::Text {
+                position: Point::new(8.0, 8.0 + (row as f32) * 16.0),
+                text: "████████████".to_string(),
+                color: Color::rgb(255, 220, 40),
+                font_size: 20.0,
+            });
+        }
+        scene.add_draw_call(DrawCall::PopClip);
+        scene
+    };
+
+    let mut renderer = GpuRenderer::new_headless().expect("headless GPU");
+    let unclipped_frame = renderer
+        .render_to_rgba(&build_scene(0.0), Size::new(120.0, 80.0), 1.0)
+        .expect("render rectangular clipped text");
+    let rounded_frame = renderer
+        .render_to_rgba(&build_scene(26.0), Size::new(120.0, 80.0), 1.0)
+        .expect("render rounded clipped text");
+
+    let is_yellow = |px: [u8; 4]| px[0] > 100 && px[1] > 80 && px[3] > 30;
+    // Sanity check: without rounded clipping, glyphs definitely cover the top-left corner triangle.
+    let corner_without_round = count_matching_pixels(&unclipped_frame, 10, 10, 20, 20, is_yellow);
+    assert!(
+        corner_without_round > 10,
+        "expected unrounded control scene to draw glyphs in top-left corner, got {corner_without_round}"
+    );
+
+    // With 26px rounded clipping, interior remains visible while all 4 cut corner triangles are empty.
+    let interior_rounded = count_matching_pixels(&rounded_frame, 35, 25, 85, 55, is_yellow);
+    assert!(
+        interior_rounded > 40,
+        "expected visible glyphs inside rounded clip interior, got {interior_rounded}"
+    );
+
+    // Pixels inside the cut region outside the quarter-circle of radius 26 at each corner:
+    // distance from corner circle center (36, 36) to (16, 16) is sqrt(20^2+20^2) ≈ 28.28 > 26.5.
+    let tl_leak = count_matching_pixels(&rounded_frame, 10, 10, 17, 17, is_yellow);
+    let tr_leak = count_matching_pixels(&rounded_frame, 103, 10, 110, 17, is_yellow);
+    let bl_leak = count_matching_pixels(&rounded_frame, 10, 63, 17, 70, is_yellow);
+    let br_leak = count_matching_pixels(&rounded_frame, 103, 63, 110, 70, is_yellow);
+    assert_eq!(tl_leak, 0, "glyphs bled outside top-left rounded corner");
+    assert_eq!(tr_leak, 0, "glyphs bled outside top-right rounded corner");
+    assert_eq!(bl_leak, 0, "glyphs bled outside bottom-left rounded corner");
+    assert_eq!(
+        br_leak, 0,
+        "glyphs bled outside bottom-right rounded corner"
+    );
+}

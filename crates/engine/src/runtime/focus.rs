@@ -4,13 +4,17 @@ use ironside_core::component::{Event, FocusEvent, Key, KeyboardEvent, Modifiers}
 use ironside_core::types::{Error, WidgetId};
 use ironside_core::widget::WidgetTree;
 
+use crate::layout::LayoutTree;
+
+use super::RuntimeDirtyFlags;
+
 impl super::Runtime {
     pub fn focused_widget(&self) -> Option<WidgetId> {
         self.focused_widget
     }
 
     pub fn is_focusable(&self, id: WidgetId) -> bool {
-        self.mounted.get(&id).is_some_and(|entry| entry.focusable)
+        !self.is_disabled(id) && self.mounted.get(&id).is_some_and(|entry| entry.focusable)
     }
 
     /// Walks upward from `id` (inclusive) to the root and returns the nearest focusable `WidgetId`.
@@ -35,6 +39,24 @@ impl super::Runtime {
     /// Moves focus to the previous focusable widget in pre-order traversal, wrapping from first to last.
     pub fn focus_prev(&mut self) -> Option<WidgetId> {
         self.cycle_focus(false)
+    }
+
+    /// Advances focus to the next focusable widget in pre-order traversal and scrolls it into view.
+    pub fn focus_next_with_layout(&mut self, layout: &LayoutTree) -> Option<WidgetId> {
+        let next = self.cycle_focus(true);
+        if let Some(id) = next {
+            self.scroll_into_view(layout, id);
+        }
+        next
+    }
+
+    /// Moves focus to the previous focusable widget in pre-order traversal and scrolls it into view.
+    pub fn focus_prev_with_layout(&mut self, layout: &LayoutTree) -> Option<WidgetId> {
+        let next = self.cycle_focus(false);
+        if let Some(id) = next {
+            self.scroll_into_view(layout, id);
+        }
+        next
     }
 
     pub(super) fn cycle_focus(&mut self, forward: bool) -> Option<WidgetId> {
@@ -97,6 +119,7 @@ impl super::Runtime {
 
         let prev = self.focused_widget;
         self.focused_widget = target;
+        self.mark_dirty(RuntimeDirtyFlags::FOCUS);
         self.clock.caret.restart(false);
 
         if let Some(old_id) = prev {
@@ -116,6 +139,23 @@ impl super::Runtime {
         Ok(())
     }
 
+    /// Moves focus to `target` like [`Self::set_focus`] and scrolls the newly focused widget into
+    /// view inside any scrollable ancestors.
+    pub fn set_focus_with_layout(
+        &mut self,
+        layout: &LayoutTree,
+        target: Option<WidgetId>,
+    ) -> Result<(), Error> {
+        let prev = self.focused_widget;
+        self.set_focus(target)?;
+        if self.focused_widget != prev
+            && let Some(id) = self.focused_widget
+        {
+            self.scroll_into_view(layout, id);
+        }
+        Ok(())
+    }
+
     /// Typing into or composing in the focused widget shows the caret again and restarts its
     /// blink, as browsers do.
     pub(super) fn restart_caret_on_input(&self, event: &Event) {
@@ -130,13 +170,23 @@ impl super::Runtime {
     }
 
     /// Routes untargeted keyboard input: `Escape` dismisses the topmost overlay when allowed,
-    /// `Tab`/`Shift+Tab` cycle focus (trapped inside any active modal overlay), and other keys
-    /// dispatch to the focused widget (returning `Ok(false)` if none).
+    /// `Tab`/`Shift+Tab` are dispatched to the focused widget first and only cycle focus (trapped
+    /// inside any active modal overlay) when the widget returns `EventPropagation::Continue`, and
+    /// other keys dispatch to the focused widget (returning `Ok(false)` if none).
     pub fn dispatch_keyboard(&mut self, key: Key, modifiers: Modifiers) -> Result<bool, Error> {
         if matches!(key, Key::Escape) && self.try_dismiss_on_escape()? {
             return Ok(true);
         }
         if matches!(key, Key::Tab) {
+            if let Some(widget_id) = self.focused_widget
+                && self.dispatch_event_with_handled(Event::Keyboard(KeyboardEvent {
+                    widget_id,
+                    key,
+                    modifiers,
+                }))?
+            {
+                return Ok(true);
+            }
             self.cycle_focus(!modifiers.shift);
             return Ok(true);
         }
@@ -153,6 +203,23 @@ impl super::Runtime {
         }
     }
 
+    /// Layout-aware [`Self::dispatch_keyboard`] that scrolls any newly focused widget into view.
+    pub fn dispatch_keyboard_with_layout(
+        &mut self,
+        layout: &LayoutTree,
+        key: Key,
+        modifiers: Modifiers,
+    ) -> Result<bool, Error> {
+        let prev = self.focused_widget;
+        let res = self.dispatch_keyboard(key, modifiers)?;
+        if self.focused_widget != prev
+            && let Some(id) = self.focused_widget
+        {
+            self.scroll_into_view(layout, id);
+        }
+        Ok(res)
+    }
+
     /// Routes untargeted keyboard input like [`Self::dispatch_keyboard`], returning `Ok(true)`
     /// only when an overlay dismissed, focus cycled, or a widget handler explicitly stopped
     /// propagation (`EventPropagation::Stop`).
@@ -165,6 +232,15 @@ impl super::Runtime {
             return Ok(true);
         }
         if matches!(key, Key::Tab) {
+            if let Some(widget_id) = self.focused_widget
+                && self.dispatch_event_with_handled(Event::Keyboard(KeyboardEvent {
+                    widget_id,
+                    key,
+                    modifiers,
+                }))?
+            {
+                return Ok(true);
+            }
             self.cycle_focus(!modifiers.shift);
             return Ok(true);
         }
@@ -178,5 +254,23 @@ impl super::Runtime {
         } else {
             Ok(false)
         }
+    }
+
+    /// Layout-aware [`Self::dispatch_keyboard_handled`] that scrolls any newly focused widget into
+    /// view.
+    pub fn dispatch_keyboard_handled_with_layout(
+        &mut self,
+        layout: &LayoutTree,
+        key: Key,
+        modifiers: Modifiers,
+    ) -> Result<bool, Error> {
+        let prev = self.focused_widget;
+        let res = self.dispatch_keyboard_handled(key, modifiers)?;
+        if self.focused_widget != prev
+            && let Some(id) = self.focused_widget
+        {
+            self.scroll_into_view(layout, id);
+        }
+        Ok(res)
     }
 }

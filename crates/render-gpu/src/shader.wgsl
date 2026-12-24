@@ -1,11 +1,101 @@
+const MAX_ROUNDED_CLIPS: u32 = 7u;
+
+struct RoundedClip {
+    rect: vec4<f32>,   // physical px: x, y, w, h
+    radii: vec4<f32>,  // physical px: tl, tr, br, bl
+}
+
+struct ClipUniform {
+    count: vec4<u32>,  // .x = active rounded clip count (0..=7)
+    clips: array<RoundedClip, 7>,
+}
+
+@group(0) @binding(0)
+var<uniform> clip_uniform: ClipUniform;
+
+// Signed distance to a rounded box with independent 4-corner radii:
+// radii = (top_left, top_right, bottom_right, bottom_left).
+fn sd_rounded_box_4(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
+    let r_top = select(radii.x, radii.y, p.x > 0.0);
+    let r_bot = select(radii.w, radii.z, p.x > 0.0);
+    let r = clamp(select(r_top, r_bot, p.y > 0.0), 0.0, min(half_size.x, half_size.y));
+    let q = abs(p) - half_size + vec2<f32>(r, r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - r;
+}
+
+// Intersects all active rounded-corner clip regions at framebuffer physical pixel `px`.
+fn evaluate_rounded_clips(px: vec2<f32>) -> f32 {
+    let count = min(clip_uniform.count.x, MAX_ROUNDED_CLIPS);
+    var alpha = 1.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let c = clip_uniform.clips[i];
+        if c.rect.z <= 0.0 || c.rect.w <= 0.0 {
+            return 0.0;
+        }
+        let half = c.rect.zw * 0.5;
+        let p = px - (c.rect.xy + half);
+        let d = sd_rounded_box_4(p, half, c.radii);
+        alpha = min(alpha, clamp(0.5 - d, 0.0, 1.0));
+        if alpha <= 0.0 {
+            return 0.0;
+        }
+    }
+    return alpha;
+}
+
+// Exact IEC 61966-2-1 sRGB EOTF used for premultiplied sRGB vector textures on sRGB targets.
+fn srgb_to_linear_channel(c: f32) -> f32 {
+    let clamped = clamp(c, 0.0, 1.0);
+    if clamped <= 0.04045 {
+        return clamped / 12.92;
+    }
+    return pow((clamped + 0.055) / 1.055, 2.4);
+}
+
+fn srgb_to_linear_vec3(rgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        srgb_to_linear_channel(rgb.r),
+        srgb_to_linear_channel(rgb.g),
+        srgb_to_linear_channel(rgb.b),
+    );
+}
+
+// Smooth Gaussian error-function approximation for analytical SDF box shadows.
+fn approx_erf(x: f32) -> f32 {
+    let s = sign(x);
+    let a = abs(x);
+    let t = 1.0 / (1.0 + 0.3275911 * a);
+    let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
+    return s * y;
+}
+
+// Clockwise perimeter distance from top-left along the nearest rectangle edge.
+fn rect_perimeter_pos(local_pos: vec2<f32>, size: vec2<f32>) -> f32 {
+    let d_top = local_pos.y;
+    let d_bottom = size.y - local_pos.y;
+    let d_left = local_pos.x;
+    let d_right = size.x - local_pos.x;
+    let min_v = min(d_top, d_bottom);
+    let min_h = min(d_left, d_right);
+    if min_v <= min_h {
+        if d_top <= d_bottom {
+            return local_pos.x;
+        }
+        return size.x + size.y + (size.x - local_pos.x);
+    }
+    if d_right <= d_left {
+        return size.x + local_pos.y;
+    }
+    return 2.0 * size.x + size.y + (size.y - local_pos.y);
+}
+
 struct RectInstance {
     @location(0) rect: vec4<f32>,         // physical pixels: x, y, width, height
     @location(1) fill_color: vec4<f32>,   // solid fill / gradient start / shadow color
-    @location(2) border_color: vec4<f32>, // border color / gradient end
+    @location(2) border_color: vec4<f32>, // border color / gradient end / inset hole
     @location(3) radii: vec4<f32>,        // 4-corner radii: tl, tr, br, bl (physical px)
-    @location(4) params: vec4<f32>,       // border_width_or_blur, mode (0=rect,1=grad,2=shadow), vp_w, vp_h
-    @location(5) extra: vec4<f32>,        // mode-specific (grad dir or shadow inner half), clip_radius, rot_rad
-    @location(6) clip_rect: vec4<f32>,    // rounded clip rect in physical px (x, y, w, h)
+    @location(4) params: vec4<f32>,       // border_width_or_blur, mode (0..4), vp_w, vp_h
+    @location(5) extra: vec4<f32>,        // mode-specific x, y, reserved, rot_rad
 }
 
 struct RectVertexOutput {
@@ -16,8 +106,6 @@ struct RectVertexOutput {
     @location(3) border_color: vec4<f32>,
     @location(4) radii: vec4<f32>,
     @location(5) params: vec4<f32>,       // border_width_or_blur, mode, extra.x, extra.y
-    @location(6) clip_rect: vec4<f32>,
-    @location(7) clip_info: vec3<f32>,    // physical_x, physical_y, clip_radius
 }
 
 @vertex
@@ -58,63 +146,12 @@ fn vs_rect(
     out.border_color = inst.border_color;
     out.radii = inst.radii;
     out.params = vec4<f32>(inst.params.x, inst.params.y, inst.extra.x, inst.extra.y);
-    out.clip_rect = inst.clip_rect;
-    out.clip_info = vec3<f32>(px.x, px.y, inst.extra.z);
     return out;
-}
-
-// Signed distance to a rounded box with independent 4-corner radii:
-// radii = (top_left, top_right, bottom_right, bottom_left).
-fn sd_rounded_box_4(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
-    let r_top = select(radii.x, radii.y, p.x > 0.0);
-    let r_bot = select(radii.w, radii.z, p.x > 0.0);
-    let r = clamp(select(r_top, r_bot, p.y > 0.0), 0.0, min(half_size.x, half_size.y));
-    let q = abs(p) - half_size + vec2<f32>(r, r);
-    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - r;
-}
-
-// Smooth Gaussian error-function approximation for analytical SDF box shadows.
-fn approx_erf(x: f32) -> f32 {
-    let s = sign(x);
-    let a = abs(x);
-    let t = 1.0 / (1.0 + 0.3275911 * a);
-    let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
-    return s * y;
-}
-
-fn rounded_clip_alpha(px: vec2<f32>, clip_rect: vec4<f32>, clip_radius: f32) -> f32 {
-    if clip_radius <= 0.0 || clip_rect.z <= 0.0 || clip_rect.w <= 0.0 {
-        return 1.0;
-    }
-    let half = clip_rect.zw * 0.5;
-    let p = px - (clip_rect.xy + half);
-    let d = sd_rounded_box_4(p, half, vec4<f32>(clip_radius));
-    return clamp(0.5 - d, 0.0, 1.0);
-}
-
-// Clockwise perimeter distance from top-left along the nearest rectangle edge.
-fn rect_perimeter_pos(local_pos: vec2<f32>, size: vec2<f32>) -> f32 {
-    let d_top = local_pos.y;
-    let d_bottom = size.y - local_pos.y;
-    let d_left = local_pos.x;
-    let d_right = size.x - local_pos.x;
-    let min_v = min(d_top, d_bottom);
-    let min_h = min(d_left, d_right);
-    if min_v <= min_h {
-        if d_top <= d_bottom {
-            return local_pos.x;
-        }
-        return size.x + size.y + (size.x - local_pos.x);
-    }
-    if d_right <= d_left {
-        return size.x + local_pos.y;
-    }
-    return 2.0 * size.x + size.y + (size.y - local_pos.y);
 }
 
 @fragment
 fn fs_rect(in: RectVertexOutput) -> @location(0) vec4<f32> {
-    let clip_a = rounded_clip_alpha(in.clip_info.xy, in.clip_rect, in.clip_info.z);
+    let clip_a = evaluate_rounded_clips(in.clip_position.xy);
     if clip_a <= 0.0 {
         discard;
     }
@@ -249,11 +286,12 @@ fn fs_rect(in: RectVertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(color.rgb, final_alpha);
 }
 
-// Bound as Rgba8Unorm; grayscale masks store white RGB with coverage in .a, color emojis store RGBA.
-@group(0) @binding(0)
+// Bound as Rgba8UnormSrgb on sRGB targets (or Rgba8Unorm fallback); grayscale masks store white RGB
+// with coverage in .a, color emojis store RGBA.
+@group(1) @binding(0)
 var glyph_atlas_tex: texture_2d<f32>;
 
-@group(0) @binding(1)
+@group(1) @binding(1)
 var glyph_atlas_sampler: sampler;
 
 struct GlyphInstance {
@@ -296,30 +334,34 @@ fn vs_glyph(
 
 @fragment
 fn fs_glyph(in: GlyphVertexOutput) -> @location(0) vec4<f32> {
+    let clip_a = evaluate_rounded_clips(in.clip_position.xy);
+    if clip_a <= 0.0 {
+        discard;
+    }
     let sample = textureSample(glyph_atlas_tex, glyph_atlas_sampler, in.uv);
-    let alpha = sample.a * in.color.a;
+    let alpha = sample.a * in.color.a * clip_a;
     if alpha <= 0.0 {
         discard;
     }
     return vec4<f32>(sample.rgb * in.color.rgb, alpha);
 }
 
-@group(0) @binding(0)
+@group(1) @binding(0)
 var image_tex: texture_2d<f32>;
 
-@group(0) @binding(1)
+@group(1) @binding(1)
 var image_sampler: sampler;
 
 struct ImageInstance {
     @location(0) rect: vec4<f32>,   // physical pixels: x, y, width, height
     @location(1) uv: vec4<f32>,     // normalized UVs: u0, v0, u1, v1
-    @location(2) params: vec4<f32>, // packed layout: viewport_w, viewport_h, premultiplied (1.0/0.0), opacity
+    @location(2) params: vec4<f32>, // viewport_w, viewport_h, alpha_mode (0=straight,1=pm_linear,2=pm_srgb_to_linear), opacity
 }
 
 struct ImageVertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) premultiplied: f32,
+    @location(1) alpha_mode: f32,
     @location(2) opacity: f32,
 }
 
@@ -344,7 +386,7 @@ fn vs_image(
     var out: ImageVertexOutput;
     out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
     out.uv = mix(inst.uv.xy, inst.uv.zw, unit);
-    out.premultiplied = inst.params.z;
+    out.alpha_mode = inst.params.z;
     out.opacity = inst.params.w;
     return out;
 }
@@ -352,33 +394,43 @@ fn vs_image(
 // Outputs premultiplied RGBA to match PREMULTIPLIED_ALPHA_BLENDING on the image pipeline.
 @fragment
 fn fs_image(in: ImageVertexOutput) -> @location(0) vec4<f32> {
+    let clip_a = evaluate_rounded_clips(in.clip_position.xy);
+    if clip_a <= 0.0 {
+        discard;
+    }
     let sampled = textureSample(image_tex, image_sampler, in.uv);
-    let alpha = sampled.a * in.opacity;
+    let mask = in.opacity * clip_a;
+    let alpha = sampled.a * mask;
     if alpha <= 0.0 {
         discard;
     }
-    if in.premultiplied > 0.5 {
-        return vec4<f32>(sampled.rgb * in.opacity, alpha);
+    if in.alpha_mode > 1.5 {
+        // Premultiplied sRGB vector texture rendered onto an sRGB target: unpremultiply, decode to
+        // linear light, and re-premultiply in linear space so edges blend without darkening.
+        let straight = clamp(sampled.rgb / max(sampled.a, 1e-5), vec3<f32>(0.0), vec3<f32>(1.0));
+        let linear_rgb = srgb_to_linear_vec3(straight);
+        return vec4<f32>(linear_rgb * alpha, alpha);
+    }
+    if in.alpha_mode > 0.5 {
+        return vec4<f32>(sampled.rgb * mask, alpha);
     }
     return vec4<f32>(sampled.rgb * alpha, alpha);
 }
 
-@group(0) @binding(0)
+@group(1) @binding(0)
 var layer_tex: texture_2d<f32>;
 
-@group(0) @binding(1)
+@group(1) @binding(1)
 var layer_sampler: sampler;
 
-@group(0) @binding(2)
+@group(1) @binding(2)
 var backdrop_orig_tex: texture_2d<f32>;
 
 struct LayerInstance {
-    @location(0) rect: vec4<f32>,      // physical px: x, y, w, h
-    @location(1) radii: vec4<f32>,     // 4-corner radii: tl, tr, br, bl (physical px)
-    @location(2) params: vec4<f32>,    // vp_w, vp_h, opacity, blur_step
-    @location(3) extra: vec4<f32>,     // dir_x, dir_y, texel_w, texel_h
-    @location(4) clip_rect: vec4<f32>, // ancestor rounded clip rect in physical px
-    @location(5) clip_info: vec2<f32>, // clip_radius, reserved
+    @location(0) rect: vec4<f32>,   // physical px: x, y, w, h
+    @location(1) radii: vec4<f32>,  // 4-corner radii: tl, tr, br, bl (physical px)
+    @location(2) params: vec4<f32>, // vp_w, vp_h, opacity, blur_step
+    @location(3) extra: vec4<f32>,  // dir_x, dir_y, texel_w, texel_h
 }
 
 struct LayerVertexOutput {
@@ -387,10 +439,8 @@ struct LayerVertexOutput {
     @location(1) local_pos: vec2<f32>,
     @location(2) size: vec2<f32>,
     @location(3) radii: vec4<f32>,
-    @location(4) params: vec4<f32>,    // opacity, blur_step, dir_x, dir_y
-    @location(5) texel: vec2<f32>,     // texel_w, texel_h
-    @location(6) clip_rect: vec4<f32>,
-    @location(7) clip_info: vec3<f32>, // physical_x, physical_y, clip_radius
+    @location(4) params: vec4<f32>, // opacity, blur_step, dir_x, dir_y
+    @location(5) texel: vec2<f32>,  // texel_w, texel_h
 }
 
 @vertex
@@ -420,8 +470,6 @@ fn vs_layer(
     out.radii = inst.radii;
     out.params = vec4<f32>(inst.params.z, inst.params.w, inst.extra.x, inst.extra.y);
     out.texel = inst.extra.zw;
-    out.clip_rect = inst.clip_rect;
-    out.clip_info = vec3<f32>(px.x, px.y, inst.clip_info.x);
     return out;
 }
 
@@ -444,7 +492,7 @@ fn fs_blur(in: LayerVertexOutput) -> @location(0) vec4<f32> {
 // Blits premultiplied offscreen layer multiplied by opacity and 4-corner rounded-rect clip.
 @fragment
 fn fs_composite(in: LayerVertexOutput) -> @location(0) vec4<f32> {
-    let clip_a = rounded_clip_alpha(in.clip_info.xy, in.clip_rect, in.clip_info.z);
+    let clip_a = evaluate_rounded_clips(in.clip_position.xy);
     if clip_a <= 0.0 {
         discard;
     }
@@ -466,7 +514,7 @@ fn fs_composite(in: LayerVertexOutput) -> @location(0) vec4<f32> {
 // Replaces backdrop inside 4-corner rounded rect with blurred snapshot, preserving edges.
 @fragment
 fn fs_backdrop(in: LayerVertexOutput) -> @location(0) vec4<f32> {
-    let clip_a = rounded_clip_alpha(in.clip_info.xy, in.clip_rect, in.clip_info.z);
+    let clip_a = evaluate_rounded_clips(in.clip_position.xy);
     let half_size = in.size * 0.5;
     let p = in.local_pos - half_size;
     let d = sd_rounded_box_4(p, half_size, in.radii);

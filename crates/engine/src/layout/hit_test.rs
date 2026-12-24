@@ -1,10 +1,12 @@
 use std::borrow::Cow;
 
-use ironside_core::geometry::{Point, Rect};
+use ironside_core::geometry::{Point, Rect, Transform};
+use ironside_core::style::{Overflow, Style};
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{WidgetKind, WidgetTree};
 
 use super::tree::LayoutTree;
+use super::tree::bounds::inverse_point_around_rect;
 
 /// Resolves a child's effective `z_index` (default `0`), unwrapping transparent `Component` nodes.
 pub(crate) fn widget_z_index(tree: &WidgetTree, id: WidgetId) -> i32 {
@@ -83,15 +85,36 @@ impl LayoutTree {
         scroll_for: impl Fn(WidgetId) -> (f32, f32),
     ) -> Option<WidgetId> {
         let widget = tree.get(overlay_id)?;
+        let geom = self.computed_entry(overlay_id)?.geometry;
+        let local_point = match widget
+            .style()
+            .and_then(|s| s.transform)
+            .filter(|t| *t != Transform::identity())
+        {
+            Some(t) => inverse_point_around_rect(geom.rect, t, point)?,
+            None => point,
+        };
+        let (child_clip, child_point) = resolve_child_clip_and_point(
+            overlay_id,
+            widget.style(),
+            geom.rect,
+            local_point,
+            None,
+            &scroll_for,
+        )?;
         for &child_id in children_ordered_by_z(tree, widget.children()).iter().rev() {
-            if let Some(hit) =
-                self.hit_test_node(tree, child_id, point, None, &scroll_for, tree.len())
-            {
+            if let Some(hit) = self.hit_test_node(
+                tree,
+                child_id,
+                child_point,
+                child_clip,
+                &scroll_for,
+                tree.len(),
+            ) {
                 return Some(hit);
             }
         }
-        let geom = self.computed_entry(overlay_id)?.geometry;
-        rect_contains_half_open(geom.rect, point).then_some(overlay_id)
+        rect_contains_half_open(geom.rect, local_point).then_some(overlay_id)
     }
 
     fn hit_test_node<F: Fn(WidgetId) -> (f32, f32)>(
@@ -99,7 +122,7 @@ impl LayoutTree {
         tree: &WidgetTree,
         id: WidgetId,
         point: Point<f32>,
-        clip: Option<Rect<f32>>,
+        clip: Option<ClipBounds>,
         scroll_for: &F,
         remaining_steps: usize,
     ) -> Option<WidgetId> {
@@ -123,8 +146,13 @@ impl LayoutTree {
                 let entry = self.computed_entry(id)?;
                 let geom = entry.geometry;
 
-                let overflow = widget.style().and_then(|s| s.overflow).unwrap_or_default();
-                let is_scroll = overflow.is_scrollable();
+                let overflow_x = widget
+                    .style()
+                    .map_or(Overflow::Visible, Style::effective_overflow_x);
+                let overflow_y = widget
+                    .style()
+                    .map_or(Overflow::Visible, Style::effective_overflow_y);
+                let is_scroll = overflow_x.is_scrollable() || overflow_y.is_scrollable();
 
                 // When not inside a scrolled coordinate space, fast-prune via subtree_bounds.
                 if !is_scroll
@@ -134,48 +162,156 @@ impl LayoutTree {
                     return None;
                 }
 
-                let (child_clip, child_point) = if overflow.clips_children() {
-                    let effective_clip = match clip {
-                        Some(parent_clip) => intersect_rects(parent_clip, geom.rect)?,
-                        None => geom.rect,
-                    };
-                    if !rect_contains_half_open(effective_clip, point) {
-                        return None;
+                if let Some(c) = clip
+                    && !c.contains(point)
+                {
+                    return None;
+                }
+
+                let (local_point, base_clip) = match widget
+                    .style()
+                    .and_then(|s| s.transform)
+                    .filter(|t| *t != Transform::identity())
+                {
+                    Some(t) => {
+                        // Ancestor clip was already verified in pre-transform coordinates above.
+                        let inv = inverse_point_around_rect(geom.rect, t, point)?;
+                        (inv, None)
                     }
-                    if is_scroll {
-                        let (sx, sy) = scroll_for(id);
-                        let shifted_clip = Rect::new(
-                            effective_clip.x + sx,
-                            effective_clip.y + sy,
-                            effective_clip.width,
-                            effective_clip.height,
-                        );
-                        (Some(shifted_clip), Point::new(point.x + sx, point.y + sy))
-                    } else {
-                        (Some(effective_clip), point)
-                    }
-                } else {
-                    (clip, point)
+                    None => (point, clip),
                 };
 
-                for &child_id in children_ordered_by_z(tree, widget.children()).iter().rev() {
-                    if let Some(hit) = self.hit_test_node(
-                        tree,
-                        child_id,
-                        child_point,
-                        child_clip,
-                        scroll_for,
-                        remaining_steps - 1,
-                    ) {
-                        return Some(hit);
+                if let Some((child_clip, child_point)) = resolve_child_clip_and_point(
+                    id,
+                    widget.style(),
+                    geom.rect,
+                    local_point,
+                    base_clip,
+                    scroll_for,
+                ) {
+                    for &child_id in children_ordered_by_z(tree, widget.children()).iter().rev() {
+                        if let Some(hit) = self.hit_test_node(
+                            tree,
+                            child_id,
+                            child_point,
+                            child_clip,
+                            scroll_for,
+                            remaining_steps - 1,
+                        ) {
+                            return Some(hit);
+                        }
                     }
                 }
 
-                let in_self = rect_contains_half_open(geom.rect, point);
-                let in_clip = clip.is_none_or(|c| rect_contains_half_open(c, point));
-                if in_self && in_clip { Some(id) } else { None }
+                rect_contains_half_open(geom.rect, local_point).then_some(id)
             }
         }
+    }
+}
+
+/// Half-open clip region `[min_x, max_x) × [min_y, max_y)` supporting independent X/Y axis clipping.
+#[derive(Debug, Clone, Copy)]
+struct ClipBounds {
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+}
+
+impl ClipBounds {
+    fn from_axes(rect: Rect<f32>, clip_x: bool, clip_y: bool) -> Option<Self> {
+        let (min_x, max_x) = if clip_x {
+            if rect.width <= 0.0 {
+                return None;
+            }
+            (rect.x, rect.x + rect.width)
+        } else {
+            (f32::NEG_INFINITY, f32::INFINITY)
+        };
+        let (min_y, max_y) = if clip_y {
+            if rect.height <= 0.0 {
+                return None;
+            }
+            (rect.y, rect.y + rect.height)
+        } else {
+            (f32::NEG_INFINITY, f32::INFINITY)
+        };
+        Some(Self {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        })
+    }
+
+    fn intersect(self, other: Self) -> Option<Self> {
+        let min_x = self.min_x.max(other.min_x);
+        let max_x = self.max_x.min(other.max_x);
+        let min_y = self.min_y.max(other.min_y);
+        let max_y = self.max_y.min(other.max_y);
+        (min_x < max_x && min_y < max_y).then_some(Self {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        })
+    }
+
+    fn translate(self, dx: f32, dy: f32) -> Self {
+        Self {
+            min_x: self.min_x + dx,
+            max_x: self.max_x + dx,
+            min_y: self.min_y + dy,
+            max_y: self.max_y + dy,
+        }
+    }
+
+    #[inline]
+    fn contains(self, point: Point<f32>) -> bool {
+        point.x >= self.min_x
+            && point.x < self.max_x
+            && point.y >= self.min_y
+            && point.y < self.max_y
+    }
+}
+
+fn resolve_child_clip_and_point<F: Fn(WidgetId) -> (f32, f32)>(
+    id: WidgetId,
+    style: Option<&Style>,
+    rect: Rect<f32>,
+    point: Point<f32>,
+    parent_clip: Option<ClipBounds>,
+    scroll_for: &F,
+) -> Option<(Option<ClipBounds>, Point<f32>)> {
+    let overflow_x = style.map_or(Overflow::Visible, Style::effective_overflow_x);
+    let overflow_y = style.map_or(Overflow::Visible, Style::effective_overflow_y);
+    let clip_x = overflow_x.clips_children();
+    let clip_y = overflow_y.clips_children();
+    if !clip_x && !clip_y {
+        return Some((parent_clip, point));
+    }
+
+    let node_clip = ClipBounds::from_axes(rect, clip_x, clip_y)?;
+    let effective_clip = match parent_clip {
+        Some(parent) => parent.intersect(node_clip)?,
+        None => node_clip,
+    };
+    if !effective_clip.contains(point) {
+        return None;
+    }
+
+    let scroll_x = overflow_x.is_scrollable();
+    let scroll_y = overflow_y.is_scrollable();
+    if scroll_x || scroll_y {
+        let (raw_sx, raw_sy) = scroll_for(id);
+        let sx = if scroll_x { raw_sx } else { 0.0 };
+        let sy = if scroll_y { raw_sy } else { 0.0 };
+        Some((
+            Some(effective_clip.translate(sx, sy)),
+            Point::new(point.x + sx, point.y + sy),
+        ))
+    } else {
+        Some((Some(effective_clip), point))
     }
 }
 
@@ -186,18 +322,4 @@ fn rect_contains_half_open(rect: Rect<f32>, point: Point<f32>) -> bool {
         && point.x < rect.x + rect.width
         && point.y >= rect.y
         && point.y < rect.y + rect.height
-}
-
-fn intersect_rects(a: Rect<f32>, b: Rect<f32>) -> Option<Rect<f32>> {
-    let left = a.x.max(b.x);
-    let top = a.y.max(b.y);
-    let right = (a.x + a.width).min(b.x + b.width);
-    let bottom = (a.y + a.height).min(b.y + b.height);
-    let width = right - left;
-    let height = bottom - top;
-    if width > 0.0 && height > 0.0 {
-        Some(Rect::new(left, top, width, height))
-    } else {
-        None
-    }
 }

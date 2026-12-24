@@ -1,6 +1,8 @@
 //! Overlay-backed production controls: [`Dialog`], [`Tooltip`], [`Popover`], and re-exported [`DropdownMenu`].
 
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use ironside_core::component::{
     BuildContext, Component, Event, EventPropagation, OverlaySpec, PointerEventKind, WidgetNode,
@@ -12,6 +14,7 @@ use ironside_core::style::{
     Border, BorderStyle, BoxShadow, Color, FlexAlign, FlexDirection, FlexLayout, FontWeight,
     LayoutMode, Style,
 };
+use ironside_engine::runtime::TooltipDelay;
 use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
@@ -164,11 +167,13 @@ impl Component for Dialog {
     }
 }
 
-/// Hover/focus-triggered [`Tooltip`] wrapping a trigger child node.
+/// Hover/focus-triggered [`Tooltip`] wrapping a trigger child node, governed by [`TooltipDelay`].
 pub struct Tooltip {
     text: String,
     child: NodeBuilder,
     visible: Signal<bool>,
+    delay: Duration,
+    delay_controller: Rc<RefCell<TooltipDelay>>,
     semantic_key: Option<SemanticKey>,
 }
 
@@ -177,16 +182,38 @@ impl Tooltip {
         text: impl Into<String>,
         child: impl Fn(&mut BuildContext) -> WidgetNode + 'static,
     ) -> Self {
+        let visible = Signal::new(false);
+        let delay = TooltipDelay::DEFAULT_DELAY;
+        let delay_controller = Rc::new(RefCell::new(TooltipDelay::new(delay, visible.clone())));
         Self {
             text: text.into(),
             child: Rc::new(child),
-            visible: Signal::new(false),
+            visible,
+            delay,
+            delay_controller,
             semantic_key: None,
         }
     }
 
+    /// Sets the hover delay before showing the tooltip (defaults to [`TooltipDelay::DEFAULT_DELAY`]).
+    pub fn delay(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self.delay_controller =
+            Rc::new(RefCell::new(TooltipDelay::new(delay, self.visible.clone())));
+        self
+    }
+
+    /// Sets the hover delay in milliseconds before showing the tooltip.
+    pub fn delay_ms(self, delay_ms: u64) -> Self {
+        self.delay(Duration::from_millis(delay_ms))
+    }
+
     pub fn visible_signal(mut self, visible: Signal<bool>) -> Self {
         self.visible = visible;
+        self.delay_controller = Rc::new(RefCell::new(TooltipDelay::new(
+            self.delay,
+            self.visible.clone(),
+        )));
         self
     }
 
@@ -198,22 +225,33 @@ impl Tooltip {
 
 impl Component for Tooltip {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+        let delay_ctrl = Rc::clone(&self.delay_controller);
         let vis = self.visible.clone();
         ctx.on_event(move |event| match event {
             Event::Pointer(p) if p.kind == PointerEventKind::Enter => {
-                vis.set(true);
+                delay_ctrl.borrow_mut().on_hover_enter_deferred();
                 EventPropagation::Continue
             }
-            Event::Pointer(p) if p.kind == PointerEventKind::Leave => {
-                vis.set(false);
+            Event::Pointer(p)
+                if matches!(
+                    p.kind,
+                    PointerEventKind::Leave | PointerEventKind::Down | PointerEventKind::Cancel
+                ) =>
+            {
+                delay_ctrl.borrow_mut().on_hover_leave_deferred();
                 EventPropagation::Continue
             }
             Event::Focus(f) => {
-                vis.set(f.focused);
+                if f.focused {
+                    delay_ctrl.borrow_mut().cancel_pending_deferred();
+                    vis.set(true);
+                } else {
+                    delay_ctrl.borrow_mut().on_hover_leave_deferred();
+                }
                 EventPropagation::Continue
             }
             Event::Dismiss(_) => {
-                vis.set(false);
+                delay_ctrl.borrow_mut().on_hover_leave_deferred();
                 EventPropagation::Continue
             }
             _ => EventPropagation::Continue,

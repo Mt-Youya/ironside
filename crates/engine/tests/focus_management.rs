@@ -228,17 +228,17 @@ impl Component for KeyRecordingControl {
         assert_eq!(ctx.is_focusable(), self.focusable);
         let label = self.label;
         let log = Rc::clone(&self.log);
-        ctx.on_event(move |event| {
-            match event {
-                Event::Focus(FocusEvent { focused, .. }) => {
-                    log.borrow_mut().push(format!("{label}:focus={focused}"));
-                }
-                Event::Keyboard(KeyboardEvent { key, .. }) => {
-                    log.borrow_mut().push(format!("{label}:key={key:?}"));
-                }
-                _ => {}
+        ctx.on_event(move |event| match event {
+            Event::Focus(FocusEvent { focused, .. }) => {
+                log.borrow_mut().push(format!("{label}:focus={focused}"));
+                EventPropagation::Stop
             }
-            EventPropagation::Stop
+            Event::Keyboard(KeyboardEvent { key: Key::Tab, .. }) => EventPropagation::Continue,
+            Event::Keyboard(KeyboardEvent { key, .. }) => {
+                log.borrow_mut().push(format!("{label}:key={key:?}"));
+                EventPropagation::Stop
+            }
+            _ => EventPropagation::Continue,
         });
 
         WidgetNode::container(vec![WidgetNode::text(self.label)])

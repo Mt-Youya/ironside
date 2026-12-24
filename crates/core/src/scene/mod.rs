@@ -37,4 +37,27 @@ mod tests {
         assert_eq!(c.b, 0);
         assert_eq!(c.a, 255);
     }
+
+    #[test]
+    fn test_sparse_path_fills_and_push_filled_path() {
+        use crate::geometry::Point;
+
+        let mut scene = RenderScene::new();
+        let ops = vec![
+            PathOp::MoveTo(Point::new(0.0, 0.0)),
+            PathOp::LineTo(Point::new(10.0, 0.0)),
+            PathOp::LineTo(Point::new(10.0, 10.0)),
+            PathOp::ClosePath,
+        ];
+        let fill = Color::rgb(40, 180, 90);
+        let stroke = Color::rgb(20, 20, 20);
+        let idx = scene.push_filled_path(ops.clone(), Some(fill), stroke, 2.0);
+        assert_eq!(scene.path_fill_for(idx), Some(fill));
+
+        let stroke_only_idx = scene.push_filled_path(ops, None, stroke, 1.5);
+        assert_eq!(scene.path_fill_for(stroke_only_idx), None);
+
+        scene.set_path_fill(idx, Color::transparent());
+        assert_eq!(scene.path_fill_for(idx), None);
+    }
 }

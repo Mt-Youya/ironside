@@ -7,6 +7,11 @@ mod mcp;
 mod semantic;
 mod sse;
 
+#[cfg(feature = "mcp")]
+pub use mcp::{
+    HEADER_MCP_METHOD, HEADER_MCP_NAME, HEADER_MCP_PROTOCOL_VERSION, HEADER_MCP_SESSION_ID,
+};
+
 use std::time::Instant;
 
 use axum::Router;
@@ -79,7 +84,12 @@ pub(super) fn assemble_router(state: GatewayState) -> Router {
         .route("/v1/action-log", get(governance::export_action_log))
         .route("/v1/events", get(sse::stream_events));
     #[cfg(feature = "mcp")]
-    let router = router.route("/mcp", post(mcp::handle_mcp));
+    let router = router.route(
+        "/mcp",
+        post(mcp::handle_mcp_post)
+            .get(mcp::handle_mcp_get)
+            .delete(mcp::handle_mcp_delete),
+    );
     router
         .fallback(not_found_fallback)
         .layer(DefaultBodyLimit::disable())

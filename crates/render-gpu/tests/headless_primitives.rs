@@ -347,9 +347,11 @@ fn headless_gpu_renders_radial_gradient_center_to_corner() {
         center[0] > 235 && center[2] < 45 && center[3] == 255,
         "radial center should match start red: {center:?}"
     );
+    // At pixel (11,11) inside (10..90)^2, normalized radius t ≈ 0.9625; in linear sRGB space
+    // R = srgb(lerp(1.0, linear(20/255), 0.9625)) ≈ 59 and B ≈ 251.
     assert!(
-        corner[2] > 220 && corner[0] < 55 && corner[3] == 255,
-        "radial corner should match end blue: {corner:?}"
+        corner[2] > 240 && corner[0].abs_diff(59) <= 6 && corner[3] == 255,
+        "radial corner should match linear-light blend near end blue: {corner:?}"
     );
     assert_eq!(outside, [0, 0, 0, 0], "outside radial rect must stay clear");
 }
@@ -498,19 +500,20 @@ fn headless_gpu_push_layer_backdrop_blur_smooths_high_contrast_stripes() {
         "unblurred white stripe",
     );
 
-    // Inside the blurred panel: stripes smooth into mid-gray (~100..155) regardless of stripe phase.
+    // Inside the blurred panel: 50/50 black & white stripes average to 0.5 linear light,
+    // which encodes in sRGB as linear_to_srgb(0.5) ≈ 188 (not nonlinear 128).
     let blurred_on_black = frame.pixel(57, 40);
     let blurred_on_white = frame.pixel(61, 40);
     assert!(
-        (80..=175).contains(&blurred_on_black[0]),
-        "blurred black stripe should smooth into mid-gray: {blurred_on_black:?}"
+        (165..=210).contains(&blurred_on_black[0]),
+        "blurred black stripe should converge to linear-light 50% gray (~188 sRGB): {blurred_on_black:?}"
     );
     assert!(
-        (80..=175).contains(&blurred_on_white[0]),
-        "blurred white stripe should smooth into mid-gray: {blurred_on_white:?}"
+        (165..=210).contains(&blurred_on_white[0]),
+        "blurred white stripe should converge to linear-light 50% gray (~188 sRGB): {blurred_on_white:?}"
     );
     assert!(
-        blurred_on_black[0].abs_diff(blurred_on_white[0]) < 45,
+        blurred_on_black[0].abs_diff(blurred_on_white[0]) < 30,
         "blurred adjacent stripes should converge in luminance: black={blurred_on_black:?} white={blurred_on_white:?}"
     );
 }
@@ -552,5 +555,202 @@ fn headless_gpu_msaa_4x_renders_antialiased_rounded_box() {
     assert!(
         has_aa_pixel,
         "expected anti-aliased rounded corner edge under 4x MSAA"
+    );
+}
+
+#[test]
+fn headless_gpu_uses_srgb_target_and_blends_in_linear_light() {
+    use ironside_core::style::LinearGradient;
+
+    let mut renderer = GpuRenderer::new_headless().expect("headless GPU");
+    assert!(
+        renderer.texture_format().is_srgb(),
+        "headless renderer must use an sRGB render target, got {:?}",
+        renderer.texture_format()
+    );
+
+    // Upload an opaque mid-tone image and a 50%-alpha white image to verify zero double-gamma.
+    let opaque_mid: Vec<u8> = [128u8, 64, 192, 255].repeat(16);
+    renderer
+        .upload_rgba_texture(ImageId::new(501), 4, 4, &opaque_mid)
+        .expect("upload opaque mid");
+    let half_white: Vec<u8> = [255u8, 255, 255, 128].repeat(16);
+    renderer
+        .upload_rgba_texture(ImageId::new(502), 4, 4, &half_white)
+        .expect("upload half white");
+
+    let mut scene = RenderScene::new();
+    // 1. Black backdrop + 50% white rect -> linear 0.5 -> sRGB ~188 (nonlinear would wrongly give ~128).
+    scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(0.0, 0.0, 120.0, 40.0),
+        color: Color::black(),
+        corner_radius: 0.0,
+        border: None,
+    });
+    let half_rect = scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(5.0, 5.0, 30.0, 30.0),
+        color: Color::white(),
+        corner_radius: 0.0,
+        border: None,
+    });
+    scene.set_opacity(half_rect, 0.5);
+
+    // 2. Half-white image over black backdrop -> also linear 0.5 -> sRGB ~188.
+    scene.add_draw_call(DrawCall::Image {
+        rect: Rect::new(45.0, 5.0, 30.0, 30.0),
+        image_id: ImageId::new(502),
+        alt_text: None,
+    });
+
+    // 3. Opaque mid-tone image -> exact sRGB roundtrip [128, 64, 192, 255] with no gamma washout.
+    scene.add_draw_call(DrawCall::Image {
+        rect: Rect::new(85.0, 5.0, 30.0, 30.0),
+        image_id: ImageId::new(501),
+        alt_text: None,
+    });
+
+    // 4. Red -> Green horizontal linear gradient: midpoint (0.5, 0.5, 0.0) in linear light -> (~188, ~188, 0).
+    scene.add_draw_call(DrawCall::GradientRect {
+        rect: Rect::new(0.0, 50.0, 120.0, 30.0),
+        gradient: LinearGradient {
+            angle_deg: 90.0,
+            start: Color::rgb(255, 0, 0),
+            end: Color::rgb(0, 255, 0),
+        },
+        corner_radius: 0.0,
+    });
+
+    let frame = renderer
+        .render_to_rgba(&scene, Size::new(120.0, 90.0), 1.0)
+        .expect("render sRGB linear-light scene");
+
+    assert_rgba_near(
+        frame.pixel(20, 20),
+        [188, 188, 188, 255],
+        3,
+        "50% white rect over black in linear sRGB",
+    );
+    assert_rgba_near(
+        frame.pixel(60, 20),
+        [188, 188, 188, 255],
+        3,
+        "50% white image over black in linear sRGB",
+    );
+    assert_rgba_near(
+        frame.pixel(100, 20),
+        [128, 64, 192, 255],
+        2,
+        "opaque sRGB image roundtrip without double-gamma",
+    );
+    assert_rgba_near(
+        frame.pixel(60, 65),
+        [188, 188, 0, 255],
+        5,
+        "red-to-green gradient midpoint in linear light",
+    );
+}
+
+#[test]
+fn headless_gpu_intersects_nested_rounded_clips_with_independent_four_corner_radii() {
+    use ironside_core::style::CornerRadii;
+
+    let mut renderer = GpuRenderer::new_headless().expect("headless GPU");
+    let mut scene = RenderScene::new();
+
+    // Outer clip: rounded ONLY at top-left (30px).
+    let outer_idx = scene.add_draw_call(DrawCall::PushClip(Clip {
+        rect: Rect::new(10.0, 10.0, 100.0, 100.0),
+        corner_radius: 0.0,
+    }));
+    scene.set_corner_radii(
+        outer_idx,
+        CornerRadii {
+            top_left: 30.0,
+            top_right: 0.0,
+            bottom_right: 0.0,
+            bottom_left: 0.0,
+        },
+    );
+
+    // Intermediate rectangular clip: must NOT clobber the parent's rounded top-left clip!
+    scene.add_draw_call(DrawCall::PushClip(Clip {
+        rect: Rect::new(10.0, 10.0, 100.0, 100.0),
+        corner_radius: 0.0,
+    }));
+
+    // Inner clip: rounded ONLY at bottom-right (30px).
+    let inner_idx = scene.add_draw_call(DrawCall::PushClip(Clip {
+        rect: Rect::new(10.0, 10.0, 100.0, 100.0),
+        corner_radius: 0.0,
+    }));
+    scene.set_corner_radii(
+        inner_idx,
+        CornerRadii {
+            top_left: 0.0,
+            top_right: 0.0,
+            bottom_right: 30.0,
+            bottom_left: 0.0,
+        },
+    );
+
+    scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(10.0, 10.0, 100.0, 100.0),
+        color: Color::rgb(40, 210, 220),
+        corner_radius: 0.0,
+        border: None,
+    });
+    scene.add_draw_call(DrawCall::PopClip);
+    scene.add_draw_call(DrawCall::PopClip);
+
+    // Back under outer-only clip: draw a small red marker in bottom-right to prove inner clip popped
+    // while outer top-left clip remains active.
+    scene.add_draw_call(DrawCall::Rectangle {
+        rect: Rect::new(98.0, 98.0, 12.0, 12.0),
+        color: Color::rgb(230, 50, 50),
+        corner_radius: 0.0,
+        border: None,
+    });
+    scene.add_draw_call(DrawCall::PopClip);
+
+    let frame = renderer
+        .render_to_rgba(&scene, Size::new(120.0, 120.0), 1.0)
+        .expect("render nested rounded clips");
+
+    assert_rgba_near(
+        frame.pixel(60, 60),
+        [40, 210, 220, 255],
+        2,
+        "nested interior",
+    );
+    assert_eq!(
+        frame.pixel(14, 14)[3],
+        0,
+        "outer rounded top-left clip must survive nested rectangular + inner rounded clips"
+    );
+    // Inside inner clip, cyan was cut at (105, 105) and then red marker drew there after inner PopClip!
+    assert_rgba_near(
+        frame.pixel(105, 105),
+        [230, 50, 50, 255],
+        2,
+        "bottom-right restored after inner PopClip",
+    );
+    // Just outside the red marker (96, 106) is still inside the inner bottom-right rounded cut:
+    // dist from bottom-right corner circle center (80, 80) to (96, 106) = sqrt(16^2+26^2) ≈ 30.53 > 30.
+    assert_eq!(
+        frame.pixel(96, 106)[3],
+        0,
+        "inner bottom-right rounded clip must cut cyan child"
+    );
+    assert_rgba_near(
+        frame.pixel(106, 14),
+        [40, 210, 220, 255],
+        2,
+        "unrounded top-right corner stays sharp",
+    );
+    assert_rgba_near(
+        frame.pixel(14, 106),
+        [40, 210, 220, 255],
+        2,
+        "unrounded bottom-left corner stays sharp",
     );
 }

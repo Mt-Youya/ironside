@@ -2,7 +2,7 @@ use ironside_core::geometry::{Point, Rect};
 use ironside_core::scene::PathOp;
 use ironside_core::semantic::{VectorGraphicData, VectorPrimitive};
 use ironside_core::style::Color;
-use tiny_skia::{Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use super::path_parse::{parse_svg_path, path_ops_to_skia_path};
 use super::shapes::{build_poly_path, build_rect_path, draw_path};
@@ -361,59 +361,72 @@ pub(crate) fn rasterize_primitives_segment(
 
 pub(crate) fn rasterize_draw_call_path(
     ops: &[PathOp],
-    color: Color,
+    fill_color: Option<Color>,
+    stroke_color: Color,
     stroke_width: f32,
     scale: f32,
-    target_w: u32,
-    target_h: u32,
 ) -> Option<(Rect<f32>, Pixmap)> {
-    if ops.is_empty()
-        || color.a == 0
-        || !stroke_width.is_finite()
-        || stroke_width <= 0.0
-        || !scale.is_finite()
-        || scale <= 0.0
-    {
+    let fill = fill_color.filter(|c| c.a > 0);
+    let has_stroke = stroke_color.a > 0 && stroke_width.is_finite() && stroke_width > 0.0;
+    if ops.is_empty() || (fill.is_none() && !has_stroke) || !scale.is_finite() || scale <= 0.0 {
         return None;
     }
 
     let path = path_ops_to_skia_path(ops)?;
     let bounds = path.bounds();
-    let pad = stroke_width.ceil() + 2.0;
-    let max_logical_w = target_w as f32 / scale;
-    let max_logical_h = target_h as f32 / scale;
-
-    let min_x = (bounds.left() - pad).clamp(0.0, max_logical_w);
-    let min_y = (bounds.top() - pad).clamp(0.0, max_logical_h);
-    let max_x = (bounds.right() + pad).clamp(0.0, max_logical_w);
-    let max_y = (bounds.bottom() + pad).clamp(0.0, max_logical_h);
-
-    let logical_w = max_x - min_x;
-    let logical_h = max_y - min_y;
-    if logical_w <= 0.0 || logical_h <= 0.0 {
+    if ![bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
+        .iter()
+        .all(|v| v.is_finite())
+    {
         return None;
     }
 
-    let phys_w = (logical_w * scale)
-        .round()
-        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
-    let phys_h = (logical_h * scale)
-        .round()
-        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let pad = if has_stroke {
+        stroke_width.ceil() + 2.0
+    } else {
+        2.0
+    };
+    let min_x = (bounds.left() - pad).floor();
+    let min_y = (bounds.top() - pad).floor();
+    let max_x = (bounds.right() + pad).ceil();
+    let max_y = (bounds.bottom() + pad).ceil();
+
+    let logical_w = max_x - min_x;
+    let logical_h = max_y - min_y;
+    if !logical_w.is_finite() || !logical_h.is_finite() || logical_w <= 0.0 || logical_h <= 0.0 {
+        return None;
+    }
+
+    let phys_w = (logical_w * scale).ceil().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let phys_h = (logical_h * scale).ceil().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
     let mut pixmap = Pixmap::new(phys_w, phys_h)?;
 
     let sx = phys_w as f32 / logical_w;
     let sy = phys_h as f32 / logical_h;
     let transform = Transform::from_scale(sx, sy).pre_translate(-min_x, -min_y);
 
-    let mut paint = Paint::default();
-    paint.set_color_rgba8(color.r, color.g, color.b, color.a);
-    paint.anti_alias = true;
-    let stroke = Stroke {
-        width: stroke_width,
-        ..Stroke::default()
-    };
-    pixmap.stroke_path(&path, &paint, &stroke, transform, None);
+    if let Some(fc) = fill {
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(fc.r, fc.g, fc.b, fc.a);
+        paint.anti_alias = true;
+        pixmap.fill_path(&path, &paint, FillRule::Winding, transform, None);
+    }
+
+    if has_stroke {
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(
+            stroke_color.r,
+            stroke_color.g,
+            stroke_color.b,
+            stroke_color.a,
+        );
+        paint.anti_alias = true;
+        let stroke = Stroke {
+            width: stroke_width,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&path, &paint, &stroke, transform, None);
+    }
 
     Some((Rect::new(min_x, min_y, logical_w, logical_h), pixmap))
 }

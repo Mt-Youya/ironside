@@ -16,11 +16,11 @@ use std::path::PathBuf;
 
 use ironside_core::types::Error;
 
-#[cfg(feature = "a11y-accesskit")]
-pub use a11y::{
-    AccessKitAdapterEvent, WinitAccessKitAdapter, from_accesskit_action, to_accesskit_update,
-};
+#[cfg(all(feature = "a11y-accesskit", feature = "winit-host"))]
+pub use a11y::{AccessKitAdapterEvent, WinitAccessKitAdapter};
 pub use a11y::{AccessibilityHost, MockAccessibilityHost};
+#[cfg(feature = "a11y-accesskit")]
+pub use a11y::{from_accesskit_action, to_accesskit_update};
 #[cfg(all(
     feature = "desktop-menus",
     any(target_os = "macos", target_os = "windows")
@@ -38,9 +38,11 @@ pub use desktop_services::{
 pub use desktop_services::{build_tray_icon, build_tray_icon_builder};
 pub use drop::{NativeDropBackend, classify_dropped_text, decode_uri_list};
 pub use raw_window_handle;
+#[cfg(feature = "winit-host")]
+pub use window_control::apply_taskbar_progress;
 pub use window_control::{
     TaskbarProgressState, WebWindowController, WindowControlError, WindowController,
-    WinitWindowController, apply_taskbar_progress,
+    WinitWindowController,
 };
 
 pub use native_island::{
@@ -224,6 +226,7 @@ pub enum LifecycleEvent {
     MemoryWarning,
 }
 
+#[cfg(feature = "winit-host")]
 pub fn map_winit_mouse_button(button: winit::event::MouseButton) -> Option<PointerButton> {
     match button {
         winit::event::MouseButton::Left => Some(PointerButton::Left),
@@ -233,6 +236,7 @@ pub fn map_winit_mouse_button(button: winit::event::MouseButton) -> Option<Point
     }
 }
 
+#[cfg(feature = "winit-host")]
 pub fn map_winit_modifiers(state: winit::keyboard::ModifiersState) -> Modifiers {
     Modifiers {
         shift: state.shift_key(),
@@ -255,6 +259,7 @@ mod tests {
         assert!(!m.meta);
     }
 
+    #[cfg(feature = "winit-host")]
     #[test]
     fn test_winit_mappers() {
         assert_eq!(

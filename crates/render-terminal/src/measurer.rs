@@ -3,7 +3,8 @@
 use ironside_core::geometry::Size;
 use ironside_core::style::Style;
 use ironside_engine::layout::TextMeasurer;
-use unicode_width::UnicodeWidthChar;
+
+use crate::cell::{display_width, graphemes};
 
 /// Cell-based [`TextMeasurer`] using `unicode-width` (1 column narrow, 2 columns wide, 1 unit per line).
 ///
@@ -49,36 +50,33 @@ impl TextMeasurer for TerminalTextMeasurer {
 }
 
 fn line_display_width(line: &str) -> usize {
-    line.chars()
-        .map(|ch| UnicodeWidthChar::width(ch).unwrap_or(0))
-        .sum()
+    display_width(line)
 }
 
 fn wrap_line_by_width(line: &str, max_cols: usize) -> (usize, usize) {
     let mut lines: usize = 0;
     let mut max_line_cols: usize = 0;
     let mut current_cols: usize = 0;
-    let mut has_visible_char = false;
+    let mut has_visible_cluster = false;
 
-    for ch in line.chars() {
-        let char_width = UnicodeWidthChar::width(ch).unwrap_or(0);
-        if char_width == 0 {
+    for cluster in graphemes(line) {
+        if cluster.width == 0 {
             continue;
         }
-        has_visible_char = true;
+        has_visible_cluster = true;
 
         if current_cols == 0 {
-            current_cols = char_width;
-        } else if current_cols.saturating_add(char_width) <= max_cols {
-            current_cols += char_width;
+            current_cols = cluster.width;
+        } else if current_cols.saturating_add(cluster.width) <= max_cols {
+            current_cols += cluster.width;
         } else {
             lines += 1;
             max_line_cols = max_line_cols.max(current_cols);
-            current_cols = char_width;
+            current_cols = cluster.width;
         }
     }
 
-    if !has_visible_char {
+    if !has_visible_cluster {
         return (1, 0);
     }
 
@@ -192,6 +190,32 @@ mod tests {
         assert_eq!(
             tree.geometry(ascii_text).unwrap().rect,
             Rect::new(0.0, 2.0, 4.0, 1.0)
+        );
+    }
+
+    #[test]
+    fn measures_and_wraps_flag_vs16_vs15_and_zwj_grapheme_clusters_consistently() {
+        let measurer = TerminalTextMeasurer;
+        assert_eq!(measurer.measure("🇺🇸", None, None), Size::new(2.0, 1.0));
+        assert_eq!(measurer.measure("🇺🇸🇨🇳", None, None), Size::new(4.0, 1.0));
+        assert_eq!(measurer.measure("❤️", None, None), Size::new(2.0, 1.0));
+        assert_eq!(
+            measurer.measure("❤\u{FE0E}", None, None),
+            Size::new(1.0, 1.0)
+        );
+        assert_eq!(measurer.measure("👨‍👩‍👧‍👦", None, None), Size::new(2.0, 1.0));
+        assert_eq!(measurer.measure("👩🏽‍💻", None, None), Size::new(2.0, 1.0));
+        assert_eq!(measurer.measure("👍🏽", None, None), Size::new(2.0, 1.0));
+
+        // 3 columns fits 1 flag (2 cols) on line 1, then second flag (2 cols) wraps to line 2.
+        assert_eq!(
+            measurer.measure("🇺🇸🇨🇳", None, Some(3.0)),
+            Size::new(2.0, 2.0)
+        );
+        // "A❤️B": A(1) + ❤️(2) = 3 cols on line 1, B(1) on line 2.
+        assert_eq!(
+            measurer.measure("A❤️B", None, Some(3.0)),
+            Size::new(3.0, 2.0)
         );
     }
 }

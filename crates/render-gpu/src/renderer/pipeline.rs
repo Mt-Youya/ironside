@@ -1,7 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use ironside_core::geometry::Rect;
 use ironside_core::scene::ImageId;
-use ironside_core::style::Color;
 use ironside_core::types::Error;
 
 pub(super) const RECT_MODE_SOLID: f32 = 0.0;
@@ -19,19 +18,17 @@ pub(super) struct RectInstance {
     pub(super) radii: [f32; 4],
     pub(super) params: [f32; 4],
     pub(super) extra: [f32; 4],
-    pub(super) clip_rect: [f32; 4],
 }
 
 impl RectInstance {
     pub(super) fn layout() -> wgpu::VertexBufferLayout<'static> {
-        const ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+        const ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
             0 => Float32x4,
             1 => Float32x4,
             2 => Float32x4,
             3 => Float32x4,
             4 => Float32x4,
             5 => Float32x4,
-            6 => Float32x4,
         ];
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<RectInstance>() as wgpu::BufferAddress,
@@ -114,17 +111,20 @@ impl ScissorRect {
 pub(super) enum DrawBatch {
     Rects {
         scissor: ScissorRect,
+        clip_slot: u32,
         start: u32,
         count: u32,
     },
     Glyphs {
         scissor: ScissorRect,
+        clip_slot: u32,
         page: usize,
         start: u32,
         count: u32,
     },
     Images {
         scissor: ScissorRect,
+        clip_slot: u32,
         image_id: ImageId,
         start: u32,
         count: u32,
@@ -149,21 +149,6 @@ pub(super) fn upload_vertex_slice<T: Pod>(
     });
     queue.write_buffer(&buf, 0, raw);
     Some(buf)
-}
-
-pub(super) fn color_to_f32(color: Color) -> [f32; 4] {
-    [
-        f32::from(color.r) / 255.0,
-        f32::from(color.g) / 255.0,
-        f32::from(color.b) / 255.0,
-        f32::from(color.a) / 255.0,
-    ]
-}
-
-pub(super) fn color_to_f32_with_opacity(color: Color, opacity: f32) -> [f32; 4] {
-    let mut c = color_to_f32(color);
-    c[3] *= opacity.clamp(0.0, 1.0);
-    c
 }
 
 pub(super) async fn request_adapter(
@@ -217,12 +202,13 @@ pub(super) fn create_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule 
 pub(super) fn create_rect_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
+    clip_bgl: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
     sample_count: u32,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("ironside-rect-pipeline-layout"),
-        bind_group_layouts: &[],
+        bind_group_layouts: &[clip_bgl],
         push_constant_ranges: &[],
     });
 

@@ -87,3 +87,9 @@ fn paused_renderer_skips_surface_submission_without_error() {
     );
     assert!(renderer.surface_lifecycle().needs_full_redraw());
 }
+
+#[test]
+fn headless_gpu_rejects_invalid_msaa_sample_count() {
+    assert!(GpuRenderer::new_headless_msaa(2).is_err());
+    assert!(GpuRenderer::new_headless_msaa(8).is_err());
+}

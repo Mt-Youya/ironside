@@ -193,6 +193,7 @@ struct GpuTextureEntry {
 }
 
 pub(crate) struct ImagePipelineState {
+    is_srgb: bool,
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -203,6 +204,7 @@ impl ImagePipelineState {
     pub(crate) fn new(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
+        clip_bgl: &wgpu::BindGroupLayout,
         target_format: wgpu::TextureFormat,
         sample_count: u32,
     ) -> Self {
@@ -241,7 +243,7 @@ impl ImagePipelineState {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ironside-image-pipeline-layout"),
-            bind_group_layouts: &[&bind_group_layout],
+            bind_group_layouts: &[clip_bgl, &bind_group_layout],
             push_constant_ranges: &[],
         });
 
@@ -278,6 +280,7 @@ impl ImagePipelineState {
         });
 
         Self {
+            is_srgb: target_format.is_srgb(),
             pipeline,
             bind_group_layout,
             sampler,
@@ -317,12 +320,17 @@ impl ImagePipelineState {
         if let Some(existing) = self.cache.get_mut_and_touch(id)
             && existing.width == width
             && existing.height == height
+            && existing.premultiplied == premultiplied
         {
-            existing.premultiplied = premultiplied;
             write_rgba_texture(queue, &existing.texture, width, height, rgba);
             return Ok(Vec::new());
         }
 
+        let texture_format = if self.is_srgb && !premultiplied {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ironside-rgba-texture"),
             size: wgpu::Extent3d {
@@ -333,7 +341,7 @@ impl ImagePipelineState {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: texture_format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });

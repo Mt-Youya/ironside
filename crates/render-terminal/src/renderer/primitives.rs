@@ -1,4 +1,4 @@
-use ironside_core::geometry::Rect;
+use ironside_core::geometry::{Point, Rect, Transform};
 use ironside_core::style::{Border, BorderStyle, Color, LinearGradient};
 
 use crate::cell::CellRect;
@@ -178,4 +178,42 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
         lerp_u8(a.b, b.b),
         lerp_u8(a.a, b.a),
     )
+}
+
+pub(super) fn translate_rect(rect: Rect<f32>, transform: Option<Transform>) -> Rect<f32> {
+    let Some(t) = transform else {
+        return rect;
+    };
+    if !t.e.is_finite() || !t.f.is_finite() {
+        return rect;
+    }
+    Rect::new(rect.x + t.e, rect.y + t.f, rect.width, rect.height)
+}
+
+pub(super) fn translate_point(point: Point<f32>, transform: Option<Transform>) -> Point<f32> {
+    let Some(t) = transform else {
+        return point;
+    };
+    if !t.e.is_finite() || !t.f.is_finite() {
+        return point;
+    }
+    Point::new(point.x + t.e, point.y + t.f)
+}
+
+pub(super) fn apply_opacity(color: Color, opacity: f32) -> Color {
+    if (opacity - 1.0).abs() <= f32::EPSILON {
+        return color;
+    }
+    let scaled_a = (f32::from(color.a) * opacity.clamp(0.0, 1.0))
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    Color::rgba(color.r, color.g, color.b, scaled_a)
+}
+
+pub(super) fn sanitize_opacity(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
 }

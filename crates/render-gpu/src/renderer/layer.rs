@@ -12,19 +12,15 @@ pub(super) struct LayerInstance {
     pub(super) radii: [f32; 4],
     pub(super) params: [f32; 4],
     pub(super) extra: [f32; 4],
-    pub(super) clip_rect: [f32; 4],
-    pub(super) clip_info: [f32; 2],
 }
 
 impl LayerInstance {
     pub(super) fn layout() -> wgpu::VertexBufferLayout<'static> {
-        const ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+        const ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
             0 => Float32x4,
             1 => Float32x4,
             2 => Float32x4,
             3 => Float32x4,
-            4 => Float32x4,
-            5 => Float32x2,
         ];
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<LayerInstance>() as wgpu::BufferAddress,
@@ -73,6 +69,7 @@ impl LayerPipelineState {
     pub(super) fn new(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
+        clip_bgl: &wgpu::BindGroupLayout,
         target_format: wgpu::TextureFormat,
         sample_count: u32,
     ) -> Self {
@@ -115,12 +112,12 @@ impl LayerPipelineState {
 
         let layer_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ironside-layer-pl"),
-            bind_group_layouts: &[&layer_bgl],
+            bind_group_layouts: &[clip_bgl, &layer_bgl],
             push_constant_ranges: &[],
         });
         let backdrop_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ironside-backdrop-pl"),
-            bind_group_layouts: &[&backdrop_bgl],
+            bind_group_layouts: &[clip_bgl, &backdrop_bgl],
             push_constant_ranges: &[],
         });
 
@@ -341,6 +338,8 @@ impl LayerPipelineState {
         blur_px: f32,
         instance: LayerInstance,
         scissor: ScissorRect,
+        clip_bg: &wgpu::BindGroup,
+        clip_offset: u32,
     ) {
         self.ensure_blur_scratch(device, width, height);
         let (dst_view, dst_resolve) = match &self.main_msaa {
@@ -363,6 +362,8 @@ impl LayerPipelineState {
             blur_px,
             instance,
             scissor,
+            clip_bg,
+            clip_offset,
         );
     }
 
@@ -378,6 +379,8 @@ impl LayerPipelineState {
         blur_px: f32,
         instance: LayerInstance,
         scissor: ScissorRect,
+        clip_bg: &wgpu::BindGroup,
+        clip_offset: u32,
     ) {
         self.ensure_blur_scratch(device, width, height);
         let slot = &self.layer_pool[slot_idx];
@@ -401,6 +404,8 @@ impl LayerPipelineState {
             blur_px,
             instance,
             scissor,
+            clip_bg,
+            clip_offset,
         );
     }
 
@@ -416,6 +421,8 @@ impl LayerPipelineState {
         load_op: wgpu::LoadOp<wgpu::Color>,
         instance: LayerInstance,
         scissor: ScissorRect,
+        clip_bg: &wgpu::BindGroup,
+        clip_offset: u32,
     ) {
         let Some(buf) = upload_vertex_slice(device, queue, "ironside-composite-inst", &[instance])
         else {
@@ -437,7 +444,8 @@ impl LayerPipelineState {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.composite_pipeline);
-        pass.set_bind_group(0, &self.layer_pool[pool_idx].resolved.bind_group, &[]);
+        pass.set_bind_group(0, clip_bg, &[clip_offset]);
+        pass.set_bind_group(1, &self.layer_pool[pool_idx].resolved.bind_group, &[]);
         pass.set_vertex_buffer(0, buf.slice(..));
         pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
         pass.draw(0..6, 0..1);

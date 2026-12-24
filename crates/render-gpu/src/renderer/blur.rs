@@ -28,6 +28,8 @@ pub(super) fn encode_backdrop_passes(
     blur_px: f32,
     instance: LayerInstance,
     scissor: ScissorRect,
+    clip_bg: &wgpu::BindGroup,
+    clip_offset: u32,
 ) {
     encoder.copy_texture_to_texture(
         wgpu::TexelCopyTextureInfo {
@@ -70,6 +72,7 @@ pub(super) fn encode_backdrop_passes(
             queue,
             encoder,
             blur_pipeline,
+            clip_bg,
             h_src_bg,
             &scratch.tmp.view,
             full_rect,
@@ -83,6 +86,7 @@ pub(super) fn encode_backdrop_passes(
             queue,
             encoder,
             blur_pipeline,
+            clip_bg,
             &scratch.tmp.bind_group,
             &scratch.out.view,
             full_rect,
@@ -113,7 +117,8 @@ pub(super) fn encode_backdrop_passes(
         occlusion_query_set: None,
     });
     pass.set_pipeline(backdrop_pipeline);
-    pass.set_bind_group(0, &scratch.backdrop_bg, &[]);
+    pass.set_bind_group(0, clip_bg, &[clip_offset]);
+    pass.set_bind_group(1, &scratch.backdrop_bg, &[]);
     pass.set_vertex_buffer(0, buf.slice(..));
     pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
     pass.draw(0..6, 0..1);
@@ -125,6 +130,7 @@ fn run_blur_pass(
     queue: &wgpu::Queue,
     encoder: &mut wgpu::CommandEncoder,
     pipeline: &wgpu::RenderPipeline,
+    clip_bg: &wgpu::BindGroup,
     src_bg: &wgpu::BindGroup,
     dst_view: &wgpu::TextureView,
     full_rect: [f32; 4],
@@ -138,8 +144,6 @@ fn run_blur_pass(
         radii: [0.0; 4],
         params: [viewport[0], viewport[1], 1.0, step],
         extra: [dir[0], dir[1], texel[0], texel[1]],
-        clip_rect: full_rect,
-        clip_info: [0.0, 0.0],
     };
     let Some(buf) = upload_vertex_slice(device, queue, "ironside-blur-inst", &[inst]) else {
         return;
@@ -160,7 +164,8 @@ fn run_blur_pass(
         occlusion_query_set: None,
     });
     pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, src_bg, &[]);
+    pass.set_bind_group(0, clip_bg, &[0]);
+    pass.set_bind_group(1, src_bg, &[]);
     pass.set_vertex_buffer(0, buf.slice(..));
     pass.draw(0..6, 0..1);
 }

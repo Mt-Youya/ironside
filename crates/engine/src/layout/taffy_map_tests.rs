@@ -1,11 +1,14 @@
 use ironside_core::geometry::{Insets, Size};
 use ironside_core::style::{
-    FlexAlign, FlexDirection, FlexLayout, FlexWrap, LayoutMode, StackAlign, Style,
+    Border, BorderSides, BorderStyle, Color, FlexAlign, FlexDirection, FlexLayout, FlexWrap,
+    GridLayout, GridTrack, GridTrackMax, LayoutDirection, LayoutMode, MarginAuto, Overflow,
+    StackAlign, Style,
 };
 
 use super::geometry::Constraints;
 use super::taffy_map::{
     map_cross_align, map_main_align, map_stack_align, to_root_taffy_style, to_taffy_style,
+    to_taffy_style_with_direction,
 };
 
 #[test]
@@ -204,4 +207,150 @@ fn root_constraint_merging_handles_tight_and_bounded_clamping() {
         ranged.max_size.height,
         taffy::LengthPercentageAuto::length(250.0)
     );
+}
+
+#[test]
+fn border_and_border_sides_map_into_taffy_border_rect() {
+    let solid = |width| Border {
+        width,
+        color: Color::black(),
+        style: BorderStyle::Solid,
+    };
+
+    let uniform = Style {
+        border: Some(solid(3.0)),
+        ..Style::empty()
+    };
+    let mapped = to_taffy_style(Some(&uniform), false);
+    assert_eq!(mapped.border.top, taffy::LengthPercentage::length(3.0));
+    assert_eq!(mapped.border.right, taffy::LengthPercentage::length(3.0));
+    assert_eq!(mapped.border.bottom, taffy::LengthPercentage::length(3.0));
+    assert_eq!(mapped.border.left, taffy::LengthPercentage::length(3.0));
+
+    let mixed = Style {
+        border: Some(solid(2.0)),
+        border_sides: Some(BorderSides {
+            top: Some(solid(6.0)),
+            right: None,
+            bottom: Some(solid(-4.0)),
+            left: Some(solid(f32::NAN)),
+        }),
+        ..Style::empty()
+    };
+    let mapped_mixed = to_taffy_style(Some(&mixed), false);
+    assert_eq!(
+        mapped_mixed.border.top,
+        taffy::LengthPercentage::length(6.0)
+    );
+    assert_eq!(
+        mapped_mixed.border.right,
+        taffy::LengthPercentage::length(2.0)
+    );
+    assert_eq!(
+        mapped_mixed.border.bottom,
+        taffy::LengthPercentage::length(0.0)
+    );
+    assert_eq!(
+        mapped_mixed.border.left,
+        taffy::LengthPercentage::length(0.0)
+    );
+}
+
+#[test]
+fn independent_overflow_axes_margin_auto_and_percentages_map_accurately() {
+    let style = Style {
+        min_width_percent: Some(20.0),
+        max_height_percent: Some(80.0),
+        padding_percent: Some(Insets::new(5.0, 10.0, 15.0, 20.0)),
+        margin: Some(Insets::vertical(8.0)),
+        margin_auto: Some(MarginAuto::horizontal()),
+        overflow: Some(Overflow::Clip),
+        overflow_x: Some(Overflow::Visible),
+        overflow_y: Some(Overflow::Scroll),
+        ..Style::empty()
+    };
+
+    let mapped = to_taffy_style(Some(&style), false);
+    assert_eq!(
+        mapped.min_size.width,
+        taffy::LengthPercentageAuto::percent(0.2)
+    );
+    assert_eq!(
+        mapped.max_size.height,
+        taffy::LengthPercentageAuto::percent(0.8)
+    );
+    assert_eq!(mapped.padding.top, taffy::LengthPercentage::percent(0.05));
+    assert_eq!(mapped.padding.right, taffy::LengthPercentage::percent(0.1));
+    assert_eq!(
+        mapped.padding.bottom,
+        taffy::LengthPercentage::percent(0.15)
+    );
+    assert_eq!(mapped.padding.left, taffy::LengthPercentage::percent(0.2));
+    assert_eq!(mapped.margin.top, taffy::LengthPercentageAuto::length(8.0));
+    assert_eq!(
+        mapped.margin.bottom,
+        taffy::LengthPercentageAuto::length(8.0)
+    );
+    assert_eq!(mapped.margin.left, taffy::LengthPercentageAuto::auto());
+    assert_eq!(mapped.margin.right, taffy::LengthPercentageAuto::auto());
+    assert_eq!(mapped.overflow.x, taffy::Overflow::Visible);
+    assert_eq!(mapped.overflow.y, taffy::Overflow::Scroll);
+}
+
+#[test]
+fn flex_reverse_alignments_grid_tracks_and_rtl_direction_mappings() {
+    assert_eq!(
+        map_main_align(FlexAlign::SpaceEvenly),
+        taffy::JustifyContent::SPACE_EVENLY
+    );
+    assert_eq!(
+        map_cross_align(FlexAlign::Baseline),
+        taffy::AlignItems::BASELINE
+    );
+    assert_eq!(
+        map_cross_align(FlexAlign::SpaceEvenly),
+        taffy::AlignItems::FLEX_START
+    );
+
+    let flex_style = Style {
+        layout: Some(LayoutMode::Flex(FlexLayout {
+            direction: FlexDirection::RowReverse,
+            main_align: FlexAlign::SpaceEvenly,
+            cross_align: FlexAlign::Baseline,
+            gap: 4.0,
+        })),
+        direction: Some(LayoutDirection::Rtl),
+        align_self: Some(FlexAlign::Baseline),
+        ..Style::empty()
+    };
+    let mapped_flex = to_taffy_style(Some(&flex_style), false);
+    assert_eq!(mapped_flex.flex_direction, taffy::FlexDirection::RowReverse);
+    assert_eq!(mapped_flex.direction, taffy::Direction::Rtl);
+    assert_eq!(mapped_flex.align_self, Some(taffy::AlignSelf::BASELINE));
+
+    let inherited = to_taffy_style_with_direction(None, false, LayoutDirection::Rtl);
+    assert_eq!(inherited.direction, taffy::Direction::Rtl);
+
+    let grid_style = Style {
+        layout: Some(LayoutMode::Grid(GridLayout {
+            columns: vec![
+                GridTrack::MinMax {
+                    min_px: 80.0,
+                    max: GridTrackMax::Fr(1.0),
+                },
+                GridTrack::AutoFit { min_px: 100.0 },
+                GridTrack::AutoFill { min_px: 120.0 },
+            ],
+            rows: vec![GridTrack::MinMax {
+                min_px: 40.0,
+                max: GridTrackMax::Px(90.0),
+            }],
+            column_gap: 8.0,
+            row_gap: 6.0,
+        })),
+        ..Style::empty()
+    };
+    let mapped_grid = to_taffy_style(Some(&grid_style), false);
+    assert_eq!(mapped_grid.grid_template_columns.len(), 3);
+    assert_eq!(mapped_grid.grid_template_rows.len(), 1);
 }

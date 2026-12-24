@@ -2,7 +2,9 @@ use raw_window_handle::{
     HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(feature = "winit-host"))]
+use super::window_control::WinitWindowController;
+#[cfg(all(feature = "winit-host", not(target_arch = "wasm32")))]
 use super::window_control::map_attention_type;
 use super::window_control::{
     TBPF_FLAG_ERROR, TBPF_FLAG_INDETERMINATE, TBPF_FLAG_NOPROGRESS, TBPF_FLAG_NORMAL,
@@ -196,7 +198,7 @@ fn window_controller_default_request_user_attention_is_unsupported_and_maps_atte
         Err(WindowControlError::Unsupported(_))
     ));
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "winit-host", not(target_arch = "wasm32")))]
     {
         assert_eq!(
             map_attention_type(true),
@@ -207,4 +209,58 @@ fn window_controller_default_request_user_attention_is_unsupported_and_maps_atte
             winit::window::UserAttentionType::Informational
         );
     }
+}
+
+#[cfg(not(feature = "winit-host"))]
+#[test]
+fn winit_window_controller_stub_rejects_controls_when_winit_host_disabled() {
+    let stub = WinitWindowController::disabled_stub();
+    assert!(matches!(
+        stub.show(),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.hide(),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.focus(),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.set_title("x"),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.set_minimized(true),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.set_always_on_top(true),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.drag_window(),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.set_taskbar_progress(TaskbarProgressState::Normal(0.5)),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.raw_window_handle(),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.raw_display_handle(),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stub.window_handle(),
+        Err(HandleError::NotSupported)
+    ));
+    assert!(matches!(
+        stub.display_handle(),
+        Err(HandleError::NotSupported)
+    ));
 }

@@ -1,7 +1,8 @@
 use ironside_core::geometry::Insets;
 use ironside_core::style::{
-    FlexAlign, FlexDirection, FlexLayout, FlexWrap, GridLayout, GridTrack, LayoutMode, Overflow,
-    Position, StackAlign, StackLayout, Style,
+    Border, BorderSides, FlexAlign, FlexDirection, FlexLayout, FlexWrap, GridLayout, GridTrack,
+    GridTrackMax, LayoutDirection, LayoutMode, MarginAuto, Overflow, Position, StackAlign,
+    StackLayout, Style,
 };
 use taffy::prelude as tp;
 
@@ -15,7 +16,23 @@ pub(crate) fn is_stack_layout(style: Option<&Style>) -> bool {
 }
 
 pub(crate) fn to_taffy_style(style: Option<&Style>, parent_is_stack: bool) -> taffy::Style {
+    to_taffy_style_with_direction(style, parent_is_stack, LayoutDirection::Ltr)
+}
+
+pub(crate) fn to_taffy_style_with_direction(
+    style: Option<&Style>,
+    parent_is_stack: bool,
+    inherited_direction: LayoutDirection,
+) -> taffy::Style {
     let mut taffy_style = taffy::Style::default();
+
+    let direction = style
+        .and_then(|s| s.direction)
+        .unwrap_or(inherited_direction);
+    taffy_style.direction = match direction {
+        LayoutDirection::Ltr => taffy::Direction::Ltr,
+        LayoutDirection::Rtl => taffy::Direction::Rtl,
+    };
 
     let mode = style
         .and_then(|s| s.layout.as_ref())
@@ -28,16 +45,17 @@ pub(crate) fn to_taffy_style(style: Option<&Style>, parent_is_stack: bool) -> ta
             height: opt_dimension_or_percent(s.height, s.height_percent),
         };
         taffy_style.min_size = taffy::Size {
-            width: opt_length_auto(s.min_width),
-            height: opt_length_auto(s.min_height),
+            width: opt_length_or_percent_auto(s.min_width, s.min_width_percent),
+            height: opt_length_or_percent_auto(s.min_height, s.min_height_percent),
         };
         taffy_style.max_size = taffy::Size {
-            width: opt_length_auto(s.max_width),
-            height: opt_length_auto(s.max_height),
+            width: opt_length_or_percent_auto(s.max_width, s.max_width_percent),
+            height: opt_length_or_percent_auto(s.max_height, s.max_height_percent),
         };
         taffy_style.aspect_ratio = s.aspect_ratio.filter(|v| v.is_finite() && *v > 0.0);
-        taffy_style.padding = map_padding(s.padding);
-        taffy_style.margin = map_margin(s.margin);
+        taffy_style.padding = map_padding(s.padding, s.padding_percent);
+        taffy_style.margin = map_margin(s.margin, s.margin_percent, s.margin_auto);
+        taffy_style.border = map_border(s.border, s.border_sides);
         if let Some(wrap) = s.flex_wrap {
             taffy_style.flex_wrap = match wrap {
                 FlexWrap::NoWrap => taffy::FlexWrap::NoWrap,
@@ -51,9 +69,9 @@ pub(crate) fn to_taffy_style(style: Option<&Style>, parent_is_stack: bool) -> ta
             taffy_style.flex_basis = taffy::Dimension::length(basis);
         }
         if let Some(align_self) = s.align_self {
-            taffy_style.align_self = Some(map_align_self(align_self));
+            taffy_style.align_self = Some(map_cross_align(align_self));
         }
-        taffy_style.overflow = map_overflow(s.overflow);
+        taffy_style.overflow = map_overflow(s.overflow, s.overflow_x, s.overflow_y);
         if let Some(pos) = s.position {
             taffy_style.position = match pos {
                 Position::Relative => taffy::Position::Relative,
@@ -62,10 +80,10 @@ pub(crate) fn to_taffy_style(style: Option<&Style>, parent_is_stack: bool) -> ta
         }
         if let Some(inset) = s.inset {
             taffy_style.inset = taffy::Rect {
-                top: opt_length_auto(inset.top),
-                right: opt_length_auto(inset.right),
-                bottom: opt_length_auto(inset.bottom),
-                left: opt_length_auto(inset.left),
+                top: opt_length_or_percent_auto(inset.top, None),
+                right: opt_length_or_percent_auto(inset.right, None),
+                bottom: opt_length_or_percent_auto(inset.bottom, None),
+                left: opt_length_or_percent_auto(inset.left, None),
             };
         }
     }
@@ -139,6 +157,8 @@ fn apply_flex_layout(taffy_style: &mut taffy::Style, flex: &FlexLayout) {
     taffy_style.flex_direction = match flex.direction {
         FlexDirection::Row => taffy::FlexDirection::Row,
         FlexDirection::Column => taffy::FlexDirection::Column,
+        FlexDirection::RowReverse => taffy::FlexDirection::RowReverse,
+        FlexDirection::ColumnReverse => taffy::FlexDirection::ColumnReverse,
     };
     taffy_style.justify_content = map_main_align(flex.main_align);
     taffy_style.align_items = map_cross_align(flex.cross_align);
@@ -163,8 +183,31 @@ fn apply_grid_layout(taffy_style: &mut taffy::Style, grid: &GridLayout) {
 fn map_grid_track(track: GridTrack) -> taffy::GridTemplateComponent<String> {
     match track {
         GridTrack::Auto => tp::auto(),
-        GridTrack::Px(v) => tp::length(v.max(0.0)),
-        GridTrack::Fr(v) => tp::fr(v.max(0.0)),
+        GridTrack::Px(v) => tp::length(sanitize_non_negative(v)),
+        GridTrack::Fr(v) => tp::fr(sanitize_non_negative(v)),
+        GridTrack::MinMax { min_px, max } => {
+            let min = tp::length(sanitize_non_negative(min_px));
+            let max = match max {
+                GridTrackMax::Auto => tp::auto(),
+                GridTrackMax::Px(v) => tp::length(sanitize_non_negative(v)),
+                GridTrackMax::Fr(v) => tp::fr(sanitize_non_negative(v)),
+            };
+            tp::minmax(min, max)
+        }
+        GridTrack::AutoFit { min_px } | GridTrack::AutoFill { min_px } => {
+            let count = if matches!(track, GridTrack::AutoFit { .. }) {
+                taffy::RepetitionCount::AutoFit
+            } else {
+                taffy::RepetitionCount::AutoFill
+            };
+            tp::repeat(
+                count,
+                vec![tp::minmax(
+                    tp::length(sanitize_non_negative(min_px)),
+                    tp::fr(1.0_f32),
+                )],
+            )
+        }
     }
 }
 
@@ -253,6 +296,18 @@ fn length_auto_value(dim: taffy::LengthPercentageAuto) -> Option<f32> {
     }
 }
 
+fn sanitize_non_negative(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+fn sanitize_percent_ratio(pct: f32) -> f32 {
+    if pct.is_finite() { pct / 100.0 } else { 0.0 }
+}
+
 fn opt_dimension_or_percent(px: Option<f32>, percent: Option<f32>) -> taffy::Dimension {
     match (px, percent) {
         (Some(v), _) => taffy::Dimension::length(v),
@@ -261,47 +316,118 @@ fn opt_dimension_or_percent(px: Option<f32>, percent: Option<f32>) -> taffy::Dim
     }
 }
 
-fn opt_length_auto(value: Option<f32>) -> taffy::LengthPercentageAuto {
-    match value {
-        Some(v) => taffy::LengthPercentageAuto::length(v),
-        None => taffy::LengthPercentageAuto::auto(),
+fn opt_length_or_percent_auto(
+    px: Option<f32>,
+    percent: Option<f32>,
+) -> taffy::LengthPercentageAuto {
+    match (px, percent) {
+        (Some(v), _) => taffy::LengthPercentageAuto::length(v),
+        (None, Some(pct)) if pct.is_finite() => taffy::LengthPercentageAuto::percent(pct / 100.0),
+        _ => taffy::LengthPercentageAuto::auto(),
     }
 }
 
-fn map_padding(padding: Option<Insets<f32>>) -> taffy::Rect<taffy::LengthPercentage> {
-    match padding {
-        Some(p) => taffy::Rect {
+fn map_padding(
+    padding: Option<Insets<f32>>,
+    padding_percent: Option<Insets<f32>>,
+) -> taffy::Rect<taffy::LengthPercentage> {
+    if let Some(p) = padding {
+        taffy::Rect {
             left: taffy::LengthPercentage::length(p.left),
             right: taffy::LengthPercentage::length(p.right),
             top: taffy::LengthPercentage::length(p.top),
             bottom: taffy::LengthPercentage::length(p.bottom),
-        },
-        None => taffy::Rect::zero(),
+        }
+    } else if let Some(p) = padding_percent {
+        let pct = |v| taffy::LengthPercentage::percent(sanitize_percent_ratio(v));
+        taffy::Rect {
+            left: pct(p.left),
+            right: pct(p.right),
+            top: pct(p.top),
+            bottom: pct(p.bottom),
+        }
+    } else {
+        taffy::Rect::zero()
     }
 }
 
-fn map_margin(margin: Option<Insets<f32>>) -> taffy::Rect<taffy::LengthPercentageAuto> {
-    match margin {
-        Some(m) => taffy::Rect {
-            left: taffy::LengthPercentageAuto::length(m.left),
-            right: taffy::LengthPercentageAuto::length(m.right),
-            top: taffy::LengthPercentageAuto::length(m.top),
-            bottom: taffy::LengthPercentageAuto::length(m.bottom),
-        },
-        None => taffy::Rect::zero(),
+fn map_margin_side(
+    is_auto: bool,
+    px: Option<f32>,
+    pct: Option<f32>,
+) -> taffy::LengthPercentageAuto {
+    if is_auto {
+        taffy::LengthPercentageAuto::auto()
+    } else if let Some(v) = px {
+        taffy::LengthPercentageAuto::length(v)
+    } else if let Some(p) = pct {
+        taffy::LengthPercentageAuto::percent(sanitize_percent_ratio(p))
+    } else {
+        tp::zero()
     }
 }
 
-fn map_overflow(overflow: Option<Overflow>) -> taffy::Point<taffy::Overflow> {
+fn map_margin(
+    margin: Option<Insets<f32>>,
+    margin_percent: Option<Insets<f32>>,
+    margin_auto: Option<MarginAuto>,
+) -> taffy::Rect<taffy::LengthPercentageAuto> {
+    let a = margin_auto.unwrap_or_default();
+    taffy::Rect {
+        left: map_margin_side(
+            a.left,
+            margin.map(|m| m.left),
+            margin_percent.map(|p| p.left),
+        ),
+        right: map_margin_side(
+            a.right,
+            margin.map(|m| m.right),
+            margin_percent.map(|p| p.right),
+        ),
+        top: map_margin_side(a.top, margin.map(|m| m.top), margin_percent.map(|p| p.top)),
+        bottom: map_margin_side(
+            a.bottom,
+            margin.map(|m| m.bottom),
+            margin_percent.map(|p| p.bottom),
+        ),
+    }
+}
+
+fn map_border(
+    border: Option<Border>,
+    border_sides: Option<BorderSides>,
+) -> taffy::Rect<taffy::LengthPercentage> {
+    let base = border.map_or(0.0, |b| sanitize_non_negative(b.width));
+    let side = |s: Option<Border>| {
+        taffy::LengthPercentage::length(s.map_or(base, |b| sanitize_non_negative(b.width)))
+    };
+    let sides = border_sides.unwrap_or_default();
+    taffy::Rect {
+        top: side(sides.top),
+        right: side(sides.right),
+        bottom: side(sides.bottom),
+        left: side(sides.left),
+    }
+}
+
+fn map_overflow_axis(overflow: Overflow) -> taffy::Overflow {
     // Map to Taffy's Overflow::Hidden so Taffy sets automatic min-size to 0 and oversized children cannot expand clipped containers.
-    let mapped = match overflow.unwrap_or_default() {
+    match overflow {
         Overflow::Visible => taffy::Overflow::Visible,
         Overflow::Clip => taffy::Overflow::Hidden,
         Overflow::Scroll | Overflow::Auto => taffy::Overflow::Scroll,
-    };
+    }
+}
+
+fn map_overflow(
+    overflow: Option<Overflow>,
+    overflow_x: Option<Overflow>,
+    overflow_y: Option<Overflow>,
+) -> taffy::Point<taffy::Overflow> {
+    let fallback = overflow.unwrap_or_default();
     taffy::Point {
-        x: mapped,
-        y: mapped,
+        x: map_overflow_axis(overflow_x.unwrap_or(fallback)),
+        y: map_overflow_axis(overflow_y.unwrap_or(fallback)),
     }
 }
 
@@ -313,6 +439,8 @@ pub(super) fn map_main_align(align: FlexAlign) -> taffy::JustifyContent {
         FlexAlign::Stretch => taffy::JustifyContent::STRETCH,
         FlexAlign::SpaceBetween => taffy::JustifyContent::SPACE_BETWEEN,
         FlexAlign::SpaceAround => taffy::JustifyContent::SPACE_AROUND,
+        FlexAlign::SpaceEvenly => taffy::JustifyContent::SPACE_EVENLY,
+        FlexAlign::Baseline => taffy::JustifyContent::FLEX_START,
     }
 }
 
@@ -322,18 +450,11 @@ pub(super) fn map_cross_align(align: FlexAlign) -> taffy::AlignItems {
         FlexAlign::Center => taffy::AlignItems::CENTER,
         FlexAlign::End => taffy::AlignItems::FLEX_END,
         FlexAlign::Stretch => taffy::AlignItems::STRETCH,
-        // Taffy's AlignItems has no SpaceBetween/SpaceAround semantics; fall back to FLEX_START.
-        FlexAlign::SpaceBetween | FlexAlign::SpaceAround => taffy::AlignItems::FLEX_START,
-    }
-}
-
-fn map_align_self(align: FlexAlign) -> taffy::AlignSelf {
-    match align {
-        FlexAlign::Start => taffy::AlignSelf::FLEX_START,
-        FlexAlign::Center => taffy::AlignSelf::CENTER,
-        FlexAlign::End => taffy::AlignSelf::FLEX_END,
-        FlexAlign::Stretch => taffy::AlignSelf::STRETCH,
-        FlexAlign::SpaceBetween | FlexAlign::SpaceAround => taffy::AlignSelf::FLEX_START,
+        FlexAlign::Baseline => taffy::AlignItems::BASELINE,
+        // Taffy's AlignItems has no SpaceBetween/SpaceAround/SpaceEvenly semantics; fall back to FLEX_START.
+        FlexAlign::SpaceBetween | FlexAlign::SpaceAround | FlexAlign::SpaceEvenly => {
+            taffy::AlignItems::FLEX_START
+        }
     }
 }
 

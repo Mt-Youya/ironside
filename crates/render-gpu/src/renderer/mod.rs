@@ -1,5 +1,7 @@
 mod batch;
 mod blur;
+mod clip;
+pub(crate) mod color;
 mod effects;
 mod encode;
 mod layer;
@@ -18,6 +20,8 @@ use crate::surface::{SurfaceLifecycle, SurfaceState};
 use crate::text::TextPipelineState;
 #[cfg(feature = "vector")]
 use crate::vector::VectorRasterizer;
+use clip::ClipUniformPool;
+use color::{negotiate_sample_count, select_surface_format};
 use layer::LayerPipelineState;
 use pipeline::{create_rect_pipeline, create_shader_module, request_adapter, request_device};
 
@@ -33,6 +37,7 @@ pub struct GpuRenderer {
     queue: wgpu::Queue,
     target_format: wgpu::TextureFormat,
     sample_count: u32,
+    clip_pool: ClipUniformPool,
     rect_pipeline: wgpu::RenderPipeline,
     text_state: TextPipelineState,
     image_state: ImagePipelineState,
@@ -64,53 +69,52 @@ impl GpuRenderer {
 
     /// Asynchronously creates a headless renderer with explicit MSAA `sample_count` (`1` or `4`).
     pub async fn new_headless_msaa_async(sample_count: u32) -> Result<Self, Error> {
-        if !matches!(sample_count, 1 | 4) {
-            return Err(Error::RenderError(format!(
-                "unsupported MSAA sample_count {sample_count}; expected 1 or 4"
-            )));
-        }
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let adapter = request_adapter(&instance, None).await?;
+        let target_format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let format_flags = adapter.get_texture_format_features(target_format).flags;
+        let negotiated = negotiate_sample_count(sample_count, format_flags)?;
         let (device, queue) = request_device(&adapter).await?;
-        let target_format = wgpu::TextureFormat::Rgba8Unorm;
-        let shader = create_shader_module(&device);
-        let rect_pipeline = create_rect_pipeline(&device, &shader, target_format, sample_count);
-        let text_state = TextPipelineState::new(&device, &shader, target_format, sample_count);
-        let image_state = ImagePipelineState::new(&device, &shader, target_format, sample_count);
-        let layer_state = LayerPipelineState::new(&device, &shader, target_format, sample_count);
-        Ok(Self {
+
+        Ok(Self::build_renderer(
             device,
             queue,
             target_format,
-            sample_count,
-            rect_pipeline,
-            text_state,
-            image_state,
-            layer_state,
-            #[cfg(feature = "vector")]
-            vector_rasterizer: VectorRasterizer::new(),
-            surface: None,
-            lifecycle: SurfaceLifecycle::new(Size::new(1.0, 1.0), 1.0),
-            last_scene: None,
-        })
+            negotiated,
+            None,
+            SurfaceLifecycle::new(Size::new(1.0, 1.0), 1.0),
+        ))
     }
 
-    /// Creates a windowed renderer synchronously on native targets.
+    /// Creates a windowed renderer synchronously (`sample_count = 1`) on native targets.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_with_surface(
         target: impl Into<wgpu::SurfaceTarget<'static>>,
         logical_size: Size<f32>,
         scale_factor: f32,
     ) -> Result<Self, Error> {
-        pollster::block_on(Self::new_with_surface_async(
+        Self::new_with_surface_msaa(target, logical_size, scale_factor, 1)
+    }
+
+    /// Creates a windowed renderer synchronously with configurable MSAA `sample_count` (`1` or `4`,
+    /// negotiated against adapter surface format capabilities).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_with_surface_msaa(
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        logical_size: Size<f32>,
+        scale_factor: f32,
+        sample_count: u32,
+    ) -> Result<Self, Error> {
+        pollster::block_on(Self::new_with_surface_msaa_async(
             target,
             logical_size,
             scale_factor,
+            sample_count,
         ))
     }
 
     /// Creates a windowed renderer synchronously from a platform-provided unsafe raw surface
-    /// target (e.g. iOS `CAMetalLayer`, Android `ANativeWindow`, or HarmonyOS `OHNativeWindow`).
+    /// target (`sample_count = 1`).
     ///
     /// # Safety
     /// The underlying native surface handle inside `target` must outlive the returned `GpuRenderer`.
@@ -120,6 +124,23 @@ impl GpuRenderer {
         target: wgpu::SurfaceTargetUnsafe,
         logical_size: Size<f32>,
         scale_factor: f32,
+    ) -> Result<Self, Error> {
+        // SAFETY: Forwarded from caller's lifetime guarantee.
+        unsafe { Self::new_with_surface_unsafe_msaa(target, logical_size, scale_factor, 1) }
+    }
+
+    /// Creates a windowed renderer synchronously from an unsafe raw surface target with
+    /// configurable MSAA `sample_count` (`1` or `4`, negotiated against adapter capabilities).
+    ///
+    /// # Safety
+    /// The underlying native surface handle inside `target` must outlive the returned `GpuRenderer`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(unsafe_code)]
+    pub unsafe fn new_with_surface_unsafe_msaa(
+        target: wgpu::SurfaceTargetUnsafe,
+        logical_size: Size<f32>,
+        scale_factor: f32,
+        sample_count: u32,
     ) -> Result<Self, Error> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         // SAFETY: Caller guarantees the native surface handle outlives the created surface.
@@ -131,21 +152,33 @@ impl GpuRenderer {
             surface,
             logical_size,
             scale_factor,
+            sample_count,
         ))
     }
 
     /// Asynchronously creates a windowed renderer bound to a platform-provided
-    /// [`wgpu::SurfaceTarget`].
+    /// [`wgpu::SurfaceTarget`] (`sample_count = 1`).
     pub async fn new_with_surface_async(
         target: impl Into<wgpu::SurfaceTarget<'static>>,
         logical_size: Size<f32>,
         scale_factor: f32,
     ) -> Result<Self, Error> {
+        Self::new_with_surface_msaa_async(target, logical_size, scale_factor, 1).await
+    }
+
+    /// Asynchronously creates a windowed renderer bound to a platform-provided
+    /// [`wgpu::SurfaceTarget`] with configurable MSAA `sample_count` (`1` or `4`).
+    pub async fn new_with_surface_msaa_async(
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        logical_size: Size<f32>,
+        scale_factor: f32,
+        sample_count: u32,
+    ) -> Result<Self, Error> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let surface = instance
             .create_surface(target)
             .map_err(|err| Error::RenderError(format!("failed to create wgpu surface: {err}")))?;
-        Self::finish_surface_init(instance, surface, logical_size, scale_factor).await
+        Self::finish_surface_init(instance, surface, logical_size, scale_factor, sample_count).await
     }
 
     async fn finish_surface_init(
@@ -153,18 +186,16 @@ impl GpuRenderer {
         surface: wgpu::Surface<'static>,
         logical_size: Size<f32>,
         scale_factor: f32,
+        requested_sample_count: u32,
     ) -> Result<Self, Error> {
         let adapter = request_adapter(&instance, Some(&surface)).await?;
+        let caps = surface.get_capabilities(&adapter);
+        let target_format = select_surface_format(&caps.formats)
+            .ok_or_else(|| Error::RenderError("surface supports no texture formats".into()))?;
+        let format_flags = adapter.get_texture_format_features(target_format).flags;
+        let sample_count = negotiate_sample_count(requested_sample_count, format_flags)?;
         let (device, queue) = request_device(&adapter).await?;
 
-        let caps = surface.get_capabilities(&adapter);
-        let target_format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|fmt| !fmt.is_srgb())
-            .or_else(|| caps.formats.first().copied())
-            .ok_or_else(|| Error::RenderError("surface supports no texture formats".into()))?;
         let supports_copy_src = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
         let usage = if supports_copy_src {
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
@@ -193,32 +224,55 @@ impl GpuRenderer {
             lifecycle.finish_reconfigure();
         }
 
-        let sample_count = 1;
-        let shader = create_shader_module(&device);
-        let rect_pipeline = create_rect_pipeline(&device, &shader, target_format, sample_count);
-        let text_state = TextPipelineState::new(&device, &shader, target_format, sample_count);
-        let image_state = ImagePipelineState::new(&device, &shader, target_format, sample_count);
-        let layer_state = LayerPipelineState::new(&device, &shader, target_format, sample_count);
-
-        Ok(Self {
+        Ok(Self::build_renderer(
             device,
             queue,
             target_format,
             sample_count,
+            Some(ActiveSurface {
+                surface,
+                config,
+                supports_copy_src,
+            }),
+            lifecycle,
+        ))
+    }
+
+    fn build_renderer(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        target_format: wgpu::TextureFormat,
+        sample_count: u32,
+        surface: Option<ActiveSurface>,
+        lifecycle: SurfaceLifecycle,
+    ) -> Self {
+        let clip_pool = ClipUniformPool::new(&device);
+        let clip_bgl = clip_pool.bind_group_layout();
+        let shader = create_shader_module(&device);
+        let rect_pipeline =
+            create_rect_pipeline(&device, &shader, clip_bgl, target_format, sample_count);
+        let text_state =
+            TextPipelineState::new(&device, &shader, clip_bgl, target_format, sample_count);
+        let image_state =
+            ImagePipelineState::new(&device, &shader, clip_bgl, target_format, sample_count);
+        let layer_state =
+            LayerPipelineState::new(&device, &shader, clip_bgl, target_format, sample_count);
+        Self {
+            device,
+            queue,
+            target_format,
+            sample_count,
+            clip_pool,
             rect_pipeline,
             text_state,
             image_state,
             layer_state,
             #[cfg(feature = "vector")]
             vector_rasterizer: VectorRasterizer::new(),
-            surface: Some(ActiveSurface {
-                surface,
-                config,
-                supports_copy_src,
-            }),
+            surface,
             lifecycle,
             last_scene: None,
-        })
+        }
     }
 
     pub fn surface_lifecycle(&self) -> &SurfaceLifecycle {

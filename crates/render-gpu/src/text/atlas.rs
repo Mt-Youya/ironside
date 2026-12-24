@@ -29,13 +29,19 @@ struct AtlasPage {
 pub(super) struct GlyphAtlas {
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    format: wgpu::TextureFormat,
     pages: Vec<AtlasPage>,
     glyph_cache: HashMap<CacheKey, Option<AtlasRegion>>,
     fallback_cache: HashMap<char, AtlasRegion>,
 }
 
 impl GlyphAtlas {
-    pub(super) fn new(device: &wgpu::Device) -> Self {
+    pub(super) fn new(device: &wgpu::Device, is_srgb: bool) -> Self {
+        let format = if is_srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("ironside-glyph-sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -65,10 +71,11 @@ impl GlyphAtlas {
             ],
         });
 
-        let first_page = create_atlas_page(device, &bind_group_layout, &sampler);
+        let first_page = create_atlas_page(device, &bind_group_layout, &sampler, format);
         Self {
             bind_group_layout,
             sampler,
+            format,
             pages: vec![first_page],
             glyph_cache: HashMap::new(),
             fallback_cache: HashMap::new(),
@@ -195,7 +202,8 @@ impl GlyphAtlas {
             page.cursor_y + height + 1 >= ATLAS_SIZE
         };
         if needs_new_page {
-            let next_page = create_atlas_page(device, &self.bind_group_layout, &self.sampler);
+            let next_page =
+                create_atlas_page(device, &self.bind_group_layout, &self.sampler, self.format);
             self.pages.push(next_page);
         }
 
@@ -248,6 +256,7 @@ fn create_atlas_page(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
+    format: wgpu::TextureFormat,
 ) -> AtlasPage {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("ironside-glyph-atlas-page"),
@@ -259,7 +268,7 @@ fn create_atlas_page(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });

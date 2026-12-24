@@ -1,17 +1,18 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use ironside_core::component::{Clipboard, Component, Event, PointerEvent, PointerEventKind};
-use ironside_core::style::WidgetInteractionState;
+use ironside_core::component::{Clipboard, Component, Event};
 use ironside_core::types::{Error, IdGenerator, WidgetId};
 use ironside_core::widget::{Widget, WidgetTree};
 
-use crate::layout::LayoutTree;
 use crate::{WidgetMap, WidgetSet};
 
 use super::adapter::ReactiveAdapter;
 use super::change::{ChangeNotifier, ChangeSubscription, WidgetChanges};
 use super::clock::RuntimeClock;
+use super::dirty::{DeferredTimerQueue, DeferredTimerScope, RuntimeDirtyFlags};
 use super::dispatch;
 use super::dnd::DragDropState;
 use super::keymap::{Keymap, MemoryClipboard};
@@ -26,10 +27,10 @@ pub struct Runtime {
     adapter: ReactiveAdapter,
     change_notifier: ChangeNotifier,
     pending_changes: WidgetChanges,
-    widget_tree: Option<WidgetTree>,
+    pub(super) widget_tree: Option<WidgetTree>,
     pub(super) mounted: WidgetMap<MountedEntry>,
     pub(super) focused_widget: Option<WidgetId>,
-    pointer: PointerTracker,
+    pub(super) pointer: PointerTracker,
     pub(super) active_drag: Option<DragDropState>,
     pub(super) clock: RuntimeClock,
     pub(super) clipboard: Arc<dyn Clipboard>,
@@ -39,10 +40,13 @@ pub struct Runtime {
     pub(super) viewport_offset: (f32, f32),
     pub(super) transitions: TransitionManager,
     pub(super) overlay_stack: Vec<OverlayEntry>,
+    pub(super) dirty_flags: RuntimeDirtyFlags,
+    pub(super) deferred_timers: Rc<RefCell<DeferredTimerQueue>>,
 }
 
 impl Runtime {
     pub fn new() -> Self {
+        let deferred_timers = Rc::new(RefCell::new(DeferredTimerQueue::default()));
         Self {
             id_generator: IdGenerator::new(),
             adapter: ReactiveAdapter::new(),
@@ -59,8 +63,10 @@ impl Runtime {
             scroll_offsets: WidgetMap::default(),
             scrollbar_drag: None,
             viewport_offset: (0.0, 0.0),
-            transitions: TransitionManager::default(),
+            transitions: TransitionManager::with_deferred_timers(Rc::clone(&deferred_timers)),
             overlay_stack: Vec::new(),
+            dirty_flags: RuntimeDirtyFlags::NONE,
+            deferred_timers,
         }
     }
 
@@ -81,22 +87,32 @@ impl Runtime {
         let mount_order = self.register_mounted(plan.new_components);
         self.fire_on_mount(mount_order);
         self.sync_overlay_stack();
+        self.sync_declarative_transitions();
+        self.mark_dirty(RuntimeDirtyFlags::WIDGET_TREE);
+        self.flush_deferred_timers();
         root_id
     }
 
     /// Unmounts the root component and all descendants in post-order, clearing focus and signal subscriptions.
     pub fn unmount(&mut self) {
-        self.focused_widget = None;
+        if self.focused_widget.take().is_some() {
+            self.mark_dirty(RuntimeDirtyFlags::FOCUS);
+        }
         self.pointer.clear();
         self.active_drag = None;
         self.clock.clear();
+        self.deferred_timers.borrow_mut().clear();
         self.scroll_offsets.clear();
         self.scrollbar_drag = None;
         self.viewport_offset = (0.0, 0.0);
         self.transitions.clear();
-        self.overlay_stack.clear();
+        if !self.overlay_stack.is_empty() {
+            self.overlay_stack.clear();
+            self.mark_dirty(RuntimeDirtyFlags::OVERLAY);
+        }
         let mut unmounted = Vec::new();
         if let Some(tree) = self.widget_tree.take() {
+            self.mark_dirty(RuntimeDirtyFlags::WIDGET_TREE);
             self.collect_unmounted_postorder(&tree, tree.root_id(), &mut unmounted);
             self.mounted.clear();
         }
@@ -141,10 +157,12 @@ impl Runtime {
         self.adapter.remove_widget(id);
         self.pointer.remove_widget(id);
         self.clear_drag_on_detach(id);
+        self.cancel_deferred_timers_for_widget(id);
         self.scroll_offsets.remove(&id);
         self.transitions.remove_widget(id);
         if self.focused_widget == Some(id) {
             self.focused_widget = None;
+            self.mark_dirty(RuntimeDirtyFlags::FOCUS);
         }
         if let Some(tree) = self.widget_tree.as_mut() {
             if tree.remove(id).is_some() {
@@ -214,102 +232,25 @@ impl Runtime {
 
     pub(super) fn dispatch_event_with_handled(&self, event: Event) -> Result<bool, Error> {
         self.restart_caret_on_input(&event);
+        let _timer_scope = DeferredTimerScope::enter(&self.deferred_timers, self.clock.now());
         dispatch::dispatch_event_with_handled(self.widget_tree.as_ref(), &self.mounted, event)
     }
 
-    /// Dispatches a full-lifecycle pointer event, updating hover path (`Enter`/`Leave`), pressed
-    /// flags, multi-click count, and active pointer capture routing.
-    pub fn dispatch_pointer(
-        &mut self,
-        hit_target: Option<WidgetId>,
-        mut event: PointerEvent,
-    ) -> Result<(), Error> {
-        if event.kind == PointerEventKind::Down && event.click_count <= 1 {
-            event.click_count =
-                self.clock
-                    .record_click(event.pointer_id, event.button, event.position);
-        }
-        self.pointer
-            .dispatch_pointer(self.widget_tree.as_ref(), &self.mounted, hit_target, event)
-    }
-
-    /// Layout-aware pointer dispatch: handles interactive scrollbar drags first, then populates
-    /// widget-local coordinates (`PointerEvent::local_position`) for every widget in the bubble chain.
-    pub fn dispatch_pointer_with_layout(
-        &mut self,
-        layout: &LayoutTree,
-        hit_target: Option<WidgetId>,
-        mut event: PointerEvent,
-    ) -> Result<(), Error> {
-        if self.handle_scrollbar_pointer(layout, event.kind, event.button, event.position) {
-            return Ok(());
-        }
-        if event.kind == PointerEventKind::Down && event.click_count <= 1 {
-            event.click_count =
-                self.clock
-                    .record_click(event.pointer_id, event.button, event.position);
-        }
-        self.pointer.dispatch_pointer_with_layout(
-            self.widget_tree.as_ref(),
-            &self.mounted,
-            Some(layout),
-            Some(&self.scroll_offsets),
-            hit_target,
-            event,
-        )
-    }
-
     pub fn set_viewport_offset(&mut self, offset: (f32, f32)) {
-        self.viewport_offset = (
+        let next = (
             if offset.0.is_finite() { offset.0 } else { 0.0 },
             if offset.1.is_finite() { offset.1 } else { 0.0 },
         );
+        if (next.0 - self.viewport_offset.0).abs() > 1e-4
+            || (next.1 - self.viewport_offset.1).abs() > 1e-4
+        {
+            self.viewport_offset = next;
+            self.mark_dirty(RuntimeDirtyFlags::SCROLL);
+        }
     }
 
     pub fn viewport_offset(&self) -> (f32, f32) {
         self.viewport_offset
-    }
-
-    pub fn capture_pointer(&mut self, pointer_id: u64, widget_id: WidgetId) -> Result<(), Error> {
-        self.pointer
-            .capture_pointer(self.widget_tree.as_ref(), pointer_id, widget_id)
-    }
-
-    pub fn release_pointer_capture(&mut self, pointer_id: u64) {
-        self.pointer.release_pointer_capture(pointer_id);
-    }
-
-    pub fn pointer_capture(&self, pointer_id: u64) -> Option<WidgetId> {
-        self.pointer.pointer_capture(pointer_id)
-    }
-
-    pub fn hovered_widgets(&self) -> &[WidgetId] {
-        self.pointer.hovered_widgets()
-    }
-
-    /// Resolves the active [`ironside_core::style::CursorShape`] from the innermost hovered widget.
-    pub fn hovered_cursor(&self) -> ironside_core::style::CursorShape {
-        let Some(tree) = self.widget_tree.as_ref() else {
-            return ironside_core::style::CursorShape::Default;
-        };
-        for &id in self.pointer.hovered_widgets().iter().rev() {
-            if let Some(cursor) = tree.get(id).and_then(|w| w.style()).and_then(|s| s.cursor) {
-                return cursor;
-            }
-        }
-        ironside_core::style::CursorShape::Default
-    }
-
-    pub fn set_disabled(&mut self, id: WidgetId, disabled: bool) {
-        self.pointer.set_disabled(id, disabled);
-    }
-
-    pub fn is_disabled(&self, id: WidgetId) -> bool {
-        self.pointer.is_disabled(id)
-    }
-
-    pub fn widget_state(&self, id: WidgetId) -> WidgetInteractionState {
-        self.pointer.widget_state(id, self.focused_widget)
     }
 
     /// Rebuilds all widgets dirtied by signal writes, converging cascading hook updates up to a fixed pass limit.
@@ -350,8 +291,13 @@ impl Runtime {
             }
         }
 
+        self.flush_deferred_timers();
         self.sync_overlay_stack();
         let changes = std::mem::take(&mut self.pending_changes);
+        if !changes.is_empty() {
+            self.mark_dirty(RuntimeDirtyFlags::WIDGET_TREE);
+            self.sync_declarative_transitions();
+        }
         #[cfg(feature = "debug")]
         {
             ironside_debug::debug_span_record!(
@@ -403,6 +349,7 @@ impl Runtime {
         }
         if self.focused_widget == Some(id) && !rebuild.focusable {
             self.focused_widget = None;
+            self.mark_dirty(RuntimeDirtyFlags::FOCUS);
         }
         let plan = rebuild.plan;
 
@@ -423,6 +370,7 @@ impl Runtime {
             let updated_id = self.upsert_mounted(updated);
             if self.focused_widget == Some(updated_id) && !updated_focusable {
                 self.focused_widget = None;
+                self.mark_dirty(RuntimeDirtyFlags::FOCUS);
             }
             self.adapter.unmark_dirty(updated_id);
         }

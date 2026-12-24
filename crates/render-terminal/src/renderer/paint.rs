@@ -3,11 +3,10 @@
 
 use ironside_core::geometry::{Point, Rect};
 use ironside_core::style::{Border, Color, LinearGradient, TextModifiers};
-use unicode_width::UnicodeWidthChar;
 
-use crate::cell::{CellBuffer, CellRect};
+use crate::cell::{CellBuffer, CellRect, graphemes};
 
-use super::primitives::{BorderGlyphs, LogicalRect, sample_linear_gradient};
+use super::primitives::{BorderGlyphs, LogicalRect, apply_opacity, sample_linear_gradient};
 
 pub(super) fn render_rectangle(
     buffer: &mut CellBuffer,
@@ -15,10 +14,11 @@ pub(super) fn render_rectangle(
     color: Color,
     corner_radius: f32,
     border: Option<Border>,
+    border_modifiers: TextModifiers,
     active_clip: CellRect,
 ) {
     let Some(logical) = LogicalRect::from_rect(rect) else {
-        render_thin_rule(buffer, rect, color, border, active_clip);
+        render_thin_rule(buffer, rect, color, border, border_modifiers, active_clip);
         return;
     };
 
@@ -30,7 +30,14 @@ pub(super) fn render_rectangle(
 
     if let Some(border) = border {
         if border.width.is_finite() && border.width > 0.0 && border.color.a > 0 {
-            draw_border(buffer, logical, border, corner_radius, active_clip);
+            draw_border(
+                buffer,
+                logical,
+                border,
+                corner_radius,
+                border_modifiers,
+                active_clip,
+            );
         }
     }
 }
@@ -42,6 +49,7 @@ fn render_thin_rule(
     rect: Rect<f32>,
     color: Color,
     border: Option<Border>,
+    modifiers: TextModifiers,
     active_clip: CellRect,
 ) {
     if border.is_some()
@@ -63,14 +71,14 @@ fn render_thin_rule(
         let bottom = ((rect.y + rect.height).floor() as i64).min(active_clip.bottom() as i64);
         let glyph = if rect.width >= 0.5 { '▌' } else { '▎' };
         for y in top..bottom {
-            draw_border_cell(buffer, col_i, y, glyph, color, active_clip);
+            draw_border_cell(buffer, col_i, y, glyph, color, modifiers, active_clip);
         }
     } else if thin_h {
         let row_i = rect.y.floor() as i64;
         let left = (rect.x.floor() as i64).max(active_clip.x as i64);
         let right = ((rect.x + rect.width).floor() as i64).min(active_clip.right() as i64);
         for x in left..right {
-            draw_border_cell(buffer, x, row_i, '─', color, active_clip);
+            draw_border_cell(buffer, x, row_i, '─', color, modifiers, active_clip);
         }
     }
 }
@@ -79,6 +87,7 @@ pub(super) fn render_gradient_rect(
     buffer: &mut CellBuffer,
     rect: Rect<f32>,
     gradient: LinearGradient,
+    opacity: f32,
     active_clip: CellRect,
 ) {
     let Some(logical) = LogicalRect::from_rect(rect) else {
@@ -94,7 +103,7 @@ pub(super) fn render_gradient_rect(
         let v = ((row as i64 - logical.top) as f32 + 0.5) / total_h;
         for col in area.x..area.right() {
             let u = ((col as i64 - logical.left) as f32 + 0.5) / total_w;
-            let color = sample_linear_gradient(gradient, u, v);
+            let color = apply_opacity(sample_linear_gradient(gradient, u, v), opacity);
             if color.a > 0 {
                 buffer.fill_rect(CellRect::new(col, row, 1, 1), color, Some(active_clip));
             }
@@ -107,6 +116,7 @@ fn draw_border(
     logical: LogicalRect,
     border: Border,
     corner_radius: f32,
+    modifiers: TextModifiers,
     clip: CellRect,
 ) {
     let glyphs = BorderGlyphs::for_border(border, corner_radius);
@@ -121,14 +131,30 @@ fn draw_border(
     let clip_bottom = clip.bottom() as i64;
 
     if width == 1 && height == 1 {
-        draw_border_cell(buffer, logical.left, logical.top, '□', border.color, clip);
+        draw_border_cell(
+            buffer,
+            logical.left,
+            logical.top,
+            '□',
+            border.color,
+            modifiers,
+            clip,
+        );
         return;
     }
     if width == 1 {
         let y_start = logical.top.max(clip_top);
         let y_end = logical.bottom.min(clip_bottom);
         for y in y_start..y_end {
-            draw_border_cell(buffer, logical.left, y, glyphs.vertical, border.color, clip);
+            draw_border_cell(
+                buffer,
+                logical.left,
+                y,
+                glyphs.vertical,
+                border.color,
+                modifiers,
+                clip,
+            );
         }
         return;
     }
@@ -142,6 +168,7 @@ fn draw_border(
                 logical.top,
                 glyphs.horizontal,
                 border.color,
+                modifiers,
                 clip,
             );
         }
@@ -154,6 +181,7 @@ fn draw_border(
         logical.top,
         glyphs.top_left,
         border.color,
+        modifiers,
         clip,
     );
     draw_border_cell(
@@ -162,6 +190,7 @@ fn draw_border(
         logical.top,
         glyphs.top_right,
         border.color,
+        modifiers,
         clip,
     );
     draw_border_cell(
@@ -170,6 +199,7 @@ fn draw_border(
         last_y,
         glyphs.bottom_left,
         border.color,
+        modifiers,
         clip,
     );
     draw_border_cell(
@@ -178,6 +208,7 @@ fn draw_border(
         last_y,
         glyphs.bottom_right,
         border.color,
+        modifiers,
         clip,
     );
 
@@ -192,13 +223,22 @@ fn draw_border(
                     logical.top,
                     glyphs.horizontal,
                     border.color,
+                    modifiers,
                     clip,
                 );
             }
         }
         if last_y >= clip_top && last_y < clip_bottom {
             for x in inner_x_start..inner_x_end {
-                draw_border_cell(buffer, x, last_y, glyphs.horizontal, border.color, clip);
+                draw_border_cell(
+                    buffer,
+                    x,
+                    last_y,
+                    glyphs.horizontal,
+                    border.color,
+                    modifiers,
+                    clip,
+                );
             }
         }
     }
@@ -208,18 +248,42 @@ fn draw_border(
     if inner_y_start < inner_y_end {
         if logical.left >= clip_left && logical.left < clip_right {
             for y in inner_y_start..inner_y_end {
-                draw_border_cell(buffer, logical.left, y, glyphs.vertical, border.color, clip);
+                draw_border_cell(
+                    buffer,
+                    logical.left,
+                    y,
+                    glyphs.vertical,
+                    border.color,
+                    modifiers,
+                    clip,
+                );
             }
         }
         if last_x >= clip_left && last_x < clip_right {
             for y in inner_y_start..inner_y_end {
-                draw_border_cell(buffer, last_x, y, glyphs.vertical, border.color, clip);
+                draw_border_cell(
+                    buffer,
+                    last_x,
+                    y,
+                    glyphs.vertical,
+                    border.color,
+                    modifiers,
+                    clip,
+                );
             }
         }
     }
 }
 
-fn draw_border_cell(buffer: &mut CellBuffer, x: i64, y: i64, ch: char, fg: Color, clip: CellRect) {
+fn draw_border_cell(
+    buffer: &mut CellBuffer,
+    x: i64,
+    y: i64,
+    ch: char,
+    fg: Color,
+    modifiers: TextModifiers,
+    clip: CellRect,
+) {
     let (Ok(col), Ok(row)) = (usize::try_from(x), usize::try_from(y)) else {
         return;
     };
@@ -227,7 +291,7 @@ fn draw_border_cell(buffer: &mut CellBuffer, x: i64, y: i64, ch: char, fg: Color
         return;
     }
     let existing_bg = buffer.get(col, row).and_then(|cell| cell.bg);
-    buffer.set_cell(col, row, ch, Some(fg), existing_bg);
+    buffer.set_cell_styled(col, row, ch, Some(fg), existing_bg, modifiers);
 }
 
 pub(super) fn render_text(
@@ -286,23 +350,22 @@ pub(super) fn write_line_at(
 
     let mut cursor = start_col;
     let mut rest_start = line.len();
-    for (byte_idx, ch) in line.char_indices() {
-        let char_width = UnicodeWidthChar::width(ch).unwrap_or(0) as i64;
-        if char_width == 0 {
+    for cluster in graphemes(line) {
+        if cluster.width == 0 {
             continue;
         }
         if cursor >= 0 {
-            rest_start = byte_idx;
+            rest_start = cluster.byte_start;
             break;
         }
-        let next = cursor.saturating_add(char_width);
+        let next = cursor.saturating_add(cluster.width as i64);
         if next > 0 {
-            // Wide char straddles column 0; leave blank space instead of half-glyph.
+            // Wide grapheme straddles column 0; leave blank space instead of a torn half-glyph.
             if active_clip.contains(0, row) {
                 buffer.write_str(0, row, " ", None, None, Some(active_clip));
             }
             cursor = next;
-            rest_start = byte_idx + ch.len_utf8();
+            rest_start = cluster.byte_start + cluster.text.len();
             break;
         }
         cursor = next;

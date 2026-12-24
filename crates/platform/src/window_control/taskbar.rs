@@ -1,8 +1,11 @@
 //! Platform taskbar and dock progress integration (Windows `ITaskbarList3` & macOS `NSDockTile`).
 
+#[cfg(feature = "winit-host")]
 use winit::window::Window;
 
-use super::{TaskbarProgressState, WindowControlError};
+use super::TaskbarProgressState;
+#[cfg(feature = "winit-host")]
+use super::WindowControlError;
 
 /// Denominator passed to Windows `ITaskbarList3::SetProgressValue` (`0..=10_000` basis points).
 pub const WINDOWS_PROGRESS_TOTAL: u64 = 10_000;
@@ -43,6 +46,7 @@ pub fn map_windows_progress(state: TaskbarProgressState) -> (i32, Option<u64>) {
 }
 
 /// Applies taskbar or dock progress feedback to the host OS window.
+#[cfg(feature = "winit-host")]
 pub fn apply_taskbar_progress(
     window: &Window,
     state: TaskbarProgressState,
@@ -77,7 +81,7 @@ pub fn apply_taskbar_progress(
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "winit-host", target_os = "macos"))]
 mod macos_impl {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -118,7 +122,7 @@ mod macos_impl {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "winit-host", target_os = "windows"))]
 mod windows_impl {
     use std::ffi::c_void;
     use std::ptr;

@@ -127,3 +127,69 @@ fn vector_rasterizer_allocates_high_bit_namespace_ids() {
     assert_ne!(id1.0 & VECTOR_CACHE_ID_BIT, 0);
     assert_ne!(id2.0 & VECTOR_CACHE_ID_BIT, 0);
 }
+
+#[test]
+fn rasterize_draw_call_path_supports_fill_only_and_fill_plus_stroke_in_tight_bounds() {
+    use ironside_core::geometry::Point;
+    use ironside_core::scene::PathOp;
+
+    use super::rasterize::rasterize_draw_call_path;
+
+    let ops = vec![
+        PathOp::MoveTo(Point::new(20.0, 30.0)),
+        PathOp::LineTo(Point::new(60.0, 30.0)),
+        PathOp::LineTo(Point::new(60.0, 70.0)),
+        PathOp::LineTo(Point::new(20.0, 70.0)),
+        PathOp::ClosePath,
+    ];
+
+    // Fill-only path (zero stroke width) rasterizes tight local bounds independent of any window size.
+    let (fill_rect, fill_pm) = rasterize_draw_call_path(
+        &ops,
+        Some(Color::rgb(30, 190, 80)),
+        Color::transparent(),
+        0.0,
+        1.0,
+    )
+    .expect("fill-only path rasterizes");
+    assert!((fill_rect.x - 18.0).abs() <= 0.1);
+    assert!((fill_rect.y - 28.0).abs() <= 0.1);
+    assert!((fill_rect.width - 44.0).abs() <= 0.1);
+    assert!((fill_rect.height - 44.0).abs() <= 0.1);
+    let center = fill_pm
+        .pixel(fill_pm.width() / 2, fill_pm.height() / 2)
+        .expect("center pixel");
+    assert_eq!(
+        (center.red(), center.green(), center.blue(), center.alpha()),
+        (30, 190, 80, 255)
+    );
+
+    // Fill + stroke path renders interior fill and perimeter stroke cleanly.
+    let (both_rect, both_pm) = rasterize_draw_call_path(
+        &ops,
+        Some(Color::rgb(20, 90, 220)),
+        Color::rgb(240, 200, 30),
+        6.0,
+        1.0,
+    )
+    .expect("fill+stroke path rasterizes");
+    let cx = ((40.0 - both_rect.x) as u32).min(both_pm.width() - 1);
+    let cy = ((50.0 - both_rect.y) as u32).min(both_pm.height() - 1);
+    let interior = both_pm.pixel(cx, cy).expect("interior");
+    assert_eq!(
+        (
+            interior.red(),
+            interior.green(),
+            interior.blue(),
+            interior.alpha()
+        ),
+        (20, 90, 220, 255)
+    );
+    let edge_x = ((40.0 - both_rect.x) as u32).min(both_pm.width() - 1);
+    let edge_y = ((30.0 - both_rect.y) as u32).min(both_pm.height() - 1);
+    let edge = both_pm.pixel(edge_x, edge_y).expect("edge");
+    assert_eq!(
+        (edge.red(), edge.green(), edge.blue(), edge.alpha()),
+        (240, 200, 30, 255)
+    );
+}

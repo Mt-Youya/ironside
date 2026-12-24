@@ -8,7 +8,8 @@ use ironside_reactivity::Signal;
 
 use crate::layout::LayoutTree;
 
-use super::{Runtime, TimerId};
+use super::dirty::{cancel_in_active_runtime, schedule_in_active_runtime};
+use super::{Runtime, RuntimeDirtyFlags, TimerId};
 
 /// Runtime record for an active declarative `WidgetKind::Overlay` in open order (ADR-0017 §3).
 #[derive(Debug, Clone, PartialEq)]
@@ -52,26 +53,36 @@ impl Runtime {
     /// performing modal focus trapping and focus restoration (ADR-0017 §3, §6).
     pub(super) fn sync_overlay_stack(&mut self) {
         let Some(tree) = self.widget_tree() else {
-            self.overlay_stack.clear();
+            if !self.overlay_stack.is_empty() {
+                self.overlay_stack.clear();
+                self.mark_dirty(RuntimeDirtyFlags::OVERLAY);
+            }
             return;
         };
 
         let mut live = Vec::new();
         collect_live_overlays(tree, tree.root_id(), &mut live);
 
+        let mut changed = false;
         let mut closed_modal_restore: Option<(Option<WidgetId>, Option<WidgetId>)> = None;
         self.overlay_stack.retain(|entry| {
             let still_live = live.iter().any(|(id, _, _)| *id == entry.widget_id);
-            if !still_live && entry.spec.modal {
-                closed_modal_restore = Some((entry.saved_focus, entry.parent_id));
+            if !still_live {
+                changed = true;
+                if entry.spec.modal {
+                    closed_modal_restore = Some((entry.saved_focus, entry.parent_id));
+                }
             }
             still_live
         });
 
         for entry in &mut self.overlay_stack {
             if let Some((_, parent, spec)) = live.iter().find(|(id, _, _)| *id == entry.widget_id) {
-                entry.parent_id = *parent;
-                entry.spec = spec.clone();
+                if entry.parent_id != *parent || entry.spec != *spec {
+                    entry.parent_id = *parent;
+                    entry.spec = spec.clone();
+                    changed = true;
+                }
             }
         }
 
@@ -80,6 +91,7 @@ impl Runtime {
             if self.overlay_stack.iter().any(|e| e.widget_id == id) {
                 continue;
             }
+            changed = true;
             let saved_focus = if spec.modal {
                 newly_opened_modal = Some(id);
                 self.focused_widget()
@@ -92,6 +104,10 @@ impl Runtime {
                 spec,
                 saved_focus,
             });
+        }
+
+        if changed {
+            self.mark_dirty(RuntimeDirtyFlags::OVERLAY);
         }
 
         if let Some(modal_id) = newly_opened_modal {
@@ -220,15 +236,24 @@ pub struct TooltipDelay {
     delay: Duration,
     open: Signal<bool>,
     pending_timer: Option<TimerId>,
+    deferred_handle: Option<u64>,
 }
 
 impl TooltipDelay {
+    /// Standard desktop hover delay before displaying a tooltip.
+    pub const DEFAULT_DELAY: Duration = Duration::from_millis(500);
+
     pub fn new(delay: Duration, open: Signal<bool>) -> Self {
         Self {
             delay,
             open,
             pending_timer: None,
+            deferred_handle: None,
         }
+    }
+
+    pub const fn delay(&self) -> Duration {
+        self.delay
     }
 
     pub fn is_open(&self) -> bool {
@@ -239,6 +264,10 @@ impl TooltipDelay {
     pub fn on_hover_enter(&mut self, runtime: &mut Runtime) {
         if let Some(prev) = self.pending_timer.take() {
             runtime.cancel_timer(prev);
+        }
+        if self.delay.is_zero() {
+            self.open.set(true);
+            return;
         }
         let open = self.open.clone();
         self.pending_timer = Some(runtime.schedule_timer(self.delay, move || {
@@ -251,6 +280,33 @@ impl TooltipDelay {
         if let Some(prev) = self.pending_timer.take() {
             runtime.cancel_timer(prev);
         }
+        self.open.set(false);
+    }
+
+    /// Schedules the hover delay timer on the currently dispatching [`Runtime`] (used by
+    /// declarative `Component` event handlers that do not hold `&mut Runtime`).
+    pub fn on_hover_enter_deferred(&mut self) {
+        self.cancel_pending_deferred();
+        if self.delay.is_zero() {
+            self.open.set(true);
+            return;
+        }
+        let open = self.open.clone();
+        self.deferred_handle = schedule_in_active_runtime(self.delay, move || {
+            open.set(true);
+        });
+    }
+
+    /// Cancels any pending deferred timer on the currently dispatching [`Runtime`].
+    pub fn cancel_pending_deferred(&mut self) {
+        if let Some(prev) = self.deferred_handle.take() {
+            cancel_in_active_runtime(prev);
+        }
+    }
+
+    /// Cancels any pending deferred timer and immediately hides the tooltip.
+    pub fn on_hover_leave_deferred(&mut self) {
+        self.cancel_pending_deferred();
         self.open.set(false);
     }
 }

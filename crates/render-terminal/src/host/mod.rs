@@ -19,8 +19,8 @@ use ironside_core::types::WidgetId;
 use ironside_engine::layout::{LayoutTree, SceneBuilder};
 use ironside_engine::runtime::{
     ChangeSubscription, Event, ImeEvent, ImeEventKind, Key, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind, Runtime, ScrollDelta, UiProxy, UiTaskQueue, WheelEvent, WidgetChanges,
-    ui_channel,
+    PointerEventKind, Runtime, RuntimeDirtyFlags, ScrollDelta, UiProxy, UiTaskQueue, WheelEvent,
+    WidgetChanges, ui_channel,
 };
 
 use crate::color::TerminalColorMode;
@@ -119,6 +119,7 @@ impl TerminalApp {
                 .unwrap_or_else(|| SceneBuilder::build_with_measurer(tree, &layout, &measurer));
             renderer.render(&scene);
         }
+        let _ = runtime.take_dirty_flags();
 
         let (ui_proxy, ui_queue) = ui_channel();
         Self {
@@ -155,10 +156,7 @@ impl TerminalApp {
     /// Advances the Sans-I/O runtime clock to `elapsed`, firing timers, transitions, and caret
     /// blinks, and returns `true` when the cell buffer was re-rendered.
     pub fn advance_time(&mut self, elapsed: Duration) -> bool {
-        let fired = self.runtime.advance_time(elapsed);
-        if fired == 0 {
-            return false;
-        }
+        let _ = self.runtime.advance_time(elapsed);
         self.flush_frame()
     }
 
@@ -168,7 +166,7 @@ impl TerminalApp {
     }
 
     pub fn focus_next(&mut self) -> Option<WidgetId> {
-        let next = self.runtime.focus_next();
+        let next = self.runtime.focus_next_with_layout(&self.layout);
         let _ = self.flush_frame();
         next
     }
@@ -186,6 +184,7 @@ impl TerminalApp {
                 self.renderer.resize(usize::from(cols), usize::from(rows));
                 self.runtime.update();
                 let changes = std::mem::take(&mut *self.pending_changes.borrow_mut());
+                let _ = self.runtime.take_dirty_flags();
                 if let Some(tree) = self.runtime.widget_tree() {
                     if !changes.is_empty() {
                         self.layout.sync_changes(tree, &changes);
@@ -245,6 +244,7 @@ impl TerminalApp {
             }
             TerminalInput::Scroll { col, row, delta_y } => {
                 let hit = self.hit_test_cell(col, row);
+                let mut scrolled = false;
                 if let Some(hit_id) = hit {
                     let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
                         widget_id: hit_id,
@@ -252,14 +252,21 @@ impl TerminalApp {
                         position: (f32::from(col), f32::from(row)),
                         modifiers: Modifiers::default(),
                     }));
+                    // Terminal layout uses 1.0 unit per cell row.
+                    scrolled = self.runtime.handle_wheel(
+                        &self.layout,
+                        hit_id,
+                        ScrollDelta::Pixels(0.0, f32::from(delta_y)),
+                    );
                 }
                 InputOutcome {
-                    handled: hit.is_some(),
+                    handled: scrolled || hit.is_some(),
                     rendered: self.flush_frame(),
                 }
             }
             TerminalInput::ScrollHorizontal { col, row, delta_x } => {
                 let hit = self.hit_test_cell(col, row);
+                let mut scrolled = false;
                 if let Some(hit_id) = hit {
                     let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
                         widget_id: hit_id,
@@ -267,9 +274,14 @@ impl TerminalApp {
                         position: (f32::from(col), f32::from(row)),
                         modifiers: Modifiers::default(),
                     }));
+                    scrolled = self.runtime.handle_wheel(
+                        &self.layout,
+                        hit_id,
+                        ScrollDelta::Pixels(f32::from(delta_x), 0.0),
+                    );
                 }
                 InputOutcome {
-                    handled: hit.is_some(),
+                    handled: scrolled || hit.is_some(),
                     rendered: self.flush_frame(),
                 }
             }
@@ -289,7 +301,7 @@ impl TerminalApp {
             TerminalInput::Key { key, modifiers } => {
                 let handled = self
                     .runtime
-                    .dispatch_keyboard_handled(key, modifiers)
+                    .dispatch_keyboard_handled_with_layout(&self.layout, key, modifiers)
                     .unwrap_or(false);
                 InputOutcome {
                     handled,
@@ -306,9 +318,22 @@ impl TerminalApp {
         button: PointerButton,
         modifiers: Modifiers,
     ) -> InputOutcome {
+        let point = Point::new(f32::from(col) + 0.5, f32::from(row) + 0.5);
+        if self
+            .runtime
+            .handle_overlay_pointer_down(&self.layout, point)
+            .unwrap_or(false)
+        {
+            return InputOutcome {
+                handled: true,
+                rendered: self.flush_frame(),
+            };
+        }
         let hit = self.hit_test_cell(col, row);
         let focus_target = hit.and_then(|id| self.runtime.nearest_focusable(id));
-        let _ = self.runtime.set_focus(focus_target);
+        let _ = self
+            .runtime
+            .set_focus_with_layout(&self.layout, focus_target);
         let target_id = hit.unwrap_or_else(|| self.fallback_root_id());
         let mut ev = PointerEvent::down(target_id, (f32::from(col), f32::from(row)), button);
         ev.modifiers = modifiers;
@@ -322,10 +347,10 @@ impl TerminalApp {
     }
 
     fn hit_test_cell(&self, col: u16, row: u16) -> Option<WidgetId> {
-        self.runtime.widget_tree().and_then(|tree| {
-            self.layout
-                .hit_test(tree, Point::new(f32::from(col) + 0.5, f32::from(row) + 0.5))
-        })
+        self.runtime.hit_test_with_overlays(
+            &self.layout,
+            Point::new(f32::from(col) + 0.5, f32::from(row) + 0.5),
+        )
     }
 
     fn fallback_root_id(&self) -> WidgetId {
@@ -338,20 +363,41 @@ impl TerminalApp {
     pub fn flush_frame(&mut self) -> bool {
         self.runtime.update();
         let changes = std::mem::take(&mut *self.pending_changes.borrow_mut());
-        if changes.is_empty() {
+        if self.runtime.dirty_flags().intersects(
+            RuntimeDirtyFlags::WIDGET_TREE
+                | RuntimeDirtyFlags::INTERACTION_STATE
+                | RuntimeDirtyFlags::FOCUS,
+        ) {
+            self.runtime.sync_declarative_transitions();
+        }
+        let dirty = self.runtime.take_dirty_flags();
+        if changes.is_empty() && dirty.is_empty() {
             return false;
         }
         let Some(tree) = self.runtime.widget_tree() else {
             return false;
         };
-        self.layout.sync_changes(tree, &changes);
-        self.recompute_and_render();
+        if !changes.is_empty() || dirty.needs_layout() {
+            if changes.is_empty() {
+                self.layout.sync_widget_tree(tree);
+            } else {
+                self.layout.sync_changes(tree, &changes);
+            }
+            self.layout.compute(self.viewport, &self.measurer);
+        }
+        self.render_current_scene();
         true
     }
 
     fn recompute_and_render(&mut self) {
-        if let Some(tree) = self.runtime.widget_tree() {
+        if self.runtime.widget_tree().is_some() {
             self.layout.compute(self.viewport, &self.measurer);
+            self.render_current_scene();
+        }
+    }
+
+    fn render_current_scene(&mut self) {
+        if let Some(tree) = self.runtime.widget_tree() {
             let scene = SceneBuilder::build_for_runtime_with_measurer(
                 &self.runtime,
                 &self.layout,

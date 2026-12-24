@@ -1,10 +1,11 @@
 use ironside_core::component::OverlayAnchor;
-use ironside_core::geometry::{Point, Rect, Size};
-use ironside_core::style::Overflow;
+use ironside_core::geometry::{Point, Rect, Size, Transform};
+use ironside_core::style::Style;
 use ironside_core::types::WidgetId;
 
 use crate::{WidgetMap, WidgetSet};
 
+use super::bounds::{combine_subtree_bounds, transform_bounds_around_rect};
 use super::{ComputedEntry, LayoutTree, NodeContext, NodeEntry, SubtreeBounds};
 use crate::layout::geometry::{ComputedGeometry, Constraints};
 use crate::layout::placement::place;
@@ -375,16 +376,27 @@ impl LayoutTree {
             }
         }
 
-        let is_clip = entry.style.as_ref().and_then(|s| s.overflow) == Some(Overflow::Clip);
-        let subtree_bounds = if is_clip {
-            self_bounds
-        } else {
-            match (self_bounds, children_bounds) {
-                (Some(s), Some(c)) => Some(s.union(c)),
-                (Some(s), None) => Some(s),
-                (None, Some(c)) => Some(c),
-                (None, None) => None,
+        let clip_x = entry
+            .style
+            .as_ref()
+            .is_some_and(|s| s.effective_overflow_x().clips_children());
+        let clip_y = entry
+            .style
+            .as_ref()
+            .is_some_and(|s| s.effective_overflow_y().clips_children());
+        let local_bounds = combine_subtree_bounds(self_bounds, children_bounds, clip_x, clip_y);
+        let subtree_bounds = match (
+            local_bounds,
+            entry
+                .style
+                .as_ref()
+                .and_then(|s: &Style| s.transform)
+                .filter(|t| *t != Transform::identity()),
+        ) {
+            (Some(bounds), Some(transform)) => {
+                transform_bounds_around_rect(rect, transform, bounds)
             }
+            (bounds, _) => bounds,
         };
 
         let computed_entry = ComputedEntry {

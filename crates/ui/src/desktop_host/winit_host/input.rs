@@ -242,7 +242,7 @@ impl HostWindow {
         modifiers: KeyModifiers,
     ) {
         self.cursor_pos = (x, y);
-        let _ = self.app.advance_time(elapsed);
+        let time_dirty = self.app.advance_time(elapsed);
         if self.app.handle_physical_pointer(
             PointerEventKind::Move,
             x,
@@ -250,7 +250,8 @@ impl HostWindow {
             PointerButton::Left,
             PointerType::Mouse,
             modifiers,
-        ) {
+        ) || time_dirty
+        {
             self.window.request_redraw();
             self.sync_a11y_if_active();
         }
@@ -282,7 +283,7 @@ impl HostWindow {
         let Some(btn) = map_winit_mouse_button(button) else {
             return;
         };
-        let _ = self.app.advance_time(elapsed);
+        let time_dirty = self.app.advance_time(elapsed);
         let rt_btn = match btn {
             ironside_platform::PointerButton::Left => PointerButton::Left,
             ironside_platform::PointerButton::Middle => PointerButton::Middle,
@@ -302,7 +303,8 @@ impl HostWindow {
             rt_btn,
             PointerType::Mouse,
             modifiers,
-        ) {
+        ) || time_dirty
+        {
             self.window.request_redraw();
         }
         self.sync_ime();
@@ -316,7 +318,7 @@ impl HostWindow {
         modifiers: KeyModifiers,
     ) {
         self.cursor_pos = (touch.location.x, touch.location.y);
-        let _ = self.app.advance_time(elapsed);
+        let time_dirty = self.app.advance_time(elapsed);
         if touch.phase == TouchPhase::Started {
             self.blur_native_island_at(touch.location.x, touch.location.y);
         }
@@ -326,7 +328,7 @@ impl HostWindow {
             touch.location.x,
             touch.location.y,
             modifiers,
-        );
+        ) || time_dirty;
         if changed {
             self.window.request_redraw();
         }

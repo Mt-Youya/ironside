@@ -326,3 +326,62 @@ fn cell_diff_emits_only_changed_cells_and_handles_wide_char_transitions() {
         (1, 1, '中')
     );
 }
+
+#[test]
+fn unified_grapheme_clusters_handle_flags_vs16_vs15_skin_tone_and_zwj() {
+    let samples: Vec<(&str, usize)> = graphemes("🇺🇸🇨🇳❤️❤\u{FE0E}👍🏽👨‍👩‍👧‍👦👩🏽‍💻🏳️‍🌈a\u{200D}b")
+        .map(|g| (g.text, g.width))
+        .collect();
+    assert_eq!(
+        samples,
+        vec![
+            ("🇺🇸", 2),
+            ("🇨🇳", 2),
+            ("❤️", 2),
+            ("❤\u{FE0E}", 1),
+            ("👍🏽", 2),
+            ("👨‍👩‍👧‍👦", 2),
+            ("👩🏽‍💻", 2),
+            ("🏳️‍🌈", 2),
+            ("a\u{200D}", 1),
+            ("b", 1),
+        ]
+    );
+    assert_eq!(display_width("🇺🇸🇨🇳"), 4);
+    assert_eq!(display_width("❤️"), 2);
+    assert_eq!(display_width("❤\u{FE0E}"), 1);
+    assert_eq!(display_width("⚡\u{FE0E}"), 1);
+    assert_eq!(display_width("1\u{FE0F}\u{20E3}"), 2);
+
+    let mut buf = CellBuffer::new(12, 1);
+    let adv = buf.write_str(0, 0, "🇺🇸❤️👨‍👩‍👧‍👦X", None, None, None);
+    assert_eq!(adv, 7);
+    assert_eq!(buf.get(0, 0).unwrap().display_width(), 2);
+    assert!(buf.get(1, 0).unwrap().continuation);
+    assert_eq!(buf.get(2, 0).unwrap().display_width(), 2);
+    assert!(buf.get(3, 0).unwrap().continuation);
+    assert_eq!(buf.get(4, 0).unwrap().display_width(), 2);
+    assert!(buf.get(5, 0).unwrap().continuation);
+    assert_eq!(buf.get(6, 0).unwrap().ch, 'X');
+    assert_eq!(buf.to_plain_text(), "🇺🇸❤️👨‍👩‍👧‍👦X     ");
+}
+
+#[test]
+fn copy_from_reuses_buffer_storage_and_syncs_dimensions() {
+    let mut src = CellBuffer::new(6, 2);
+    src.write_str(0, 0, "🇺🇸OK", Some(Color::white()), None, None);
+    let mut dst = CellBuffer::new(6, 2);
+    let ptr_before = dst.cells.as_ptr();
+    let cap_before = dst.cells.capacity();
+
+    dst.copy_from(&src);
+    assert_eq!(dst, src);
+    assert_eq!(dst.cells.as_ptr(), ptr_before);
+    assert_eq!(dst.cells.capacity(), cap_before);
+
+    let small = CellBuffer::new(2, 1);
+    dst.copy_from(&small);
+    assert_eq!(dst.width(), 2);
+    assert_eq!(dst.height(), 1);
+    assert_eq!(dst.cells.capacity(), cap_before);
+}

@@ -5,6 +5,7 @@ use ironside_core::widget::{Widget, WidgetTree};
 use crate::WidgetMap;
 use crate::layout::LayoutTree;
 
+use super::dirty::ActiveWidgetScope;
 use super::reconcile::MountedEntry;
 use super::scroll::ScrollOffset;
 
@@ -50,7 +51,7 @@ fn visual_origin_for(
     let mut sx = 0.0_f32;
     let mut sy = 0.0_f32;
     if let Some(offsets) = scroll_offsets {
-        let mut cur = tree.get(widget_id).and_then(Widget::parent);
+        let mut cur = Some(widget_id);
         while let Some(anc_id) = cur {
             if let Some(off) = offsets.get(&anc_id) {
                 sx += off.x;
@@ -104,6 +105,7 @@ fn dispatch_event_inner(
             let localized =
                 localize_event_for_widget(tree, layout, scroll_offsets, widget_id, &event);
             let delivered = localized.as_ref().unwrap_or(&event);
+            let _widget_scope = ActiveWidgetScope::enter(widget_id);
             let mut stopped = false;
             for handler in &entry.event_handlers {
                 if handler(delivered) == EventPropagation::Stop {

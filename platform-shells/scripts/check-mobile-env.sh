@@ -99,17 +99,19 @@ else
   report_skip "C11 header syntax check (cc compiler not found in PATH)"
 fi
 
-# 3. Verify crates/ui/Cargo.toml declares staticlib + cdylib and desktop-winit feature
+# 3. Verify crates/ui/Cargo.toml declares staticlib + cdylib + desktop-winit and crates/platform/Cargo.toml declares winit-host
 UI_MANIFEST="crates/ui/Cargo.toml"
-if [[ ! -f "$UI_MANIFEST" ]]; then
-  report_fail "Missing $UI_MANIFEST"
+PLATFORM_MANIFEST="crates/platform/Cargo.toml"
+if [[ ! -f "$UI_MANIFEST" || ! -f "$PLATFORM_MANIFEST" ]]; then
+  report_fail "Missing $UI_MANIFEST or $PLATFORM_MANIFEST"
 else
   if grep -Eq 'crate-type\s*=.*staticlib' "$UI_MANIFEST" \
     && grep -Eq 'crate-type\s*=.*cdylib' "$UI_MANIFEST" \
-    && grep -Eq '^desktop-winit\s*=' "$UI_MANIFEST"; then
-    report_pass "Packaging manifest: $UI_MANIFEST declares staticlib + cdylib and optional desktop-winit feature"
+    && grep -Eq '^desktop-winit\s*=.*ironside-platform/winit-host' "$UI_MANIFEST" \
+    && grep -Eq '^winit-host\s*=' "$PLATFORM_MANIFEST"; then
+    report_pass "Packaging manifest: $UI_MANIFEST (staticlib + cdylib + desktop-winit) & $PLATFORM_MANIFEST (optional winit-host)"
   else
-    report_fail "Packaging manifest missing staticlib/cdylib crate-type or desktop-winit feature in $UI_MANIFEST"
+    report_fail "Packaging manifest missing staticlib/cdylib/desktop-winit forwarding in $UI_MANIFEST or winit-host in $PLATFORM_MANIFEST"
   fi
 fi
 
@@ -185,6 +187,12 @@ else
     report_fail "cargo build -p ironside-ui --no-default-features --features bitmap --locked"
   fi
 
+  if cargo tree -p ironside-ui --no-default-features --features bitmap --edges normal --locked | grep -qi '\bwinit\b'; then
+    report_fail "cargo tree -p ironside-ui --no-default-features --features bitmap contains unexpected winit dependency"
+  else
+    report_pass "cargo tree zero-winit assertion: ironside-ui --no-default-features --features bitmap"
+  fi
+
   if cargo test -p ironside-engine --locked --quiet >/dev/null 2>&1; then
     report_pass "cargo test -p ironside-engine --locked"
   else
@@ -214,10 +222,10 @@ has_target() {
 if command -v xcodebuild >/dev/null 2>&1 && has_target "aarch64-apple-ios-sim"; then
   if [[ "$SKIP_CARGO" -eq 1 ]]; then
     report_skip "iOS (aarch64-apple-ios-sim toolchain detected; cargo check skipped via --skip-cargo)"
-  elif cargo check -p ironside-ui --target aarch64-apple-ios-sim >/dev/null 2>&1; then
-    report_pass "iOS cross-check (cargo check -p ironside-ui --target aarch64-apple-ios-sim)"
+  elif cargo check -p ironside-ui --no-default-features --features bitmap --target aarch64-apple-ios-sim --locked >/dev/null 2>&1; then
+    report_pass "iOS cross-check (cargo check -p ironside-ui --no-default-features --features bitmap --target aarch64-apple-ios-sim --locked)"
   else
-    report_fail "iOS cross-check (cargo check -p ironside-ui --target aarch64-apple-ios-sim)"
+    report_fail "iOS cross-check (cargo check -p ironside-ui --no-default-features --features bitmap --target aarch64-apple-ios-sim --locked)"
   fi
 else
   report_skip "iOS cross-check (requires xcodebuild + rustup target aarch64-apple-ios-sim)"
@@ -229,10 +237,10 @@ if [[ -n "${ANDROID_NDK_HOME:-}" && -d "${ANDROID_NDK_HOME:-}" ]] \
   && has_target "aarch64-linux-android"; then
   if [[ "$SKIP_CARGO" -eq 1 ]]; then
     report_skip "Android (NDK + cargo-ndk + target detected; build skipped via --skip-cargo)"
-  elif cargo check -p ironside-ui --target aarch64-linux-android >/dev/null 2>&1; then
-    report_pass "Android cross-check (cargo check -p ironside-ui --target aarch64-linux-android)"
+  elif cargo check -p ironside-ui --no-default-features --features bitmap --target aarch64-linux-android --locked >/dev/null 2>&1; then
+    report_pass "Android cross-check (cargo check -p ironside-ui --no-default-features --features bitmap --target aarch64-linux-android --locked)"
   else
-    report_fail "Android cross-check (cargo check -p ironside-ui --target aarch64-linux-android)"
+    report_fail "Android cross-check (cargo check -p ironside-ui --no-default-features --features bitmap --target aarch64-linux-android --locked)"
   fi
 else
   report_skip "Android cross-check (requires ANDROID_NDK_HOME + cargo-ndk + aarch64-linux-android)"
@@ -241,9 +249,15 @@ fi
 # HarmonyOS probe
 if [[ -n "${OHOS_NDK_HOME:-}" && -d "${OHOS_NDK_HOME:-}" ]] \
   && has_target "aarch64-unknown-linux-ohos"; then
-  report_skip "HarmonyOS cross-check (OHOS NDK/target found; crates/ui desktop-winit is isolated, awaiting ironside-platform OHOS winit isolation for full linking)"
+  if [[ "$SKIP_CARGO" -eq 1 ]]; then
+    report_skip "HarmonyOS (OHOS NDK + target detected; cargo check skipped via --skip-cargo)"
+  elif cargo check -p ironside-ui --no-default-features --features bitmap --target aarch64-unknown-linux-ohos --locked >/dev/null 2>&1; then
+    report_pass "HarmonyOS cross-check (cargo check -p ironside-ui --no-default-features --features bitmap --target aarch64-unknown-linux-ohos --locked)"
+  else
+    report_fail "HarmonyOS cross-check (cargo check -p ironside-ui --no-default-features --features bitmap --target aarch64-unknown-linux-ohos --locked)"
+  fi
 else
-  report_skip "HarmonyOS cross-check (requires OHOS_NDK_HOME + aarch64-unknown-linux-ohos; crates/ui supports staticlib/cdylib + --no-default-features --features bitmap)"
+  report_skip "HarmonyOS cross-check (requires OHOS_NDK_HOME + aarch64-unknown-linux-ohos; zero-winit build ready via --no-default-features --features bitmap)"
 fi
 
 echo ""

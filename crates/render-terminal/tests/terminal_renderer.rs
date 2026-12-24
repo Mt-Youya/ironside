@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use ironside_core::component::{BuildContext, Component, WidgetNode};
-use ironside_core::geometry::{Insets, Point, Rect, Size};
+use ironside_core::geometry::{Point, Rect, Size};
 use ironside_core::render::Renderer;
 use ironside_core::scene::{Clip, DrawCall, ImageId, PathOp, RenderScene, TransformOp};
 use ironside_core::style::{Border, BorderStyle, Color, Overflow, Style};
@@ -283,7 +283,6 @@ impl Component for ClippedCardPage {
             layout: Some(LayoutMode::Flex(FlexLayout::column())),
             width: Some(14.0),
             height: Some(6.0),
-            padding: Some(Insets::all(1.0)),
             background_color: Some(self.outer_bg),
             border: Some(Border {
                 width: 1.0,
@@ -437,7 +436,6 @@ impl Component for RoundedCardPage {
         .with_style(Style {
             width: Some(8.0),
             height: Some(3.0),
-            padding: Some(Insets::all(1.0)),
             background_color: Some(Color::rgb(20, 40, 60)),
             border: Some(Border {
                 width: 1.0,
@@ -595,11 +593,9 @@ fn to_ansi_string_encodes_all_three_color_modes_without_redundant_escapes_or_cjk
         assert_eq!(rows.len(), 3);
 
         let expected_row0 = format!(
-            "{} {}买牛{}{} {}  ",
+            "{} {}买牛\x1b[39m {}  ",
             encode_bg(row0_bg, mode),
             encode_fg(row0_fg, mode),
-            ANSI_RESET,
-            encode_bg(row0_bg, mode),
             ANSI_RESET,
         );
         assert_eq!(rows[0], expected_row0, "row 0 mismatch for mode {mode:?}");
@@ -607,10 +603,8 @@ fn to_ansi_string_encodes_all_three_color_modes_without_redundant_escapes_or_cjk
         assert_eq!(rows[1], "        ", "row 1 mismatch for mode {mode:?}");
 
         let expected_row2 = format!(
-            "{}{}Hi{}{}      {}",
+            "{}{}Hi\x1b[39m      {}",
             encode_fg(row2_fg, mode),
-            encode_bg(row2_bg, mode),
-            ANSI_RESET,
             encode_bg(row2_bg, mode),
             ANSI_RESET,
         );
@@ -645,7 +639,6 @@ impl Component for ResponsiveSplitPage {
                 })])
                 .with_style(Style {
                     flex_grow: Some(1.0),
-                    padding: Some(Insets::all(1.0)),
                     border: Some(border),
                     overflow: Some(Overflow::Clip),
                     ..Style::empty()
@@ -656,7 +649,6 @@ impl Component for ResponsiveSplitPage {
                 })])
                 .with_style(Style {
                     flex_grow: Some(1.0),
-                    padding: Some(Insets::all(1.0)),
                     border: Some(border),
                     overflow: Some(Overflow::Clip),
                     ..Style::empty()
@@ -676,7 +668,6 @@ impl Component for ResponsiveSplitPage {
                 cross_align: FlexAlign::Stretch,
                 ..FlexLayout::column()
             })),
-            padding: Some(Insets::all(1.0)),
             background_color: Some(Color::rgb(15, 20, 30)),
             border: Some(border),
             ..Style::empty()

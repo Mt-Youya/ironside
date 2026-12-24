@@ -1,11 +1,4 @@
-#[cfg(feature = "vector")]
-use ironside_core::geometry::Rect;
 use ironside_core::scene::{DrawCall, RenderScene};
-#[cfg(feature = "vector")]
-use ironside_core::style::{Color, TextModifiers};
-
-#[cfg(feature = "vector")]
-use crate::vector::rasterize::{VectorSegment, ViewBoxMapping, split_vector_segments};
 
 use super::GpuRenderer;
 use super::batch::{
@@ -13,8 +6,10 @@ use super::batch::{
     is_valid_positive_rect, push_glyph_batches, push_image_quad, push_rect_batch, push_rect_range,
     resolve_radii,
 };
+use super::clip::ClipUniform;
+use super::color::color_to_f32_with_opacity;
 use super::pass::{LayerFrame, PendingDraws, TargetRef, TargetState, flush_pending};
-use super::pipeline::{RECT_MODE_SOLID, RectInstance, ScissorRect, color_to_f32_with_opacity};
+use super::pipeline::{RECT_MODE_SOLID, RectInstance, ScissorRect};
 
 impl GpuRenderer {
     #[allow(clippy::too_many_arguments)]
@@ -40,14 +35,16 @@ impl GpuRenderer {
             "render.scale" => scale,
         );
         self.text_state.begin_frame();
+        self.clip_pool.begin_frame();
         self.layer_state
             .ensure_main_msaa(&self.device, target_w, target_h);
 
+        let is_srgb = self.target_format.is_srgb();
         let mut pending = PendingDraws::new();
         let mut clip_stack: Vec<Option<ClipEntry>> = vec![Some(ClipEntry {
             scissor: ScissorRect::full(target_w, target_h),
-            physical_rect: [0.0, 0.0, target_w as f32, target_h as f32],
-            corner_radius: 0.0,
+            rounded_clips: ClipUniform::empty(),
+            clip_slot: 0,
         })];
         let mut target_stack = vec![TargetState {
             target: TargetRef::Main,
@@ -68,20 +65,19 @@ impl GpuRenderer {
                         let scissor =
                             ScissorRect::from_logical(clip.rect, scale, target_w, target_h)
                                 .and_then(|r| cur.scissor.intersect(r))?;
-                        let radius = if clip.corner_radius.is_finite() && clip.corner_radius > 0.0 {
-                            clip.corner_radius * scale
-                        } else {
-                            0.0
-                        };
+                        let radii = resolve_radii(scene, call_idx, clip.corner_radius, scale);
+                        let phys_rect = [
+                            clip.rect.x * scale,
+                            clip.rect.y * scale,
+                            clip.rect.width * scale,
+                            clip.rect.height * scale,
+                        ];
+                        let rounded_clips = cur.rounded_clips.with_pushed(phys_rect, radii);
+                        let clip_slot = self.clip_pool.intern(rounded_clips);
                         Some(ClipEntry {
                             scissor,
-                            physical_rect: [
-                                clip.rect.x * scale,
-                                clip.rect.y * scale,
-                                clip.rect.width * scale,
-                                clip.rect.height * scale,
-                            ],
-                            corner_radius: radius,
+                            rounded_clips,
+                            clip_slot,
                         })
                     });
                     clip_stack.push(next);
@@ -149,12 +145,11 @@ impl GpuRenderer {
                         radii,
                         opacity,
                         rot,
-                        clip.physical_rect,
-                        clip.corner_radius,
+                        is_srgb,
                         scale,
                         viewport,
                     );
-                    push_rect_range(&mut pending, clip.scissor, start, added);
+                    push_rect_range(&mut pending, clip.scissor, clip.clip_slot, start, added);
                 }
                 DrawCall::InsetShadow {
                     rect,
@@ -172,12 +167,11 @@ impl GpuRenderer {
                         radii,
                         opacity,
                         rot,
-                        clip.physical_rect,
-                        clip.corner_radius,
+                        is_srgb,
                         scale,
                         viewport,
                     );
-                    push_rect_range(&mut pending, clip.scissor, start, added);
+                    push_rect_range(&mut pending, clip.scissor, clip.clip_slot, start, added);
                 }
                 DrawCall::GradientRect {
                     rect,
@@ -195,12 +189,11 @@ impl GpuRenderer {
                         radii,
                         opacity,
                         rot,
-                        clip.physical_rect,
-                        clip.corner_radius,
+                        is_srgb,
                         scale,
                         viewport,
                     );
-                    push_rect_range(&mut pending, clip.scissor, start, added);
+                    push_rect_range(&mut pending, clip.scissor, clip.clip_slot, start, added);
                 }
                 DrawCall::RadialGradientRect {
                     rect,
@@ -218,12 +211,11 @@ impl GpuRenderer {
                         radii,
                         opacity,
                         rot,
-                        clip.physical_rect,
-                        clip.corner_radius,
+                        is_srgb,
                         scale,
                         viewport,
                     );
-                    push_rect_range(&mut pending, clip.scissor, start, added);
+                    push_rect_range(&mut pending, clip.scissor, clip.clip_slot, start, added);
                 }
                 DrawCall::Rectangle {
                     rect,
@@ -244,6 +236,7 @@ impl GpuRenderer {
                         opacity,
                         rot,
                         clip,
+                        is_srgb,
                         scale,
                         viewport,
                     );
@@ -280,9 +273,10 @@ impl GpuRenderer {
                         &mut pending.batches,
                         &mut pending.glyphs,
                         clip.scissor,
+                        clip.clip_slot,
                         prepared.glyphs,
                     );
-                    let deco_color = color_to_f32_with_opacity(*color, opacity);
+                    let deco_color = color_to_f32_with_opacity(*color, opacity, is_srgb);
                     for bar in prepared.decorations {
                         let start = pending.rects.len() as u32;
                         pending.rects.push(RectInstance {
@@ -291,10 +285,9 @@ impl GpuRenderer {
                             border_color: [0.0; 4],
                             radii: [0.0; 4],
                             params: [0.0, RECT_MODE_SOLID, viewport[0], viewport[1]],
-                            extra: [0.0, 0.0, clip.corner_radius, 0.0],
-                            clip_rect: clip.physical_rect,
+                            extra: [0.0; 4],
                         });
-                        push_rect_batch(&mut pending.batches, clip.scissor, start);
+                        push_rect_batch(&mut pending.batches, clip.scissor, clip.clip_slot, start);
                     }
                 }
                 DrawCall::Image { rect, image_id, .. } => {
@@ -311,11 +304,13 @@ impl GpuRenderer {
                         &mut pending.batches,
                         &mut pending.images,
                         clip.scissor,
+                        clip.clip_slot,
                         t_rect,
                         *image_id,
                         scene.image_uv_for(call_idx),
                         opacity,
                         premultiplied,
+                        is_srgb,
                         scale,
                         viewport,
                     );
@@ -327,31 +322,36 @@ impl GpuRenderer {
                 } => {
                     let Some(clip) = active_clip else { continue };
                     #[cfg(feature = "vector")]
-                    if let Some((logical_rect, image_id)) =
-                        self.vector_rasterizer.get_or_rasterize_path(
-                            &self.device,
-                            &self.queue,
-                            &mut self.image_state,
-                            path,
-                            *color,
-                            *stroke_width,
-                            scale,
-                            target_w,
-                            target_h,
-                        )
                     {
-                        push_image_quad(
-                            &mut pending.batches,
-                            &mut pending.images,
-                            clip.scissor,
-                            logical_rect,
-                            image_id,
-                            [0.0, 0.0, 1.0, 1.0],
-                            opacity,
-                            true,
-                            scale,
-                            viewport,
-                        );
+                        let fill_color = scene.path_fill_for(call_idx);
+                        if let Some((logical_rect, image_id)) =
+                            self.vector_rasterizer.get_or_rasterize_path(
+                                &self.device,
+                                &self.queue,
+                                &mut self.image_state,
+                                path,
+                                fill_color,
+                                *color,
+                                *stroke_width,
+                                scale,
+                            )
+                        {
+                            let (t_rect, _) = apply_rect_transform(logical_rect, transform);
+                            push_image_quad(
+                                &mut pending.batches,
+                                &mut pending.images,
+                                clip.scissor,
+                                clip.clip_slot,
+                                t_rect,
+                                image_id,
+                                [0.0, 0.0, 1.0, 1.0],
+                                opacity,
+                                true,
+                                is_srgb,
+                                scale,
+                                viewport,
+                            );
+                        }
                     }
                     #[cfg(not(feature = "vector"))]
                     let _ = (clip, path, color, stroke_width);
@@ -369,7 +369,8 @@ impl GpuRenderer {
                         data,
                         *current_color,
                         opacity,
-                        clip.scissor,
+                        clip,
+                        is_srgb,
                         scale,
                         target_w,
                         target_h,
@@ -398,6 +399,7 @@ impl GpuRenderer {
             &self.device,
             &self.queue,
             &self.rect_pipeline,
+            &mut self.clip_pool,
             &self.text_state,
             &self.image_state,
             &self.layer_state,
@@ -407,85 +409,5 @@ impl GpuRenderer {
             &mut pending,
             true,
         );
-    }
-
-    #[cfg(feature = "vector")]
-    #[allow(clippy::too_many_arguments)]
-    fn encode_vector_graphic(
-        &mut self,
-        pending: &mut PendingDraws,
-        t_rect: Rect<f32>,
-        data: &ironside_core::semantic::VectorGraphicData,
-        current_color: Color,
-        opacity: f32,
-        clip_scissor: ScissorRect,
-        scale: f32,
-        target_w: u32,
-        target_h: u32,
-        viewport: [f32; 2],
-    ) {
-        let Some(mapping) = ViewBoxMapping::compute(data.view_box, t_rect, scale) else {
-            return;
-        };
-        let Some(vg_scissor) =
-            ScissorRect::from_logical(mapping.fitted_logical_rect, scale, target_w, target_h)
-                .and_then(|r| clip_scissor.intersect(r))
-        else {
-            return;
-        };
-        for segment in split_vector_segments(data, &mapping, current_color) {
-            match segment {
-                VectorSegment::Raster { primitives } => {
-                    if let Some(image_id) = self.vector_rasterizer.get_or_rasterize_segment(
-                        &self.device,
-                        &self.queue,
-                        &mut self.image_state,
-                        primitives,
-                        &mapping,
-                        current_color,
-                    ) {
-                        push_image_quad(
-                            &mut pending.batches,
-                            &mut pending.images,
-                            vg_scissor,
-                            mapping.fitted_logical_rect,
-                            image_id,
-                            [0.0, 0.0, 1.0, 1.0],
-                            opacity,
-                            true,
-                            scale,
-                            viewport,
-                        );
-                    }
-                }
-                VectorSegment::Text {
-                    position,
-                    content,
-                    color,
-                    font_size,
-                } => {
-                    let prepared = self.text_state.prepare_text_styled(
-                        &self.device,
-                        &self.queue,
-                        position,
-                        content,
-                        color,
-                        font_size,
-                        TextModifiers::NONE,
-                        None,
-                        opacity,
-                        scale,
-                        viewport,
-                        None,
-                    );
-                    push_glyph_batches(
-                        &mut pending.batches,
-                        &mut pending.glyphs,
-                        vg_scissor,
-                        prepared.glyphs,
-                    );
-                }
-            }
-        }
     }
 }

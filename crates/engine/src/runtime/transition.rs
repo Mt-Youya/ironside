@@ -1,12 +1,15 @@
 //! Sans-I/O style transitions driven by [`Runtime`]'s host-supplied clock (Ticket 32).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use ironside_core::style::{Color, TransitionEasing};
 use ironside_core::types::WidgetId;
 
 use super::Runtime;
+use super::dirty::DeferredTimerQueue;
 
 const FRAME_STEP: Duration = Duration::from_millis(16);
 
@@ -184,16 +187,45 @@ struct LastObservedStyle {
 pub(crate) struct TransitionManager {
     tracks: HashMap<(WidgetId, String), ActiveTransition>,
     observed: HashMap<WidgetId, LastObservedStyle>,
+    dirty: bool,
+    last_tick_at: Option<Duration>,
+    deferred_timers: Rc<RefCell<DeferredTimerQueue>>,
 }
 
 impl TransitionManager {
+    pub(crate) fn with_deferred_timers(deferred_timers: Rc<RefCell<DeferredTimerQueue>>) -> Self {
+        Self {
+            tracks: HashMap::new(),
+            observed: HashMap::new(),
+            dirty: false,
+            last_tick_at: None,
+            deferred_timers,
+        }
+    }
+
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub(crate) fn take_dirty(&mut self) -> bool {
+        std::mem::replace(&mut self.dirty, false)
+    }
+
     pub(crate) fn clear(&mut self) {
+        if !self.tracks.is_empty() {
+            self.dirty = true;
+        }
         self.tracks.clear();
         self.observed.clear();
+        self.last_tick_at = None;
     }
 
     pub(crate) fn remove_widget(&mut self, id: WidgetId) {
+        let before = self.tracks.len();
         self.tracks.retain(|(w, _), _| *w != id);
+        if self.tracks.len() != before {
+            self.dirty = true;
+        }
         self.observed.remove(&id);
     }
 
@@ -214,6 +246,8 @@ impl TransitionManager {
                 value: TransitionValue::Scalar { from, to },
             },
         );
+        self.dirty = true;
+        self.last_tick_at = Some(now);
     }
 
     pub(crate) fn start_color(
@@ -233,6 +267,8 @@ impl TransitionManager {
                 value: TransitionValue::Color { from, to },
             },
         );
+        self.dirty = true;
+        self.last_tick_at = Some(now);
     }
 
     pub(crate) fn observe_declarative(
@@ -305,13 +341,25 @@ impl TransitionManager {
                 earliest_end = Some(earliest_end.map_or(end, |prev| prev.min(end)));
             }
         }
-        earliest_end.map(|end| now.saturating_add(FRAME_STEP).min(end))
+        let transition_step = earliest_end.map(|end| now.saturating_add(FRAME_STEP).min(end));
+        let deferred = self.deferred_timers.borrow().earliest_pending_deadline();
+        [transition_step, deferred].into_iter().flatten().min()
     }
 
     pub(crate) fn advance_to(&mut self, now: Duration) -> usize {
+        let expired = self.deferred_timers.borrow_mut().take_expired_pending(now);
+        let deferred_fired = expired.len();
+        for entry in expired {
+            (entry.callback)();
+        }
         let active_count = self.tracks.len();
         self.tracks.retain(|_, track| !track.is_finished(now));
-        active_count
+        if active_count > 0 && (self.last_tick_at != Some(now) || self.tracks.len() != active_count)
+        {
+            self.dirty = true;
+            self.last_tick_at = Some(now);
+        }
+        active_count + deferred_fired
     }
 }
 

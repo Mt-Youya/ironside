@@ -4,6 +4,7 @@ mod adapter;
 mod caret;
 mod change;
 mod clock;
+mod dirty;
 mod dispatch;
 mod dnd;
 mod focus;
@@ -22,6 +23,7 @@ mod ui_proxy;
 pub use caret::CARET_BLINK_INTERVAL;
 pub use change::{ChangeSubscription, WidgetChanges};
 pub use clock::{DoubleClickConfig, TimerId};
+pub use dirty::RuntimeDirtyFlags;
 pub use gesture::GestureRecognizer;
 pub use ironside_core::component::{
     Clipboard, ClipboardText, DismissEvent, DismissPolicy, DismissReason, DragEvent, DragEventKind,

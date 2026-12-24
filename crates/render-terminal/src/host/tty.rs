@@ -315,7 +315,10 @@ impl TerminalHost {
             let Some(raw_input) = map_crossterm_event(raw_event) else {
                 continue;
             };
-            let input = translate_input_for_viewport(raw_input, &mut guard, config.viewport);
+            let Some(input) = translate_input_for_viewport(raw_input, &mut guard, config.viewport)
+            else {
+                continue;
+            };
 
             if is_ctrl_c(&input) {
                 break;
@@ -352,36 +355,52 @@ fn translate_input_for_viewport(
     input: TerminalInput,
     guard: &mut TtyGuard,
     viewport: TerminalViewportMode,
-) -> TerminalInput {
+) -> Option<TerminalInput> {
+    translate_input_for_inline_bounds(
+        input,
+        &mut guard.origin_row,
+        &mut guard.viewport_rows,
+        viewport,
+    )
+}
+
+pub(super) fn translate_input_for_inline_bounds(
+    input: TerminalInput,
+    origin_row: &mut u16,
+    viewport_rows: &mut u16,
+    viewport: TerminalViewportMode,
+) -> Option<TerminalInput> {
+    let map_row = |row: u16, origin: u16, height: u16| -> Option<u16> {
+        let end = origin.saturating_add(height);
+        (row >= origin && row < end).then(|| row - origin)
+    };
     match (viewport, input) {
         (TerminalViewportMode::Inline { height }, TerminalInput::Resize { cols, rows }) => {
             let clamped = height.clamp(1, rows.max(1));
-            guard.origin_row = guard.origin_row.min(rows.saturating_sub(clamped));
-            guard.viewport_rows = clamped;
-            TerminalInput::Resize {
+            *origin_row = (*origin_row).min(rows.saturating_sub(clamped));
+            *viewport_rows = clamped;
+            Some(TerminalInput::Resize {
                 cols,
                 rows: clamped,
-            }
+            })
         }
         (TerminalViewportMode::Inline { .. }, TerminalInput::Click { col, row, button }) => {
-            TerminalInput::Click {
+            map_row(row, *origin_row, *viewport_rows).map(|r| TerminalInput::Click {
                 col,
-                row: row.saturating_sub(guard.origin_row),
+                row: r,
                 button,
-            }
+            })
         }
         (TerminalViewportMode::Inline { .. }, TerminalInput::PointerUp { col, row, button }) => {
-            TerminalInput::PointerUp {
+            map_row(row, *origin_row, *viewport_rows).map(|r| TerminalInput::PointerUp {
                 col,
-                row: row.saturating_sub(guard.origin_row),
+                row: r,
                 button,
-            }
+            })
         }
         (TerminalViewportMode::Inline { .. }, TerminalInput::PointerMove { col, row }) => {
-            TerminalInput::PointerMove {
-                col,
-                row: row.saturating_sub(guard.origin_row),
-            }
+            map_row(row, *origin_row, *viewport_rows)
+                .map(|r| TerminalInput::PointerMove { col, row: r })
         }
         (
             TerminalViewportMode::Inline { .. },
@@ -391,28 +410,28 @@ fn translate_input_for_viewport(
                 button,
                 modifiers,
             },
-        ) => TerminalInput::ModifiedClick {
+        ) => map_row(row, *origin_row, *viewport_rows).map(|r| TerminalInput::ModifiedClick {
             col,
-            row: row.saturating_sub(guard.origin_row),
+            row: r,
             button,
             modifiers,
-        },
+        }),
         (TerminalViewportMode::Inline { .. }, TerminalInput::Scroll { col, row, delta_y }) => {
-            TerminalInput::Scroll {
+            map_row(row, *origin_row, *viewport_rows).map(|r| TerminalInput::Scroll {
                 col,
-                row: row.saturating_sub(guard.origin_row),
+                row: r,
                 delta_y,
-            }
+            })
         }
         (
             TerminalViewportMode::Inline { .. },
             TerminalInput::ScrollHorizontal { col, row, delta_x },
-        ) => TerminalInput::ScrollHorizontal {
+        ) => map_row(row, *origin_row, *viewport_rows).map(|r| TerminalInput::ScrollHorizontal {
             col,
-            row: row.saturating_sub(guard.origin_row),
+            row: r,
             delta_x,
-        },
-        (_, other) => other,
+        }),
+        (_, other) => Some(other),
     }
 }
 

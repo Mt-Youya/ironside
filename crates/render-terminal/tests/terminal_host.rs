@@ -5,7 +5,7 @@ use crossterm::event::{
     MouseButton, MouseEvent, MouseEventKind,
 };
 use ironside_core::component::{BuildContext, Component, WidgetNode};
-use ironside_core::geometry::{Insets, Size};
+use ironside_core::geometry::Size;
 use ironside_core::style::{Border, BorderStyle, Color, Overflow, Style};
 use ironside_engine::layout::{FlexAlign, FlexLayout, LayoutMode};
 use ironside_engine::runtime::{
@@ -203,21 +203,21 @@ impl Component for TextInputField {
                 focused.set(*is_focused);
                 EventPropagation::Stop
             }
-            Event::Keyboard(KeyboardEvent { key, .. }) => {
-                let mut current = value.get();
-                match key {
-                    Key::Character(ch) => {
-                        current.push_str(ch);
-                        value.set(current);
-                    }
-                    Key::Backspace => {
-                        current.pop();
-                        value.set(current);
-                    }
-                    _ => {}
+            Event::Keyboard(KeyboardEvent { key, .. }) => match key {
+                Key::Character(ch) => {
+                    let mut current = value.get();
+                    current.push_str(ch);
+                    value.set(current);
+                    EventPropagation::Stop
                 }
-                EventPropagation::Stop
-            }
+                Key::Backspace => {
+                    let mut current = value.get();
+                    current.pop();
+                    value.set(current);
+                    EventPropagation::Stop
+                }
+                _ => EventPropagation::Continue,
+            },
             _ => EventPropagation::Continue,
         });
 
@@ -239,7 +239,6 @@ impl Component for TextInputField {
         .with_style(Style {
             height: Some(3.0),
             flex_shrink: Some(0.0),
-            padding: Some(Insets::all(1.0)),
             border: Some(Border {
                 width: 1.0,
                 color: border_color,
@@ -296,7 +295,6 @@ impl Component for ClickableActionButton {
         .with_style(Style {
             height: Some(3.0),
             flex_shrink: Some(0.0),
-            padding: Some(Insets::all(1.0)),
             border: Some(Border {
                 width: 1.0,
                 color: Color::rgb(120, 220, 120),

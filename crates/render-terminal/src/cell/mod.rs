@@ -1,11 +1,13 @@
 //! TTY-free 2D terminal cell buffer with wide-character integrity invariants, SGR modifiers,
 //! Porter-Duff alpha compositing, and minimal cell-diff computation.
 
+mod grapheme;
 mod types;
 
 use ironside_core::style::{Color, TextModifiers};
 use unicode_width::UnicodeWidthChar;
 
+pub(crate) use grapheme::{display_width, graphemes};
 pub use types::{Cell, CellPatch, CellRect};
 
 /// Default dark fallback canvas used when alpha-compositing over an unset terminal cell background.
@@ -59,6 +61,18 @@ impl CellBuffer {
         self.height = height;
         self.cells.clear();
         self.cells.resize(len, Cell::blank());
+    }
+
+    /// Copies dimensions and cell contents from `source` in place, reusing allocated capacity.
+    pub fn copy_from(&mut self, source: &Self) {
+        self.width = source.width;
+        self.height = source.height;
+        if self.cells.len() == source.cells.len() {
+            self.cells.copy_from_slice(&source.cells);
+        } else {
+            self.cells.clear();
+            self.cells.extend_from_slice(&source.cells);
+        }
     }
 
     pub fn get(&self, col: usize, row: usize) -> Option<&Cell> {
@@ -250,33 +264,19 @@ impl CellBuffer {
 
         let mut cursor = col;
         let mut last_written_col: Option<usize> = None;
-        let mut pending_zwj = false;
 
-        for ch in text.chars() {
-            if ch.is_control() {
+        for cluster in graphemes(text) {
+            if cluster.text.chars().all(char::is_control) {
                 continue;
             }
-            let char_width = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if ch == '\u{200D}' {
+            if cluster.width == 0 {
                 if let Some(prev_col) = last_written_col {
                     let idx = self.index(prev_col, row);
-                    self.cells[idx].push_combining(ch);
-                    pending_zwj = true;
-                }
-                continue;
-            }
-            if pending_zwj {
-                pending_zwj = false;
-                if let Some(prev_col) = last_written_col {
-                    let idx = self.index(prev_col, row);
-                    self.cells[idx].push_combining(ch);
-                    continue;
-                }
-            }
-            if char_width == 0 || is_emoji_modifier(ch) {
-                if let Some(prev_col) = last_written_col {
-                    let idx = self.index(prev_col, row);
-                    self.cells[idx].push_combining(ch);
+                    for ch in cluster.text.chars() {
+                        if !ch.is_control() {
+                            self.cells[idx].push_combining(ch);
+                        }
+                    }
                 }
                 continue;
             }
@@ -284,22 +284,19 @@ impl CellBuffer {
                 break;
             }
 
-            match char_width {
+            match cluster.width {
                 1 => {
                     if cursor >= effective_clip.x {
                         self.clear_wide_partner(cursor, row);
                         let idx = self.index(cursor, row);
                         let effective_bg = resolve_overlay_bg(bg, self.cells[idx].bg);
                         let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
-                        self.cells[idx] = Cell {
-                            ch,
-                            extra: ['\0'; 6],
-                            extra_len: 0,
-                            fg: effective_fg,
-                            bg: effective_bg,
+                        self.cells[idx] = Cell::from_grapheme(
+                            cluster.text,
+                            effective_fg,
+                            effective_bg,
                             modifiers,
-                            continuation: false,
-                        };
+                        );
                         last_written_col = Some(cursor);
                     } else {
                         last_written_col = None;
@@ -323,15 +320,12 @@ impl CellBuffer {
                         let idx = self.index(cursor, row);
                         let effective_bg = resolve_overlay_bg(bg, self.cells[idx].bg);
                         let effective_fg = fg.map(|c| resolve_fg_color(c, effective_bg));
-                        self.cells[idx] = Cell {
-                            ch,
-                            extra: ['\0'; 6],
-                            extra_len: 0,
-                            fg: effective_fg,
-                            bg: effective_bg,
+                        self.cells[idx] = Cell::from_grapheme(
+                            cluster.text,
+                            effective_fg,
+                            effective_bg,
                             modifiers,
-                            continuation: false,
-                        };
+                        );
                         self.cells[idx + 1] = Cell {
                             ch: ' ',
                             extra: ['\0'; 6],
@@ -343,7 +337,7 @@ impl CellBuffer {
                         };
                         last_written_col = Some(cursor);
                     } else if next_col == effective_clip.x {
-                        // Wide char straddles the left clip boundary; clear the visible cell instead of leaving a half-glyph.
+                        // Wide cluster straddles the left clip boundary; clear the visible cell instead of leaving a half-glyph.
                         self.clear_cell_preserving_bg(next_col, row);
                         last_written_col = None;
                     } else {
@@ -363,8 +357,14 @@ impl CellBuffer {
     /// Returns every non-continuation cell when dimensions differ, and safely includes wide-char
     /// leading cells whenever either half changes so incremental terminal updates never tear glyphs.
     pub fn diff(&self, previous: &Self) -> Vec<CellPatch> {
-        let same_size = self.width == previous.width && self.height == previous.height;
         let mut patches = Vec::new();
+        self.for_each_diff(previous, |patch| patches.push(patch));
+        patches
+    }
+
+    /// Streams changed non-continuation cells from `previous` into `self` without intermediate allocation.
+    pub(crate) fn for_each_diff(&self, previous: &Self, mut f: impl FnMut(CellPatch)) {
+        let same_size = self.width == previous.width && self.height == previous.height;
 
         for row in 0..self.height {
             let mut col = 0;
@@ -387,7 +387,7 @@ impl CellBuffer {
                 };
 
                 if changed {
-                    patches.push(CellPatch {
+                    f(CellPatch {
                         col,
                         row,
                         cell: curr,
@@ -397,8 +397,6 @@ impl CellBuffer {
                 col += if is_wide { 2 } else { 1 };
             }
         }
-
-        patches
     }
 
     /// Exports lines joined by `'\n'`, omitting wide-character continuation cells.
@@ -462,10 +460,6 @@ impl CellBuffer {
             self.clear_cell_preserving_bg(col, row);
         }
     }
-}
-
-fn is_emoji_modifier(c: char) -> bool {
-    matches!(c as u32, 0x1F3FB..=0x1F3FF | 0xFE00..=0xFE0F)
 }
 
 fn resolve_overlay_bg(incoming: Option<Color>, existing: Option<Color>) -> Option<Color> {

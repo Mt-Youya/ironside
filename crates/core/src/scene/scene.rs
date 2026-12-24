@@ -47,6 +47,8 @@ pub struct RenderScene {
     pub image_uvs: Vec<(usize, [f32; 4])>,
     /// Sparse per-draw-call multi-stop linear gradient stops `(offset ∈ [0,1], color)`.
     pub gradient_stops: Vec<(usize, Vec<(f32, Color)>)>,
+    /// Sparse per-draw-call optional fill color for [`DrawCall::Path`] entries.
+    pub path_fills: Vec<(usize, Color)>,
     /// Active hardware text-caret placement for terminal and IME hosts.
     pub cursor: Option<SceneCursor>,
 }
@@ -156,6 +158,37 @@ impl RenderScene {
         lookup_sparse(&self.gradient_stops, index).map(Vec::as_slice)
     }
 
+    pub fn set_path_fill(&mut self, index: usize, color: Color) {
+        if color.a > 0 {
+            upsert_sparse(&mut self.path_fills, index, color);
+        } else {
+            remove_sparse(&mut self.path_fills, index);
+        }
+    }
+
+    pub fn path_fill_for(&self, index: usize) -> Option<Color> {
+        lookup_sparse(&self.path_fills, index).copied()
+    }
+
+    /// Appends a [`DrawCall::Path`] with an optional fill color and stroke parameters.
+    pub fn push_filled_path(
+        &mut self,
+        path: Vec<PathOp>,
+        fill_color: Option<Color>,
+        stroke_color: Color,
+        stroke_width: f32,
+    ) -> usize {
+        let index = self.add_draw_call(DrawCall::Path {
+            path,
+            color: stroke_color,
+            stroke_width,
+        });
+        if let Some(fill) = fill_color {
+            self.set_path_fill(index, fill);
+        }
+        index
+    }
+
     pub fn text_style_for(&self, index: usize) -> Option<&SceneTextStyle> {
         lookup_sparse(&self.text_styles, index)
     }
@@ -177,6 +210,12 @@ fn upsert_sparse<T>(entries: &mut Vec<(usize, T)>, index: usize, value: T) {
     match entries.binary_search_by_key(&index, |&(i, _)| i) {
         Ok(pos) => entries[pos].1 = value,
         Err(pos) => entries.insert(pos, (index, value)),
+    }
+}
+
+fn remove_sparse<T>(entries: &mut Vec<(usize, T)>, index: usize) {
+    if let Ok(pos) = entries.binary_search_by_key(&index, |&(i, _)| i) {
+        entries.remove(pos);
     }
 }
 

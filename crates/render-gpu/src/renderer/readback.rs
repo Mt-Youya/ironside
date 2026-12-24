@@ -10,7 +10,7 @@ use crate::surface::sanitize_scale;
 use super::GpuRenderer;
 
 impl GpuRenderer {
-    /// Renders `scene` to an offscreen `Rgba8Unorm` texture scaled by `scale_factor` and reads back pixels.
+    /// Renders `scene` to an offscreen sRGB RGBA8 texture scaled by `scale_factor` and reads back pixels.
     pub fn render_to_rgba(
         &mut self,
         scene: &RenderScene,

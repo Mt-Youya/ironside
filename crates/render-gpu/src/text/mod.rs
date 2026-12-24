@@ -14,6 +14,7 @@ use ironside_core::geometry::{Point, Rect};
 use ironside_core::scene::SceneTextStyle;
 use ironside_core::style::{Color, TextModifiers};
 
+use crate::renderer::color::color_to_f32_with_opacity;
 use atlas::GlyphAtlas;
 
 pub(super) const DEFAULT_FONT_SIZE: f32 = 14.0;
@@ -52,6 +53,7 @@ pub(crate) struct PreparedText {
 }
 
 pub(crate) struct TextPipelineState {
+    is_srgb: bool,
     registry: SharedFontRegistry,
     synced_chunks: usize,
     font_system: FontSystem,
@@ -64,14 +66,16 @@ impl TextPipelineState {
     pub(crate) fn new(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
+        clip_bgl: &wgpu::BindGroupLayout,
         target_format: wgpu::TextureFormat,
         sample_count: u32,
     ) -> Self {
-        let atlas = GlyphAtlas::new(device);
+        let is_srgb = target_format.is_srgb();
+        let atlas = GlyphAtlas::new(device, is_srgb);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ironside-glyph-pipeline-layout"),
-            bind_group_layouts: &[atlas.bind_group_layout()],
+            bind_group_layouts: &[clip_bgl, atlas.bind_group_layout()],
             push_constant_ranges: &[],
         });
 
@@ -113,6 +117,7 @@ impl TextPipelineState {
         registry.sync_into(&mut font_system, &mut synced_chunks);
 
         Self {
+            is_srgb,
             registry,
             synced_chunks,
             font_system,
@@ -172,12 +177,7 @@ impl TextPipelineState {
             return out;
         }
         let dim_factor = if modifiers.dim { 0.65 } else { 1.0 };
-        let rgba = [
-            f32::from(color.r) / 255.0,
-            f32::from(color.g) / 255.0,
-            f32::from(color.b) / 255.0,
-            (f32::from(color.a) / 255.0) * opacity.clamp(0.0, 1.0) * dim_factor,
-        ];
+        let rgba = color_to_f32_with_opacity(color, opacity * dim_factor, self.is_srgb);
 
         self.sync_registry();
         let logical_fs = sanitize_font_size(Some(font_size));

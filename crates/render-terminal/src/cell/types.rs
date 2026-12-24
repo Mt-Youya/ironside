@@ -2,6 +2,8 @@
 
 use ironside_core::style::{Color, TextModifiers};
 
+use super::grapheme::cell_grapheme_width;
+
 /// Rectangle in terminal cell coordinates with top-left origin `(x, y)` and cell-unit dimensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellRect {
@@ -103,6 +105,38 @@ impl Cell {
         for &c in &self.extra[..usize::from(self.extra_len)] {
             out.push(c);
         }
+    }
+
+    /// Returns the terminal column display width (`0`, `1`, or `2`) of this cell's grapheme cluster.
+    pub fn display_width(&self) -> usize {
+        if self.continuation {
+            0
+        } else {
+            cell_grapheme_width(self.ch, &self.extra[..usize::from(self.extra_len)])
+        }
+    }
+
+    pub(crate) fn from_grapheme(
+        cluster: &str,
+        fg: Option<Color>,
+        bg: Option<Color>,
+        modifiers: TextModifiers,
+    ) -> Self {
+        let mut chars = cluster.chars();
+        let ch = chars.next().unwrap_or(' ');
+        let mut cell = Self {
+            ch,
+            extra: ['\0'; 6],
+            extra_len: 0,
+            fg,
+            bg,
+            modifiers,
+            continuation: false,
+        };
+        for extra_ch in chars {
+            cell.push_combining(extra_ch);
+        }
+        cell
     }
 }
 

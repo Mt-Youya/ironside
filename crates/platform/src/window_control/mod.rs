@@ -2,21 +2,26 @@
 
 mod taskbar;
 mod web;
+#[cfg(feature = "winit-host")]
 mod winit;
 
 use std::fmt;
 
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
+#[cfg(feature = "winit-host")]
+pub use taskbar::apply_taskbar_progress;
 pub use taskbar::{
     TBPF_FLAG_ERROR, TBPF_FLAG_INDETERMINATE, TBPF_FLAG_NOPROGRESS, TBPF_FLAG_NORMAL,
-    TBPF_FLAG_PAUSED, WINDOWS_PROGRESS_TOTAL, apply_taskbar_progress, format_dock_badge_label,
-    map_windows_progress,
+    TBPF_FLAG_PAUSED, WINDOWS_PROGRESS_TOTAL, format_dock_badge_label, map_windows_progress,
 };
 pub use web::WebWindowController;
+#[cfg(feature = "winit-host")]
 pub use winit::WinitWindowController;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "winit-host", test, not(target_arch = "wasm32")))]
 pub(crate) use winit::map_attention_type;
+#[cfg(not(feature = "winit-host"))]
+pub use winit_stub::WinitWindowController;
 
 /// Cross-platform taskbar / dock progress bar state.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,5 +121,106 @@ pub trait WindowController {
         Err(WindowControlError::Unsupported(
             "user attention request is not supported by this controller",
         ))
+    }
+}
+
+#[cfg(not(feature = "winit-host"))]
+mod winit_stub {
+    use raw_window_handle::{
+        DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
+        RawWindowHandle, WindowHandle,
+    };
+
+    use super::{TaskbarProgressState, WindowControlError, WindowController};
+
+    /// Stub desktop window controller exported when `winit-host` is disabled so downstream
+    /// re-exports remain source-compatible without depending on `winit`.
+    #[derive(Debug, Clone)]
+    pub struct WinitWindowController {
+        _private: (),
+    }
+
+    #[cfg(test)]
+    impl WinitWindowController {
+        pub(crate) const fn disabled_stub() -> Self {
+            Self { _private: () }
+        }
+    }
+
+    impl HasWindowHandle for WinitWindowController {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            Err(HandleError::NotSupported)
+        }
+    }
+
+    impl HasDisplayHandle for WinitWindowController {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            Err(HandleError::NotSupported)
+        }
+    }
+
+    impl WindowController for WinitWindowController {
+        fn show(&self) -> Result<(), WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
+
+        fn hide(&self) -> Result<(), WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
+
+        fn focus(&self) -> Result<(), WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
+
+        fn set_title(&self, _title: &str) -> Result<(), WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
+
+        fn set_minimized(&self, _minimized: bool) -> Result<(), WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
+
+        fn set_always_on_top(&self, _always_on_top: bool) -> Result<(), WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
+
+        fn drag_window(&self) -> Result<(), WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
+
+        fn set_taskbar_progress(
+            &self,
+            _state: TaskbarProgressState,
+        ) -> Result<(), WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
+
+        fn raw_window_handle(&self) -> Result<RawWindowHandle, WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
+
+        fn raw_display_handle(&self) -> Result<RawDisplayHandle, WindowControlError> {
+            Err(WindowControlError::Unsupported(
+                "winit-host feature is disabled",
+            ))
+        }
     }
 }

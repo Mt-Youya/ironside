@@ -27,7 +27,7 @@ use ironside_engine::layout::{LayoutTree, SceneBuilder};
 use ironside_engine::runtime::{
     ChangeSubscription, Event, ExternalDropEvent, ExternalDropKind, ImeEvent, ImeEventKind, Key,
     Modifiers as KeyModifiers, PointerButton, PointerEvent, PointerEventKind, PointerType, Runtime,
-    ScrollDelta, UiProxy, UiTaskQueue, WheelEvent, WidgetChanges, ui_channel,
+    RuntimeDirtyFlags, ScrollDelta, UiProxy, UiTaskQueue, WheelEvent, WidgetChanges, ui_channel,
 };
 use ironside_reactivity::{ReadSignal, Signal, split_signal};
 use ironside_render_gpu::{CosmicTextMeasurer, GpuRenderer};
@@ -98,6 +98,7 @@ impl DesktopApp {
             layout.sync_widget_tree(tree);
             layout.compute(logical_size, &measurer);
         }
+        let _ = runtime.take_dirty_flags();
 
         let (ui_proxy, ui_queue) = ui_channel();
         Self {
@@ -119,29 +120,21 @@ impl DesktopApp {
         }
     }
 
-    /// Returns a clone of this app's [`BitmapTextureRegistry`].
     pub fn bitmap_registry(&self) -> BitmapTextureRegistry {
         self.bitmap_registry.clone()
     }
 
-    /// Replaces the [`BitmapTextureRegistry`] synchronized to GPU textures and marks a redraw.
-    /// Previously uploaded textures absent from `registry` are evicted on the next sync.
     pub fn set_bitmap_registry(&mut self, registry: BitmapTextureRegistry) {
         self.bitmap_registry = registry;
         self.bitmap_sync.mark_registry_switched();
         self.needs_redraw = true;
     }
 
-    /// Returns `true` when the attached [`BitmapTextureRegistry`] has pending uploads or removals.
     pub fn has_pending_bitmap_sync(&self) -> bool {
         self.bitmap_registry.has_pending_sync(&self.bitmap_sync)
     }
 
     /// Synchronizes pending bitmap texture uploads and removals into `renderer`.
-    ///
-    /// Pass `reupload_all = true` after GPU surface recreation to restore all live bitmaps.
-    /// Advances the sync cursor per item only after each GPU upload or removal succeeds so
-    /// transient failures are retried on the next frame.
     pub fn sync_gpu_textures(
         &mut self,
         renderer: &mut GpuRenderer,
@@ -168,13 +161,11 @@ impl DesktopApp {
         Ok(applied)
     }
 
-    /// Returns a `Send + Clone` proxy that posts closures onto this app's UI thread (issue 28).
     pub fn ui_proxy(&self) -> UiProxy {
         self.ui_proxy.clone()
     }
 
-    /// Drains all tasks posted via [`DesktopApp::ui_proxy`] on the UI thread, marking the app for
-    /// redraw when changes occur.
+    /// Drains all tasks posted via [`DesktopApp::ui_proxy`] on the UI thread.
     pub fn drain_ui_tasks(&mut self) -> bool {
         let ran = self.ui_queue.drain_into(&mut self.runtime);
         let changed = self.flush_changes();
@@ -189,19 +180,24 @@ impl DesktopApp {
     }
 
     pub fn focus_next(&mut self) -> Option<WidgetId> {
-        let next = self.runtime.focus_next();
+        let next = self.runtime.focus_next_with_layout(&self.layout);
         self.flush_changes();
         next
     }
 
-    /// Flushes runtime changes triggered outside input handlers (such as background `AgentKernel`
-    /// updates).
+    /// Flushes runtime changes triggered outside input handlers (e.g., background `AgentKernel`).
     pub fn flush_external_updates(&mut self) -> bool {
         self.flush_changes()
     }
 
-    /// Dispatches a pointer click at physical pixel coordinates and returns whether a redraw is
-    /// needed.
+    fn logical_point(&self, px: f64, py: f64) -> Point<f32> {
+        Point::new(
+            (px as f32) / self.scale_factor,
+            (py as f32) / self.scale_factor,
+        )
+    }
+
+    /// Dispatches a pointer click at physical pixel coordinates and returns whether a redraw is needed.
     pub fn handle_physical_click(
         &mut self,
         physical_x: f64,
@@ -228,48 +224,50 @@ impl DesktopApp {
         pointer_type: PointerType,
         modifiers: KeyModifiers,
     ) -> bool {
-        let logical = Point::new(
-            (physical_x as f32) / self.scale_factor,
-            (physical_y as f32) / self.scale_factor,
-        );
-        // Overlay-aware: a modal dialog must capture clicks that land on it and swallow clicks
-        // on the dimmed content behind it. The plain layout hit test ignores the overlay stack,
-        // so those clicks fell through and stole focus from the dialog (e.g. a text input).
-        let hit = if kind == PointerEventKind::Leave {
-            None
-        } else {
-            self.runtime.hit_test_with_overlays(&self.layout, logical)
-        };
+        let logical = self.logical_point(physical_x, physical_y);
+        if kind == PointerEventKind::Down
+            && self
+                .runtime
+                .handle_overlay_pointer_down(&self.layout, logical)
+                .unwrap_or(false)
+        {
+            return self.flush_changes();
+        }
+        let prev_debug_hover = self
+            .debug_overlay
+            .is_enabled()
+            .then(|| self.runtime.hovered_widgets().last().copied());
+        let hit = (kind != PointerEventKind::Leave)
+            .then(|| self.runtime.hit_test_with_overlays(&self.layout, logical))
+            .flatten();
         if kind == PointerEventKind::Down {
             let focus_target = hit.and_then(|id| self.runtime.nearest_focusable(id));
-            let _ = self.runtime.set_focus(focus_target);
+            let _ = self
+                .runtime
+                .set_focus_with_layout(&self.layout, focus_target);
         }
         let fallback_id = self
             .runtime
             .widget_tree()
             .map_or(WidgetId::new(0), |t| t.root().id());
-        let event_kind = if kind == PointerEventKind::Leave {
+        let mut ev = PointerEvent::down(hit.unwrap_or(fallback_id), (logical.x, logical.y), button);
+        ev.kind = if kind == PointerEventKind::Leave {
             PointerEventKind::Move
         } else {
             kind
         };
-        let _ = self.runtime.dispatch_pointer_with_layout(
-            &self.layout,
-            hit,
-            PointerEvent {
-                widget_id: hit.unwrap_or(fallback_id),
-                position: (logical.x, logical.y),
-                local_position: None,
-                button,
-                kind: event_kind,
-                pointer_type,
-                pointer_id: 0,
-                click_count: u8::from(kind == PointerEventKind::Down),
-                modifiers,
-            },
-        );
-        self.runtime.sync_declarative_transitions();
-        self.flush_changes()
+        ev.pointer_type = pointer_type;
+        ev.click_count = u8::from(kind == PointerEventKind::Down);
+        ev.modifiers = modifiers;
+        let _ = self
+            .runtime
+            .dispatch_pointer_with_layout(&self.layout, hit, ev);
+        let dirty = self.flush_changes();
+        if prev_debug_hover.is_some_and(|p| self.runtime.hovered_widgets().last().copied() != p) {
+            self.needs_redraw = true;
+            return true;
+        }
+        dirty
     }
 
     pub fn handle_physical_wheel(
@@ -279,11 +277,7 @@ impl DesktopApp {
         delta: ScrollDelta,
         modifiers: KeyModifiers,
     ) -> bool {
-        let logical = Point::new(
-            (physical_x as f32) / self.scale_factor,
-            (physical_y as f32) / self.scale_factor,
-        );
-        let mut scrolled = false;
+        let logical = self.logical_point(physical_x, physical_y);
         if let Some(hit_id) = self.runtime.hit_test_with_overlays(&self.layout, logical) {
             let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
                 widget_id: hit_id,
@@ -291,12 +285,9 @@ impl DesktopApp {
                 position: (logical.x, logical.y),
                 modifiers,
             }));
-            if self.runtime.handle_wheel(&self.layout, hit_id, delta) {
-                self.needs_redraw = true;
-                scrolled = true;
-            }
+            let _ = self.runtime.handle_wheel(&self.layout, hit_id, delta);
         }
-        self.flush_changes() || scrolled
+        self.flush_changes()
     }
 
     pub fn handle_ime(&mut self, kind: ImeEventKind) -> bool {
@@ -315,10 +306,7 @@ impl DesktopApp {
         physical_y: f64,
         kind: ExternalDropKind,
     ) -> bool {
-        let logical = Point::new(
-            (physical_x as f32) / self.scale_factor,
-            (physical_y as f32) / self.scale_factor,
-        );
+        let logical = self.logical_point(physical_x, physical_y);
         let target_id = self
             .runtime
             .hit_test_with_overlays(&self.layout, logical)
@@ -334,44 +322,44 @@ impl DesktopApp {
 
     pub fn advance_time(&mut self, now: Duration) -> bool {
         self.debug_overlay.record_frame_timestamp(now);
-        let fired = self.runtime.advance_time(now);
-        self.flush_changes() || fired > 0
+        let _ = self.runtime.advance_time(now);
+        self.flush_changes()
     }
 
     pub fn next_deadline(&self) -> Option<Duration> {
         self.runtime.next_deadline()
     }
 
-    /// Returns the logical bounding rectangle of the currently focused widget for IME positioning.
+    /// Returns the logical bounding rectangle of the focused widget for IME positioning.
     pub fn ime_cursor_area(&self) -> Option<Rect<f32>> {
-        let focused = self.runtime.focused_widget()?;
-        self.layout.geometry(focused).map(|g| g.rect)
+        self.layout
+            .geometry(self.runtime.focused_widget()?)
+            .map(|g| g.rect)
     }
 
     pub fn cursor_shape(&self) -> ironside_core::style::CursorShape {
         self.runtime.hovered_cursor()
     }
 
-    /// Returns `true` when at least one modal overlay is currently open (ADR-0017 §9).
     pub fn has_modal_overlay(&self) -> bool {
         self.runtime.has_modal_overlay()
     }
 
-    /// Returns laid-out rectangles of all active non-modal overlays (ADR-0017 §9).
     pub fn non_modal_overlay_rects(&self) -> Vec<Rect<f32>> {
         self.runtime.non_modal_overlay_rects(&self.layout)
     }
 
-    /// Synchronizes native view islands while hiding islands occluded by modal or intersecting
-    /// non-modal overlays, returning native focus to the Rust runtime first (ADR-0017 §9).
+    /// Synchronizes native view islands while hiding islands occluded by overlays (ADR-0017 §9).
     pub fn sync_native_islands<H: ironside_platform::NativeViewHost>(
         &self,
         manager: &mut ironside_platform::NativeIslandManager<H>,
         desired: &[ironside_platform::NativeTextInputState],
     ) {
-        let has_modal = self.has_modal_overlay();
-        let non_modal_rects = self.non_modal_overlay_rects();
-        manager.sync_with_overlays(desired, has_modal, &non_modal_rects);
+        manager.sync_with_overlays(
+            desired,
+            self.has_modal_overlay(),
+            &self.non_modal_overlay_rects(),
+        );
     }
 
     pub fn handle_keyboard(&mut self, key: Key, modifiers: KeyModifiers) -> bool {
@@ -379,7 +367,9 @@ impl DesktopApp {
             self.toggle_debug_overlay();
             return true;
         }
-        let _ = self.runtime.dispatch_keyboard(key, modifiers);
+        let _ = self
+            .runtime
+            .dispatch_keyboard_with_layout(&self.layout, key, modifiers);
         self.flush_changes()
     }
 
@@ -401,6 +391,7 @@ impl DesktopApp {
         }
         self.runtime.update();
         let changes = std::mem::take(&mut *self.pending_changes.borrow_mut());
+        let _ = self.runtime.take_dirty_flags();
         if let Some(tree) = self.runtime.widget_tree() {
             if !changes.is_empty() {
                 self.layout.sync_changes(tree, &changes);
@@ -417,8 +408,7 @@ impl DesktopApp {
         self.needs_redraw = true;
     }
 
-    /// Builds a `RenderScene` and clears the redraw flag, returning `None` when no redraw is
-    /// pending.
+    /// Builds a `RenderScene` and clears the redraw flag, or `None` when clean.
     pub fn take_scene_if_needed(&mut self) -> Option<RenderScene> {
         if !self.needs_redraw {
             return None;
@@ -442,7 +432,6 @@ impl DesktopApp {
         self.logical_size
     }
 
-    /// Returns a reactive read-only signal tracking this window's logical viewport size.
     pub fn viewport_size_signal(&self) -> ReadSignal<Size<f32>> {
         split_signal(self.viewport_size.clone()).0
     }
@@ -463,27 +452,37 @@ impl DesktopApp {
         &self.layout
     }
 
-    /// Clears the runtime's currently focused widget (if any) and flushes resulting updates.
     pub fn clear_focus(&mut self) -> bool {
-        if self.runtime.focused_widget().is_none() {
-            return false;
+        self.runtime.focused_widget().is_some() && {
+            let _ = self.runtime.set_focus(None);
+            self.flush_changes()
         }
-        let _ = self.runtime.set_focus(None);
-        self.flush_changes()
     }
 
     fn flush_changes(&mut self) -> bool {
         self.runtime.update();
         let changes = std::mem::take(&mut *self.pending_changes.borrow_mut());
-        if changes.is_empty() {
-            return false;
+        let transition_trigger = RuntimeDirtyFlags::WIDGET_TREE
+            | RuntimeDirtyFlags::INTERACTION_STATE
+            | RuntimeDirtyFlags::FOCUS;
+        if self.runtime.dirty_flags().intersects(transition_trigger) {
+            self.runtime.sync_declarative_transitions();
         }
-        if let Some(tree) = self.runtime.widget_tree() {
-            self.layout.sync_changes(tree, &changes);
+        let dirty = self.runtime.take_dirty_flags();
+        let has_changes = !changes.is_empty();
+        if (has_changes || dirty.needs_layout())
+            && let Some(tree) = self.runtime.widget_tree()
+        {
+            if has_changes {
+                self.layout.sync_changes(tree, &changes);
+            } else {
+                self.layout.sync_widget_tree(tree);
+            }
             self.layout.compute(self.logical_size, &self.measurer);
         }
-        self.needs_redraw = true;
-        true
+        let redraw = has_changes || !dirty.is_empty();
+        self.needs_redraw |= redraw;
+        redraw
     }
 }
 

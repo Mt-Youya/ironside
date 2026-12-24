@@ -6,7 +6,7 @@ use ironside_core::widget::{Widget, WidgetTree};
 
 use crate::layout::LayoutTree;
 
-use super::Runtime;
+use super::{Runtime, RuntimeDirtyFlags};
 
 const LINE_SCROLL_PX: f32 = 24.0;
 const SCROLLBAR_THICKNESS_PX: f32 = 8.0;
@@ -62,11 +62,16 @@ impl Runtime {
                 0.0
             },
         };
+        let prev = self.scroll_offset(id);
+        if (clamped.x - prev.x).abs() <= 1e-4 && (clamped.y - prev.y).abs() <= 1e-4 {
+            return;
+        }
         if clamped.x == 0.0 && clamped.y == 0.0 {
             self.scroll_offsets.remove(&id);
         } else {
             self.scroll_offsets.insert(id, clamped);
         }
+        self.mark_dirty(RuntimeDirtyFlags::SCROLL);
     }
 
     /// Handles pointer interactions (thumb drag & track jump) on vertical or horizontal scrollbars.
@@ -87,7 +92,14 @@ impl Runtime {
                 self.apply_scrollbar_drag(drag, pos);
                 true
             }
-            PointerEventKind::Up | PointerEventKind::Cancel => self.scrollbar_drag.take().is_some(),
+            PointerEventKind::Up | PointerEventKind::Cancel => {
+                if self.scrollbar_drag.take().is_some() {
+                    self.mark_dirty(RuntimeDirtyFlags::SCROLL);
+                    true
+                } else {
+                    false
+                }
+            }
             PointerEventKind::Down if button == PointerButton::Left => {
                 let Some(tree) = self.widget_tree() else {
                     return false;
@@ -118,6 +130,7 @@ impl Runtime {
                     max_scroll: metrics.max_scroll,
                 };
                 self.scrollbar_drag = Some(drag);
+                self.mark_dirty(RuntimeDirtyFlags::SCROLL);
                 self.apply_scrollbar_drag(drag, pos);
                 true
             }

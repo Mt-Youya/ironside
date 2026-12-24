@@ -2,11 +2,14 @@ use crate::geometry::{Insets, Transform};
 use crate::text::TextAlign;
 
 use super::color::Color;
-use super::layout::{FlexAlign, FlexWrap, LayoutMode, Overflow, Position};
+use super::layout::{
+    FlexAlign, FlexWrap, LayoutDirection, LayoutMode, MarginAuto, Overflow, Position,
+};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Style {
     pub layout: Option<LayoutMode>,
+    pub direction: Option<LayoutDirection>,
     pub position: Option<Position>,
     pub inset: Option<Insets<Option<f32>>>,
     pub width: Option<f32>,
@@ -17,8 +20,12 @@ pub struct Style {
     pub height_percent: Option<f32>,
     pub min_width: Option<f32>,
     pub min_height: Option<f32>,
+    pub min_width_percent: Option<f32>,
+    pub min_height_percent: Option<f32>,
     pub max_width: Option<f32>,
     pub max_height: Option<f32>,
+    pub max_width_percent: Option<f32>,
+    pub max_height_percent: Option<f32>,
     pub aspect_ratio: Option<f32>,
     pub flex_wrap: Option<FlexWrap>,
     pub flex_grow: Option<f32>,
@@ -29,8 +36,13 @@ pub struct Style {
     pub grid_column_span: Option<u16>,
     pub grid_row_span: Option<u16>,
     pub padding: Option<Insets<f32>>,
+    pub padding_percent: Option<Insets<f32>>,
     pub margin: Option<Insets<f32>>,
+    pub margin_percent: Option<Insets<f32>>,
+    pub margin_auto: Option<MarginAuto>,
     pub overflow: Option<Overflow>,
+    pub overflow_x: Option<Overflow>,
+    pub overflow_y: Option<Overflow>,
     pub background_color: Option<Color>,
     pub background_gradient: Option<LinearGradient>,
     pub background_radial_gradient: Option<RadialGradient>,
@@ -74,6 +86,7 @@ impl Style {
         };
         Self {
             layout: source.layout.clone().or_else(|| self.layout.clone()),
+            direction: source.direction.or(self.direction),
             position: source.position.or(self.position),
             inset: source.inset.or(self.inset),
             width: source.width.or(self.width),
@@ -82,8 +95,12 @@ impl Style {
             height_percent: source.height_percent.or(self.height_percent),
             min_width: source.min_width.or(self.min_width),
             min_height: source.min_height.or(self.min_height),
+            min_width_percent: source.min_width_percent.or(self.min_width_percent),
+            min_height_percent: source.min_height_percent.or(self.min_height_percent),
             max_width: source.max_width.or(self.max_width),
             max_height: source.max_height.or(self.max_height),
+            max_width_percent: source.max_width_percent.or(self.max_width_percent),
+            max_height_percent: source.max_height_percent.or(self.max_height_percent),
             aspect_ratio: source.aspect_ratio.or(self.aspect_ratio),
             flex_wrap: source.flex_wrap.or(self.flex_wrap),
             flex_grow: source.flex_grow.or(self.flex_grow),
@@ -94,8 +111,13 @@ impl Style {
             grid_column_span: source.grid_column_span.or(self.grid_column_span),
             grid_row_span: source.grid_row_span.or(self.grid_row_span),
             padding: source.padding.or(self.padding),
+            padding_percent: source.padding_percent.or(self.padding_percent),
             margin: source.margin.or(self.margin),
+            margin_percent: source.margin_percent.or(self.margin_percent),
+            margin_auto: source.margin_auto.or(self.margin_auto),
             overflow: source.overflow.or(self.overflow),
+            overflow_x: source.overflow_x.or(self.overflow_x),
+            overflow_y: source.overflow_y.or(self.overflow_y),
             background_color: source.background_color.or(self.background_color),
             background_gradient: source.background_gradient.or(self.background_gradient),
             background_radial_gradient: source
@@ -155,6 +177,16 @@ impl Style {
             resolved = resolved.merge(&states.disabled);
         }
         resolved
+    }
+
+    /// Resolves effective horizontal overflow, falling back to `overflow` and then `Visible`.
+    pub fn effective_overflow_x(&self) -> Overflow {
+        self.overflow_x.or(self.overflow).unwrap_or_default()
+    }
+
+    /// Resolves effective vertical overflow, falling back to `overflow` and then `Visible`.
+    pub fn effective_overflow_y(&self) -> Overflow {
+        self.overflow_y.or(self.overflow).unwrap_or_default()
     }
 }
 

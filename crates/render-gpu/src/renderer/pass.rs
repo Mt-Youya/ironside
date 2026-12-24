@@ -8,6 +8,7 @@ use crate::text::{GlyphInstance, TextPipelineState};
 
 use super::GpuRenderer;
 use super::batch::{ClipEntry, apply_rect_transform, is_valid_positive_rect, resolve_radii};
+use super::clip::ClipUniformPool;
 use super::layer::{LayerInstance, LayerPipelineState};
 use super::pipeline::{DrawBatch, RectInstance, ScissorRect, upload_vertex_slice};
 
@@ -18,6 +19,7 @@ pub(super) enum LayerFrame {
         pool_idx: usize,
         instance: LayerInstance,
         scissor: ScissorRect,
+        clip_slot: u32,
     },
 }
 
@@ -83,6 +85,7 @@ pub(super) fn flush_pending(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     rect_pipeline: &wgpu::RenderPipeline,
+    clip_pool: &mut ClipUniformPool,
     text_state: &TextPipelineState,
     image_state: &ImagePipelineState,
     layer_state: &LayerPipelineState,
@@ -96,6 +99,7 @@ pub(super) fn flush_pending(
         return;
     }
 
+    clip_pool.upload(device, queue);
     let rect_buf = upload_vertex_slice(device, queue, "ironside-rect-instances", &pending.rects);
     let glyph_buf = upload_vertex_slice(device, queue, "ironside-glyph-instances", &pending.glyphs);
     let image_buf = upload_vertex_slice(device, queue, "ironside-image-instances", &pending.images);
@@ -124,15 +128,18 @@ pub(super) fn flush_pending(
         occlusion_query_set: None,
     });
 
+    let clip_bg = clip_pool.bind_group();
     for batch in &pending.batches {
         match *batch {
             DrawBatch::Rects {
                 scissor,
+                clip_slot,
                 start,
                 count,
             } => {
                 if let Some(buf) = &rect_buf {
                     pass.set_pipeline(rect_pipeline);
+                    pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
                     pass.draw(0..6, start..(start + count));
@@ -140,13 +147,15 @@ pub(super) fn flush_pending(
             }
             DrawBatch::Glyphs {
                 scissor,
+                clip_slot,
                 page,
                 start,
                 count,
             } => {
                 if let (Some(buf), Some(bg)) = (&glyph_buf, text_state.bind_group_for_page(page)) {
                     pass.set_pipeline(text_state.pipeline());
-                    pass.set_bind_group(0, bg, &[]);
+                    pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
+                    pass.set_bind_group(1, bg, &[]);
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
                     pass.draw(0..6, start..(start + count));
@@ -154,13 +163,15 @@ pub(super) fn flush_pending(
             }
             DrawBatch::Images {
                 scissor,
+                clip_slot,
                 image_id,
                 start,
                 count,
             } => {
                 if let (Some(buf), Some(bg)) = (&image_buf, image_state.bind_group(image_id)) {
                     pass.set_pipeline(image_state.pipeline());
-                    pass.set_bind_group(0, bg, &[]);
+                    pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
+                    pass.set_bind_group(1, bg, &[]);
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
                     pass.draw(0..6, start..(start + count));
@@ -233,8 +244,6 @@ impl GpuRenderer {
             radii,
             params: [viewport[0], viewport[1], eff_opacity, 0.0],
             extra: [0.0; 4],
-            clip_rect: clip.physical_rect,
-            clip_info: [clip.corner_radius, 0.0],
         };
 
         if blur_px > 0.0 {
@@ -243,6 +252,7 @@ impl GpuRenderer {
                 &self.device,
                 &self.queue,
                 &self.rect_pipeline,
+                &mut self.clip_pool,
                 &self.text_state,
                 &self.image_state,
                 &self.layer_state,
@@ -252,6 +262,8 @@ impl GpuRenderer {
                 pending,
                 true,
             );
+            self.clip_pool.upload(&self.device, &self.queue);
+            let clip_offset = self.clip_pool.dynamic_offset(clip.clip_slot);
             match cur.target {
                 TargetRef::Main => {
                     if let Some(src_tex) = main_texture {
@@ -266,6 +278,8 @@ impl GpuRenderer {
                             blur_px,
                             instance,
                             clip.scissor,
+                            self.clip_pool.bind_group(),
+                            clip_offset,
                         );
                     }
                 }
@@ -280,6 +294,8 @@ impl GpuRenderer {
                         blur_px,
                         instance,
                         clip.scissor,
+                        self.clip_pool.bind_group(),
+                        clip_offset,
                     );
                 }
             }
@@ -291,6 +307,7 @@ impl GpuRenderer {
                 &self.device,
                 &self.queue,
                 &self.rect_pipeline,
+                &mut self.clip_pool,
                 &self.text_state,
                 &self.image_state,
                 &self.layer_state,
@@ -312,6 +329,7 @@ impl GpuRenderer {
                 pool_idx,
                 instance,
                 scissor: clip.scissor,
+                clip_slot: clip.clip_slot,
             });
         } else {
             layer_stack.push(LayerFrame::Inline);
@@ -340,12 +358,14 @@ impl GpuRenderer {
                 pool_idx,
                 instance,
                 scissor,
+                clip_slot,
             } => {
                 let mut child = target_stack.pop().expect("offscreen target");
                 flush_pending(
                     &self.device,
                     &self.queue,
                     &self.rect_pipeline,
+                    &mut self.clip_pool,
                     &self.text_state,
                     &self.image_state,
                     &self.layer_state,
@@ -364,6 +384,8 @@ impl GpuRenderer {
                         wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
                     };
                     parent.cleared = true;
+                    self.clip_pool.upload(&self.device, &self.queue);
+                    let clip_offset = self.clip_pool.dynamic_offset(clip_slot);
                     let (dst_view, dst_resolve) =
                         resolve_views(parent.target, main_view, &self.layer_state);
                     self.layer_state.encode_layer_composite(
@@ -376,6 +398,8 @@ impl GpuRenderer {
                         load_op,
                         instance,
                         scissor,
+                        self.clip_pool.bind_group(),
+                        clip_offset,
                     );
                 }
             }

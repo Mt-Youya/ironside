@@ -1,9 +1,9 @@
 use ironside_core::geometry::Rect;
 use ironside_core::style::{BoxShadow, LinearGradient, RadialGradient};
 
+use super::color::color_to_f32_with_opacity;
 use super::pipeline::{
     RECT_MODE_GRADIENT, RECT_MODE_INSET_SHADOW, RECT_MODE_RADIAL, RECT_MODE_SHADOW, RectInstance,
-    color_to_f32_with_opacity,
 };
 
 /// Emits a single analytical Gaussian SDF rounded-box shadow quad (`RECT_MODE_SHADOW`).
@@ -15,8 +15,7 @@ pub(super) fn push_box_shadow_instances(
     radii: [f32; 4],
     opacity: f32,
     rotation_rad: f32,
-    clip_rect: [f32; 4],
-    clip_radius: f32,
+    is_srgb: bool,
     scale: f32,
     viewport: [f32; 2],
 ) -> usize {
@@ -47,12 +46,11 @@ pub(super) fn push_box_shadow_instances(
 
     rect_instances.push(RectInstance {
         rect: [quad_x, quad_y, quad_w, quad_h],
-        fill_color: color_to_f32_with_opacity(shadow.color, opacity),
+        fill_color: color_to_f32_with_opacity(shadow.color, opacity, is_srgb),
         border_color: [0.0, 0.0, 0.0, 0.0],
         radii: scaled_radii,
         params: [blur * scale, RECT_MODE_SHADOW, viewport[0], viewport[1]],
-        extra: [inner_w * 0.5, inner_h * 0.5, clip_radius, rotation_rad],
-        clip_rect,
+        extra: [inner_w * 0.5, inner_h * 0.5, 0.0, rotation_rad],
     });
     1
 }
@@ -69,8 +67,7 @@ pub(super) fn push_gradient_instances(
     radii: [f32; 4],
     opacity: f32,
     rotation_rad: f32,
-    clip_rect: [f32; 4],
-    clip_radius: f32,
+    is_srgb: bool,
     scale: f32,
     viewport: [f32; 2],
 ) -> usize {
@@ -88,12 +85,11 @@ pub(super) fn push_gradient_instances(
             rect.width * scale,
             rect.height * scale,
         ],
-        fill_color: color_to_f32_with_opacity(gradient.start, opacity),
-        border_color: color_to_f32_with_opacity(gradient.end, opacity),
+        fill_color: color_to_f32_with_opacity(gradient.start, opacity, is_srgb),
+        border_color: color_to_f32_with_opacity(gradient.end, opacity, is_srgb),
         radii,
         params: [0.0, RECT_MODE_GRADIENT, viewport[0], viewport[1]],
-        extra: [dir_x, dir_y, clip_radius, rotation_rad],
-        clip_rect,
+        extra: [dir_x, dir_y, 0.0, rotation_rad],
     });
     1
 }
@@ -107,8 +103,7 @@ pub(super) fn push_radial_gradient_instances(
     radii: [f32; 4],
     opacity: f32,
     rotation_rad: f32,
-    clip_rect: [f32; 4],
-    clip_radius: f32,
+    is_srgb: bool,
     scale: f32,
     viewport: [f32; 2],
 ) -> usize {
@@ -133,12 +128,11 @@ pub(super) fn push_radial_gradient_instances(
             rect.width * scale,
             rect.height * scale,
         ],
-        fill_color: color_to_f32_with_opacity(gradient.start, opacity),
-        border_color: color_to_f32_with_opacity(gradient.end, opacity),
+        fill_color: color_to_f32_with_opacity(gradient.start, opacity, is_srgb),
+        border_color: color_to_f32_with_opacity(gradient.end, opacity, is_srgb),
         radii,
         params: [0.0, RECT_MODE_RADIAL, viewport[0], viewport[1]],
-        extra: [cx, cy, clip_radius, rotation_rad],
-        clip_rect,
+        extra: [cx, cy, 0.0, rotation_rad],
     });
     1
 }
@@ -152,8 +146,7 @@ pub(super) fn push_inset_shadow_instances(
     radii: [f32; 4],
     opacity: f32,
     rotation_rad: f32,
-    clip_rect: [f32; 4],
-    clip_radius: f32,
+    is_srgb: bool,
     scale: f32,
     viewport: [f32; 2],
 ) -> usize {
@@ -169,7 +162,7 @@ pub(super) fn push_inset_shadow_instances(
 
     rect_instances.push(RectInstance {
         rect: [rect.x * scale, rect.y * scale, w_px, h_px],
-        fill_color: color_to_f32_with_opacity(shadow.color, opacity),
+        fill_color: color_to_f32_with_opacity(shadow.color, opacity, is_srgb),
         border_color: [
             shadow.offset_x * scale,
             shadow.offset_y * scale,
@@ -178,8 +171,7 @@ pub(super) fn push_inset_shadow_instances(
         ],
         radii,
         params: [blur, RECT_MODE_INSET_SHADOW, viewport[0], viewport[1]],
-        extra: [spread, 0.0, clip_radius, rotation_rad],
-        clip_rect,
+        extra: [spread, 0.0, 0.0, rotation_rad],
     });
     1
 }

@@ -94,33 +94,84 @@ pub(crate) fn write_sgr_transition(
         return;
     }
 
-    let fg_cleared = active_fg.is_some() && target_fg.is_none();
-    let bg_cleared = active_bg.is_some() && target_bg.is_none();
-    let mod_cleared = (active_mods.bold && !target_mods.bold)
-        || (active_mods.dim && !target_mods.dim)
-        || (active_mods.italic && !target_mods.italic)
-        || (active_mods.underline && !target_mods.underline)
-        || (active_mods.strikethrough && !target_mods.strikethrough)
-        || (active_mods.reverse && !target_mods.reverse);
-
-    if fg_cleared || bg_cleared || mod_cleared {
+    // Returning to completely unstyled default is always shortest with `\x1b[0m` (4 bytes).
+    if target_fg.is_none() && target_bg.is_none() && target_mods.is_empty() {
         out.push_str(ANSI_RESET);
         *active_fg = None;
         *active_bg = None;
         *active_mods = TextModifiers::NONE;
+        return;
     }
 
-    if target_mods != *active_mods {
-        let added = TextModifiers {
-            bold: target_mods.bold && !active_mods.bold,
-            dim: target_mods.dim && !active_mods.dim,
-            italic: target_mods.italic && !active_mods.italic,
-            underline: target_mods.underline && !active_mods.underline,
-            strikethrough: target_mods.strikethrough && !active_mods.strikethrough,
-            reverse: target_mods.reverse && !active_mods.reverse,
-        };
-        write_modifiers(out, added);
-        *active_mods = target_mods;
+    // Emit granular SGR off-codes + newly enabled modifier codes in a single CSI sequence so
+    // surviving colors/attributes are not unnecessarily reset and re-transmitted.
+    let mut codes = [""; 13];
+    let mut count = 0usize;
+    let mut push_code = |code: &'static str| {
+        codes[count] = code;
+        count += 1;
+    };
+
+    // SGR 22 turns off both bold (1) and dim (2); clear both so a surviving partner is re-enabled.
+    if (active_mods.bold && !target_mods.bold) || (active_mods.dim && !target_mods.dim) {
+        push_code("22");
+        active_mods.bold = false;
+        active_mods.dim = false;
+    }
+    if active_mods.italic && !target_mods.italic {
+        push_code("23");
+        active_mods.italic = false;
+    }
+    if active_mods.underline && !target_mods.underline {
+        push_code("24");
+        active_mods.underline = false;
+    }
+    if active_mods.reverse && !target_mods.reverse {
+        push_code("27");
+        active_mods.reverse = false;
+    }
+    if active_mods.strikethrough && !target_mods.strikethrough {
+        push_code("29");
+        active_mods.strikethrough = false;
+    }
+    if active_fg.is_some() && target_fg.is_none() {
+        push_code("39");
+        *active_fg = None;
+    }
+    if active_bg.is_some() && target_bg.is_none() {
+        push_code("49");
+        *active_bg = None;
+    }
+
+    if target_mods.bold && !active_mods.bold {
+        push_code("1");
+    }
+    if target_mods.dim && !active_mods.dim {
+        push_code("2");
+    }
+    if target_mods.italic && !active_mods.italic {
+        push_code("3");
+    }
+    if target_mods.underline && !active_mods.underline {
+        push_code("4");
+    }
+    if target_mods.reverse && !active_mods.reverse {
+        push_code("7");
+    }
+    if target_mods.strikethrough && !active_mods.strikethrough {
+        push_code("9");
+    }
+    *active_mods = target_mods;
+
+    if count > 0 {
+        out.push_str("\x1b[");
+        for (idx, code) in codes[..count].iter().enumerate() {
+            if idx > 0 {
+                out.push(';');
+            }
+            out.push_str(code);
+        }
+        out.push('m');
     }
 
     if target_fg != *active_fg {

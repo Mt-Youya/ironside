@@ -324,3 +324,170 @@ fn headless_gpu_resolves_current_color_and_rasterizes_extended_svg_shapes() {
         "blue currentColor fill",
     );
 }
+
+#[test]
+fn headless_gpu_clips_images_to_independent_four_corner_rounded_clip() {
+    use ironside_core::scene::Clip;
+    use ironside_core::style::CornerRadii;
+
+    let mut renderer = GpuRenderer::new_headless().expect("headless GPU");
+    let magenta = solid_rgba(16, 16, [240, 40, 200, 255]);
+    renderer
+        .upload_rgba_texture(ImageId::new(77), 16, 16, &magenta)
+        .expect("upload magenta");
+
+    let mut scene = RenderScene::new();
+    let clip_idx = scene.add_draw_call(DrawCall::PushClip(Clip {
+        rect: Rect::new(10.0, 10.0, 80.0, 80.0),
+        corner_radius: 0.0,
+    }));
+    scene.set_corner_radii(
+        clip_idx,
+        CornerRadii {
+            top_left: 28.0,
+            top_right: 0.0,
+            bottom_right: 28.0,
+            bottom_left: 0.0,
+        },
+    );
+    scene.add_draw_call(DrawCall::Image {
+        rect: Rect::new(10.0, 10.0, 80.0, 80.0),
+        image_id: ImageId::new(77),
+        alt_text: None,
+    });
+    scene.add_draw_call(DrawCall::PopClip);
+
+    let frame = renderer
+        .render_to_rgba(&scene, Size::new(100.0, 100.0), 1.0)
+        .expect("render rounded clipped image");
+
+    assert_rgba_near(frame.pixel(50, 50), [240, 40, 200, 255], 2, "image center");
+    assert_eq!(
+        frame.pixel(12, 12)[3],
+        0,
+        "image must not bleed outside rounded top-left clip corner"
+    );
+    assert_eq!(
+        frame.pixel(87, 87)[3],
+        0,
+        "image must not bleed outside rounded bottom-right clip corner"
+    );
+    assert_rgba_near(
+        frame.pixel(87, 12),
+        [240, 40, 200, 255],
+        2,
+        "sharp top-right corner preserved",
+    );
+    assert_rgba_near(
+        frame.pixel(12, 87),
+        [240, 40, 200, 255],
+        2,
+        "sharp bottom-left corner preserved",
+    );
+}
+
+#[cfg(feature = "vector")]
+#[test]
+fn headless_gpu_renders_filled_and_stroked_paths_and_reuses_cache_across_resizes() {
+    use ironside_core::geometry::Point;
+    use ironside_core::scene::{Clip, PathOp};
+
+    let mut renderer = GpuRenderer::new_headless().expect("headless GPU");
+    let mut scene = RenderScene::new();
+
+    // 1. Fill-only closed square at (10..50, 10..50), no stroke.
+    let fill_only_ops = vec![
+        PathOp::MoveTo(Point::new(10.0, 10.0)),
+        PathOp::LineTo(Point::new(50.0, 10.0)),
+        PathOp::LineTo(Point::new(50.0, 50.0)),
+        PathOp::LineTo(Point::new(10.0, 50.0)),
+        PathOp::ClosePath,
+    ];
+    scene.push_filled_path(
+        fill_only_ops,
+        Some(Color::rgb(35, 200, 95)),
+        Color::transparent(),
+        0.0,
+    );
+
+    // 2. Filled + stroked square at (70..120, 10..60) inside a rounded PushClip.
+    scene.add_draw_call(DrawCall::PushClip(Clip {
+        rect: Rect::new(70.0, 10.0, 50.0, 50.0),
+        corner_radius: 18.0,
+    }));
+    let fill_and_stroke_ops = vec![
+        PathOp::MoveTo(Point::new(70.0, 10.0)),
+        PathOp::LineTo(Point::new(120.0, 10.0)),
+        PathOp::LineTo(Point::new(120.0, 60.0)),
+        PathOp::LineTo(Point::new(70.0, 60.0)),
+        PathOp::ClosePath,
+    ];
+    scene.push_filled_path(
+        fill_and_stroke_ops,
+        Some(Color::rgb(30, 90, 230)),
+        Color::rgb(250, 200, 20),
+        6.0,
+    );
+    scene.add_draw_call(DrawCall::PopClip);
+
+    let frame_small = renderer
+        .render_to_rgba(&scene, Size::new(160.0, 100.0), 1.0)
+        .expect("render small viewport");
+    let stats_after_small = renderer.texture_cache_stats();
+    assert_eq!(
+        stats_after_small.0, 2,
+        "expected exactly 2 cached path textures"
+    );
+
+    assert_rgba_near(
+        frame_small.pixel(30, 30),
+        [35, 200, 95, 255],
+        3,
+        "fill-only path interior",
+    );
+    assert_rgba_near(
+        frame_small.pixel(5, 5),
+        [0, 0, 0, 0],
+        0,
+        "outside fill-only path",
+    );
+    assert_rgba_near(
+        frame_small.pixel(95, 35),
+        [30, 90, 230, 255],
+        3,
+        "fill+stroke path interior",
+    );
+    assert_rgba_near(
+        frame_small.pixel(95, 11),
+        [250, 200, 20, 255],
+        5,
+        "fill+stroke path top stroke",
+    );
+    assert_eq!(
+        frame_small.pixel(71, 11)[3],
+        0,
+        "filled path must respect rounded clip corner"
+    );
+
+    // Resize viewport: path cache key is decoupled from window size so cache stats stay identical!
+    let frame_large = renderer
+        .render_to_rgba(&scene, Size::new(360.0, 240.0), 1.0)
+        .expect("render resized viewport");
+    assert_eq!(
+        renderer.texture_cache_stats(),
+        stats_after_small,
+        "resizing the render target must NOT invalidate DrawCall::Path caches"
+    );
+    assert_rgba_near(
+        frame_large.pixel(30, 30),
+        [35, 200, 95, 255],
+        3,
+        "fill-only path after resize",
+    );
+    assert_rgba_near(
+        frame_large.pixel(95, 35),
+        [30, 90, 230, 255],
+        3,
+        "fill+stroke path after resize",
+    );
+}
