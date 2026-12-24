@@ -241,6 +241,9 @@ int32_t ironside_app_dispatch_a11y_action_json(
  */
 char *ironside_app_debug_snapshot_json(const IronsideAppHandle *handle);
 
+/* Registers TTF/OTF/TTC font bytes into the global shared font registry (0 ok, -1 invalid). */
+int32_t ironside_register_font_bytes(const uint8_t *bytes_ptr, size_t len);
+
 /* Frees a string returned by Ironside FFI (NULL is a safe no-op). */
 void ironside_string_free(char *ptr);
 

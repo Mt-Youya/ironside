@@ -57,6 +57,11 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     ] {
         assert!(ios_report.output_path.join(rel).is_file(), "missing {rel}");
     }
+    let modulemap =
+        fs::read_to_string(ios_report.output_path.join("include/module.modulemap")).unwrap();
+    assert!(modulemap.contains("module CIronsideBridge"));
+    let pkg_swift = fs::read_to_string(ios_report.output_path.join("Package.swift")).unwrap();
+    assert!(pkg_swift.contains(".iOS(.v16)"));
     let ios_json =
         fs::read_to_string(ios_report.output_path.join("artifact-manifest.json")).unwrap();
     for expected in [
@@ -65,6 +70,7 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
         "IronsideCore.xcframework",
         "--no-default-features",
         "\"zero_web_dom_artifacts\": \"enforced\"",
+        "\"zero_debug_residue\": \"pending_binary_build\"",
     ] {
         assert!(
             ios_json.contains(expected),
@@ -87,6 +93,9 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     for rel in [
         "src/main/cpp/include/IronsideBridge.h",
         "src/main/cpp/ironside_jni.c",
+        "src/main/cpp/CMakeLists.txt",
+        "src/main/java/ai/yundu/ironside/IronsideActivity.kt",
+        "src/main/java/ai/yundu/ironside/IronsideAccessibilityProvider.kt",
         "verify-and-build.sh",
     ] {
         assert!(
@@ -94,6 +103,17 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
             "missing {rel}"
         );
     }
+    let android_cmake = fs::read_to_string(
+        android_report
+            .output_path
+            .join("src/main/cpp/CMakeLists.txt"),
+    )
+    .unwrap();
+    assert!(android_cmake.contains("${CMAKE_CURRENT_SOURCE_DIR}/include"));
+    assert!(
+        android_cmake
+            .contains("${CMAKE_CURRENT_SOURCE_DIR}/../../../jni/${ANDROID_ABI}/libironside_ui.so")
+    );
     assert!(android_report.output_path.join("jni/arm64-v8a").is_dir());
     let manifest = fs::read_to_string(android_report.output_path.join("AndroidManifest.xml"))
         .expect("read AndroidManifest.xml");
@@ -106,6 +126,7 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
         ".aar",
         ".apk",
         "arm64-v8a",
+        "\"zero_debug_residue\": \"pending_binary_build\"",
     ] {
         assert!(
             android_json.contains(expected),
@@ -121,20 +142,58 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     for rel in [
         "src/main/cpp/include/IronsideBridge.h",
         "src/main/cpp/ironside_napi.c",
+        "src/main/cpp/CMakeLists.txt",
         "oh-package.json5",
         "verify-and-build.sh",
     ] {
         assert!(ohos_report.output_path.join(rel).is_file(), "missing {rel}");
     }
+    let ohos_cmake =
+        fs::read_to_string(ohos_report.output_path.join("src/main/cpp/CMakeLists.txt")).unwrap();
+    assert!(ohos_cmake.contains("${CMAKE_CURRENT_SOURCE_DIR}/include"));
+    assert!(
+        ohos_cmake
+            .contains("${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/${OHOS_ARCH}/libironside_ui.so")
+    );
     assert!(ohos_report.output_path.join("libs/arm64-v8a").is_dir());
     let ohos_json =
         fs::read_to_string(ohos_report.output_path.join("artifact-manifest.json")).unwrap();
-    for expected in ["hvigorw", ".har", ".hap", "build-profile.json5"] {
+    for expected in [
+        "hvigorw",
+        ".har",
+        ".hap",
+        "build-profile.json5",
+        "\"zero_debug_residue\": \"pending_binary_build\"",
+    ] {
         assert!(
             ohos_json.contains(expected),
             "HarmonyOS manifest missing {expected}"
         );
     }
+
+    // Pre-staging a clean native binary switches zero_debug_residue to "verified", while dirty fails.
+    let verified_out = temp_dir("verified-bin");
+    let abi_dir = verified_out.join("VerifiedApp-android-aar/jni/arm64-v8a");
+    fs::create_dir_all(&abi_dir).unwrap();
+    fs::write(abi_dir.join("libironside_ui.so"), b"\x7fELF clean release").unwrap();
+    let verified_report = execute_package(
+        &root,
+        &mobile_args("android-aar", "VerifiedApp", &verified_out, &[]),
+    )
+    .expect("clean binary passes");
+    let verified_json =
+        fs::read_to_string(verified_report.output_path.join("artifact-manifest.json")).unwrap();
+    assert!(verified_json.contains("\"zero_debug_residue\": \"verified\""));
+
+    fs::write(abi_dir.join("libironside_ui.so"), b"\x7fELF IRONSIDE_DEBUG").unwrap();
+    assert!(
+        execute_package(
+            &root,
+            &mobile_args("android-aar", "VerifiedApp", &verified_out, &[]),
+        )
+        .is_err(),
+        "dirty mobile binary must be rejected"
+    );
 
     let dry_out = temp_dir("dry");
     let dry_target = dry_out.join("nested-never-created");
@@ -145,5 +204,6 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     assert!(!dry_report.sdk_checks.is_empty());
 
     let _ = fs::remove_dir_all(&out);
+    let _ = fs::remove_dir_all(&verified_out);
     let _ = fs::remove_dir_all(&dry_out);
 }

@@ -4,7 +4,7 @@ use ironside_core::geometry::Rect;
 use ironside_core::rich_text::TextSpan;
 use ironside_core::semantic::SemanticRole;
 use ironside_core::style::{
-    Color, CursorShape, FlexDirection, FontWeight, LayoutMode, Style, TextModifiers,
+    CursorShape, FlexDirection, FontWeight, LayoutMode, Style, TextModifiers,
 };
 use ironside_core::theme::ThemeTokens;
 use ironside_core::types::WidgetId;
@@ -23,7 +23,6 @@ pub(super) struct ImeCollector<'a> {
     layout: &'a LayoutTree,
     measurer: &'a dyn TextMeasurer,
     caret_id: Option<WidgetId>,
-    caret_color: Option<Color>,
     semantic_empty: bool,
     seen_caret: bool,
     pub(super) text_before: String,
@@ -40,7 +39,6 @@ impl<'a> ImeCollector<'a> {
         layout: &'a LayoutTree,
         measurer: &'a dyn TextMeasurer,
         caret_id: Option<WidgetId>,
-        caret_color: Option<Color>,
         semantic_empty: bool,
     ) -> Self {
         Self {
@@ -49,7 +47,6 @@ impl<'a> ImeCollector<'a> {
             layout,
             measurer,
             caret_id,
-            caret_color,
             semantic_empty,
             seen_caret: false,
             text_before: String::new(),
@@ -202,17 +199,11 @@ impl<'a> ImeCollector<'a> {
             if style.and_then(|s| s.text_modifiers).is_some_and(|m| m.dim) {
                 return true;
             }
-            if let Some(color) = style.and_then(|s| s.color) {
-                if color == ThemeTokens::dark().text_muted
-                    || color == ThemeTokens::light().text_muted
-                {
-                    return true;
-                }
-                if let Some(caret_c) = self.caret_color
-                    && color != caret_c
-                {
-                    return true;
-                }
+            if let Some(color) = style.and_then(|s| s.color)
+                && (color == ThemeTokens::dark().text_muted
+                    || color == ThemeTokens::light().text_muted)
+            {
+                return true;
             }
         }
         false

@@ -14,8 +14,8 @@ use ironside_kernel::KernelSubscription;
 use ironside_platform::{
     DeepLinkUri, DesktopNativeViewHost, NativeCustomViewState, NativeIslandCapability,
     NativeIslandError, NativeIslandManager, NativeTextInputState, NativeViewHost,
-    TaskbarProgressState, WindowConfig, WindowControlError, WindowController, WindowHandle,
-    WinitWindowController, parse_launch_deep_links,
+    TaskbarProgressState, VisualPreferencesWatcher, WindowConfig, WindowControlError,
+    WindowController, WindowHandle, WinitWindowController, parse_launch_deep_links,
 };
 use ironside_widget::SystemColorScheme;
 use winit::dpi::LogicalSize;
@@ -117,6 +117,7 @@ impl WinitHost {
             a11y_proxy,
             table: WindowTable::new(),
             modifiers: KeyModifiers::default(),
+            visual_prefs_watcher: VisualPreferencesWatcher::new(),
             started_at: Instant::now(),
             startup_error: None,
         };

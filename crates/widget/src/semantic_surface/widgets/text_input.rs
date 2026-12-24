@@ -152,28 +152,33 @@ impl Component for SemanticTextInput {
 
         let line_node = build_input_line(&editor, placeholder, focused, m.font_size, is_terminal);
 
-        WidgetNode::container(vec![line_node]).with_style(Style {
-            flex_grow: Some(1.0),
-            height: Some(m.input_height),
-            padding: Some(Insets::all(m.padding)),
-            overflow: Some(Overflow::Clip),
-            background_color: Some(BG_PANEL),
-            corner_radius: Some(m.corner_radius),
-            border: Some(Border {
-                width: 1.0,
-                color: if focused {
-                    BORDER_FOCUSED
-                } else {
-                    BORDER_NORMAL
-                },
-                style: if is_terminal {
-                    BorderStyle::Rounded
-                } else {
-                    BorderStyle::Solid
-                },
-            }),
-            ..Style::empty()
-        })
+        WidgetNode::container(vec![line_node])
+            .semantics(ironside_core::component::WidgetSemantics::new(
+                self.node.key.clone(),
+                self.node.role,
+            ))
+            .with_style(Style {
+                flex_shrink: Some(0.0),
+                height: Some(m.input_height),
+                padding: Some(Insets::all(m.padding)),
+                overflow: Some(Overflow::Clip),
+                background_color: Some(BG_PANEL),
+                corner_radius: Some(m.corner_radius),
+                border: Some(Border {
+                    width: 1.0,
+                    color: if focused {
+                        BORDER_FOCUSED
+                    } else {
+                        BORDER_NORMAL
+                    },
+                    style: if is_terminal {
+                        BorderStyle::Rounded
+                    } else {
+                        BorderStyle::Solid
+                    },
+                }),
+                ..Style::empty()
+            })
     }
 }
 

@@ -8,7 +8,10 @@ use crate::package::{
     write_exec_script, write_text_file,
 };
 
-use super::{copy_if_present, format_build_steps, probe_script, relative_staged_list};
+use super::{
+    audit_prebuilt_mobile_binaries, copy_if_present, format_build_steps, probe_script,
+    relative_staged_list,
+};
 
 /// Stages an iOS XCFramework directory aligned with `platform-shells/scripts/build-ios.sh`
 /// and writes structured `artifact-manifest.json` + executable `verify-and-build.sh`.
@@ -43,7 +46,7 @@ pub(crate) fn stage_ios_xcframework(
         )?;
     }
 
-    let modulemap = "module IronsideBridge {\n    header \"IronsideBridge.h\"\n    export *\n}\n";
+    let modulemap = "module CIronsideBridge {\n    header \"IronsideBridge.h\"\n    export *\n}\n";
     write_text_file(
         &stage.join("include/module.modulemap"),
         modulemap,
@@ -56,7 +59,7 @@ pub(crate) fn stage_ios_xcframework(
          import PackageDescription\n\n\
          let package = Package(\n\
          \x20   name: \"{name}\",\n\
-         \x20   platforms: [.iOS(.v15)],\n\
+         \x20   platforms: [.iOS(.v16)],\n\
          \x20   products: [\n\
          \x20       .library(name: \"{name}\", targets: [\"{name}Core\"]),\n\
          \x20   ],\n\
@@ -130,6 +133,20 @@ pub(crate) fn stage_ios_xcframework(
         &mut generated,
     )?;
 
+    let binary_candidates = [
+        root.join("target/aarch64-apple-ios/release")
+            .join(&lib_name),
+        root.join("target/aarch64-apple-ios-sim/release")
+            .join(&lib_name),
+        stage
+            .join(format!("{}.xcframework/ios-arm64", args.name))
+            .join(&lib_name),
+        stage
+            .join(format!("{}.xcframework/ios-arm64-simulator", args.name))
+            .join(&lib_name),
+    ];
+    let debug_residue_status = audit_prebuilt_mobile_binaries(&binary_candidates, args.dry_run)?;
+
     let expected_artifacts = vec![
         "platform-shells/ios/build/IronsideCore.xcframework".to_string(),
         format!("{}.xcframework", args.name),
@@ -154,6 +171,7 @@ pub(crate) fn stage_ios_xcframework(
         ],
         sdk_checks: &sdk_checks,
         staged_files: &staged_rel,
+        debug_residue_status,
     });
     write_text_file(
         &stage.join("artifact-manifest.json"),

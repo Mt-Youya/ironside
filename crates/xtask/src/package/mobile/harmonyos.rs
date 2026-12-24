@@ -9,7 +9,10 @@ use crate::package::{
     write_exec_script, write_text_file,
 };
 
-use super::{copy_if_present, format_build_steps, probe_env_dir, relative_staged_list};
+use super::{
+    audit_prebuilt_mobile_binaries, copy_if_present, format_build_steps, probe_env_dir,
+    relative_staged_list,
+};
 
 /// Stages a HarmonyOS HAR/HAP module aligned with N-API & `hvigorw` build verification contract
 /// and writes structured `artifact-manifest.json` + executable `verify-and-build.sh`.
@@ -23,6 +26,7 @@ pub(crate) fn stage_harmonyos_har(
     let shells_ohos = root.join("platform-shells/harmonyos");
     let mut generated = Vec::new();
 
+    let lib_so = format!("lib{}.so", args.bin.replace('-', "_"));
     copy_if_present(
         &shells_ios.join("IronsideBridge.h"),
         &stage.join("src/main/cpp/include/IronsideBridge.h"),
@@ -35,9 +39,10 @@ pub(crate) fn stage_harmonyos_har(
         args.dry_run,
         &mut generated,
     )?;
-    copy_if_present(
-        &shells_ohos.join("napi/CMakeLists.txt"),
+    let cmake_lists = render_staged_harmonyos_cmake(&lib_so);
+    write_text_file(
         &stage.join("src/main/cpp/CMakeLists.txt"),
+        &cmake_lists,
         args.dry_run,
         &mut generated,
     )?;
@@ -101,7 +106,6 @@ pub(crate) fn stage_harmonyos_har(
         ),
     ];
 
-    let lib_so = format!("lib{}.so", args.bin.replace('-', "_"));
     let next_steps = vec![
         format!(
             "cargo build -p {} --release --target aarch64-unknown-linux-ohos --no-default-features --features bitmap --locked",
@@ -139,6 +143,13 @@ pub(crate) fn stage_harmonyos_har(
         &mut generated,
     )?;
 
+    let binary_candidates = [
+        root.join("target/aarch64-unknown-linux-ohos/release")
+            .join(&lib_so),
+        stage.join("libs/arm64-v8a").join(&lib_so),
+    ];
+    let debug_residue_status = audit_prebuilt_mobile_binaries(&binary_candidates, args.dry_run)?;
+
     let expected_artifacts = vec![
         format!("{pkg_name}.har"),
         format!("{pkg_name}.hap"),
@@ -165,6 +176,7 @@ pub(crate) fn stage_harmonyos_har(
         ],
         sdk_checks: &sdk_checks,
         staged_files: &staged_rel,
+        debug_residue_status,
     });
     write_text_file(
         &stage.join("artifact-manifest.json"),
@@ -203,4 +215,39 @@ pub(crate) fn stage_harmonyos_har(
         next_steps,
         dry_run: args.dry_run,
     })
+}
+
+fn render_staged_harmonyos_cmake(lib_so: &str) -> String {
+    format!(
+        "cmake_minimum_required(VERSION 3.16.0)\n\
+         project(ironside_napi LANGUAGES C)\n\n\
+         set(CMAKE_C_STANDARD 11)\n\
+         set(CMAKE_C_STANDARD_REQUIRED ON)\n\
+         set(CMAKE_C_EXTENSIONS OFF)\n\n\
+         set(IRONSIDE_UI_LIB\n\
+         \x20   \"${{CMAKE_CURRENT_SOURCE_DIR}}/../../../libs/${{OHOS_ARCH}}/{lib_so}\"\n\
+         \x20   CACHE FILEPATH \"Path to prebuilt {lib_so} for OHOS_ARCH\"\n\
+         )\n\n\
+         add_library(ironside_ui SHARED IMPORTED)\n\
+         set_target_properties(\n\
+         \x20   ironside_ui\n\
+         \x20   PROPERTIES IMPORTED_LOCATION \"${{IRONSIDE_UI_LIB}}\"\n\
+         )\n\n\
+         add_library(ironside_napi SHARED ironside_napi.c)\n\n\
+         target_include_directories(\n\
+         \x20   ironside_napi\n\
+         \x20   PRIVATE \"${{CMAKE_CURRENT_SOURCE_DIR}}/include\"\n\
+         )\n\n\
+         target_compile_options(\n\
+         \x20   ironside_napi\n\
+         \x20   PRIVATE -Wall -Wextra -Werror\n\
+         )\n\n\
+         target_link_libraries(\n\
+         \x20   ironside_napi\n\
+         \x20   PRIVATE\n\
+         \x20       ironside_ui\n\
+         \x20       ace_napi.z\n\
+         \x20       ace_ndk.z\n\
+         )\n"
+    )
 }

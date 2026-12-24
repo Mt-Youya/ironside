@@ -45,9 +45,12 @@ interface IronsideImeContext {
   text_after: string;
   selected_text?: string;
   composing_text?: string;
+  window_start_utf16: number;
   cursor_utf16_offset: number;
   selection_utf16_start: number;
   selection_utf16_end: number;
+  composing_utf16_start?: number | null;
+  composing_utf16_end?: number | null;
 }
 
 @Entry
@@ -194,7 +197,11 @@ struct IronsidePage {
         if (!this.alive) {
           return;
         }
-        this.updateImePreedit(text, range.start, range.end);
+        const cursorStart = this.utf16IndexToUtf8ByteOffset(text, range.start);
+        const cursorEnd = range.end < 0
+          ? cursorStart
+          : Math.max(cursorStart, this.utf16IndexToUtf8ByteOffset(text, range.end));
+        this.updateImePreedit(text, cursorStart, cursorEnd);
       });
       this.imeController.on('finishTextPreview', () => {
         if (!this.alive) {
@@ -213,6 +220,41 @@ struct IronsidePage {
     } catch {
       // Fallback hidden TextInput hook below handles IME input when preview hooks are unavailable.
     }
+  }
+
+  private utf16IndexToUtf8ByteOffset(text: string, utf16Index: number): number {
+    if (utf16Index < 0) {
+      return -1;
+    }
+    const clamped = Math.min(Math.floor(utf16Index), text.length);
+    let byteOffset = 0;
+    let i = 0;
+    while (i < clamped) {
+      const code = text.charCodeAt(i);
+      if (code <= 0x7f) {
+        byteOffset += 1;
+        i += 1;
+      } else if (code <= 0x7ff) {
+        byteOffset += 2;
+        i += 1;
+      } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+        const low = text.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          if (i + 1 >= clamped) {
+            break;
+          }
+          byteOffset += 4;
+          i += 2;
+        } else {
+          byteOffset += 3;
+          i += 1;
+        }
+      } else {
+        byteOffset += 3;
+        i += 1;
+      }
+    }
+    return byteOffset;
   }
 
   private unregisterImeListeners(): void {

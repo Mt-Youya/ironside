@@ -35,6 +35,21 @@ const WASM_TIER_A_PACKAGES: &[&str] = &[
     "ironside-protocol",
 ];
 
+const WASM_WASIP2_TEST_PACKAGES: &[&str] = &[
+    "-p",
+    "ironside-reactivity",
+    "-p",
+    "ironside-core",
+    "-p",
+    "ironside-kernel",
+    "-p",
+    "ironside-engine",
+    "-p",
+    "ironside-widget",
+    "-p",
+    "ironside-protocol",
+];
+
 pub(crate) fn print_help() {
     println!(
         "Ironside 发布助手 CLI\n\n\
@@ -133,6 +148,41 @@ fn run_quality_gates(root: &Path) -> Result<(), String> {
             "warnings",
         ],
     )?;
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "clippy",
+            "-p",
+            "ironside-ui",
+            "--features",
+            "wasm-debug-host",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--locked",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )?;
+    let mut wasip2_test_args = vec!["test"];
+    wasip2_test_args.extend_from_slice(WASM_WASIP2_TEST_PACKAGES);
+    wasip2_test_args.extend_from_slice(&["--target", "wasm32-wasip2", "--locked"]);
+    run_cmd(root, "cargo", &wasip2_test_args)?;
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "test",
+            "-p",
+            "ironside-kernel",
+            "--features",
+            "async-handle",
+            "--target",
+            "wasm32-wasip2",
+            "--locked",
+        ],
+    )?;
     run_cmd(root, "cargo", &["test", "--workspace", "--locked"])?;
     run_cmd(
         root,
@@ -178,7 +228,7 @@ fn run_quality_gates(root: &Path) -> Result<(), String> {
             "-p",
             "ironside-platform",
             "--features",
-            "a11y-accesskit,desktop-services",
+            "a11y-accesskit,desktop-services,desktop-menus,desktop-tray",
             "--locked",
         ],
     )?;

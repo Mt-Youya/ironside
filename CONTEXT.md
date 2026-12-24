@@ -55,8 +55,8 @@
     - 三端统一优先装载通用业务工厂（`ironside_app_create_default_registered` / `ironside_app_create_registered`）并回退演示 `TodoKernel`；
     - `Runtime` → `AppController` → C-FFI 双向 `IME` 几何（真实 `caret_rect` / `selection_rects`）与上下文文本同步全面接入 iOS `UITextInput`、Android `InputConnection` 与 HarmonyOS `@kit.IMEKit`；
     - 具备 `platform-shells/scripts/build-ios.sh`（`XCFramework` + ProMotion 120Hz App 工程）与 `platform-shells/scripts/build-android.sh`（NDK + Gradle），CI `macos-latest` 已补齐 Metal GPU 测试与 iOS Simulator 静态库/Swift 检查。
-  - **尚未完成（诚实待办，受本机缺少完整版 Xcode / Android NDK / DevEco SDK 制约）**：
-    1. 在安装完整版 Xcode 的 macOS 上运行 `bash platform-shells/scripts/build-ios.sh --device` 并在 iOS Simulator / 真机（如 iPhone 17 Pro）完成 ADR-0025 的 6 项端到端验收后，晋升 iOS 为 `Verified`；
+  - **尚未完成（诚实待办，待真实模拟器/真机端到端验收晋升）**：
+    1. 本机已检测到 `/Applications/Xcode.app/Contents/Developer`（Xcode 27.3，`build-ios.sh` 已支持自动回退 `DEVELOPER_DIR`），待执行 `bash platform-shells/scripts/build-ios.sh --sim` / `--device` 并在 iOS Simulator 与真机（如 iPhone 17 Pro）完成 ADR-0025 的 6 项端到端交互验收后，晋升 iOS 为 `Verified`；
     2. 在具备 Android NDK/SDK 与 Emulator 的环境运行 `bash platform-shells/scripts/build-android.sh` 并完成模拟器端到端验收后，晋升 Android 为 `Verified`；
     3. HarmonyOS 在具备 DevEco / OHOS NDK 真机环境后验证晋升。
 - **后续中长期跨端路线（ADR-0024 / ADR-0026）**：
@@ -78,7 +78,7 @@
 | `FEATURE_MATRIX.md` | 全平台与子系统实证能力矩阵（`Verified`/`Partial`/`Scaffold`/`Unsupported`） | 评估或更新平台支持状态时必核对 |
 | `docs/adr/` | 架构决策记录（`001`–`0027`） | 重点看 `0013`（Agent Kernel）、`0021`–`0023`（GPU/响应式/解耦）、`0024`–`0027`（纯原生六端、iOS 120Hz、零 WebView/Native Atom、OS 原生集成与 ABI 门禁） |
 | `docs/avoiding-pitfalls-guide/` | 历史踩坑与避坑指南（CI、依赖、Agent 工作流、内核契约） | 遇到构建/发布/契约坑时先查 |
-| `docs/agents/` & `.scratch/<feature>/` | 本地 Markdown Issue Tracker、Spec 与 Triage 标签规范 | 拆解或执行多步骤需求时查阅 |
+| `docs/agents/` & `.scratch/<feature>/` | 本地 Markdown Issue Tracker、Spec、Triage 标签与 Xcode 工具链适配清单（`docs/agents/xcode-tooling.md`） | 拆解多步骤需求或进行 iOS/macOS Xcode 调试与验收时查阅 |
 | `platform-shells/` | iOS / Android / HarmonyOS 原生薄壳、46 符号 C-FFI 头文件与检查/构建脚本 | 移动端/鸿蒙开发必读 |
 
 ---

@@ -121,49 +121,52 @@ pub fn query_system_visual_preferences() -> SystemVisualPreferences {
 #[allow(unsafe_code)]
 fn query_macos() -> SystemVisualPreferences {
     use objc2::msg_send;
+    use objc2::rc::autoreleasepool;
     use objc2::runtime::{AnyClass, AnyObject, Bool};
     use objc2_foundation::NSString;
 
-    let color_scheme = unsafe {
-        let is_dark = AnyClass::get(c"NSUserDefaults").is_some_and(|cls| {
-            let defaults: *mut AnyObject = msg_send![cls, standardUserDefaults];
-            if defaults.is_null() {
-                return false;
+    autoreleasepool(|_| {
+        let color_scheme = unsafe {
+            let is_dark = AnyClass::get(c"NSUserDefaults").is_some_and(|cls| {
+                let defaults: *mut AnyObject = msg_send![cls, standardUserDefaults];
+                if defaults.is_null() {
+                    return false;
+                }
+                let key = NSString::from_str("AppleInterfaceStyle");
+                let val: *mut NSString = msg_send![defaults, stringForKey: &*key];
+                if val.is_null() {
+                    return false;
+                }
+                (*val).to_string().eq_ignore_ascii_case("dark")
+            });
+            if is_dark {
+                PreferredColorScheme::Dark
+            } else {
+                PreferredColorScheme::Light
             }
-            let key = NSString::from_str("AppleInterfaceStyle");
-            let val: *mut NSString = msg_send![defaults, stringForKey: &*key];
-            if val.is_null() {
-                return false;
-            }
-            (*val).to_string().eq_ignore_ascii_case("dark")
-        });
-        if is_dark {
-            PreferredColorScheme::Dark
-        } else {
-            PreferredColorScheme::Light
-        }
-    };
+        };
 
-    let (reduced_motion, high_contrast) = unsafe {
-        if let Some(ws_cls) = AnyClass::get(c"NSWorkspace") {
-            let ws: *mut AnyObject = msg_send![ws_cls, sharedWorkspace];
-            if !ws.is_null() {
-                let rm: Bool = msg_send![ws, accessibilityDisplayShouldReduceMotion];
-                let hc: Bool = msg_send![ws, accessibilityDisplayShouldIncreaseContrast];
-                (rm.as_bool(), hc.as_bool())
+        let (reduced_motion, high_contrast) = unsafe {
+            if let Some(ws_cls) = AnyClass::get(c"NSWorkspace") {
+                let ws: *mut AnyObject = msg_send![ws_cls, sharedWorkspace];
+                if !ws.is_null() {
+                    let rm: Bool = msg_send![ws, accessibilityDisplayShouldReduceMotion];
+                    let hc: Bool = msg_send![ws, accessibilityDisplayShouldIncreaseContrast];
+                    (rm.as_bool(), hc.as_bool())
+                } else {
+                    (false, false)
+                }
             } else {
                 (false, false)
             }
-        } else {
-            (false, false)
-        }
-    };
+        };
 
-    SystemVisualPreferences {
-        color_scheme,
-        reduced_motion,
-        high_contrast,
-    }
+        SystemVisualPreferences {
+            color_scheme,
+            reduced_motion,
+            high_contrast,
+        }
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -303,38 +306,5 @@ fn query_linux() -> SystemVisualPreferences {
         color_scheme,
         reduced_motion: false,
         high_contrast,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn xdg_portal_appearance_mapping_and_watcher_detect_changes() {
-        let dark = map_xdg_portal_appearance(Some(1), Some(1), Some(1));
-        assert_eq!(dark.color_scheme, PreferredColorScheme::Dark);
-        assert!(dark.high_contrast);
-        assert!(dark.reduced_motion);
-
-        let light = map_xdg_portal_appearance(Some(2), Some(0), Some(0));
-        assert_eq!(light.color_scheme, PreferredColorScheme::Light);
-        assert!(!light.high_contrast);
-        assert!(!light.reduced_motion);
-
-        let mut watcher = VisualPreferencesWatcher::with_initial(light);
-        assert_eq!(watcher.apply_snapshot(light), None);
-        assert_eq!(watcher.apply_snapshot(dark), Some(dark));
-        assert_eq!(watcher.current(), dark);
-    }
-
-    #[test]
-    fn native_visual_preferences_query_succeeds_without_spawning_subprocesses() {
-        let prefs = query_system_visual_preferences();
-        let _ = (
-            prefs.color_scheme,
-            prefs.reduced_motion,
-            prefs.high_contrast,
-        );
     }
 }

@@ -101,9 +101,17 @@ impl SharedFontRegistry {
         };
         let count = pending.len();
         for chunk in pending {
+            #[cfg(target_os = "ios")]
+            if !swash_can_rasterize_chunk(&chunk) {
+                continue;
+            }
             font_system.db_mut().load_font_data((*chunk).clone());
         }
         *synced_chunks += count;
+        #[cfg(target_os = "ios")]
+        if count > 0 {
+            select_preferred_ios_families(font_system.db_mut());
+        }
         count > 0
     }
 }
@@ -131,81 +139,202 @@ pub(crate) fn create_font_system() -> FontSystem {
 }
 
 #[cfg(target_os = "ios")]
-fn load_ios_system_fonts(db: &mut cosmic_text::fontdb::Database) {
-    use std::path::Path;
+fn swash_can_rasterize_chunk(bytes: &[u8]) -> bool {
+    let mut db = cosmic_text::fontdb::Database::new();
+    db.load_font_data(bytes.to_vec());
+    if db.is_empty() {
+        return false;
+    }
+    let Some(first_family) = db
+        .faces()
+        .next()
+        .and_then(|f| f.families.first().map(|(n, _)| n.clone()))
+    else {
+        return false;
+    };
+    db.set_sans_serif_family(first_family);
 
-    // Prefer static TrueType/TTC collections (HelveticaNeue + PingFang + AppleSymbols) over
-    // variable fonts so `swash` rasterization stays crisp across Latin, CJK, and UI symbols.
-    const PRIMARY_PATHS: &[&str] = &[
-        "/System/Library/Fonts/Core/HelveticaNeue.ttc",
-        "/System/Library/Fonts/Core/Helvetica.ttc",
-        "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
-        "/System/Library/Fonts/CoreAddition/PingFang.ttc",
-        "/System/Library/Fonts/Core/AppleSymbols.ttf",
-        "/System/Library/Fonts/Core/Courier.ttc",
-        "/System/Library/Fonts/Core/Menlo.ttc",
-        "/System/Library/Fonts/Core/Avenir.ttc",
-    ];
-    for path in PRIMARY_PATHS {
-        if Path::new(path).exists() {
-            let _ = db.load_font_file(path);
+    let mut fs = FontSystem::new_with_locale_and_db("zh-Hans".to_string(), db);
+    let mut swash_cache = cosmic_text::SwashCache::new();
+    let mut buf = cosmic_text::Buffer::new(&mut fs, cosmic_text::Metrics::new(24.0, 32.0));
+    buf.set_text(
+        &mut fs,
+        "中A❯",
+        &cosmic_text::Attrs::new().family(cosmic_text::Family::SansSerif),
+        cosmic_text::Shaping::Advanced,
+        None,
+    );
+    buf.shape_until_scroll(&mut fs, false);
+    for run in buf.layout_runs() {
+        for glyph in run.glyphs.iter() {
+            let physical = glyph.physical((0.0, 0.0), 1.0);
+            if let Some(img) = swash_cache.get_image(&mut fs, physical.cache_key)
+                && img.placement.width > 0
+                && img.placement.height > 0
+            {
+                return true;
+            }
         }
     }
+    false
+}
 
-    // Always scan LanguageSupport for CJK / PingFang variants even if Latin fonts loaded above.
-    for dir in [
-        "/System/Library/Fonts/LanguageSupport",
-        "/System/Library/Fonts/CoreAddition",
-    ] {
+#[cfg(any(target_os = "ios", test))]
+fn collect_ios_extra_cjk_font_paths(
+    dirs: &[&std::path::Path],
+    primary_seen: &std::collections::BTreeSet<std::path::PathBuf>,
+    limit: usize,
+) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    for dir in dirs {
         if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten().take(12) {
+            for entry in entries.flatten() {
                 let p = entry.path();
+                if primary_seen.contains(&p) {
+                    continue;
+                }
                 let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if name.contains("PingFang") || name.contains("Heiti") || name.contains("CJK") {
-                    let _ = db.load_font_file(&p);
+                    paths.push(p);
                 }
             }
         }
     }
+    paths.sort();
+    paths.dedup();
+    paths.truncate(limit);
+    paths
+}
 
-    if db.is_empty() {
-        for fallback in [
-            "/System/Library/Fonts/Core/SFUI.ttf",
-            "/System/Library/Fonts/CoreUI/SFUI.ttf",
-        ] {
-            if Path::new(fallback).exists() {
-                let _ = db.load_font_file(fallback);
-            }
+#[cfg(target_os = "ios")]
+fn load_ios_system_fonts(db: &mut cosmic_text::fontdb::Database) {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
+    // Only load fonts that `swash` can genuinely rasterize into non-empty glyph pixels.
+    // Newer iOS releases store PingFang.ttc in an Apple-proprietary compressed/variable format
+    // that `swash` decodes as empty bitmaps, so every candidate file is verified before loading.
+    const PRIMARY_PATHS: &[&str] = &[
+        "/System/Library/Fonts/Core/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Core/Helvetica.ttc",
+        "/System/Library/Fonts/Core/AppleSymbols.ttf",
+        "/System/Library/Fonts/Core/Courier.ttc",
+        "/System/Library/Fonts/Core/Menlo.ttc",
+        "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
+        "/System/Library/Fonts/CoreAddition/PingFang.ttc",
+        "/System/Library/Fonts/Core/STHeiti Light.ttc",
+        "/System/Library/Fonts/Core/STHeiti Medium.ttc",
+    ];
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    for path in PRIMARY_PATHS {
+        let p = PathBuf::from(path);
+        seen.insert(p.clone());
+        if p.exists()
+            && let Ok(bytes) = std::fs::read(&p)
+            && swash_can_rasterize_chunk(&bytes)
+        {
+            db.load_font_data(bytes);
         }
     }
 
+    // Collect, sort, and deduplicate CJK / PingFang variants across LanguageSupport / CoreAddition
+    // (skipping PRIMARY_PATHS) so arbitrary directory iteration order cannot drop PingFang.
+    let extra_paths = collect_ios_extra_cjk_font_paths(
+        &[
+            Path::new("/System/Library/Fonts/LanguageSupport"),
+            Path::new("/System/Library/Fonts/CoreAddition"),
+        ],
+        &seen,
+        12,
+    );
+    for p in extra_paths {
+        if let Ok(bytes) = std::fs::read(&p)
+            && swash_can_rasterize_chunk(&bytes)
+        {
+            db.load_font_data(bytes);
+        }
+    }
+
+    select_preferred_ios_families(db);
+}
+
+#[cfg(target_os = "ios")]
+fn select_preferred_ios_families(db: &mut cosmic_text::fontdb::Database) {
     let mut preferred_sans: Option<String> = None;
     let mut fallback_sans: Option<String> = None;
     let mut mono_family: Option<String> = None;
     for face in db.faces() {
         for (name, _) in &face.families {
-            if preferred_sans.is_none() && name == "PingFang SC" {
+            if preferred_sans.is_none() && (name == "Helvetica Neue" || name == "Helvetica") {
                 preferred_sans = Some(name.clone());
             }
             if fallback_sans.is_none()
-                && (name == "Helvetica Neue" || name == "Helvetica" || name.contains("PingFang"))
+                && (name.contains("Heiti")
+                    || name.contains("Hiragino")
+                    || name.contains("PingFang")
+                    || name.contains("Songti"))
             {
                 fallback_sans = Some(name.clone());
             }
             if mono_family.is_none()
-                && (name == "Menlo" || name == "Courier" || name.contains("Mono") || face.monospaced)
+                && (name == "Menlo"
+                    || name == "Courier"
+                    || name.contains("Mono")
+                    || face.monospaced)
             {
                 mono_family = Some(name.clone());
             }
         }
     }
-    let sans = preferred_sans
-        .or(fallback_sans)
-        .or_else(|| db.faces().next().and_then(|f| f.families.first().map(|(n, _)| n.clone())));
+    let sans = preferred_sans.or(fallback_sans).or_else(|| {
+        db.faces()
+            .next()
+            .and_then(|f| f.families.first().map(|(n, _)| n.clone()))
+    });
     if let Some(sans) = sans {
         db.set_sans_serif_family(sans);
     }
     if let Some(mono) = mono_family {
         db.set_monospace_family(mono);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::collect_ios_extra_cjk_font_paths;
+
+    #[test]
+    fn collect_ios_extra_cjk_fonts_sorts_dedups_and_skips_primary_paths() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ironside-ios-fonts-{nanos}"));
+        fs::create_dir_all(&root).unwrap();
+
+        // Populate > 12 unrelated font files so unsorted `.take(12)` would miss PingFang.
+        for idx in 0..20 {
+            fs::write(root.join(format!("00_Script_{idx:02}.ttc")), b"").unwrap();
+        }
+        let primary_pingfang = root.join("PingFang.ttc");
+        let pingfang_sc = root.join("PingFangSC.ttc");
+        let stheiti = root.join("STHeiti.ttc");
+        let noto_cjk = root.join("NotoSansCJK.ttc");
+        for p in [&primary_pingfang, &pingfang_sc, &stheiti, &noto_cjk] {
+            fs::write(p, b"").unwrap();
+        }
+
+        let mut primary_seen = BTreeSet::new();
+        primary_seen.insert(primary_pingfang.clone());
+
+        // Passing the same directory twice also verifies deduplication.
+        let found = collect_ios_extra_cjk_font_paths(&[&root, &root], &primary_seen, 12);
+        assert_eq!(found, vec![noto_cjk, pingfang_sc, stheiti]);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -229,7 +229,7 @@ fn linux_dbus_menu_model_flattens_nested_items_and_resolves_command_ids() {
 fn dbus_session_address_parser_and_wire_codec_produce_valid_frames() {
     use super::dbus::{
         DbusSocketAddress, decode_plain_u32, decode_variant_u32, encode_freedesktop_notify_body,
-        encode_method_call, parse_dbus_session_address,
+        encode_method_call, encode_portal_settings_read_body, parse_dbus_session_address,
     };
 
     assert_eq!(
@@ -268,4 +268,94 @@ fn dbus_session_address_parser_and_wire_codec_produce_valid_frames() {
     let nested_variant = [1, b'v', 0, 1, b'u', 0, 0, 0, 1, 0, 0, 0];
     assert_eq!(decode_variant_u32(&nested_variant), Some(1));
     assert_eq!(decode_plain_u32(&42u32.to_le_bytes()), Some(42));
+
+    let portal_body =
+        encode_portal_settings_read_body("org.freedesktop.appearance", "color-scheme");
+    assert!(!portal_body.is_empty());
+}
+
+#[test]
+fn dbus_extract_reply_serial_reads_serial_and_rejects_overflowing_lengths() {
+    use super::dbus::extract_reply_serial;
+
+    // Header field 1 (PATH "o"), followed by field 5 (REPLY_SERIAL "u" = 77).
+    let mut fields = Vec::new();
+    // Field 1: code=1, sig="o", value="/ok"
+    fields.extend_from_slice(&[1, 1, b'o', 0]);
+    fields.extend_from_slice(&3u32.to_le_bytes());
+    fields.extend_from_slice(b"/ok\0");
+    // Pad to 8-byte boundary (current len = 12 -> pad 4 bytes to 16).
+    fields.extend_from_slice(&[0; 4]);
+    // Field 5: code=5, sig="u", value=77
+    fields.extend_from_slice(&[5, 1, b'u', 0]);
+    fields.extend_from_slice(&77u32.to_le_bytes());
+    assert_eq!(extract_reply_serial(&fields, true), Some(77));
+
+    // Malicious header field with string length `u32::MAX` must not overflow or loop.
+    let mut malicious = vec![2, 1, b's', 0];
+    malicious.extend_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(extract_reply_serial(&malicious, true), None);
+}
+
+#[test]
+fn xdg_portal_appearance_mapping_and_watcher_detect_changes() {
+    let dark = map_xdg_portal_appearance(Some(1), Some(1), Some(1));
+    assert_eq!(dark.color_scheme, PreferredColorScheme::Dark);
+    assert!(dark.high_contrast);
+    assert!(dark.reduced_motion);
+
+    let light = map_xdg_portal_appearance(Some(2), Some(0), Some(0));
+    assert_eq!(light.color_scheme, PreferredColorScheme::Light);
+    assert!(!light.high_contrast);
+    assert!(!light.reduced_motion);
+
+    let mut watcher = VisualPreferencesWatcher::with_initial(light);
+    assert_eq!(watcher.apply_snapshot(light), None);
+    assert_eq!(watcher.apply_snapshot(dark), Some(dark));
+    assert_eq!(watcher.current(), dark);
+}
+
+#[test]
+fn native_visual_preferences_query_succeeds_without_spawning_subprocesses() {
+    let prefs = query_system_visual_preferences();
+    let _ = (
+        prefs.color_scheme,
+        prefs.reduced_motion,
+        prefs.high_contrast,
+    );
+}
+
+#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
+#[test]
+fn async_dialog_driver_executes_send_future_and_condvar_waker() {
+    use std::path::PathBuf;
+    use std::task::Poll;
+
+    let out = dialogs::drive_future_blocking(async { Some(PathBuf::from("/tmp/ok.txt")) });
+    assert_eq!(out, Some(PathBuf::from("/tmp/ok.txt")));
+
+    let mut polled = false;
+    let deferred = std::future::poll_fn(|cx| {
+        if polled {
+            Poll::Ready(42u32)
+        } else {
+            polled = true;
+            let waker = cx.waker().clone();
+            std::thread::spawn(move || waker.wake());
+            Poll::Pending
+        }
+    });
+    assert_eq!(dialogs::drive_future_with_condvar(deferred), 42);
+}
+
+#[test]
+fn file_dialog_request_builder_populates_title_file_name_and_filters() {
+    let req = FileDialogRequest::new()
+        .title("Open Workspace")
+        .default_file_name("main.rs")
+        .filter(FileDialogFilter::new("Rust", ["rs", "toml"]));
+    assert_eq!(req.title.as_deref(), Some("Open Workspace"));
+    assert_eq!(req.default_file_name.as_deref(), Some("main.rs"));
+    assert_eq!(req.filters.len(), 1);
+    assert_eq!(req.filters[0].extensions, vec!["rs", "toml"]);
 }

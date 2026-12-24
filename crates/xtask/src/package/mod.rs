@@ -14,7 +14,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 use crate::release::version::validate_semver;
-use crate::release::web_guard::verify_package_output_no_web_artifacts;
+use crate::release::web_guard::scan_package_dir_for_web_artifacts;
 
 pub(crate) use support::{
     probe_command_args, probe_command_exists, probe_in_path, run_checked_command,
@@ -115,12 +115,19 @@ pub(crate) fn print_package_help() {
     );
 }
 
+const FORBIDDEN_SHELL_META: &[char] = &['"', '\'', '$', '`', ';', '|', '&', '\n', '\r'];
+
 fn validate_safe_ident(field: &str, value: &str) -> Result<(), String> {
     if value.trim().is_empty() {
         return Err(format!("`{field}` 不能为空"));
     }
     if value.contains('/') || value.contains('\\') || value.contains("..") {
         return Err(format!("`{field}` 不能包含路径分隔符或 `..`: `{value}`"));
+    }
+    if value.chars().any(|ch| FORBIDDEN_SHELL_META.contains(&ch)) {
+        return Err(format!(
+            "`{field}` 不能包含 shell 元字符或换行符: `{value}`"
+        ));
     }
     Ok(())
 }
@@ -224,9 +231,7 @@ pub(crate) fn parse_package_args(args: &[String]) -> Result<PackageCommand, Stri
     validate_semver(&version)?;
 
     let bundle_id = bundle_id.unwrap_or_else(|| default_bundle_id(&name));
-    if bundle_id.trim().is_empty() {
-        return Err("`--bundle-id` 不能为空".to_string());
-    }
+    validate_safe_ident("--bundle-id", &bundle_id)?;
 
     Ok(PackageCommand::Run(PackageArgs {
         target,
@@ -281,9 +286,19 @@ pub(crate) fn execute_package(root: &Path, args: &PackageArgs) -> Result<Package
         PackageTarget::HarmonyosHar => mobile::stage_harmonyos_har(root, &out_dir, args)?,
     };
     if !args.dry_run {
-        verify_package_output_no_web_artifacts(&report.output_path)?;
+        let mut offenders = scan_package_dir_for_web_artifacts(&report.output_path)?;
         for extra in &report.extra_audit_paths {
-            verify_package_output_no_web_artifacts(extra)?;
+            offenders.extend(scan_package_dir_for_web_artifacts(extra)?);
+        }
+        offenders.sort();
+        offenders.dedup();
+        if !offenders.is_empty() {
+            let listed: Vec<String> = offenders.iter().map(|p| p.display().to_string()).collect();
+            return Err(format!(
+                "原生生产打包产物 `{}` 及关联审计路径检测到禁止的浏览器 DOM/Web 运行时文件: {:?}",
+                report.output_path.display(),
+                listed
+            ));
         }
     }
     Ok(report)

@@ -13,19 +13,19 @@
 cargo xtask --help
 
 # 全流程演练：更新工作区与内部 ironside-* 依赖版本、运行全部门禁与 crates.io 打包干跑，结束后自动还原 Cargo.toml 与 Cargo.lock
-cargo release 0.6.2 --dry-run
+cargo release 0.6.0 --dry-run
 
-# 创建本地发版提交与附注 Tag v0.6.2（不推送）
-cargo release 0.6.2
+# 创建本地发版提交与附注 Tag v0.6.0（不推送）
+cargo release 0.6.0
 
-# 执行完整发版流程并推送 main 与 v0.6.2，触发 GitHub Actions 自动发布
-cargo release 0.6.2 --push
+# 执行完整发版流程并推送 main 与 v0.6.0，触发 GitHub Actions 自动发布
+cargo release 0.6.0 --push
 
 # 支持预发布版本号（GitHub Actions 会自动勾选 Pre-release）
-cargo release 0.6.2-alpha.1 --dry-run
+cargo release 0.6.0-alpha.1 --dry-run
 ```
 
-> 请传入纯 SemVer 版本号（如 `0.6.2` 或 `0.6.2-alpha.1`），Git Tag 会自动生成为 `v<version>`。`--dry-run` 与 `--push` 互斥。
+> 请传入纯 SemVer 版本号（如 `0.6.0` 或 `0.6.0-alpha.1`），Git Tag 会自动生成为 `v<version>`。`--dry-run` 与 `--push` 互斥。
 
 ## 执行流程
 

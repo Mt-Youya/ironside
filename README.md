@@ -10,7 +10,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Ironside is a **Rust-first, zero-Web-runtime, cross-platform application and hybrid rendering framework** built for both humans and AI Agents across headless, terminal, desktop, and mobile environments—with zero HTML, CSS, DOM, or WebView dependencies in its official core and renderers.
+Ironside is a **Rust-first, zero-Web-runtime, pure-native six-platform application and hybrid rendering framework** built for both humans and AI Agents across six native OS targets (**Windows, macOS, Linux, Android, iOS, HarmonyOS**), **Terminal TUI**, and **Headless CLI / MCP**—with zero HTML, CSS, DOM, or WebView dependencies in its official core and renderers. Production Web browser targets are explicitly out of scope (`wasm-debug-host` is strictly an opt-in development-only debug host; any future web-like declarative syntax is strictly compile-time AOT lowered to **Native Atom** native binaries per ADR-0024 & ADR-0026).
 
 ## Core Features
 
@@ -29,17 +29,18 @@ Ironside is a **Rust-first, zero-Web-runtime, cross-platform application and hyb
 
 See [FEATURE_MATRIX.md](FEATURE_MATRIX.md) for the full evidence-backed capability matrix (`Verified` / `Partial` / `Scaffold` / `Unsupported`).
 
-| Platform             | Status   | Renderer                        |
-| -------------------- | -------- | ------------------------------- |
-| Headless / CLI / MCP | Verified | Agent Kernel + Protocol Adapter |
-| Windows              | Verified | GPU / Native                    |
-| macOS                | Verified | GPU / Native                    |
-| Linux                | Verified | GPU / Native                    |
-| Terminal             | Verified | Terminal Cell                   |
-| WebAssembly (Tier A) | Verified | Headless / Terminal Cell        |
-| Android              | Scaffold | GPU / Native (C-FFI thin shell) |
-| iOS                  | Scaffold | GPU / Native (C-FFI thin shell) |
-| HarmonyOS            | Scaffold | GPU / ArkUI (NAPI thin shell)   |
+| Platform                                 | Status      | Renderer / Boundary                                                  |
+| ---------------------------------------- | ----------- | -------------------------------------------------------------------- |
+| Headless / CLI / MCP                     | Verified    | Agent Kernel + Protocol Adapter                                      |
+| Windows                                  | Verified    | GPU (`wgpu` DX12/Vulkan) / Win32 Native Island                       |
+| macOS                                    | Verified    | GPU (`wgpu` Metal) / AppKit Native Island                            |
+| Linux                                    | Verified    | GPU (`wgpu` Vulkan) / Wayland & X11 Native Island                    |
+| Terminal                                 | Verified    | Terminal Cell (`crossterm` + `CellBuffer`)                           |
+| Headless WebAssembly (`wasm32-wasip2`)   | Verified    | Headless Kernel tests / Wasmtime plugin sandbox (zero browser DOM)   |
+| Android                                  | Scaffold    | GPU / Native (46-symbol C-FFI + JNI thin shell)                      |
+| iOS                                      | Scaffold    | GPU (Metal 120Hz) / UIKit (46-symbol C-FFI thin shell)               |
+| HarmonyOS                                | Scaffold    | GPU / ArkUI `XComponent` (N-API thin shell)                          |
+| Web Browser / DOM Production             | Unsupported | Out of scope (`wasm-debug-host` dev debug only; Native Atom AOT)     |
 
 ## Project Structure
 
@@ -128,14 +129,14 @@ cargo publish --workspace --dry-run --locked
 
 ## Release
 
-Releases are orchestrated via the built-in CLI (`cargo release`, powered by `crates/xtask`) together with GitHub Actions (`.github/workflows/release.yml`). Ten core crates are published automatically in topological order (`ironside-reactivity`, `ironside-core`, `ironside-kernel`, `ironside-engine`, `ironside-platform`, `ironside-render-gpu`, `ironside-render-terminal`, `ironside-widget-macros`, `ironside-widget`, `ironside-protocol`), while internal/facade crates (`ironside-plugins`, `ironside-ui`, `ironside-xtask`) opt out via `publish = false`.
+Releases are orchestrated via the built-in CLI (`cargo release`, powered by `crates/xtask`) together with GitHub Actions (`.github/workflows/release.yml`). Thirteen publishable crates are published automatically in topological order (`ironside-reactivity`, `ironside-debug`, `ironside-core`, `ironside-kernel`, `ironside-engine`, `ironside-platform`, `ironside-render-gpu`, `ironside-render-terminal`, `ironside-widget-macros`, `ironside-widget`, `ironside-protocol`, `ironside-devtools`, `ironside-cli`), while three workspace-only crates (`ironside-plugins`, `ironside-ui`, `ironside-xtask`) opt out via `publish = false`.
 
 ```bash
 # 1. Local dry run (bumps versions, syncs Cargo.lock, runs all gates & publish dry-run, then restores)
-cargo release 0.6.2 --dry-run
+cargo release 0.6.0 --dry-run
 
-# 2. Full automated release (bump -> gates -> commit -> tag v0.6.2 -> push to trigger GitHub Actions)
-cargo release 0.6.2 --push
+# 2. Full automated release (bump -> gates -> commit -> tag v0.6.0 -> push to trigger GitHub Actions)
+cargo release 0.6.0 --push
 ```
 
 See [docs/RELEASE.md](docs/RELEASE.md) for one-time token/environment setup, publish scope, and troubleshooting.
@@ -143,10 +144,10 @@ See [docs/RELEASE.md](docs/RELEASE.md) for one-time token/environment setup, pub
 ## Documentation
 
 - [README.zh-CN.md](README.zh-CN.md): Simplified Chinese README
-- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md): 13-crate workspace architecture, dependency layers, and coding standards
+- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md): 16-crate five-layer workspace architecture, dependency layers, and coding standards
 - [GLOSSARY.md](GLOSSARY.md): Canonical domain glossary (Chinese) / [docs/glossary.md](docs/glossary.md) (English quick reference)
 - [docs/RELEASE.md](docs/RELEASE.md): Release workflow and `cargo release` CLI guide
-- [docs/adr/](docs/adr/): Architecture Decision Records (ADR-001 – ADR-0014)
+- [docs/adr/](docs/adr/): Architecture Decision Records (ADR-001 – ADR-0027)
 
 ## License
 

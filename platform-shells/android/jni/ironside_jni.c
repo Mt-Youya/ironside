@@ -29,6 +29,191 @@ static IronsideJniContext *ctx_from_handle(jlong handle) {
     return (IronsideJniContext *)(uintptr_t)handle;
 }
 
+/*
+ * Standard RFC-3629 UTF-8 -> UTF-16 conversion using `NewString` instead of `NewStringUTF`.
+ * Android CheckJNI aborts on 4-byte UTF-8 sequences (e.g. Emoji) passed to `NewStringUTF`
+ * because JNI's `NewStringUTF` expects Modified UTF-8 (CESU-8 surrogate pairs).
+ */
+static jstring utf8_to_jstring(JNIEnv *env, const char *utf8) {
+    if (env == NULL || utf8 == NULL) {
+        return NULL;
+    }
+    size_t byte_len = strlen(utf8);
+    if (byte_len == 0) {
+        jchar empty = 0;
+        return (*env)->NewString(env, &empty, 0);
+    }
+    if (byte_len > (size_t)INT32_MAX || byte_len > SIZE_MAX / sizeof(jchar)) {
+        return NULL;
+    }
+
+    jchar stack_buf[256];
+    jchar *utf16 = stack_buf;
+    if (byte_len > sizeof(stack_buf) / sizeof(stack_buf[0])) {
+        utf16 = (jchar *)malloc(byte_len * sizeof(jchar));
+        if (utf16 == NULL) {
+            return NULL;
+        }
+    }
+
+    const uint8_t *bytes = (const uint8_t *)utf8;
+    size_t i = 0;
+    size_t out_len = 0;
+    while (i < byte_len) {
+        uint8_t b0 = bytes[i];
+        uint32_t cp = 0xFFFDu;
+        if (b0 < 0x80u) {
+            cp = b0;
+            i += 1;
+        } else if ((b0 & 0xE0u) == 0xC0u && i + 1 < byte_len) {
+            uint8_t b1 = bytes[i + 1];
+            if ((b1 & 0xC0u) == 0x80u) {
+                uint32_t candidate = ((uint32_t)(b0 & 0x1Fu) << 6) | (uint32_t)(b1 & 0x3Fu);
+                if (candidate >= 0x80u) {
+                    cp = candidate;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        } else if ((b0 & 0xF0u) == 0xE0u && i + 2 < byte_len) {
+            uint8_t b1 = bytes[i + 1];
+            uint8_t b2 = bytes[i + 2];
+            if ((b1 & 0xC0u) == 0x80u && (b2 & 0xC0u) == 0x80u) {
+                uint32_t candidate = ((uint32_t)(b0 & 0x0Fu) << 12)
+                    | ((uint32_t)(b1 & 0x3Fu) << 6)
+                    | (uint32_t)(b2 & 0x3Fu);
+                if (candidate >= 0x800u && (candidate < 0xD800u || candidate > 0xDFFFu)) {
+                    cp = candidate;
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        } else if ((b0 & 0xF8u) == 0xF0u && i + 3 < byte_len) {
+            uint8_t b1 = bytes[i + 1];
+            uint8_t b2 = bytes[i + 2];
+            uint8_t b3 = bytes[i + 3];
+            if ((b1 & 0xC0u) == 0x80u && (b2 & 0xC0u) == 0x80u && (b3 & 0xC0u) == 0x80u) {
+                uint32_t candidate = ((uint32_t)(b0 & 0x07u) << 18)
+                    | ((uint32_t)(b1 & 0x3Fu) << 12)
+                    | ((uint32_t)(b2 & 0x3Fu) << 6)
+                    | (uint32_t)(b3 & 0x3Fu);
+                if (candidate >= 0x10000u && candidate <= 0x10FFFFu) {
+                    cp = candidate;
+                    i += 4;
+                } else {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+
+        if (cp <= 0xFFFFu) {
+            utf16[out_len++] = (jchar)cp;
+        } else {
+            uint32_t v = cp - 0x10000u;
+            utf16[out_len++] = (jchar)(0xD800u + (v >> 10));
+            utf16[out_len++] = (jchar)(0xDC00u + (v & 0x3FFu));
+        }
+    }
+
+    jstring result = (*env)->NewString(env, utf16, (jsize)out_len);
+    if (utf16 != stack_buf) {
+        free(utf16);
+    }
+    return result;
+}
+
+/*
+ * Lossless Java UTF-16 -> standard RFC-3629 UTF-8 conversion using `GetStringChars`.
+ * Avoids `GetStringUTFChars`, which emits Modified UTF-8 surrogate pairs rejected by Rust UTF-8.
+ * Caller owns the returned heap buffer and MUST `free()` it.
+ */
+static uint8_t *jstring_to_utf8(JNIEnv *env, jstring str, size_t *out_len) {
+    if (env == NULL || str == NULL || out_len == NULL) {
+        return NULL;
+    }
+    *out_len = 0;
+    jsize utf16_len_signed = (*env)->GetStringLength(env, str);
+    if (utf16_len_signed < 0) {
+        return NULL;
+    }
+    size_t utf16_len = (size_t)utf16_len_signed;
+    if (utf16_len == 0) {
+        uint8_t *empty = (uint8_t *)malloc(1);
+        if (empty != NULL) {
+            empty[0] = '\0';
+        }
+        return empty;
+    }
+    if (utf16_len > (SIZE_MAX - 1u) / 3u) {
+        return NULL;
+    }
+
+    const jchar *chars = (*env)->GetStringChars(env, str, NULL);
+    if (chars == NULL) {
+        return NULL;
+    }
+
+    uint8_t *utf8 = (uint8_t *)malloc(utf16_len * 3u + 1u);
+    if (utf8 == NULL) {
+        (*env)->ReleaseStringChars(env, str, chars);
+        return NULL;
+    }
+
+    size_t pos = 0;
+    for (size_t i = 0; i < utf16_len; ++i) {
+        uint32_t unit = (uint32_t)chars[i];
+        uint32_t cp;
+        if (unit >= 0xD800u && unit <= 0xDBFFu) {
+            if (i + 1 < utf16_len) {
+                uint32_t low = (uint32_t)chars[i + 1];
+                if (low >= 0xDC00u && low <= 0xDFFFu) {
+                    cp = 0x10000u + (((unit - 0xD800u) << 10) | (low - 0xDC00u));
+                    ++i;
+                } else {
+                    cp = 0xFFFDu;
+                }
+            } else {
+                cp = 0xFFFDu;
+            }
+        } else if (unit >= 0xDC00u && unit <= 0xDFFFu) {
+            cp = 0xFFFDu;
+        } else {
+            cp = unit;
+        }
+
+        if (cp <= 0x7Fu) {
+            utf8[pos++] = (uint8_t)cp;
+        } else if (cp <= 0x7FFu) {
+            utf8[pos++] = (uint8_t)(0xC0u | (cp >> 6));
+            utf8[pos++] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        } else if (cp <= 0xFFFFu) {
+            utf8[pos++] = (uint8_t)(0xE0u | (cp >> 12));
+            utf8[pos++] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
+            utf8[pos++] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        } else {
+            utf8[pos++] = (uint8_t)(0xF0u | (cp >> 18));
+            utf8[pos++] = (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu));
+            utf8[pos++] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
+            utf8[pos++] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        }
+    }
+
+    (*env)->ReleaseStringChars(env, str, chars);
+    utf8[pos] = '\0';
+    *out_len = pos;
+    return utf8;
+}
+
 static int32_t map_android_action_to_phase(jint action_masked) {
     switch (action_masked & 0xff) {
         case 0: /* MotionEvent.ACTION_DOWN */
@@ -208,13 +393,13 @@ Java_ai_yundu_ironside_IronsideActivity_nativeCreateRegistered(
     if (name == NULL) {
         return 0;
     }
-    const char *utf8 = (*env)->GetStringUTFChars(env, name, NULL);
+    size_t len = 0;
+    uint8_t *utf8 = jstring_to_utf8(env, name, &len);
     if (utf8 == NULL) {
         return 0;
     }
-    size_t len = strlen(utf8);
-    IronsideAppHandle *app = ironside_app_create_registered((const uint8_t *)utf8, len);
-    (*env)->ReleaseStringUTFChars(env, name, utf8);
+    IronsideAppHandle *app = ironside_app_create_registered(utf8, len);
+    free(utf8);
     return wrap_app_handle(app);
 }
 
@@ -490,19 +675,19 @@ Java_ai_yundu_ironside_IronsideActivity_nativeOnImePreedit(
             (int32_t)cursor_end
         );
     }
-    const char *utf8 = (*env)->GetStringUTFChars(env, text, NULL);
+    size_t len = 0;
+    uint8_t *utf8 = jstring_to_utf8(env, text, &len);
     if (utf8 == NULL) {
         return -1;
     }
-    size_t len = strlen(utf8);
     int32_t rc = ironside_app_on_ime_preedit(
         ctx->app,
-        (const uint8_t *)utf8,
+        utf8,
         len,
         (int32_t)cursor_start,
         (int32_t)cursor_end
     );
-    (*env)->ReleaseStringUTFChars(env, text, utf8);
+    free(utf8);
     return (jint)rc;
 }
 
@@ -518,13 +703,13 @@ Java_ai_yundu_ironside_IronsideActivity_nativeOnTextInput(
     if (ctx == NULL || ctx->app == NULL || text == NULL) {
         return -1;
     }
-    const char *utf8 = (*env)->GetStringUTFChars(env, text, NULL);
+    size_t len = 0;
+    uint8_t *utf8 = jstring_to_utf8(env, text, &len);
     if (utf8 == NULL) {
         return -1;
     }
-    size_t len = strlen(utf8);
-    int32_t rc = ironside_app_text_input(ctx->app, (const uint8_t *)utf8, len);
-    (*env)->ReleaseStringUTFChars(env, text, utf8);
+    int32_t rc = ironside_app_text_input(ctx->app, utf8, len);
+    free(utf8);
     return (jint)rc;
 }
 
@@ -616,7 +801,7 @@ Java_ai_yundu_ironside_IronsideActivity_nativeImeTextContextJson(
     if (json == NULL) {
         return NULL;
     }
-    jstring result = (*env)->NewStringUTF(env, json);
+    jstring result = utf8_to_jstring(env, json);
     ironside_string_free(json);
     return result;
 }
@@ -801,7 +986,7 @@ Java_ai_yundu_ironside_IronsideActivity_nativePendingApprovalsJson(
     if (json == NULL) {
         return NULL;
     }
-    jstring result = (*env)->NewStringUTF(env, json);
+    jstring result = utf8_to_jstring(env, json);
     ironside_string_free(json);
     return result;
 }
@@ -829,19 +1014,19 @@ Java_ai_yundu_ironside_IronsideActivity_nativeDecideApproval(
             0
         );
     }
-    const char *utf8 = (*env)->GetStringUTFChars(env, reason, NULL);
+    size_t len = 0;
+    uint8_t *utf8 = jstring_to_utf8(env, reason, &len);
     if (utf8 == NULL) {
         return -1;
     }
-    size_t len = strlen(utf8);
     int32_t rc = ironside_app_decide_approval(
         ctx->app,
         (uint64_t)approval_id,
         approve ? 1 : 0,
-        (const uint8_t *)utf8,
+        utf8,
         len
     );
-    (*env)->ReleaseStringUTFChars(env, reason, utf8);
+    free(utf8);
     return (jint)rc;
 }
 
@@ -860,7 +1045,7 @@ Java_ai_yundu_ironside_IronsideActivity_nativeExportA11ySnapshotJson(
     if (json == NULL) {
         return NULL;
     }
-    jstring result = (*env)->NewStringUTF(env, json);
+    jstring result = utf8_to_jstring(env, json);
     ironside_string_free(json);
     return result;
 }
@@ -877,17 +1062,17 @@ Java_ai_yundu_ironside_IronsideActivity_nativeDispatchA11yActionJson(
     if (ctx == NULL || ctx->app == NULL || action_json == NULL) {
         return -1;
     }
-    const char *utf8 = (*env)->GetStringUTFChars(env, action_json, NULL);
+    size_t len = 0;
+    uint8_t *utf8 = jstring_to_utf8(env, action_json, &len);
     if (utf8 == NULL) {
         return -1;
     }
-    size_t len = strlen(utf8);
     int32_t rc = ironside_app_dispatch_a11y_action_json(
         ctx->app,
-        (const uint8_t *)utf8,
+        utf8,
         len
     );
-    (*env)->ReleaseStringUTFChars(env, action_json, utf8);
+    free(utf8);
     return (jint)rc;
 }
 

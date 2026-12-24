@@ -12,7 +12,7 @@ use ironside_engine::bitmap::BitmapTextureRegistry;
 use ironside_platform::WinitAccessKitAdapter;
 use ironside_platform::{
     DesktopNativeViewHost, NativeIslandCapability, NativeIslandManager, NativeTextInputState,
-    WindowConfig, WindowHandle, WinitWindowController,
+    WindowConfig, WindowController, WindowHandle, WinitWindowController,
 };
 use ironside_render_gpu::GpuRenderer;
 use ironside_widget::semantic_surface::KernelSurfaceSync;
@@ -26,7 +26,7 @@ use winit::window::{Window, WindowId};
 use super::{BoxedRoot, build_window_attributes, map_winit_theme};
 #[cfg(feature = "a11y-accesskit")]
 use crate::desktop_host::extensions::DesktopWakeEvent;
-use crate::desktop_host::extensions::{DesktopEventProxy, WindowClosedHook};
+use crate::desktop_host::extensions::{DesktopEventProxy, WindowClosedHook, WindowHostCommand};
 use crate::desktop_host::{DesktopApp, sanitize_scale};
 
 pub(super) struct CreateWindowParams<'a, E: Send + 'static> {
@@ -167,6 +167,51 @@ impl WindowTable {
             self.flush_all();
         }
         true
+    }
+
+    pub(super) fn apply_command(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        cmd: WindowHostCommand,
+        on_window_closed: Option<&mut WindowClosedHook>,
+    ) {
+        match cmd {
+            WindowHostCommand::Show(handle) => {
+                if let Some(win) = self.get_by_handle(handle) {
+                    let _ = win.controller.show();
+                    win.window.request_redraw();
+                }
+            }
+            WindowHostCommand::Hide(handle) => {
+                if let Some(win) = self.get_by_handle(handle) {
+                    let _ = win.controller.hide();
+                }
+            }
+            WindowHostCommand::Focus(handle) => {
+                if let Some(win) = self.get_by_handle(handle) {
+                    let _ = win.controller.focus();
+                }
+            }
+            WindowHostCommand::Close(handle) => {
+                self.close_window(event_loop, handle, on_window_closed);
+            }
+            WindowHostCommand::SetTitle(handle, title) => {
+                if let Some(win) = self.get_by_handle(handle) {
+                    let _ = win.controller.set_title(&title);
+                }
+            }
+            WindowHostCommand::SetMinimized(handle, minimized) => {
+                if let Some(win) = self.get_by_handle(handle) {
+                    let _ = win.controller.set_minimized(minimized);
+                }
+            }
+            WindowHostCommand::SetAlwaysOnTop(handle, always_on_top) => {
+                if let Some(win) = self.get_by_handle(handle) {
+                    let _ = win.controller.set_always_on_top(always_on_top);
+                }
+            }
+            WindowHostCommand::ExitApp => self.close_all(event_loop),
+        }
     }
 }
 

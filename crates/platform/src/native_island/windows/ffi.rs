@@ -14,7 +14,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL, ES_LEFT,
-    GWL_STYLE, GetWindowTextLengthW, GetWindowTextW, HMENU, IsChild, SW_HIDE, SW_SHOW,
+    GWL_STYLE, GetWindowTextLengthW, GetWindowTextW, HMENU, IsChild, IsWindow, SW_HIDE, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW, ShowWindow,
     WM_COMMAND, WM_NCDESTROY, WM_SETFONT, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
     WS_TABSTOP, WS_VISIBLE,
@@ -48,7 +48,7 @@ struct Win32SharedState {
     subclass_installed: Cell<bool>,
     suppress_echo: Cell<bool>,
     events: RefCell<Vec<Win32RawEvent<Win32Hwnd>>>,
-    on_wake: RefCell<Option<Box<dyn Fn()>>>,
+    on_wake: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl Win32SharedState {
@@ -69,11 +69,12 @@ impl Win32SharedState {
     }
 
     fn notify_wake(&self, parent_hwnd: HWND) {
-        if let Ok(cb) = self.on_wake.try_borrow() {
-            if let Some(wake) = cb.as_ref() {
-                wake();
-                return;
-            }
+        // Clone the `Rc` callback and release the `RefCell` borrow before invoking user code so
+        // re-entrant `WM_NCDESTROY` or callback replacement cannot trigger a borrow conflict or UAF.
+        let wake = self.on_wake.try_borrow().ok().and_then(|cb| cb.clone());
+        if let Some(wake) = wake {
+            wake();
+            return;
         }
         // SAFETY: `parent_hwnd` is the live parent HWND currently dispatching a window message
         // on the UI thread; `InvalidateRect(hwnd, null, 0)` schedules a redraw without erasing.
@@ -114,7 +115,7 @@ impl RealWin32Backend {
     }
 
     pub fn set_wake_callback(&mut self, callback: impl Fn() + 'static) {
-        *self.shared.on_wake.borrow_mut() = Some(Box::new(callback));
+        *self.shared.on_wake.borrow_mut() = Some(Rc::new(callback));
     }
 }
 
@@ -128,54 +129,45 @@ unsafe extern "system" fn parent_subclass_proc(
     dwrefdata: usize,
 ) -> LRESULT {
     if dwrefdata != 0 {
-        // SAFETY: `dwrefdata` originates from `Rc::into_raw` in `install_subclass` and remains
-        // valid on the parent window's UI thread until reclaimed exactly once either here on
-        // `WM_NCDESTROY` or in `RealWin32Backend::remove_subclass`.
+        // SAFETY: `dwrefdata` originates from `Rc::into_raw` in `install_subclass` and holds a
+        // strong reference for the live subclass. Taking a temporary `Rc` guard via
+        // `increment_strong_count` + `from_raw` guarantees `Win32SharedState` stays alive for the
+        // entire stack frame even if `notify_wake` re-entrantly triggers `WM_NCDESTROY` or teardown.
         let state_ptr = dwrefdata as *const Win32SharedState;
+        let state = unsafe {
+            Rc::increment_strong_count(state_ptr);
+            Rc::from_raw(state_ptr)
+        };
         if umsg == WM_NCDESTROY {
-            let was_installed = unsafe {
-                let state = &*state_ptr;
-                state.parent_alive.set(false);
-                state.push_event(Win32RawEvent::ParentDestroyed);
-                state.subclass_installed.replace(false)
-            };
-            if was_installed {
-                // SAFETY: Removing this exact subclass before parent destruction finishes ensures
-                // `dwrefdata` cannot be observed again; `Rc::from_raw` reclaims the single handed-off ref.
+            state.parent_alive.set(false);
+            state.push_event(Win32RawEvent::ParentDestroyed);
+            if state.subclass_installed.replace(false) {
+                // SAFETY: `WM_NCDESTROY` is the terminal message for `hwnd`; removing the subclass
+                // and reclaiming the single installed strong count cannot race with `remove_subclass`.
                 unsafe {
                     RemoveWindowSubclass(hwnd, Some(parent_subclass_proc), uidsubclass);
                     drop(Rc::from_raw(state_ptr));
                 }
             }
+            drop(state);
             // SAFETY: Always chain to `DefSubclassProc` so winit receives `WM_NCDESTROY`.
             return unsafe { DefSubclassProc(hwnd, umsg, wparam, lparam) };
         }
 
-        if umsg == WM_COMMAND {
+        if umsg == WM_COMMAND && lparam != 0 && state.parent_alive.get() {
             let notify_code = ((wparam >> 16) & 0xffff) as u32;
-            let child_raw = lparam as usize;
-            if child_raw != 0 {
-                let state = unsafe { &*state_ptr };
-                if state.parent_alive.get() {
-                    let handle = Win32Hwnd(child_raw);
-                    match notify_code {
-                        EN_CHANGE => {
-                            if !state.suppress_echo.get() {
-                                state.push_event(Win32RawEvent::TextChanged { handle });
-                                state.notify_wake(hwnd);
-                            }
-                        }
-                        EN_SETFOCUS => {
-                            state.push_event(Win32RawEvent::Focused { handle });
-                            state.notify_wake(hwnd);
-                        }
-                        EN_KILLFOCUS => {
-                            state.push_event(Win32RawEvent::Blurred { handle });
-                            state.notify_wake(hwnd);
-                        }
-                        _ => {}
-                    }
+            let handle = Win32Hwnd(lparam as usize);
+            let event = match notify_code {
+                EN_CHANGE if !state.suppress_echo.get() => {
+                    Some(Win32RawEvent::TextChanged { handle })
                 }
+                EN_SETFOCUS => Some(Win32RawEvent::Focused { handle }),
+                EN_KILLFOCUS => Some(Win32RawEvent::Blurred { handle }),
+                _ => None,
+            };
+            if let Some(ev) = event {
+                state.push_event(ev);
+                state.notify_wake(hwnd);
             }
         }
     }
@@ -266,12 +258,11 @@ impl Win32Backend for RealWin32Backend {
 
     #[allow(unsafe_code)]
     fn remove_subclass(&mut self) {
-        if !self.shared.subclass_installed.replace(false) {
+        if !self.shared.subclass_installed.get() {
             self.ref_data_ptr = None;
             return;
         }
-        // SAFETY: `self.parent_hwnd` is still alive (guarded by `subclass_installed` cleared in
-        // `WM_NCDESTROY`), and `self.subclass_id` matches the installed subclass.
+        // SAFETY: `self.subclass_id` matches the installed subclass on `self.parent_hwnd`.
         let removed = unsafe {
             RemoveWindowSubclass(
                 self.parent_hwnd,
@@ -280,6 +271,7 @@ impl Win32Backend for RealWin32Backend {
             )
         };
         if removed != 0 {
+            self.shared.subclass_installed.set(false);
             if let Some(raw_ptr) = self.ref_data_ptr.take() {
                 // SAFETY: Subclass removal succeeded so Win32 will no longer invoke
                 // `parent_subclass_proc`; reclaim the single strong `Rc` handed off at install.
@@ -287,7 +279,20 @@ impl Win32Backend for RealWin32Backend {
                     drop(Rc::from_raw(raw_ptr));
                 }
             }
+        } else if unsafe { IsWindow(self.parent_hwnd) } == 0
+            && self.shared.subclass_installed.replace(false)
+        {
+            // SAFETY: `IsWindow == 0` guarantees `parent_subclass_proc` can never be dispatched
+            // again, and `replace(false)` confirms `WM_NCDESTROY` did not already reclaim `raw_ptr`.
+            self.shared.parent_alive.set(false);
+            if let Some(raw_ptr) = self.ref_data_ptr.take() {
+                unsafe {
+                    drop(Rc::from_raw(raw_ptr));
+                }
+            }
         }
+        // If `RemoveWindowSubclass == 0` while `IsWindow != 0`, leave `subclass_installed = true`
+        // so `WM_NCDESTROY` reclaims the installed `Rc` exactly once without UAF or leak.
     }
 
     #[allow(unsafe_code)]

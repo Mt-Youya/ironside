@@ -3,6 +3,7 @@ package ai.yundu.ironside
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Matrix
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,6 +19,7 @@ import android.view.SurfaceView
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
@@ -30,11 +32,19 @@ data class IronsideImeContext(
     val textAfter: String,
     val selectedText: String?,
     val composingText: String?,
+    val windowStartUtf16: Int,
     val cursorUtf16Offset: Int,
     val selectionUtf16Start: Int,
     val selectionUtf16End: Int,
+    val composingUtf16Start: Int?,
+    val composingUtf16End: Int?,
 ) {
     val fullText: String get() = textBefore + textAfter
+
+    fun clampToWindowOffset(documentUtf16Offset: Int): Int {
+        val maxLen = fullText.length
+        return (documentUtf16Offset - windowStartUtf16).coerceIn(0, maxLen)
+    }
 }
 
 /**
@@ -98,13 +108,16 @@ class IronsideSurfaceView(
             val maxChars = request?.hintMaxChars?.takeIf { it > 0 } ?: 1024
             val ctx = activity.queryImeTextContext(maxChars, maxChars) ?: return null
             val fullText = ctx.fullText
+            val localSelStart = ctx.clampToWindowOffset(ctx.selectionUtf16Start)
+            val localSelEnd = ctx.clampToWindowOffset(ctx.selectionUtf16End)
+                .coerceAtLeast(localSelStart)
             return ExtractedText().apply {
                 text = fullText
-                startOffset = 0
+                startOffset = ctx.windowStartUtf16
                 partialStartOffset = -1
                 partialEndOffset = -1
-                selectionStart = ctx.selectionUtf16Start
-                selectionEnd = ctx.selectionUtf16End
+                selectionStart = localSelStart
+                selectionEnd = localSelEnd
                 this.flags = if (fullText.contains('\n')) 0 else ExtractedText.FLAG_SINGLE_LINE
             }
         }
@@ -134,8 +147,10 @@ class IronsideSurfaceView(
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            val deletions = beforeLength.coerceAtLeast(1)
-            repeat(deletions) {
+            if (beforeLength <= 0) {
+                return afterLength <= 0
+            }
+            repeat(beforeLength) {
                 activity.dispatchBackspace()
             }
             return true
@@ -187,6 +202,7 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
     private var choreographerScheduled: Boolean = false
     private var lastSoftKeyboardVisible: Boolean = false
     private var lastImeSelectionKey: String = ""
+    private var lastImeCursorAnchorKey: String = ""
 
     /**
      * Optional named business app factory registered via Rust `register_mobile_app_factory`.
@@ -426,9 +442,12 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
                 textAfter = obj.optString("text_after", ""),
                 selectedText = if (obj.isNull("selected_text")) null else obj.optString("selected_text"),
                 composingText = if (obj.isNull("composing_text")) null else obj.optString("composing_text"),
+                windowStartUtf16 = obj.optInt("window_start_utf16", 0),
                 cursorUtf16Offset = obj.optInt("cursor_utf16_offset", 0),
                 selectionUtf16Start = obj.optInt("selection_utf16_start", 0),
                 selectionUtf16End = obj.optInt("selection_utf16_end", 0),
+                composingUtf16Start = if (obj.isNull("composing_utf16_start")) null else obj.optInt("composing_utf16_start"),
+                composingUtf16End = if (obj.isNull("composing_utf16_end")) null else obj.optInt("composing_utf16_end"),
             )
         } catch (_: Exception) {
             null
@@ -437,15 +456,62 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
 
     private fun syncImeSelectionToSystem() {
         if (appHandle == 0L || !lastSoftKeyboardVisible || !::surfaceView.isInitialized) return
-        val ctx = queryImeTextContext(0, 0) ?: return
-        val composingLen = ctx.composingText?.length ?: 0
-        val compStart = if (composingLen > 0) (ctx.cursorUtf16Offset - composingLen).coerceAtLeast(0) else -1
-        val compEnd = if (composingLen > 0) ctx.cursorUtf16Offset else -1
-        val key = "${ctx.selectionUtf16Start}:${ctx.selectionUtf16End}:$compStart:$compEnd"
-        if (key == lastImeSelectionKey) return
-        lastImeSelectionKey = key
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
-        imm.updateSelection(surfaceView, ctx.selectionUtf16Start, ctx.selectionUtf16End, compStart, compEnd)
+        val ctx = queryImeTextContext(0, 0) ?: return
+        val compStart = if (
+            ctx.composingUtf16Start != null &&
+            ctx.composingUtf16End != null &&
+            ctx.composingUtf16End > ctx.composingUtf16Start
+        ) {
+            ctx.composingUtf16Start
+        } else {
+            -1
+        }
+        val compEnd = if (compStart >= 0) ctx.composingUtf16End!! else -1
+
+        val selKey = "${ctx.selectionUtf16Start}:${ctx.selectionUtf16End}:$compStart:$compEnd"
+        if (selKey != lastImeSelectionKey) {
+            lastImeSelectionKey = selKey
+            imm.updateSelection(
+                surfaceView,
+                ctx.selectionUtf16Start,
+                ctx.selectionUtf16End,
+                compStart,
+                compEnd,
+            )
+        }
+
+        val caretRect = queryImeCaretRect()
+        if (caretRect != null && caretRect.size >= 4) {
+            val density = resources.displayMetrics.density.coerceAtLeast(1.0f)
+            val xPx = caretRect[0] * density
+            val topPx = caretRect[1] * density
+            val bottomPx = topPx + caretRect[3].coerceAtLeast(1.0f) * density
+            val loc = IntArray(2)
+            surfaceView.getLocationOnScreen(loc)
+            val anchorKey =
+                "$selKey:${loc[0]}:${loc[1]}:${xPx.toInt()}:${topPx.toInt()}:${bottomPx.toInt()}"
+            if (anchorKey != lastImeCursorAnchorKey) {
+                lastImeCursorAnchorKey = anchorKey
+                val matrix = Matrix().apply {
+                    setTranslate(loc[0].toFloat(), loc[1].toFloat())
+                }
+                val builder = CursorAnchorInfo.Builder()
+                    .setMatrix(matrix)
+                    .setSelectionRange(ctx.selectionUtf16Start, ctx.selectionUtf16End)
+                    .setInsertionMarkerLocation(
+                        xPx,
+                        topPx,
+                        bottomPx,
+                        bottomPx,
+                        CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION,
+                    )
+                if (compStart >= 0 && !ctx.composingText.isNullOrEmpty()) {
+                    builder.setComposingText(compStart, ctx.composingText)
+                }
+                imm.updateCursorAnchorInfo(surfaceView, builder.build())
+            }
+        }
     }
 
     private fun syncSoftKeyboardVisibility() {
@@ -453,6 +519,8 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
         val visible = nativeSoftKeyboardVisible(appHandle)
         if (visible == lastSoftKeyboardVisible) return
         lastSoftKeyboardVisible = visible
+        lastImeSelectionKey = ""
+        lastImeCursorAnchorKey = ""
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
         if (visible) {
             surfaceView.requestFocus()

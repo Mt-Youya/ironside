@@ -8,7 +8,7 @@
 2. **非阻塞重绘回调（防死锁红线）**：`ironside_app_set_redraw_callback` 注册的回调运行在后台工作线程，必须通过 `DispatchQueue.main.async` 异步切回主线程后再调用 `ironside_app_sync_kernel` 与 `ironside_app_render_frame`。严禁使用 `DispatchQueue.main.sync`。
 3. **`user_data` 零 UAF 释放**：通过 `Unmanaged.passRetained` 移交引用计数所有权，Rust 在确保全部在途回调退出后精确调用一次 release 回调释放。
 4. **后台 Metal 与租约安全回收**：`willResignActive` / `didEnterBackground` 立即暂停 `CADisplayLink` 并调用 `ironside_app_on_background`，清焦点、批量释放人类 **EditLease** 并回收 GPU **Surface**，避免后台 Metal 调用崩溃；回前台自动重建表面并追平最新 **Revision**。
-5. **通用业务装配优先**：启动时优先调用 `ironside_app_create_registered()`，若未注册外部业务工厂则回退到内置 `ironside_app_create_todo_kernel()` 演示应用。
+5. **通用业务装配优先**：启动时优先调用 `ironside_app_create_default_registered()`，若未注册外部业务工厂则回退到内置 `ironside_app_create_todo_kernel()` 演示应用。
 
 ## 在 iPhone 17 Pro 真机运行（macOS + Xcode）
 
@@ -40,3 +40,7 @@ bash platform-shells/scripts/build-ios.sh --all
 2. 打开 `platform-shells/ios/IronsideDemoApp.xcodeproj`。
 3. 选中 `IronsideDemoApp` Target -> **Signing & Capabilities** -> 选择你的 Apple ID / Team（免费个人 Apple ID 即可支持真机调试）。
 4. 顶部设备选择你的 **iPhone 17 Pro**，点击 **Run (`Cmd + R`)** 即可运行纯 Metal 120Hz 原生渲染应用。
+
+## Xcode Skills、CLI 与 `xcrun mcpbridge` 适配
+
+本机 Xcode（27.3+）Skills 的分档适配清单（`xctrace`、`device-interaction`、`app-resizability`、`audit-xcode-security-settings`、`adopt-c-bounds-safety` 等）以及 `xcrun mcpbridge` / Xcode CLI 与 Ironside `is` / `is mcp` 的分工，统一维护在 [`docs/agents/xcode-tooling.md`](../../docs/agents/xcode-tooling.md)。

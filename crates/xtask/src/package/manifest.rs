@@ -15,6 +15,7 @@ pub(crate) struct ArtifactManifestSpec<'a> {
     pub(crate) contract_files: &'a [&'a str],
     pub(crate) sdk_checks: &'a [(String, bool, String)],
     pub(crate) staged_files: &'a [String],
+    pub(crate) debug_residue_status: &'a str,
 }
 
 pub(crate) fn render_artifact_manifest_json(spec: &ArtifactManifestSpec<'_>) -> String {
@@ -47,7 +48,13 @@ pub(crate) fn render_artifact_manifest_json(spec: &ArtifactManifestSpec<'_>) -> 
 
     out.push_str("  \"audits\": {\n");
     push_kv_str(&mut out, 4, "zero_web_dom_artifacts", "enforced", true);
-    push_kv_str(&mut out, 4, "zero_debug_residue", "enforced", true);
+    push_kv_str(
+        &mut out,
+        4,
+        "zero_debug_residue",
+        spec.debug_residue_status,
+        true,
+    );
     push_str_array(
         &mut out,
         4,
@@ -57,8 +64,12 @@ pub(crate) fn render_artifact_manifest_json(spec: &ArtifactManifestSpec<'_>) -> 
             "ironside-debug",
             "web-sys",
             "wasm-bindgen",
+            "wasm-bindgen-futures",
             "js-sys",
             "wry",
+            "webkit2gtk",
+            "webview2-com",
+            "tauri-runtime-wry",
         ],
         false,
     );

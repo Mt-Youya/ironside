@@ -405,6 +405,24 @@ pub unsafe extern "C" fn ironside_app_resume_native_surface(
     }
 }
 
+/// Registers raw TTF/OTF/TTC font bytes into the global shared font registry so both text
+/// measurement and GPU glyph rasterization pick up platform fonts (e.g. iOS CoreText PingFang).
+/// Returns `0` on success or `-1` on null/empty input.
+///
+/// # Safety
+/// - When `len > 0`, `bytes_ptr` must point to `len` readable bytes for the duration of the call.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ironside_register_font_bytes(bytes_ptr: *const u8, len: usize) -> i32 {
+    if bytes_ptr.is_null() || len == 0 {
+        return -1;
+    }
+    // SAFETY: Caller guarantees `bytes_ptr` points to `len` valid bytes.
+    let data = unsafe { std::slice::from_raw_parts(bytes_ptr, len) }.to_vec();
+    ironside_render_gpu::SharedFontRegistry::global().register_font_bytes(data);
+    0
+}
+
 /// Destroys a handle after silently unsubscribing redraw callbacks, releasing active `EditLease`
 /// entries, and invoking any registered `release_fn(user_data)`; null is a safe no-op.
 ///

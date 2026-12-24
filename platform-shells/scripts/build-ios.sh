@@ -86,6 +86,15 @@ done
 
 cd "$ROOT_DIR"
 
+echo "==> Auditing zero-winit and zero-Web-DOM/WebView dependency tree for ironside-ui..."
+FORBIDDEN_RE='\b(winit|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry)\b'
+TREE_OUTPUT="$(cargo tree -p ironside-ui --no-default-features --features bitmap --edges normal --locked)"
+if grep -Eiq "$FORBIDDEN_RE" <<< "$TREE_OUTPUT"; then
+  echo "[ERROR] Forbidden desktop/Web DOM/WebView dependency detected in iOS feature set!" >&2
+  grep -Ei "$FORBIDDEN_RE" <<< "$TREE_OUTPUT" >&2
+  exit 1
+fi
+
 for t in "${TARGETS[@]}"; do
   echo "==> Building ironside-ui ($PROFILE) for $t (no-default-features + bitmap, zero winit)..."
   if [[ -n "$CARGO_PROFILE_FLAG" ]]; then

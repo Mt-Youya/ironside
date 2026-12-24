@@ -95,7 +95,7 @@ pub(crate) fn stage_macos_app(
     Ok(PackageReport {
         target: PackageTarget::MacosApp,
         output_path: app_bundle,
-        extra_audit_paths: Vec::new(),
+        extra_audit_paths: vec![out_dir.to_path_buf()],
         generated_files: generated,
         sdk_checks,
         next_steps,

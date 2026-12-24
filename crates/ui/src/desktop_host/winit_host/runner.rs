@@ -5,10 +5,9 @@ use std::time::Instant;
 use ironside_core::component::Component;
 use ironside_core::types::Error;
 use ironside_engine::runtime::Modifiers as KeyModifiers;
-use ironside_platform::desktop_services::query_system_visual_preferences;
 use ironside_platform::{
-    DesktopNativeViewHost, NativeIslandManager, WindowConfig, WindowController, WindowHandle,
-    map_winit_modifiers,
+    DesktopNativeViewHost, NativeIslandManager, VisualPreferencesWatcher, WindowConfig,
+    WindowController, WindowHandle, map_winit_modifiers,
 };
 use ironside_widget::semantic_surface::KernelSurfaceSync;
 use ironside_widget::set_system_color_scheme;
@@ -21,9 +20,7 @@ use winit::window::WindowId;
 
 use super::window_state::{CreateWindowParams, HostWindow, WindowTable};
 use super::{MultiWindowContext, map_winit_theme};
-use crate::desktop_host::extensions::{
-    DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, WindowHostCommand,
-};
+use crate::desktop_host::extensions::{DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks};
 use crate::desktop_host::{CloseAction, DesktopApp};
 
 pub(super) type NativeIslandSyncHook =
@@ -40,6 +37,7 @@ pub(super) struct WinitRunner<E: Send + 'static> {
     pub(super) a11y_proxy: EventLoopProxy<DesktopWakeEvent<E>>,
     pub(super) table: WindowTable,
     pub(super) modifiers: KeyModifiers,
+    pub(super) visual_prefs_watcher: VisualPreferencesWatcher,
     pub(super) started_at: Instant,
     pub(super) startup_error: Option<Error>,
 }
@@ -75,6 +73,17 @@ impl<E: Send + 'static> WinitRunner<E> {
         {
             win.window.request_redraw();
             win.sync_a11y_if_active();
+        }
+    }
+
+    fn poll_visual_preferences(&mut self) {
+        if let Some(prefs) = self.visual_prefs_watcher.poll_changed() {
+            self.dispatch_primary_hook(|hooks, app| {
+                hooks
+                    .on_visual_preferences
+                    .as_mut()
+                    .is_some_and(|h| h(prefs, app))
+            });
         }
     }
 
@@ -153,47 +162,6 @@ impl<E: Send + 'static> WinitRunner<E> {
         }
         self.sync_window_native_islands(window_id);
     }
-
-    fn handle_window_command(&mut self, event_loop: &ActiveEventLoop, cmd: WindowHostCommand) {
-        match cmd {
-            WindowHostCommand::Show(handle) => {
-                if let Some(win) = self.table.get_by_handle(handle) {
-                    let _ = win.controller.show();
-                    win.window.request_redraw();
-                }
-            }
-            WindowHostCommand::Hide(handle) => {
-                if let Some(win) = self.table.get_by_handle(handle) {
-                    let _ = win.controller.hide();
-                }
-            }
-            WindowHostCommand::Focus(handle) => {
-                if let Some(win) = self.table.get_by_handle(handle) {
-                    let _ = win.controller.focus();
-                }
-            }
-            WindowHostCommand::Close(handle) => {
-                self.table
-                    .close_window(event_loop, handle, self.hooks.on_window_closed.as_mut());
-            }
-            WindowHostCommand::SetTitle(handle, title) => {
-                if let Some(win) = self.table.get_by_handle(handle) {
-                    let _ = win.controller.set_title(&title);
-                }
-            }
-            WindowHostCommand::SetMinimized(handle, minimized) => {
-                if let Some(win) = self.table.get_by_handle(handle) {
-                    let _ = win.controller.set_minimized(minimized);
-                }
-            }
-            WindowHostCommand::SetAlwaysOnTop(handle, always_on_top) => {
-                if let Some(win) = self.table.get_by_handle(handle) {
-                    let _ = win.controller.set_always_on_top(always_on_top);
-                }
-            }
-            WindowHostCommand::ExitApp => self.table.close_all(event_loop),
-        }
-    }
 }
 
 impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<E> {
@@ -228,11 +196,10 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
             }
         };
 
-        if let Some(hook) = self.hooks.on_visual_preferences.as_mut() {
-            let prefs = query_system_visual_preferences();
-            if hook(prefs, &mut host_window.app) {
-                host_window.window.request_redraw();
-            }
+        if let Some(hook) = self.hooks.on_visual_preferences.as_mut()
+            && hook(self.visual_prefs_watcher.current(), &mut host_window.app)
+        {
+            host_window.window.request_redraw();
         }
         if let Some(hook) = self.hooks.on_window_ready.as_mut() {
             hook(&host_window.controller, self.proxy.clone());
@@ -264,7 +231,8 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 }
             }
             DesktopWakeEvent::WindowCommand(cmd) => {
-                self.handle_window_command(event_loop, cmd);
+                self.table
+                    .apply_command(event_loop, cmd, self.hooks.on_window_closed.as_mut());
             }
             DesktopWakeEvent::MenuItemClicked(item_id) => {
                 self.dispatch_primary_hook(|hooks, app| {
@@ -288,6 +256,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                 });
             }
             DesktopWakeEvent::VisualPreferencesChanged(prefs) => {
+                let _ = self.visual_prefs_watcher.apply_snapshot(prefs);
                 self.dispatch_primary_hook(|hooks, app| {
                     hooks
                         .on_visual_preferences
@@ -364,15 +333,10 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                     }
                 }
             }
+            WindowEvent::Focused(true) => self.poll_visual_preferences(),
             WindowEvent::ThemeChanged(theme) => {
                 set_system_color_scheme(map_winit_theme(theme));
-                if let Some(hook) = self.hooks.on_visual_preferences.as_mut()
-                    && let Some(primary) = self.table.primary_handle()
-                    && let Some(win) = self.table.get_mut_by_handle(primary)
-                {
-                    let prefs = query_system_visual_preferences();
-                    let _ = hook(prefs, &mut win.app);
-                }
+                self.poll_visual_preferences();
                 self.table.flush_all();
             }
             WindowEvent::ModifiersChanged(mods) => {

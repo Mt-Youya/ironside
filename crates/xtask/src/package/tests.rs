@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::release::web_guard::verify_package_output_no_web_artifacts;
 
 use super::{
-    PackageArgs, PackageCommand, PackageTarget, execute_package, icon::minimal_png_bytes,
+    PackageArgs, PackageCommand, PackageTarget, execute_package,
+    icon::{minimal_png_bytes, zlib_stored},
     parse_package_args, workspace_root,
 };
 
@@ -53,6 +54,24 @@ fn pkg_args(
     }
 }
 
+fn assert_rejects_spoof_icon(root: &Path, target: &str, out: &Path, filename: &str) {
+    let fake = out.join(filename);
+    fs::write(&fake, b"not-a-valid-icon").unwrap();
+    let fake_s = fake.to_str().unwrap();
+    let args = pkg_args(
+        target,
+        "Spoof",
+        "todo-studio",
+        "0.6.0",
+        out,
+        &["--icon", fake_s],
+    );
+    assert!(
+        execute_package(root, &args).is_err(),
+        "{target} must reject spoofed {filename}"
+    );
+}
+
 #[test]
 fn parse_package_args_validates_targets_flags_and_scheme() {
     assert_eq!(parse_package_args(&[]), Ok(PackageCommand::Help));
@@ -79,6 +98,29 @@ fn parse_package_args_validates_targets_flags_and_scheme() {
     assert!(parse_raw("macos-app --name App --bin app --version v0.6.0").is_err());
     assert!(parse_raw("macos-app --name App --bin app --version 0.6.0 --scheme 9bad").is_err());
     assert!(parse_raw("macos-app --name App --bin app --version 0.6.0 --icon").is_err());
+
+    for bad in [
+        "App\"Bad",
+        "App'Bad",
+        "App$HOME",
+        "App`id`",
+        "App;rm",
+        "App|sh",
+        "App&bg",
+        "App\nLine",
+        "App\rLine",
+    ] {
+        let raw = vec![
+            "macos-app".into(),
+            "--name".into(),
+            bad.into(),
+            "--bin".into(),
+            "app".into(),
+            "--version".into(),
+            "0.6.0".into(),
+        ];
+        assert!(parse_package_args(&raw).is_err(), "must reject `{bad:?}`");
+    }
 }
 
 #[test]
@@ -193,6 +235,15 @@ fn stages_macos_app_bundle_with_icon_privacy_keys_and_dmg_script() {
     );
     assert!(execute_package(&root, &missing_args).is_err());
 
+    // Spoofed extension without valid magic bytes must be rejected across all targets.
+    assert_rejects_spoof_icon(&root, "macos-app", &custom_out, "spoof.icns");
+    assert_eq!(
+        zlib_stored(&[]),
+        vec![
+            0x78, 0x01, 0x01, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01
+        ]
+    );
+
     let _ = fs::remove_dir_all(&out);
     let _ = fs::remove_dir_all(&custom_out);
 }
@@ -306,6 +357,7 @@ fn stages_linux_appdir_deb_skeleton_and_package_script() {
         }
     }
 
+    assert_rejects_spoof_icon(&root, "linux-appdir", &out, "spoof.png");
     let _ = fs::remove_dir_all(&out);
 }
 
@@ -362,6 +414,7 @@ fn stages_windows_wix_v4_manifest_icon_shortcuts_and_signtool_script() {
         );
     }
 
+    assert_rejects_spoof_icon(&root, "windows-wix", &out, "spoof.ico");
     let _ = fs::remove_dir_all(&out);
 }
 
@@ -374,6 +427,7 @@ fn rejects_injected_web_html_and_wasm_artifacts_in_package_outputs() {
     fs::create_dir_all(&poison_dir).unwrap();
     fs::write(poison_dir.join("index.html"), "<html></html>").unwrap();
     fs::write(poison_dir.join("runtime.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    fs::write(mac_out.join("sibling.js"), "console.log(1)").unwrap();
     let mac_args = pkg_args(
         "macos-app",
         "PoisonApp",
@@ -384,7 +438,9 @@ fn rejects_injected_web_html_and_wasm_artifacts_in_package_outputs() {
     );
     let err =
         execute_package(&root, &mac_args).expect_err("must block .html/.wasm in macOS bundle");
-    assert!(err.contains("index.html") && err.contains("runtime.wasm"));
+    assert!(
+        err.contains("index.html") && err.contains("runtime.wasm") && err.contains("sibling.js")
+    );
 
     let linux_out = unique_temp_dir("web-guard-linux");
     let deb_poison = linux_out.join("poison-app_0.6.0_amd64/usr/share/poison-app");

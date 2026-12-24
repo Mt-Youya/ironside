@@ -10,7 +10,8 @@ use crate::package::{
 };
 
 use super::{
-    copy_if_present, format_build_steps, probe_env_dir, probe_script, relative_staged_list,
+    audit_prebuilt_mobile_binaries, copy_if_present, format_build_steps, probe_env_dir,
+    probe_script, relative_staged_list,
 };
 
 /// Stages an Android AAR/APK workflow aligned with `platform-shells/scripts/build-android.sh`
@@ -25,6 +26,7 @@ pub(crate) fn stage_android_aar(
     let shells_android = root.join("platform-shells/android");
     let mut generated = Vec::new();
 
+    let lib_so = format!("lib{}.so", args.bin.replace('-', "_"));
     copy_if_present(
         &shells_ios.join("IronsideBridge.h"),
         &stage.join("src/main/cpp/include/IronsideBridge.h"),
@@ -37,15 +39,16 @@ pub(crate) fn stage_android_aar(
         args.dry_run,
         &mut generated,
     )?;
-    copy_if_present(
-        &shells_android.join("jni/CMakeLists.txt"),
+    let cmake_lists = render_staged_android_cmake(&lib_so);
+    write_text_file(
         &stage.join("src/main/cpp/CMakeLists.txt"),
+        &cmake_lists,
         args.dry_run,
         &mut generated,
     )?;
     copy_if_present(
         &shells_android.join("IronsideActivity.kt"),
-        &stage.join("src/main/java/IronsideActivity.kt"),
+        &stage.join("src/main/java/ai/yundu/ironside/IronsideActivity.kt"),
         args.dry_run,
         &mut generated,
     )?;
@@ -53,7 +56,7 @@ pub(crate) fn stage_android_aar(
     if a11y_kt.is_file() {
         copy_if_present(
             &a11y_kt,
-            &stage.join("src/main/java/IronsideAccessibilityProvider.kt"),
+            &stage.join("src/main/java/ai/yundu/ironside/IronsideAccessibilityProvider.kt"),
             args.dry_run,
             &mut generated,
         )?;
@@ -78,7 +81,7 @@ pub(crate) fn stage_android_aar(
          <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n\
          \x20   package=\"{bundle_id}\">\n\
          \x20   <application android:label=\"{name}\">\n\
-         \x20       <activity android:name=\".IronsideActivity\" android:exported=\"true\">\n\
+         \x20       <activity android:name=\"ai.yundu.ironside.IronsideActivity\" android:exported=\"true\">\n\
          {scheme_filter}\
          \x20       </activity>\n\
          \x20   </application>\n\
@@ -105,6 +108,9 @@ pub(crate) fn stage_android_aar(
          \x20       minSdk = 26\n\
          \x20       versionName = \"{version}\"\n\
          \x20       ndk {{ abiFilters += listOf(\"arm64-v8a\", \"x86_64\") }}\n\
+         \x20   }}\n\
+         \x20   sourceSets {{\n\
+         \x20       getByName(\"main\") {{ jniLibs.srcDirs(\"jni\") }}\n\
          \x20   }}\n\
          \x20   externalNativeBuild {{\n\
          \x20       cmake {{ path = file(\"src/main/cpp/CMakeLists.txt\") }}\n\
@@ -144,7 +150,6 @@ pub(crate) fn stage_android_aar(
         ),
     ];
 
-    let lib_so = format!("lib{}.so", args.bin.replace('-', "_"));
     let next_steps = vec![
         "bash platform-shells/scripts/build-android.sh --release".to_string(),
         format!(
@@ -177,6 +182,16 @@ pub(crate) fn stage_android_aar(
         &mut generated,
     )?;
 
+    let binary_candidates = [
+        root.join("target/aarch64-linux-android/release")
+            .join(&lib_so),
+        root.join("target/x86_64-linux-android/release")
+            .join(&lib_so),
+        stage.join("jni/arm64-v8a").join(&lib_so),
+        stage.join("jni/x86_64").join(&lib_so),
+    ];
+    let debug_residue_status = audit_prebuilt_mobile_binaries(&binary_candidates, args.dry_run)?;
+
     let expected_artifacts = vec![
         format!("{}-release.aar", args.name),
         format!("{}-release.apk", args.name),
@@ -198,11 +213,13 @@ pub(crate) fn stage_android_aar(
             "src/main/cpp/include/IronsideBridge.h",
             "src/main/cpp/ironside_jni.c",
             "src/main/cpp/CMakeLists.txt",
+            "src/main/java/ai/yundu/ironside/IronsideActivity.kt",
             "AndroidManifest.xml",
             "build.gradle.kts",
         ],
         sdk_checks: &sdk_checks,
         staged_files: &staged_rel,
+        debug_residue_status,
     });
     write_text_file(
         &stage.join("artifact-manifest.json"),
@@ -249,4 +266,41 @@ pub(crate) fn stage_android_aar(
         next_steps,
         dry_run: args.dry_run,
     })
+}
+
+fn render_staged_android_cmake(lib_so: &str) -> String {
+    format!(
+        "cmake_minimum_required(VERSION 3.22.1)\n\
+         project(ironside_jni LANGUAGES C)\n\n\
+         set(CMAKE_C_STANDARD 11)\n\
+         set(CMAKE_C_STANDARD_REQUIRED ON)\n\
+         set(CMAKE_C_EXTENSIONS OFF)\n\n\
+         set(IRONSIDE_UI_LIB\n\
+         \x20   \"${{CMAKE_CURRENT_SOURCE_DIR}}/../../../jni/${{ANDROID_ABI}}/{lib_so}\"\n\
+         \x20   CACHE FILEPATH \"Path to prebuilt {lib_so} for ANDROID_ABI\"\n\
+         )\n\n\
+         add_library(ironside_ui SHARED IMPORTED)\n\
+         set_target_properties(\n\
+         \x20   ironside_ui\n\
+         \x20   PROPERTIES IMPORTED_LOCATION \"${{IRONSIDE_UI_LIB}}\"\n\
+         )\n\n\
+         add_library(ironside_jni SHARED ironside_jni.c)\n\n\
+         target_include_directories(\n\
+         \x20   ironside_jni\n\
+         \x20   PRIVATE \"${{CMAKE_CURRENT_SOURCE_DIR}}/include\"\n\
+         )\n\n\
+         target_compile_options(\n\
+         \x20   ironside_jni\n\
+         \x20   PRIVATE -Wall -Wextra -Werror\n\
+         )\n\n\
+         find_library(ANDROID_LIB android REQUIRED)\n\
+         find_library(LOG_LIB log REQUIRED)\n\n\
+         target_link_libraries(\n\
+         \x20   ironside_jni\n\
+         \x20   PRIVATE\n\
+         \x20       ironside_ui\n\
+         \x20       ${{ANDROID_LIB}}\n\
+         \x20       ${{LOG_LIB}}\n\
+         )\n"
+    )
 }

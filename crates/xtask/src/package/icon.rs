@@ -88,13 +88,13 @@ pub(crate) fn stage_macos_icns(
     let bytes = match icon {
         Some(src) => {
             let raw = read_icon_file(src)?;
-            if raw.starts_with(ICNS_MAGIC) || has_ext(src, "icns") {
+            if raw.starts_with(ICNS_MAGIC) {
                 raw
             } else if raw.starts_with(PNG_MAGIC) {
                 wrap_png_as_icns(&raw)?
             } else {
                 return Err(format!(
-                    "macOS 图标仅支持 `.icns` 或 `.png` 文件: {}",
+                    "macOS 图标魔数校验失败，仅支持真实 `.icns` 或 `.png` 文件: {}",
                     src.display()
                 ));
             }
@@ -116,13 +116,13 @@ pub(crate) fn stage_windows_ico(
     let bytes = match icon {
         Some(src) => {
             let raw = read_icon_file(src)?;
-            if raw.starts_with(ICO_PREFIX) || has_ext(src, "ico") {
+            if raw.starts_with(ICO_PREFIX) {
                 raw
             } else if raw.starts_with(PNG_MAGIC) {
                 wrap_png_as_ico(&raw)?
             } else {
                 return Err(format!(
-                    "Windows 图标仅支持 `.ico` 或 `.png` 文件: {}",
+                    "Windows 图标魔数校验失败，仅支持真实 `.ico` 或 `.png` 文件: {}",
                     src.display()
                 ));
             }
@@ -140,10 +140,13 @@ pub(crate) fn resolve_linux_png(icon: Option<&Path>, dry_run: bool) -> Result<Ve
     match icon {
         Some(src) => {
             let raw = read_icon_file(src)?;
-            if raw.starts_with(PNG_MAGIC) || has_ext(src, "png") {
+            if raw.starts_with(PNG_MAGIC) {
                 Ok(raw)
             } else {
-                Err(format!("Linux 图标仅支持 `.png` 文件: {}", src.display()))
+                Err(format!(
+                    "Linux 图标魔数校验失败，仅支持真实 `.png` 文件: {}",
+                    src.display()
+                ))
             }
         }
         None => Ok(minimal_png_bytes()),
@@ -163,12 +166,6 @@ fn read_icon_file(src: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("指定的图标文件不存在: {}", src.display()));
     }
     fs::read(src).map_err(|e| format!("读取图标文件 `{}` 失败: {e}", src.display()))
-}
-
-fn has_ext(path: &Path, expected: &str) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case(expected))
 }
 
 fn png_dimensions(png: &[u8]) -> Option<(u32, u32)> {
@@ -217,19 +214,25 @@ fn crc32_ieee(chunk_type: &[u8; 4], data: &[u8]) -> u32 {
     !crc
 }
 
-fn zlib_stored(raw: &[u8]) -> Vec<u8> {
+pub(crate) fn zlib_stored(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len() + 16);
     out.extend_from_slice(&[0x78, 0x01]); // zlib CMF/FLG (no compression, check bits valid)
-    let mut offset = 0usize;
-    while offset < raw.len() {
-        let chunk_len = (raw.len() - offset).min(65535);
-        let is_final = offset + chunk_len == raw.len();
-        out.push(u8::from(is_final));
-        let len_u16 = chunk_len as u16;
-        out.extend_from_slice(&len_u16.to_le_bytes());
-        out.extend_from_slice(&(!len_u16).to_le_bytes());
-        out.extend_from_slice(&raw[offset..offset + chunk_len]);
-        offset += chunk_len;
+    if raw.is_empty() {
+        out.push(0x01); // BFINAL = 1, BTYPE = 00 (empty stored block)
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(!0u16).to_le_bytes());
+    } else {
+        let mut offset = 0usize;
+        while offset < raw.len() {
+            let chunk_len = (raw.len() - offset).min(65535);
+            let is_final = offset + chunk_len == raw.len();
+            out.push(u8::from(is_final));
+            let len_u16 = chunk_len as u16;
+            out.extend_from_slice(&len_u16.to_le_bytes());
+            out.extend_from_slice(&(!len_u16).to_le_bytes());
+            out.extend_from_slice(&raw[offset..offset + chunk_len]);
+            offset += chunk_len;
+        }
     }
     out.extend_from_slice(&adler32(raw).to_be_bytes());
     out

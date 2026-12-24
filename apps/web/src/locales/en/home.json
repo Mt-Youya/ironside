@@ -7,7 +7,7 @@
     "stageStack": "AGENT KERNEL · WGPU · WGSL · CROSSTERM",
     "headlineLine1": "Agent-First Rust framework",
     "headlineLine2": "built without a Web runtime",
-    "subtitle": "One deterministic Agent Kernel and Semantic Tree driving headless MCP/CLI, desktop wgpu, Native View Islands and crossterm across 7 native platforms.",
+    "subtitle": "One deterministic Agent Kernel and Semantic Tree driving headless MCP/CLI, Terminal TUI, wgpu desktop and Native View Islands across 6 native OS platforms.",
     "ctaPrimary": "Read the docs",
     "ctaSecondary": "Explore 3D tour",
     "posterAlt": "Sculpted obsidian and brushed titanium 3D Ironside engine cluster with copper orbital rings",
@@ -107,32 +107,38 @@
     "act3Title": "Ready to ship Agent-First Rust apps?",
     "act3Body": "Start with runnable v0.6.0 workspace examples covering headless Agent CLI/MCP 2026-07-28, wgpu desktop, macOS AppKit Native View Island and Terminal Cell rendering.",
     "act3PrimaryCta": "Read the docs",
-    "act3SecondaryCta": "Inspect 12 crates"
+    "act3SecondaryCta": "Inspect 16 crates"
   },
   "crates": {
-    "eyebrow": "// 04 · FLAT 12-CRATE WORKSPACE",
-    "title": "Twelve Rust crates in five layers",
+    "eyebrow": "// 04 · FLAT 16-CRATE WORKSPACE",
+    "title": "Sixteen Rust crates in five layers",
     "badgePublished": "crates.io",
     "badgeWorkspace": "workspace",
     "layerFilters": [
-      { "id": 0, "label": "All 12 crates" },
-      { "id": 1, "label": "L1 Reactivity" },
+      { "id": 0, "label": "All 16 crates" },
+      { "id": 1, "label": "L1 Reactivity & Debug" },
       { "id": 2, "label": "L2 Core" },
       { "id": 3, "label": "L3 Kernel & Engine" },
       { "id": 4, "label": "L4 Backends & Protocol" },
-      { "id": 5, "label": "L5 Facade" }
+      { "id": 5, "label": "L5 Facade & Tooling" }
     ],
     "items": [
       {
         "name": "ironside-reactivity",
         "layer": 1,
-        "summary": "Zero-dependency Signal, ReadSignal, WriteSignal and Observer reactive kernel.",
+        "summary": "Zero-dependency Signal, Scope, Memo, Effect and batch reactive kernel.",
+        "published": true
+      },
+      {
+        "name": "ironside-debug",
+        "layer": 1,
+        "summary": "Zero-dependency Debug Event model, thread-local ring buffer and zero-residue release macros.",
         "published": true
       },
       {
         "name": "ironside-core",
         "layer": 2,
-        "summary": "Pure types, geometry, styles, unified Semantic Tree (8 families), Agent protocols, RenderScene and a11y projection.",
+        "summary": "Pure types, geometry, styles, CLDR i18n, unified Semantic Tree (8 families), Agent protocols, RenderScene and a11y projection.",
         "published": true
       },
       {
@@ -144,19 +150,19 @@
       {
         "name": "ironside-engine",
         "layer": 3,
-        "summary": "Component reconciliation, Taffy layout, Hit Test, SceneBuilder and memory renderer.",
+        "summary": "Component reconciliation, retained local state, Taffy layout, Hit Test, SceneBuilder and memory renderer.",
         "published": true
       },
       {
         "name": "ironside-platform",
         "layer": 4,
-        "summary": "Desktop window loop, GPU surface abstraction and Native View Island host bindings.",
+        "summary": "Native window loop (optional winit-host), zero-subprocess OS services, GPU surface abstraction and Native View Island hosts.",
         "published": true
       },
       {
         "name": "ironside-render-gpu",
         "layer": 4,
-        "summary": "Hardware wgpu drawing pipeline, WGSL shaders, HiDPI surfaces and cosmic-text shaping.",
+        "summary": "Hardware wgpu drawing pipeline, WGSL shaders, HiDPI surfaces, ROI backdrop blur and cosmic-text shaping.",
         "published": true
       },
       {
@@ -180,33 +186,51 @@
       {
         "name": "ironside-plugins",
         "layer": 4,
-        "summary": "Formal extension point API, plugin manifest parser and unified Default-Deny Capability runtime.",
+        "summary": "Formal extension point API, plugin manifest parser, Wasmtime sandbox and unified Default-Deny Capability runtime.",
         "published": false
       },
       {
         "name": "ironside-protocol",
         "layer": 4,
-        "summary": "JSON Schema Draft 2020-12 contract validation, JSON-RPC 2.0 / MCP stdio adapter and standardized headless CLI.",
+        "summary": "JSON Schema Draft 2020-12 contract validation, JSON-RPC 2.0 / MCP 2026-07-28 adapter and standardized headless CLI.",
         "published": true
       },
       {
         "name": "ironside-ui",
         "layer": 5,
-        "summary": "Unified application facade with DesktopHost, AppController, TodoKernelApp and cross-surface examples.",
+        "summary": "Unified application facade with DesktopHost, AppController (46-symbol mobile C-FFI), TodoKernelApp and cross-surface examples.",
+        "published": false
+      },
+      {
+        "name": "ironside-devtools",
+        "layer": 5,
+        "summary": "Debug Mode sinks, Perfetto trace export, TreeDoctor, time-travel replay and local Inspector CLI/TUI.",
+        "published": true
+      },
+      {
+        "name": "ironside-cli",
+        "layer": 5,
+        "summary": "Standalone pure-Rust developer CLI (`is`) and built-in MCP 2026-07-28 developer server (`is mcp`).",
+        "published": true
+      },
+      {
+        "name": "ironside-xtask",
+        "layer": 5,
+        "summary": "Zero-dependency release orchestrator, six-platform packager and zero-Web-DOM / zero-debug quality gate CLI.",
         "published": false
       }
     ],
     "proofCounts": [
-      { "value": 12, "label": "Framework crates" },
-      { "value": 10, "label": "Published crates.io packages" },
+      { "value": 16, "label": "Framework crates" },
+      { "value": 13, "label": "Published crates.io packages" },
       { "value": 5, "label": "Unidirectional layers" },
       { "value": 0, "label": "WebViews or DOM nodes" }
     ]
   },
   "platforms": {
     "eyebrow": "// 05 · TARGET HOSTS & QUICKSTART",
-    "title": "Headless & seven native platforms, one codebase",
-    "subtitle": "Headless Agent CLI/MCP, Desktop GPU, macOS AppKit Native Island and Terminal examples run locally today at v0.6.0. Thin native shells connect Android, iOS and HarmonyOS via AppController.",
+    "title": "Six native platforms, Terminal & Headless",
+    "subtitle": "Headless Agent CLI/MCP, Desktop GPU (Windows/macOS/Linux) and Terminal TUI are Verified today at v0.6.0. Thin native shells connect Android, iOS and HarmonyOS via 46-symbol C-FFI. Production Web browser delivery is explicitly unsupported (future web-like syntax lowers AOT to Native Atom).",
     "runExamplesHeader": "Run workspace examples",
     "copy": "Copy",
     "copied": "Copied",
@@ -219,18 +243,18 @@
       { "label": "macOS Native Island", "cmd": "cargo run -p ironside-ui --example native-island-macos" }
     ],
     "list": [
-      { "id": "headless", "name": "Headless / CLI / MCP", "renderer": "Protocol Adapter (JSON Schema 2020-12 / MCP)" },
-      { "id": "windows", "name": "Windows", "renderer": "GPU (wgpu) / Win32 Native Island" },
-      { "id": "macos", "name": "macOS", "renderer": "GPU (wgpu) / AppKit Native Island" },
-      { "id": "linux", "name": "Linux", "renderer": "GPU (wgpu) / Wayland & X11" },
-      { "id": "android", "name": "Android", "renderer": "GPU (wgpu) / Android Views" },
-      { "id": "ios", "name": "iOS", "renderer": "GPU (wgpu) / UIKit" },
-      { "id": "harmonyos", "name": "HarmonyOS", "renderer": "GPU (wgpu) / ArkUI" },
+      { "id": "headless", "name": "Headless / CLI / MCP", "renderer": "Protocol Adapter (JSON Schema 2020-12 / MCP 2026-07-28)" },
+      { "id": "windows", "name": "Windows", "renderer": "GPU (wgpu DX12/Vulkan) / Win32 Native Island" },
+      { "id": "macos", "name": "macOS", "renderer": "GPU (wgpu Metal) / AppKit Native Island" },
+      { "id": "linux", "name": "Linux", "renderer": "GPU (wgpu Vulkan) / Wayland & X11 Native Island" },
+      { "id": "android", "name": "Android", "renderer": "GPU (wgpu) / Android Views (46-symbol C-FFI)" },
+      { "id": "ios", "name": "iOS", "renderer": "GPU (Metal 120Hz) / UIKit (46-symbol C-FFI)" },
+      { "id": "harmonyos", "name": "HarmonyOS", "renderer": "GPU (wgpu) / ArkUI XComponent (N-API)" },
       { "id": "terminal", "name": "Terminal", "renderer": "Terminal Cell (crossterm + CellBuffer)" }
     ]
   },
   "faq": {
-    "linkAdrs": "Browse ADR-001 through ADR-014 and quality gates",
+    "linkAdrs": "Browse ADR-001 through ADR-027 and quality gates",
     "items": [
       {
         "id": "agent-collab",
@@ -239,8 +263,8 @@
       },
       {
         "id": "no-webview",
-        "q": "Does the official framework embed a WebView or DOM?",
-        "a": "No. Layout runs in Rust via Taffy, GPU surfaces draw through wgpu and cosmic-text, terminal UIs render directly through crossterm, and headless agents connect via ironside-protocol."
+        "q": "Does Ironside target production Web browsers or embed a WebView?",
+        "a": "No. Production Web browser delivery is explicitly unsupported (ADR-0024 & ADR-0026). Layout runs in Rust via Taffy, GPU surfaces draw directly via wgpu and cosmic-text, wasm-debug-host is opt-in dev debug only, and any future web-like declarative syntax must compile AOT into Native Atom native binaries."
       },
       {
         "id": "terminal-renderer",
@@ -254,8 +278,8 @@
       },
       {
         "id": "v040-status",
-        "q": "What is the stability status at v0.6.0?",
-        "a": "All target platforms are Experimental. Headless Agent CLI/MCP, Desktop GPU, macOS Native Island, headless memory and Terminal examples build and pass workspace CI today, with 10 core crates published on crates.io."
+        "q": "What is the platform verification status at v0.6.0?",
+        "a": "Headless Agent CLI/MCP, Desktop GPU (Windows/macOS/Linux), Terminal Cell and headless WASI (wasm32-wasip2) are Verified in CI (see FEATURE_MATRIX.md). Android, iOS and HarmonyOS native thin shells are Scaffold pending physical SDK/device E2E, across a 16-crate five-layer workspace with 13 publishable crates."
       }
     ]
   }

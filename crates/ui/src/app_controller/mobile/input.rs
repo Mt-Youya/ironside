@@ -444,7 +444,7 @@ impl AppController {
                 changed = true;
             } else {
                 self.mobile.physics.velocity_px_per_sec = (0.0, 0.0);
-                if self.mobile.physics.accumulate_overscroll(-step_x, -step_y) {
+                if self.mobile.physics.accumulate_overscroll(0.0, -step_y) {
                     let _ = self.apply_mobile_viewport_offset();
                     changed = true;
                     inertia_bounced = true;

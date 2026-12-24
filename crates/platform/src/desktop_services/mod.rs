@@ -2,7 +2,8 @@
 //! native file dialogs, native menus, system tray including Linux StatusNotifierItem, zero-subprocess
 //! desktop notifications, global hotkeys, visual/accessibility preferences, and deep-link URLs).
 
-pub mod dbus;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod dbus;
 pub mod deep_link;
 pub mod dialogs;
 pub mod hotkey;

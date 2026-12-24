@@ -10,7 +10,7 @@
 
 [English](README.md) | **简体中文**
 
-Ironside 是一个**面向人类与 AI Agent 双主体的 Rust-first 跨平台应用与混合渲染框架**，覆盖无头自动化、终端、桌面与移动端，官方核心与渲染器不依赖 HTML、CSS、DOM 或 WebView。
+Ironside 是一个**面向人类与 AI Agent 双主体的纯原生六端 Rust-first 跨平台应用与混合渲染框架**，官方生产渲染目标严格限定为六大原生操作系统（**Windows / macOS / Linux / Android / iOS / HarmonyOS**），外加 **Terminal TUI** 与 **Headless CLI / MCP**，核心与渲染器零 HTML、CSS、DOM 或 WebView 依赖。明确不支持生产 Web 浏览器端（`wasm-debug-host` 仅限默认关闭的开发期调试宿主；未来若支持类 Web 声明式语法，仅允许编译期 AOT 降低为 **Native Atom** 原生二进制，详见 ADR-0024 与 ADR-0026）。
 
 ## 核心特性
 
@@ -29,17 +29,18 @@ Ironside 是一个**面向人类与 AI Agent 双主体的 Rust-first 跨平台�
 
 完整实证能力矩阵（`Verified` / `Partial` / `Scaffold` / `Unsupported`）见 [FEATURE_MATRIX.md](FEATURE_MATRIX.md)。
 
-| 平台                 | 状态     | Renderer                        |
-| -------------------- | -------- | ------------------------------- |
-| Headless / CLI / MCP | Verified | Agent Kernel + Protocol Adapter |
-| Windows              | Verified | GPU / Native                    |
-| macOS                | Verified | GPU / Native                    |
-| Linux                | Verified | GPU / Native                    |
-| Terminal             | Verified | Terminal Cell                   |
-| WebAssembly (Tier A) | Verified | Headless / Terminal Cell        |
-| Android              | Scaffold | GPU / Native（C-FFI 原生薄壳）  |
-| iOS                  | Scaffold | GPU / Native（C-FFI 原生薄壳）  |
-| HarmonyOS            | Scaffold | GPU / ArkUI（NAPI 原生薄壳）    |
+| 平台                                   | 状态        | Renderer / 架构边界                                              |
+| -------------------------------------- | ----------- | ---------------------------------------------------------------- |
+| Headless / CLI / MCP                   | Verified    | Agent Kernel + Protocol Adapter                                  |
+| Windows                                | Verified    | GPU（`wgpu` DX12/Vulkan）/ Win32 Native Island                   |
+| macOS                                  | Verified    | GPU（`wgpu` Metal）/ AppKit Native Island                        |
+| Linux                                  | Verified    | GPU（`wgpu` Vulkan）/ Wayland 与 X11 Native Island               |
+| Terminal                               | Verified    | Terminal Cell（`crossterm` + `CellBuffer`）                      |
+| 无头 WebAssembly（`wasm32-wasip2`）    | Verified    | 无头内核单测与 Wasmtime 插件沙箱（零浏览器 DOM）                 |
+| Android                                | Scaffold    | GPU / Native（46 符号 C-FFI + JNI 原生薄壳）                     |
+| iOS                                    | Scaffold    | GPU（Metal 120Hz）/ UIKit（46 符号 C-FFI 原生薄壳）              |
+| HarmonyOS                              | Scaffold    | GPU / ArkUI `XComponent`（N-API 原生薄壳）                       |
+| Web 浏览器端 / DOM 生产交付            | Unsupported | 明确不支持生产交付（`wasm-debug-host` 仅限开发调试；Native Atom AOT） |
 
 ## 项目结构
 
@@ -128,14 +129,14 @@ cargo publish --workspace --dry-run --locked
 
 ## 发布
 
-发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **10 个核心 crate**（`ironside-reactivity`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-render-gpu`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`），内部工具与门面/占位 crate（`ironside-plugins`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
+发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **13 个可发布 crate**（`ironside-reactivity`、`ironside-debug`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-render-gpu`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`、`ironside-devtools`、`ironside-cli`），工作区内部/门面 crate（`ironside-plugins`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
 
 ```bash
 # 1. 本地演练（自动改版本、同步 Cargo.lock、跑完全量门禁与打包干跑，结束后自动还原）
-cargo release 0.6.2 --dry-run
+cargo release 0.6.0 --dry-run
 
-# 2. 一键正式发布（改版本 → 全量门禁 → commit → 打 v0.6.2 Tag → 推送触发 GitHub Actions）
-cargo release 0.6.2 --push
+# 2. 一键正式发布（改版本 → 全量门禁 → commit → 打 v0.6.0 Tag → 推送触发 GitHub Actions）
+cargo release 0.6.0 --push
 ```
 
 完整的首次 Token / Environment 配置、可发布 crate 清单与常见问题见 [docs/RELEASE.md](docs/RELEASE.md)。
@@ -143,10 +144,10 @@ cargo release 0.6.2 --push
 ## 文档导航
 
 - [README.md](README.md)：英文版 README（默认）
-- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)：13 包扁平架构、依赖分层与编码规范
+- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)：16 包五层扁平架构、依赖分层与编码规范
 - [GLOSSARY.md](GLOSSARY.md)：核心领域术语表（权威定义）/ [docs/glossary.md](docs/glossary.md)（英文速查）
 - [docs/RELEASE.md](docs/RELEASE.md)：发版流程与一键 CLI 使用指南
-- [docs/adr/](docs/adr/)：架构决策记录（ADR-001 ~ ADR-0014）
+- [docs/adr/](docs/adr/)：架构决策记录（ADR-001 ~ ADR-0027）
 
 ## 许可证
 

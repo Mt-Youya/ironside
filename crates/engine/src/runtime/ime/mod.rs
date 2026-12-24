@@ -140,7 +140,7 @@ impl Runtime {
         let control_tx = self.viewport_translation_for_node(tree, focused_id);
         let control_rect = translate_rect(control_geom.rect, control_tx);
 
-        let (caret_rect, caret_color) = if let Some(cid) = caret_id
+        let caret_rect = if let Some(cid) = caret_id
             && let Some(cg) = layout.geometry(cid)
         {
             let ctx = self.viewport_translation_for_node(tree, cid);
@@ -151,26 +151,18 @@ impl Runtime {
             if !r.height.is_finite() || r.height <= 0.0 {
                 r.height = FALLBACK_CARET_HEIGHT;
             }
-            let bg = tree
-                .get(cid)
-                .and_then(Widget::style)
-                .and_then(|s| s.background_color)
-                .filter(|c| c.a > 0);
-            (r, bg)
+            r
         } else {
             let pad = focused_widget
                 .style()
                 .and_then(|s| s.padding)
                 .unwrap_or_default();
             let h = (control_rect.height - pad.top - pad.bottom).clamp(14.0, 24.0);
-            (
-                Rect::new(
-                    control_rect.x + pad.left,
-                    control_rect.y + pad.top,
-                    FALLBACK_CARET_WIDTH,
-                    h,
-                ),
-                None,
+            Rect::new(
+                control_rect.x + pad.left,
+                control_rect.y + pad.top,
+                FALLBACK_CARET_WIDTH,
+                h,
             )
         };
 
@@ -179,15 +171,8 @@ impl Runtime {
             .and_then(|s| s.value.as_deref())
             .is_some_and(str::is_empty);
 
-        let mut collector = ImeCollector::new(
-            self,
-            tree,
-            layout,
-            measurer,
-            caret_id,
-            caret_color,
-            semantic_empty,
-        );
+        let mut collector =
+            ImeCollector::new(self, tree, layout, measurer, caret_id, semantic_empty);
         collector.visit(focused_id, None, 0, 1);
 
         // Fallback to semantic value when an editable widget renders no caret/text children yet.

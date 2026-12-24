@@ -460,10 +460,10 @@ else
     report_fail "cargo build -p ironside-ui --no-default-features --features bitmap --locked"
   fi
 
-  if cargo tree -p ironside-ui --no-default-features --features bitmap --edges normal --locked | grep -Eiq '\b(winit|web-sys|wasm-bindgen|js-sys)\b'; then
-    report_fail "cargo tree -p ironside-ui --no-default-features --features bitmap contains unexpected winit or Web DOM dependency"
+  if cargo tree -p ironside-ui --no-default-features --features bitmap --edges normal --locked | grep -Eiq '\b(winit|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry)\b'; then
+    report_fail "cargo tree -p ironside-ui --no-default-features --features bitmap contains unexpected winit or Web DOM/WebView dependency"
   else
-    report_pass "cargo tree zero-winit & zero-Web-DOM assertion: ironside-ui --no-default-features --features bitmap"
+    report_pass "cargo tree zero-winit & zero-Web-DOM/WebView assertion: ironside-ui --no-default-features --features bitmap"
   fi
 
   if cargo test -p ironside-engine --locked --quiet >/dev/null 2>&1; then

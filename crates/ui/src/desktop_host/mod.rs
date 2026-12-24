@@ -335,15 +335,6 @@ impl DesktopApp {
         self.runtime.next_deadline()
     }
 
-    /// Returns the logical bounding rectangle of the focused editable widget for IME positioning.
-    pub fn ime_cursor_area(&self) -> Option<Rect<f32>> {
-        let id = self.runtime.focused_widget()?;
-        use ironside_core::semantic::SemanticRole as Role;
-        let editable = self.runtime.get_widget(id).and_then(|w| w.semantics())
-            .is_none_or(|s| matches!(s.role, Role::TextInput | Role::TextArea));
-        editable.then(|| self.layout.geometry(id).map(|g| g.rect)).flatten()
-    }
-
     pub fn cursor_shape(&self) -> ironside_core::style::CursorShape {
         self.runtime.hovered_cursor()
     }

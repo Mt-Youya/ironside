@@ -185,3 +185,40 @@ fn f12_toggles_debug_overlay_hud_on_render_scene() {
     assert!(app.handle_keyboard(Key::F(12), KeyModifiers::default()));
     assert!(!app.debug_overlay_enabled());
 }
+
+#[test]
+fn ime_cursor_area_includes_combobox_role_and_excludes_button() {
+    use ironside_core::component::WidgetSemantics;
+    use ironside_core::semantic::{SemanticKey, SemanticRole};
+
+    struct ComboProbe;
+    impl Component for ComboProbe {
+        fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+            ctx.set_focusable(true);
+            WidgetNode::container(vec![WidgetNode::text("Pick")])
+                .semantics(
+                    WidgetSemantics::new(
+                        SemanticKey::new("form/combo").unwrap(),
+                        SemanticRole::Combobox,
+                    )
+                    .with_label("Country"),
+                )
+                .with_style(Style {
+                    width: Some(180.0),
+                    height: Some(32.0),
+                    ..Style::default()
+                })
+        }
+    }
+
+    let mut combo_app = DesktopApp::new(ComboProbe, Size::new(400.0, 200.0), 1.0);
+    assert!(combo_app.focus_next().is_some());
+    let rect = combo_app
+        .ime_cursor_area()
+        .expect("focused Combobox must report IME cursor area");
+    assert!(rect.width >= 180.0 && rect.height >= 32.0);
+
+    let mut btn_app = DesktopApp::new(Button::new("Save"), Size::new(400.0, 200.0), 1.0);
+    assert!(btn_app.focus_next().is_some());
+    assert_eq!(btn_app.ime_cursor_area(), None);
+}

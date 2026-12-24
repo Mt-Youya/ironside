@@ -217,20 +217,19 @@ pub fn decode_variant_u32(body: &[u8]) -> Option<u32> {
     // Portal `Read` returns nested variant `v(v(u))` or `v(u)`.
     let mut idx = 0usize;
     for _ in 0..3 {
-        if idx >= body.len() {
+        let sig_len = usize::from(*body.get(idx)?);
+        let sig_start = idx.checked_add(1)?;
+        let sig_end = sig_start.checked_add(sig_len)?;
+        let next = sig_end.checked_add(1)?;
+        if next > body.len() {
             return None;
         }
-        let sig_len = body[idx] as usize;
-        let sig_start = idx + 1;
-        let sig_end = sig_start + sig_len;
-        if sig_end >= body.len() {
-            return None;
-        }
-        let sig = std::str::from_utf8(&body[sig_start..sig_end]).ok()?;
-        idx = sig_end + 1; // skip NUL terminator
+        let sig = std::str::from_utf8(body.get(sig_start..sig_end)?).ok()?;
+        idx = next; // skip NUL terminator
         if sig == "u" {
-            let aligned = (idx + 3) & !3;
-            let bytes: [u8; 4] = body.get(aligned..aligned + 4)?.try_into().ok()?;
+            let aligned = idx.checked_add(3)? & !3;
+            let end = aligned.checked_add(4)?;
+            let bytes: [u8; 4] = body.get(aligned..end)?.try_into().ok()?;
             return Some(u32::from_le_bytes(bytes));
         }
         if sig != "v" {
@@ -247,6 +246,7 @@ pub fn decode_plain_u32(body: &[u8]) -> Option<u32> {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Debug)]
 pub struct SessionDbusConnection {
     stream: UnixStream,
     next_serial: u32,
@@ -400,8 +400,8 @@ fn read_effective_uid() -> Option<u32> {
     None
 }
 
-#[cfg(target_os = "linux")]
-fn extract_reply_serial(fields: &[u8], le: bool) -> Option<u32> {
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn extract_reply_serial(fields: &[u8], le: bool) -> Option<u32> {
     let read_u32 = |slice: &[u8]| -> Option<u32> {
         let arr: [u8; 4] = slice.try_into().ok()?;
         Some(if le {
@@ -412,36 +412,39 @@ fn extract_reply_serial(fields: &[u8], le: bool) -> Option<u32> {
     };
     let mut i = 0usize;
     while i < fields.len() {
-        i = (i + 7) & !7;
-        if i + 2 >= fields.len() {
+        i = i.checked_add(7)? & !7;
+        let sig_start = i.checked_add(2)?;
+        if sig_start > fields.len() {
             break;
         }
-        let code = fields[i];
-        let sig_len = fields[i + 1] as usize;
-        let sig_start = i + 2;
-        let sig_end = sig_start + sig_len;
-        if sig_end >= fields.len() {
+        let code = *fields.get(i)?;
+        let sig_len = usize::from(*fields.get(i.checked_add(1)?)?);
+        let sig_end = sig_start.checked_add(sig_len)?;
+        let next = sig_end.checked_add(1)?;
+        if next > fields.len() {
             break;
         }
-        let sig = std::str::from_utf8(&fields[sig_start..sig_end]).ok()?;
-        i = sig_end + 1;
+        let sig = std::str::from_utf8(fields.get(sig_start..sig_end)?).ok()?;
+        i = next;
         match sig {
             "u" => {
-                i = (i + 3) & !3;
-                let val = read_u32(fields.get(i..i + 4)?)?;
-                i += 4;
+                i = i.checked_add(3)? & !3;
+                let end = i.checked_add(4)?;
+                let val = read_u32(fields.get(i..end)?)?;
+                i = end;
                 if code == 5 {
                     return Some(val);
                 }
             }
             "s" | "o" => {
-                i = (i + 3) & !3;
-                let slen = read_u32(fields.get(i..i + 4)?)? as usize;
-                i += 4 + slen + 1;
+                i = i.checked_add(3)? & !3;
+                let len_end = i.checked_add(4)?;
+                let slen = usize::try_from(read_u32(fields.get(i..len_end)?)?).ok()?;
+                i = len_end.checked_add(slen)?.checked_add(1)?;
             }
             "g" => {
-                let slen = *fields.get(i)? as usize;
-                i += 1 + slen + 1;
+                let slen = usize::from(*fields.get(i)?);
+                i = i.checked_add(1)?.checked_add(slen)?.checked_add(1)?;
             }
             _ => break,
         }

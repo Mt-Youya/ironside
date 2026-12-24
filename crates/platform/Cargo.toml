@@ -19,7 +19,7 @@ wasm-debug-host = [
 ]
 a11y-accesskit = ["dep:accesskit", "dep:accesskit_winit", "winit-host"]
 desktop-clipboard = ["dep:arboard"]
-desktop-dialogs = ["dep:rfd"]
+desktop-dialogs = ["dep:rfd", "dep:tokio"]
 desktop-menus = ["dep:muda"]
 desktop-tray = ["dep:tray-icon"]
 desktop-services = ["desktop-clipboard", "desktop-dialogs"]
@@ -40,6 +40,7 @@ muda = { version = "0.17", optional = true }
 tray-icon = { version = "0.21", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString", "NSObject"] }
 objc2-app-kit = { version = "0.3", features = [
@@ -62,6 +63,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time"], optional = true }
 x11rb = { version = "0.13", default-features = false }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]

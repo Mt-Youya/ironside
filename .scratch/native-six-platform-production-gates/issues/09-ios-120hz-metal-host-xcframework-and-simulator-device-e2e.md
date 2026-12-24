@@ -13,4 +13,4 @@
 
 ## Comments
 
-- 2026-12-25: 代码、ProMotion 120Hz/Metal sRGB 宿主、双向 `UITextInput` IME、`build-ios.sh` 与 CI macOS Simulator 编译门禁已全部落地并通过 `swiftc -typecheck` 与离线单测；因本机仅安装 CommandLineTools 未安装完整版 Xcode (`xcodebuild`/`simctl`)，真机/模拟器端到端运行验收项保留 `[ ]` 待具备 Xcode 环境后执行并晋升 `FEATURE_MATRIX.md`。
+- 2026-12-25: 代码、ProMotion 120Hz/Metal sRGB 宿主、`IronsideDisplayLinkProxy` 防循环引用、双向 `UITextInput` IME（含截断窗口与真实 composing 区间）、`build-ios.sh`（自动回退 `/Applications/Xcode.app/Contents/Developer` 与 8-crate 零 Web DOM 审计）及 CI macOS Simulator 编译门禁已全部落地并通过 `iphoneos` SDK `swiftc -typecheck` 与离线单测；本机已安装 Xcode 27.3，真机/模拟器 6 项人工端到端交互验收保留 `[ ]` 待实跑完成后晋升 `FEATURE_MATRIX.md`。

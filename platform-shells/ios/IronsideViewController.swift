@@ -1,3 +1,4 @@
+import CoreText
 import QuartzCore
 import UIKit
 #if canImport(CIronsideBridge)
@@ -54,9 +55,12 @@ private struct IronsideImeContextDto: Decodable {
     let textAfter: String
     let selectedText: String?
     let composingText: String?
+    let windowStartUtf16: Int
     let cursorUtf16Offset: Int
     let selectionUtf16Start: Int
     let selectionUtf16End: Int
+    let composingUtf16Start: Int?
+    let composingUtf16End: Int?
 
     enum CodingKeys: String, CodingKey {
         case caretRect = "caret_rect"
@@ -66,12 +70,43 @@ private struct IronsideImeContextDto: Decodable {
         case textAfter = "text_after"
         case selectedText = "selected_text"
         case composingText = "composing_text"
+        case windowStartUtf16 = "window_start_utf16"
         case cursorUtf16Offset = "cursor_utf16_offset"
         case selectionUtf16Start = "selection_utf16_start"
         case selectionUtf16End = "selection_utf16_end"
+        case composingUtf16Start = "composing_utf16_start"
+        case composingUtf16End = "composing_utf16_end"
     }
 
     var fullText: String { textBefore + textAfter }
+
+    var windowUtf16Length: Int { fullText.utf16.count }
+
+    func clampToWindowOffset(_ documentUtf16Offset: Int) -> Int {
+        let relative = documentUtf16Offset - windowStartUtf16
+        return max(0, min(relative, windowUtf16Length))
+    }
+
+    var localCursorUtf16Offset: Int {
+        clampToWindowOffset(cursorUtf16Offset)
+    }
+
+    var localSelectionRange: (start: Int, end: Int) {
+        let start = clampToWindowOffset(selectionUtf16Start)
+        let end = max(start, clampToWindowOffset(selectionUtf16End))
+        return (start, end)
+    }
+
+    var localComposingRange: (start: Int, end: Int)? {
+        guard let compStart = composingUtf16Start,
+              let compEnd = composingUtf16End,
+              compEnd > compStart
+        else { return nil }
+        let start = clampToWindowOffset(compStart)
+        let end = clampToWindowOffset(compEnd)
+        guard end > start else { return nil }
+        return (start, end)
+    }
 }
 
 private final class IronsideTextSelectionRect: UITextSelectionRect {
@@ -98,6 +133,23 @@ private final class IronsideWeakHostToken {
 
     init(_ controller: IronsideViewController) {
         self.controller = controller
+    }
+}
+
+private final class IronsideDisplayLinkProxy: NSObject {
+    weak var controller: IronsideViewController?
+
+    init(_ controller: IronsideViewController) {
+        self.controller = controller
+        super.init()
+    }
+
+    @objc func onTick(_ link: CADisplayLink) {
+        guard let controller else {
+            link.invalidate()
+            return
+        }
+        controller.handleDisplayLinkTick()
     }
 }
 
@@ -158,8 +210,56 @@ public final class IronsideViewController: UIViewController, UITextInput {
         return traitScale > 0 ? traitScale : 2.0
     }
 
+    private static var didRegisterCoreTextFonts = false
+
+    private static func registerSystemFontsViaCoreText() {
+        guard !didRegisterCoreTextFonts else { return }
+        didRegisterCoreTextFonts = true
+
+        var seenUrls = Set<URL>()
+        let registerFont: (CTFont) -> Void = { font in
+            guard let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL,
+                  seenUrls.insert(url).inserted,
+                  let data = try? Data(contentsOf: url),
+                  !data.isEmpty
+            else { return }
+            data.withUnsafeBytes { raw in
+                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                _ = ironside_register_font_bytes(ptr, data.count)
+            }
+        }
+
+        // Explicitly probe static Latin, CJK (STHeiti/Hiragino/Songti/PingFang), and symbol fonts.
+        let namedFonts = [
+            "HelveticaNeue",
+            "STHeitiSC-Light",
+            "STHeitiSC-Medium",
+            "HiraginoSans-W3",
+            "HiraKakuProN-W3",
+            "STSongti-SC-Regular",
+            "PingFangSC-Regular",
+            "AppleSymbols",
+        ]
+        for name in namedFonts {
+            registerFont(CTFontCreateWithName(name as CFString, 16.0, nil))
+        }
+
+        if let baseFont = CTFontCreateUIFontForLanguage(.system, 16.0, nil) {
+            for sample in ["协同待办中文字体测试", "Hello 123", "❯✓☐☑×•"] {
+                let cfSample = sample as CFString
+                let resolved = CTFontCreateForString(
+                    baseFont,
+                    cfSample,
+                    CFRange(location: 0, length: CFStringGetLength(cfSample))
+                )
+                registerFont(resolved)
+            }
+        }
+    }
+
     public override func viewDidLoad() {
         super.viewDidLoad()
+        Self.registerSystemFontsViaCoreText()
         view.isMultipleTouchEnabled = true
         view.isAccessibilityElement = false
 
@@ -227,7 +327,8 @@ public final class IronsideViewController: UIViewController, UITextInput {
             object: nil
         )
 
-        let link = CADisplayLink(target: self, selector: #selector(handleDisplayLinkTick))
+        let proxy = IronsideDisplayLinkProxy(self)
+        let link = CADisplayLink(target: proxy, selector: #selector(IronsideDisplayLinkProxy.onTick))
         if #available(iOS 15.0, *) {
             link.preferredFrameRateRange = CAFrameRateRange(
                 minimum: 60,
@@ -282,7 +383,7 @@ public final class IronsideViewController: UIViewController, UITextInput {
         }
     }
 
-    @objc private func handleDisplayLinkTick() {
+    fileprivate func handleDisplayLinkTick() {
         guard let handle = appHandle else { return }
         let nowMs = currentTimestampMs()
         if ironside_app_advance_time(handle, nowMs) == 1 {
@@ -436,22 +537,28 @@ public final class IronsideViewController: UIViewController, UITextInput {
     }
 
     public var markedTextRange: UITextRange? {
-        guard !markedTextBuffer.isEmpty else { return nil }
-        let markedLen = markedTextBuffer.utf16.count
         if let ctx = queryImeContext() {
-            let end = ctx.cursorUtf16Offset
-            let start = max(0, end - markedLen)
-            return IronsideTextRange(startOffset: start, endOffset: end)
+            if let comp = ctx.localComposingRange {
+                return IronsideTextRange(startOffset: comp.start, endOffset: comp.end)
+            }
+            if !markedTextBuffer.isEmpty {
+                let end = ctx.localCursorUtf16Offset
+                let start = max(0, end - markedTextBuffer.utf16.count)
+                return IronsideTextRange(startOffset: start, endOffset: end)
+            }
+            return nil
         }
-        return IronsideTextRange(startOffset: 0, endOffset: markedLen)
+        guard !markedTextBuffer.isEmpty else { return nil }
+        return IronsideTextRange(startOffset: 0, endOffset: markedTextBuffer.utf16.count)
     }
 
     public var selectedTextRange: UITextRange? {
         get {
             if let ctx = queryImeContext() {
+                let sel = ctx.localSelectionRange
                 return IronsideTextRange(
-                    startOffset: ctx.selectionUtf16Start,
-                    endOffset: ctx.selectionUtf16End
+                    startOffset: sel.start,
+                    endOffset: sel.end
                 )
             }
             return IronsideTextRange(
@@ -479,14 +586,19 @@ public final class IronsideViewController: UIViewController, UITextInput {
         let text = markedText ?? ""
         markedTextBuffer = text
 
-        let utf16Len = text.utf16.count
+        let utf16 = text.utf16
+        let utf16Len = utf16.count
         let clampedStart = max(0, min(selectedRange.location, utf16Len))
         let clampedEnd = max(clampedStart, min(clampedStart + max(0, selectedRange.length), utf16Len))
         selectedOffsetRange = NSRange(location: clampedStart, length: clampedEnd - clampedStart)
-        let startIdx = String.Index(utf16Offset: clampedStart, in: text)
-        let endIdx = String.Index(utf16Offset: clampedEnd, in: text)
-        let cursorStart = Int32(text[..<startIdx].utf8.count)
-        let cursorEnd = Int32(text[..<endIdx].utf8.count)
+        let startIdx = utf16.index(utf16.startIndex, offsetBy: clampedStart)
+        let endIdx = utf16.index(utf16.startIndex, offsetBy: clampedEnd)
+        let prefixStart = String(utf16[..<startIdx])
+            ?? String(decoding: utf16[..<startIdx], as: UTF16.self)
+        let prefixEnd = String(utf16[..<endIdx])
+            ?? String(decoding: utf16[..<endIdx], as: UTF16.self)
+        let cursorStart = Int32(prefixStart.utf8.count)
+        let cursorEnd = Int32(prefixEnd.utf8.count)
 
         withUtf8Bytes(text) { ptr, count in
             _ = ironside_app_on_ime_preedit(handle, ptr, count, cursorStart, cursorEnd)
@@ -517,12 +629,14 @@ public final class IronsideViewController: UIViewController, UITextInput {
     public func text(in range: UITextRange) -> String? {
         guard let r = range as? IronsideTextRange else { return nil }
         let doc = currentDocumentText()
-        let len = doc.utf16.count
+        let utf16 = doc.utf16
+        let len = utf16.count
         let s = max(0, min(r.startOffset, len))
         let e = max(s, min(r.endOffset, len))
-        let startIdx = String.Index(utf16Offset: s, in: doc)
-        let endIdx = String.Index(utf16Offset: e, in: doc)
-        return String(doc[startIdx..<endIdx])
+        let startIdx = utf16.index(utf16.startIndex, offsetBy: s)
+        let endIdx = utf16.index(utf16.startIndex, offsetBy: e)
+        return String(utf16[startIdx..<endIdx])
+            ?? String(decoding: utf16[startIdx..<endIdx], as: UTF16.self)
     }
 
     public func replace(_ range: UITextRange, withText text: String) {
@@ -645,7 +759,7 @@ public final class IronsideViewController: UIViewController, UITextInput {
 
     public func closestPosition(to point: CGPoint) -> UITextPosition? {
         if let ctx = queryImeContext() {
-            return IronsideTextPosition(offset: ctx.cursorUtf16Offset)
+            return IronsideTextPosition(offset: ctx.localCursorUtf16Offset)
         }
         return endOfDocument
     }
@@ -656,9 +770,10 @@ public final class IronsideViewController: UIViewController, UITextInput {
 
     public func characterRange(at point: CGPoint) -> UITextRange? {
         if let ctx = queryImeContext() {
+            let sel = ctx.localSelectionRange
             return IronsideTextRange(
-                startOffset: ctx.selectionUtf16Start,
-                endOffset: ctx.selectionUtf16End
+                startOffset: sel.start,
+                endOffset: sel.end
             )
         }
         return IronsideTextRange(startOffset: 0, endOffset: currentDocumentText().utf16.count)
@@ -683,7 +798,7 @@ public final class IronsideViewController: UIViewController, UITextInput {
     private func installKernelRedrawCallback() {
         guard let handle = appHandle else { return }
         let context = Unmanaged.passRetained(IronsideWeakHostToken(self)).toOpaque()
-        _ = ironside_app_set_redraw_callback(
+        let rc = ironside_app_set_redraw_callback(
             handle,
             { userData in
                 guard let userData else { return }
@@ -698,12 +813,15 @@ public final class IronsideViewController: UIViewController, UITextInput {
                 Unmanaged<IronsideWeakHostToken>.fromOpaque(userData).release()
             }
         )
+        if rc != 0 {
+            Unmanaged<IronsideWeakHostToken>.fromOpaque(context).release()
+        }
     }
 
     private func installHapticCallback() {
         guard let handle = appHandle else { return }
         let context = Unmanaged.passRetained(IronsideWeakHostToken(self)).toOpaque()
-        _ = ironside_app_set_haptic_callback(
+        let rc = ironside_app_set_haptic_callback(
             handle,
             { kindCode, userData in
                 guard let userData else { return }
@@ -718,6 +836,9 @@ public final class IronsideViewController: UIViewController, UITextInput {
                 Unmanaged<IronsideWeakHostToken>.fromOpaque(userData).release()
             }
         )
+        if rc != 0 {
+            Unmanaged<IronsideWeakHostToken>.fromOpaque(context).release()
+        }
     }
 
     private func triggerPlatformHaptic(kindCode: Int32) {

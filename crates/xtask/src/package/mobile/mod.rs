@@ -11,11 +11,37 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::release::residue::verify_binary_no_debug_residue;
+
 use super::PackageArgs;
 
 pub(crate) use android::stage_android_aar;
 pub(crate) use harmonyos::stage_harmonyos_har;
 pub(crate) use ios::stage_ios_xcframework;
+
+/// Audits any prebuilt native binaries found among `candidates` for zero `ironside-debug` residue.
+/// Returns `"verified"` only when at least one real binary was scanned and passed; otherwise
+/// honestly reports `"pending_binary_build"`.
+pub(super) fn audit_prebuilt_mobile_binaries(
+    candidates: &[PathBuf],
+    dry_run: bool,
+) -> Result<&'static str, String> {
+    if dry_run {
+        return Ok("pending_binary_build");
+    }
+    let mut scanned = false;
+    for path in candidates {
+        if path.is_file() {
+            verify_binary_no_debug_residue(path)?;
+            scanned = true;
+        }
+    }
+    Ok(if scanned {
+        "verified"
+    } else {
+        "pending_binary_build"
+    })
+}
 
 pub(super) fn probe_env_dir(var: &str) -> (bool, String) {
     match env::var(var) {

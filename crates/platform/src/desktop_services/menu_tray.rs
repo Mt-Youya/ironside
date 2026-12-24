@@ -336,14 +336,32 @@ impl LinuxMenuModel {
 }
 
 /// Pure-Rust Linux StatusNotifierItem (`org.kde.StatusNotifierItem`) tray handle.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// When registered via [`register_linux_status_notifier_item`] on Linux, this handle retains the
+/// underlying D-Bus session connection so the watcher registration remains live until the
+/// `LinuxTrayItem` (and all clones sharing its keep-alive handle) is dropped.
+#[derive(Debug, Clone)]
 pub struct LinuxTrayItem {
     pub service_name: String,
     pub object_path: String,
     pub tooltip: String,
     pub menu: LinuxMenuModel,
     pub registered_with_watcher: bool,
+    #[cfg(target_os = "linux")]
+    session_keepalive: Option<std::sync::Arc<std::sync::Mutex<super::dbus::SessionDbusConnection>>>,
 }
+
+impl PartialEq for LinuxTrayItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.service_name == other.service_name
+            && self.object_path == other.object_path
+            && self.tooltip == other.tooltip
+            && self.menu == other.menu
+            && self.registered_with_watcher == other.registered_with_watcher
+    }
+}
+
+impl Eq for LinuxTrayItem {}
 
 impl LinuxTrayItem {
     /// Constructs a StatusNotifierItem descriptor and DBusMenu tree from [`TrayConfig`].
@@ -359,6 +377,20 @@ impl LinuxTrayItem {
             tooltip: config.tooltip.clone(),
             menu,
             registered_with_watcher: false,
+            #[cfg(target_os = "linux")]
+            session_keepalive: None,
+        }
+    }
+
+    /// Returns `true` while this tray item retains an active Linux D-Bus session registration.
+    pub fn is_session_alive(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.registered_with_watcher && self.session_keepalive.is_some()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
         }
     }
 }
@@ -366,6 +398,8 @@ impl LinuxTrayItem {
 /// Registers a StatusNotifierItem service with the Linux session D-Bus
 /// `org.kde.StatusNotifierWatcher` daemon without GTK or `libappindicator` C bindings.
 ///
+/// The returned [`LinuxTrayItem`] keeps the session D-Bus connection open for the lifetime of the
+/// handle so `StatusNotifierWatcher` does not immediately unregister the item on disconnect.
 /// Returns a structured error on non-Linux hosts or headless Linux environments lacking a
 /// running StatusNotifierWatcher.
 pub fn register_linux_status_notifier_item(
@@ -376,6 +410,8 @@ pub fn register_linux_status_notifier_item(
 
     #[cfg(target_os = "linux")]
     {
+        use std::sync::{Arc, Mutex};
+
         use super::dbus::{DbusBodyEncoder, SessionDbusConnection};
 
         let mut enc = DbusBodyEncoder::new();
@@ -391,6 +427,7 @@ pub fn register_linux_status_notifier_item(
             "s",
             &body,
         )?;
+        item.session_keepalive = Some(Arc::new(Mutex::new(conn)));
         item.registered_with_watcher = true;
         Ok(item)
     }

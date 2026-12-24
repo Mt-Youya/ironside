@@ -2,7 +2,7 @@
 
 ## 状态
 
-提议 - 2026-12-25。本 ADR 落实 ADR-0024 决策 2（iOS 真机优先闭环），并细化 ADR-0011、ADR-0021 与 ADR-0023 在 iOS 平台的工程落地规范。
+已批准 - 2026-12-25（iOS 46 符号 C-FFI、ProMotion 120Hz 配置、`UITextInput` 双向 IME 与 `build-ios.sh` 软件门禁已落地；iOS 真机 6 项端到端验收按门禁推进）。本 ADR 落实 ADR-0024 决策 2（iOS 真机优先闭环），并细化 ADR-0011、ADR-0021 与 ADR-0023 在 iOS 平台的工程落地规范。
 
 ## 背景
 

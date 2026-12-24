@@ -42,18 +42,18 @@ pub(crate) fn stage_windows_wix(
     let (has_wix, wix_detail) = probe_command_exists("wix", "--version");
     let (has_signtool, signtool_detail) = probe_in_path("signtool");
 
+    let stage_paths = WindowsStagePaths {
+        wxs: &wxs_path,
+        ico: &ico_path,
+        msi: &msi_path,
+    };
+    let probe = WindowsToolchainProbe {
+        has_wix,
+        wix_detail: &wix_detail,
+        has_signtool,
+    };
     if args.bundle && !args.dry_run {
-        bundle_windows_msi(
-            root,
-            &wxs_path,
-            &ico_path,
-            &msi_path,
-            args,
-            has_wix,
-            &wix_detail,
-            has_signtool,
-            &mut generated,
-        )?;
+        bundle_windows_msi(root, &stage_paths, args, &probe, &mut generated)?;
     }
 
     let sdk_checks = vec![
@@ -88,21 +88,29 @@ pub(crate) fn stage_windows_wix(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+struct WindowsStagePaths<'a> {
+    wxs: &'a Path,
+    ico: &'a Path,
+    msi: &'a Path,
+}
+
+struct WindowsToolchainProbe<'a> {
+    has_wix: bool,
+    wix_detail: &'a str,
+    has_signtool: bool,
+}
+
 fn bundle_windows_msi(
     root: &Path,
-    wxs_path: &Path,
-    ico_path: &Path,
-    msi_path: &Path,
+    paths: &WindowsStagePaths<'_>,
     args: &PackageArgs,
-    has_wix: bool,
-    wix_detail: &str,
-    has_signtool: bool,
+    probe: &WindowsToolchainProbe<'_>,
     generated: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
-    if !has_wix {
+    if !probe.has_wix {
         return Err(format!(
-            "Windows `--bundle` 需要本机安装 WiX Toolset v4 (`wix`: {wix_detail})"
+            "Windows `--bundle` 需要本机安装 WiX Toolset v4 (`wix`: {})",
+            probe.wix_detail
         ));
     }
 
@@ -122,14 +130,16 @@ fn bundle_windows_msi(
 
     verify_binary_no_debug_residue(&bin_dir.join(&exe_name))?;
 
-    let wxs_s = wxs_path
+    let wxs_s = paths
+        .wxs
         .to_str()
-        .ok_or_else(|| format!("无效路径: {}", wxs_path.display()))?;
+        .ok_or_else(|| format!("无效路径: {}", paths.wxs.display()))?;
     let bin_arg = format!("BinDir={}", bin_dir.display());
-    let icon_arg = format!("IconPath={}", ico_path.display());
-    let msi_s = msi_path
+    let icon_arg = format!("IconPath={}", paths.ico.display());
+    let msi_s = paths
+        .msi
         .to_str()
-        .ok_or_else(|| format!("无效路径: {}", msi_path.display()))?;
+        .ok_or_else(|| format!("无效路径: {}", paths.msi.display()))?;
     run_checked_command(
         "wix",
         &["build", wxs_s, "-d", &bin_arg, "-d", &icon_arg, "-o", msi_s],
@@ -139,7 +149,7 @@ fn bundle_windows_msi(
     if let Ok(pfx) = env::var("WINDOWS_SIGN_PFX")
         && !pfx.trim().is_empty()
     {
-        if !has_signtool {
+        if !probe.has_signtool {
             return Err("已配置 WINDOWS_SIGN_PFX 但未在 PATH 中找到 `signtool`".to_string());
         }
         let timestamp = env::var("WINDOWS_TIMESTAMP_URL")
@@ -156,8 +166,8 @@ fn bundle_windows_msi(
         run_checked_command("signtool", &sign_args, None)?;
     }
 
-    if msi_path.is_file() {
-        generated.push(msi_path.to_path_buf());
+    if paths.msi.is_file() {
+        generated.push(paths.msi.to_path_buf());
     }
     Ok(())
 }

@@ -29,6 +29,12 @@ impl From<Rect<f32>> for ImeRectDto {
 
 /// Serializable read-only IME snapshot DTO consumed by iOS `UITextInput`, Android
 /// `InputConnection`, and HarmonyOS `@kit.IMEKit`.
+///
+/// `text_before` and `text_after` form a bounded UTF-16 window starting at `window_start_utf16`
+/// within the full document. `cursor_utf16_offset`, `selection_utf16_start`,
+/// `selection_utf16_end`, `composing_utf16_start`, and `composing_utf16_end` are full-document
+/// UTF-16 code-unit offsets; callers indexing into `text_before + text_after` MUST subtract
+/// `window_start_utf16` and clamp to `0..=window_utf16_len`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImeTextContextDto {
     pub caret_rect: ImeRectDto,
@@ -38,9 +44,12 @@ pub struct ImeTextContextDto {
     pub text_after: String,
     pub selected_text: Option<String>,
     pub composing_text: Option<String>,
+    pub window_start_utf16: usize,
     pub cursor_utf16_offset: usize,
     pub selection_utf16_start: usize,
     pub selection_utf16_end: usize,
+    pub composing_utf16_start: Option<usize>,
+    pub composing_utf16_end: Option<usize>,
 }
 
 impl AppController {
@@ -97,7 +106,16 @@ impl AppController {
         max_after_chars: usize,
     ) -> Option<ImeTextContextDto> {
         let snap = self.ime_snapshot()?;
+        let text_before = snap.text_before_cursor(max_before_chars).to_string();
+        let text_after = snap.text_after_cursor(max_after_chars).to_string();
+        let cursor_utf16_offset = snap.cursor_utf16_offset();
+        let window_start_utf16 =
+            cursor_utf16_offset.saturating_sub(text_before.encode_utf16().count());
         let (selection_utf16_start, selection_utf16_end) = snap.selection_utf16_range();
+        let (composing_utf16_start, composing_utf16_end) = match snap.composing_utf16_range() {
+            Some((start, end)) => (Some(start), Some(end)),
+            None => (None, None),
+        };
         Some(ImeTextContextDto {
             caret_rect: ImeRectDto::from(snap.caret_rect),
             control_rect: ImeRectDto::from(snap.control_rect),
@@ -107,13 +125,16 @@ impl AppController {
                 .copied()
                 .map(ImeRectDto::from)
                 .collect(),
-            text_before: snap.text_before_cursor(max_before_chars).to_string(),
-            text_after: snap.text_after_cursor(max_after_chars).to_string(),
+            text_before,
+            text_after,
             selected_text: snap.selected_text().map(str::to_string),
             composing_text: snap.composing_text().map(str::to_string),
-            cursor_utf16_offset: snap.cursor_utf16_offset(),
+            window_start_utf16,
+            cursor_utf16_offset,
             selection_utf16_start,
             selection_utf16_end,
+            composing_utf16_start,
+            composing_utf16_end,
         })
     }
 }

@@ -149,6 +149,9 @@ impl MacOsBackend for RealMacOsBackend {
     }
 
     fn set_frame(&mut self, handle: Self::Handle, rect: (f64, f64, f64, f64)) {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
         let ns_rect = to_ns_rect(rect);
         if let Some(entry) = self.text_fields.get(&handle) {
             entry.field.setFrame(ns_rect);
@@ -158,18 +161,25 @@ impl MacOsBackend for RealMacOsBackend {
     }
 
     fn set_text(&mut self, handle: Self::Handle, value: &str) {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
         if let Some(entry) = self.text_fields.get(&handle) {
             entry.field.setStringValue(&NSString::from_str(value));
         }
     }
 
     fn get_text(&self, handle: Self::Handle) -> Option<String> {
+        MainThreadMarker::new()?;
         self.text_fields
             .get(&handle)
             .map(|entry| read_field_text(&entry.field))
     }
 
     fn is_focused(&self, handle: Self::Handle) -> bool {
+        if MainThreadMarker::new().is_none() {
+            return false;
+        }
         if let Some(entry) = self.text_fields.get(&handle) {
             let field = &entry.field;
             let Some(window) = field.window() else {
@@ -209,6 +219,9 @@ impl MacOsBackend for RealMacOsBackend {
     }
 
     fn blur(&mut self, handle: Self::Handle) {
+        if MainThreadMarker::new().is_none() || !self.is_focused(handle) {
+            return;
+        }
         if let Some(entry) = self.text_fields.get(&handle) {
             if let Some(window) = entry.field.window() {
                 let _ = window.makeFirstResponder(None);
@@ -221,6 +234,9 @@ impl MacOsBackend for RealMacOsBackend {
     }
 
     fn set_visible(&mut self, handle: Self::Handle, visible: bool) {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
         if let Some(entry) = self.text_fields.get(&handle) {
             entry.field.setHidden(!visible);
         } else if let Some(view) = self.custom_views.get(&handle) {
@@ -230,6 +246,9 @@ impl MacOsBackend for RealMacOsBackend {
 
     #[allow(unsafe_code)]
     fn destroy_view(&mut self, handle: Self::Handle) {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
         if let Some(entry) = self.text_fields.remove(&handle) {
             // SAFETY: Clearing the weak delegate before removing and releasing `entry._delegate`
             // guarantees AppKit cannot dispatch notifications to a deallocated delegate.

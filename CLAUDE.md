@@ -22,3 +22,7 @@ Issue 与 spec 以 markdown 文件存放在本仓库 `.scratch/<feature>/` 下�
 ### Domain docs
 
 Single-context：根目录 `GLOSSARY.md` + `docs/adr/`。See `docs/agents/domain.md`.
+
+### Xcode tooling
+
+Apple 平台（iOS / macOS）Xcode Skills 分档适配、Xcode CLI 与 `xcrun mcpbridge` 接入规范。See `docs/agents/xcode-tooling.md`.

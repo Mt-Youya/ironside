@@ -66,6 +66,55 @@ impl DesktopApp {
         let scale = f64::from(self.scale_factor);
         Point::new((px / scale) as f32, (py / scale) as f32)
     }
+
+    /// Returns the logical bounding rectangle of the focused editable widget for IME positioning.
+    /// Walks up to the nearest semantic ancestor so non-editable buttons, checkboxes, and list
+    /// items never spuriously trigger a mobile soft keyboard.
+    pub fn ime_cursor_area(&self) -> Option<ironside_core::geometry::Rect<f32>> {
+        use ironside_core::semantic::SemanticRole as Role;
+        let id = self.runtime.focused_widget()?;
+        let mut cur = Some(id);
+        let mut role = None;
+        while let Some(wid) = cur {
+            let Some(w) = self.runtime.get_widget(wid) else {
+                break;
+            };
+            if let Some(sem) = w.semantics() {
+                role = Some(sem.role);
+                break;
+            }
+            cur = w.parent();
+        }
+        let editable = match role {
+            Some(Role::TextInput | Role::TextArea | Role::Combobox) => true,
+            Some(_) => false,
+            None => self
+                .runtime
+                .widget_tree()
+                .is_some_and(|tree| subtree_has_text_edit_cue(tree, id)),
+        };
+        editable
+            .then(|| self.layout.geometry(id).map(|g| g.rect))
+            .flatten()
+    }
+}
+
+fn subtree_has_text_edit_cue(
+    tree: &ironside_core::widget::WidgetTree,
+    id: ironside_core::types::WidgetId,
+) -> bool {
+    let Some(widget) = tree.get(id) else {
+        return false;
+    };
+    if widget.style().is_some_and(|s| {
+        s.cursor == Some(ironside_core::style::CursorShape::Text) || s.caret_shape.is_some()
+    }) {
+        return true;
+    }
+    widget
+        .children()
+        .iter()
+        .any(|&child| subtree_has_text_edit_cue(tree, child))
 }
 
 pub(super) fn sanitize_scale(scale: f32) -> f32 {

@@ -39,7 +39,7 @@ pub use lifecycle::{
     ironside_app_detach_surface, ironside_app_on_background, ironside_app_render_frame,
     ironside_app_resize, ironside_app_resume_headless, ironside_app_resume_native_surface,
     ironside_app_state, ironside_app_sync_if_dirty, ironside_app_sync_kernel,
-    register_default_mobile_app_factory, register_mobile_app_factory,
+    ironside_register_font_bytes, register_default_mobile_app_factory, register_mobile_app_factory,
 };
 
 /// Opaque UI-thread-affine handle exposed to iOS/Swift, Android JNI, HarmonyOS N-API, and C hosts.

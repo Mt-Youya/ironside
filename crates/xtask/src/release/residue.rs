@@ -2,8 +2,11 @@
 //! present as symbols/strings when the `debug` feature is disabled (ADR-0019 §2).
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
+
+use super::web_guard::line_references_crate;
 
 /// Forbidden debug-runtime symbols and environment markers that must not leak into release builds.
 pub(crate) const FORBIDDEN_DEBUG_MARKERS: &[&str] = &[
@@ -31,7 +34,7 @@ impl ResidueCheckReport {
 pub(crate) fn find_debug_in_cargo_tree(tree_output: &str) -> Vec<String> {
     tree_output
         .lines()
-        .filter(|line| line.contains("ironside-debug"))
+        .filter(|line| line_references_crate(line, "ironside-debug"))
         .map(|line| line.trim().to_string())
         .collect()
 }
@@ -48,22 +51,48 @@ pub(crate) fn scan_bytes_for_debug_residue(bytes: &[u8]) -> Vec<&'static str> {
     hits
 }
 
-/// Scans an on-disk compiled release artifact for any forbidden `ironside-debug` markers.
-#[allow(dead_code)]
+/// Scans an on-disk compiled release artifact in bounded chunks for any forbidden
+/// `ironside-debug` markers without loading large binaries entirely into memory.
 pub(crate) fn verify_binary_no_debug_residue(
     binary_path: &Path,
 ) -> Result<Vec<&'static str>, String> {
-    let bytes = fs::read(binary_path)
+    let mut file = fs::File::open(binary_path)
         .map_err(|e| format!("读取 release 产物 `{}` 失败: {e}", binary_path.display()))?;
-    let hits = scan_bytes_for_debug_residue(&bytes);
-    if !hits.is_empty() {
-        return Err(format!(
-            "release 产物 `{}` 检测到调试残留符号/字符串: {:?}",
-            binary_path.display(),
-            hits
-        ));
+    let max_marker_len = FORBIDDEN_DEBUG_MARKERS
+        .iter()
+        .map(|m| m.len())
+        .max()
+        .unwrap_or(0);
+    let overlap = max_marker_len.saturating_sub(1);
+    const CHUNK_SIZE: usize = 1024 * 1024;
+    let mut buf = vec![0u8; overlap + CHUNK_SIZE];
+    let mut carry = 0usize;
+
+    loop {
+        let read = file
+            .read(&mut buf[carry..])
+            .map_err(|e| format!("读取 release 产物 `{}` 失败: {e}", binary_path.display()))?;
+        if read == 0 {
+            break;
+        }
+        let valid_len = carry + read;
+        let hits = scan_bytes_for_debug_residue(&buf[..valid_len]);
+        if !hits.is_empty() {
+            return Err(format!(
+                "release 产物 `{}` 检测到调试残留符号/字符串: {:?}",
+                binary_path.display(),
+                hits
+            ));
+        }
+        if overlap > 0 {
+            let keep = valid_len.min(overlap);
+            let start = valid_len - keep;
+            buf.copy_within(start..valid_len, 0);
+            carry = keep;
+        }
     }
-    Ok(hits)
+
+    Ok(Vec::new())
 }
 
 /// Verifies via `cargo tree --edges normal` that `package` does not link `ironside-debug`
@@ -108,92 +137,7 @@ pub(crate) fn verify_package_no_debug_dep(
     Ok(report)
 }
 
-/// Forbidden web-browser / DOM crates that must never enter native production dependency trees (ADR-0024).
-pub(crate) const FORBIDDEN_WEB_DOM_CRATES: &[&str] = &["web-sys", "wasm-bindgen", "js-sys"];
-
-/// Scans `cargo tree` output lines and returns every line referencing any crate in `forbidden`.
-pub(crate) fn find_forbidden_crates_in_cargo_tree(
-    tree_output: &str,
-    forbidden: &[&str],
-) -> Vec<String> {
-    tree_output
-        .lines()
-        .filter(|line| {
-            forbidden
-                .iter()
-                .any(|name| line.contains(&format!("{name} v")) || line.trim().starts_with(name))
-        })
-        .map(|line| line.trim().to_string())
-        .collect()
-}
-
-fn run_cargo_tree_check(
-    root: &Path,
-    label: &str,
-    extra_args: &[&str],
-    forbidden: &[&str],
-) -> Result<(), String> {
-    let mut args = vec!["tree"];
-    args.extend_from_slice(extra_args);
-    args.extend_from_slice(&["--edges", "normal", "--no-dedupe", "--locked"]);
-
-    let output = Command::new("cargo")
-        .args(&args)
-        .current_dir(root)
-        .output()
-        .map_err(|e| format!("执行 `cargo tree` ({label}) 失败: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("`cargo tree` ({label}) 失败: {stderr}"));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let hits = find_forbidden_crates_in_cargo_tree(&stdout, forbidden);
-    if !hits.is_empty() {
-        return Err(format!(
-            "{label} 检测到禁止的依赖残留 ({forbidden:?}): {hits:?}"
-        ));
-    }
-    Ok(())
-}
-
-/// Verifies ADR-0024 native six-platform boundary:
-/// - Native desktop production build (`ironside-ui`) has zero Web/DOM crates (`web-sys`/`wasm-bindgen`/`js-sys`).
-/// - Mobile minimal builds (`ironside-ui --no-default-features --features bitmap` and
-///   `ironside-platform --no-default-features`) have zero Web/DOM crates and zero `winit`.
-pub(crate) fn verify_native_production_zero_web_dom(root: &Path) -> Result<(), String> {
-    run_cargo_tree_check(
-        root,
-        "原生桌面生产构建 (ironside-ui)",
-        &["-p", "ironside-ui"],
-        FORBIDDEN_WEB_DOM_CRATES,
-    )?;
-
-    const MOBILE_FORBIDDEN: &[&str] = &["web-sys", "wasm-bindgen", "js-sys", "winit"];
-    run_cargo_tree_check(
-        root,
-        "移动端最小构建 (ironside-ui --no-default-features --features bitmap)",
-        &[
-            "-p",
-            "ironside-ui",
-            "--no-default-features",
-            "--features",
-            "bitmap",
-        ],
-        MOBILE_FORBIDDEN,
-    )?;
-    run_cargo_tree_check(
-        root,
-        "移动端平台最小构建 (ironside-platform --no-default-features)",
-        &["-p", "ironside-platform", "--no-default-features"],
-        MOBILE_FORBIDDEN,
-    )?;
-    Ok(())
-}
-
-/// Checks all default-release library crates to ensure `ironside-debug` is never linked by default,
-/// and enforces ADR-0024 zero Web DOM / mobile zero-`winit` dependency boundaries.
+/// Checks all default-release library crates to ensure `ironside-debug` is never linked by default.
 pub(crate) fn verify_workspace_release_residue(root: &Path) -> Result<(), String> {
     const RELEASE_PACKAGES: &[&str] = &[
         "ironside-reactivity",
@@ -206,6 +150,5 @@ pub(crate) fn verify_workspace_release_residue(root: &Path) -> Result<(), String
     for pkg in RELEASE_PACKAGES {
         verify_package_no_debug_dep(root, pkg)?;
     }
-    verify_native_production_zero_web_dom(root)?;
     Ok(())
 }

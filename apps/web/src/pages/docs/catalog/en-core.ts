@@ -89,48 +89,49 @@ fn main() {
     group: "core-architecture",
     order: 2,
     tag: "02 // WORKSPACE",
-    title: "Five-Layer 12-Crate Architecture",
+    title: "Five-Layer 16-Crate Architecture",
     summary:
-      "Twelve framework crates organized by functional domain with strict five-layer unidirectional dependencies and zero lateral Layer 4 coupling.",
+      "Sixteen workspace crates across five strict unidirectional layers targeting six native OS platforms plus Terminal and Headless, with zero production Web browser runtime.",
     sections: [
       {
         id: "layer-model",
         heading: "Unidirectional dependency layers",
         paragraphs: [
-          "Every crate in crates/* belongs to one of five strict layers defined by ADR-013 and ADR-014. Lower layers depend solely on upper layers, and Layer 4 platform, backend, plugin and protocol crates maintain zero lateral dependencies.",
+          "Every crate in crates/* belongs to one of five strict layers defined by ADR-013, ADR-014, ADR-019, ADR-020 and ADR-024. Lower layers depend solely on upper layers, and Layer 4 crates maintain zero lateral dependencies (only ironside-widget -> ironside-widget-macros is exempt per ADR-015).",
+          "Production GUI targets are strictly six native OS platforms (Windows, macOS, Linux, Android, iOS, HarmonyOS) plus Terminal TUI and Headless CLI/MCP. Production Web browser delivery is explicitly unsupported: browser wasm-debug-host is opt-in dev debug only, and any future web-like declarative syntax lowers AOT at compile time to Native Atom native binaries (ADR-024 & ADR-026).",
         ],
         table: {
           headers: ["Layer", "Crates", "Responsibilities", "Published"],
           rows: [
             [
               "Layer 1",
-              "ironside-reactivity",
-              "Zero-dependency Signal, ReadSignal, WriteSignal and Observer kernel",
-              "Yes (1/1)",
+              "ironside-reactivity, ironside-debug",
+              "Zero-dependency Signal/Scope/Memo/Effect reactive kernel and zero-residue Debug Event primitives",
+              "Yes (2/2)",
             ],
             [
               "Layer 2",
               "ironside-core",
-              "Pure types, geometry, style, unified Semantic Tree (8 families), Actor/Action/Revision/EditLease/Capability/Approval contracts, RenderScene, Renderer trait, a11y projection",
+              "Pure types, geometry, style, CLDR i18n, unified Semantic Tree (8 families), Actor/Action/Revision/EditLease/Capability/Approval contracts, RenderScene, Renderer trait, a11y projection",
               "Yes (1/1)",
             ],
             [
               "Layer 3",
               "ironside-kernel, ironside-engine",
-              "Sans-I/O headless Agent Kernel (ironside-kernel) + reactive UI runtime, Taffy layout, Hit Test, SceneBuilder and memory_renderer (ironside-engine)",
+              "Sans-I/O headless Agent Kernel (ironside-kernel) + reactive UI runtime, retained state, Taffy layout, Hit Test, SceneBuilder and memory_renderer (ironside-engine)",
               "Yes (2/2)",
             ],
             [
               "Layer 4",
               "ironside-platform, render-gpu, render-terminal, widget, widget-macros, plugins, protocol",
-              "Window & Native View Island, wgpu + cosmic-text, crossterm CellBuffer, standard controls & semantic_surface, declarative proc-macros, unified Capability plugin runtime, and JSON Schema 2020-12 / MCP / CLI protocol adapters",
+              "Optional winit-host & zero-subprocess OS services, wgpu + cosmic-text, crossterm CellBuffer, standard controls & semantic_surface, declarative proc-macros, Wasmtime Capability plugin runtime, and JSON Schema 2020-12 / MCP 2026-07-28 / CLI adapters",
               "6 of 7",
             ],
             [
               "Layer 5",
-              "ironside-ui",
-              "DesktopHost, mobile AppController, and TodoKernelApp multi-surface examples",
-              "No (0/1)",
+              "ironside-ui, ironside-devtools, ironside-cli, ironside-xtask",
+              "DesktopHost & 46-symbol mobile AppController facade (ironside-ui), Inspector/Perfetto/time-travel (ironside-devtools), unified `is` CLI & `is mcp` (ironside-cli), and zero-dependency release/packaging gate CLI (ironside-xtask)",
+              "2 of 4",
             ],
           ],
         },
