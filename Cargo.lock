@@ -2558,6 +2558,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironside-render-software"
+version = "0.6.0"
+dependencies = [
+ "cosmic-text",
+ "ironside-core",
+ "ironside-debug",
+ "ironside-engine",
+ "svgtypes",
+ "tiny-skia",
+]
+
+[[package]]
 name = "ironside-render-terminal"
 version = "0.6.0"
 dependencies = [
@@ -2584,6 +2596,7 @@ dependencies = [
  "ironside-protocol",
  "ironside-reactivity",
  "ironside-render-gpu",
+ "ironside-render-software",
  "ironside-render-terminal",
  "ironside-widget",
  "muda",

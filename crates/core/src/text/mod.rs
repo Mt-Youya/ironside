@@ -1,13 +1,20 @@
 //! Text styling, metrics, and UTF-8/grapheme-aware editable text buffer.
 
+mod bidi;
 mod boundaries;
 mod editor;
+mod model;
 #[cfg(test)]
 mod tests;
 
 use crate::style::{Color, FontWeight};
 
+pub use bidi::{
+    TextDirection, VisualRun, base_direction, is_strong_ltr, is_strong_rtl, layout_bidi_line,
+    logical_to_visual_x, selection_visual_spans, visual_x_to_logical,
+};
 pub use editor::TextEditor;
+pub use model::{DEFAULT_UNDO_COALESCE_WINDOW_MS, TextEditorModel, TextLeaseConflict};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextStyle {

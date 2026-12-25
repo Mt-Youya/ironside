@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::native_control::NativeControlEvent;
 use crate::types::WidgetId;
 
 use super::overlay::DismissReason;
@@ -26,6 +27,8 @@ pub enum Event {
     Focus(FocusEvent),
     Dismiss(DismissEvent),
     Window(WindowEvent),
+    /// Inbound event emitted by a `.native()` OS control back to its owning Rust widget (ADR-0041).
+    NativeControl(NativeControlEvent),
 }
 
 impl Event {
@@ -42,6 +45,7 @@ impl Event {
             Event::Focus(e) => Some(e.widget_id),
             Event::Dismiss(e) => Some(e.widget_id),
             Event::Window(_) => None,
+            Event::NativeControl(e) => Some(e.widget_id()),
         }
     }
 }

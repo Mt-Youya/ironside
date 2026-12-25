@@ -28,6 +28,7 @@ ironside-engine = { path = "crates/engine", version = "0.6.0" }
 # Layer 4: Platform host, rendering backends, widget library, plugins & external protocol adapters (zero lateral dependencies; ADR-0015 exempts widget -> widget-macros)
 ironside-platform = { path = "crates/platform", version = "0.6.0" }
 ironside-render-gpu = { path = "crates/render-gpu", version = "0.6.0" }
+ironside-render-software = { path = "crates/render-software", version = "0.6.0" }
 ironside-render-terminal = { path = "crates/render-terminal", version = "0.6.0" }
 ironside-widget = { path = "crates/widget", version = "0.6.0" }
 ironside-widget-macros = { path = "crates/widget-macros", version = "0.6.0" }
