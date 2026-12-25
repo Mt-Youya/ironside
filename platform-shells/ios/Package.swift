@@ -19,7 +19,18 @@ let package = Package(
             dependencies: ["CIronsideBridge"],
             path: ".",
             exclude: ["README.md", "IronsideBridge.h", "Package.swift", "App", "project.yml", "build", "IronsideDemoApp.xcodeproj"],
-            sources: ["IronsideViewController.swift", "IronsideAccessibility.swift"]
+            sources: [
+                "Generated/IronsideControlPlane.swift",
+                "IronsideMetalView.swift",
+                "IronsideKeyboardInsetAnimator.swift",
+                "IronsideSystemCapabilities.swift",
+                "IronsideTextInputBridge.swift",
+                "IronsidePlatformViewDtos.swift",
+                "IronsidePlatformViewHost.swift",
+                "IronsideGlassTabBar.swift",
+                "IronsideAccessibility.swift",
+                "IronsideViewController.swift",
+            ]
         )
     ]
 )

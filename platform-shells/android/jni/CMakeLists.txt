@@ -17,11 +17,19 @@ set_target_properties(
     PROPERTIES IMPORTED_LOCATION "${IRONSIDE_UI_LIB}"
 )
 
-add_library(ironside_jni SHARED ironside_jni.c)
+# Layer A hot-path JNI + auto-generated Layer B control-plane JNI (`xtask bindgen`, ADR-0030)
+add_library(
+    ironside_jni
+    SHARED
+        ironside_jni.c
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ironside-shell/src/main/cpp/ironside_control_jni_gen.c"
+)
 
 target_include_directories(
     ironside_jni
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../ios"
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ironside-shell/src/main/cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../ios"
 )
 
 target_compile_options(

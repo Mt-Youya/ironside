@@ -1,0 +1,9 @@
+{
+  "app": {
+    "bundleName": "ai.yundu.ironside.demo",
+    "vendor": "yundu",
+    "versionCode": 600,
+    "versionName": "0.6.0",
+    "label": "$string:app_name"
+  }
+}

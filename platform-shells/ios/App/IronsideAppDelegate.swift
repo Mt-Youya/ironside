@@ -36,7 +36,7 @@ final class IronsideSceneDelegate: UIResponder, UIWindowSceneDelegate {
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = IronsideViewController()
+        window.rootViewController = IronsideViewController(registeredAppName: "daypulse")
         window.makeKeyAndVisible()
         self.window = window
     }

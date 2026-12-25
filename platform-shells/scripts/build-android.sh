@@ -179,9 +179,9 @@ if [[ -z "$GRADLE_BIN" ]]; then
   exit 1
 fi
 
-GRADLE_TASKS=("$GRADLE_TASK")
+GRADLE_TASKS=(":app:$GRADLE_TASK")
 if [[ "$BUILD_AAR" -eq 1 ]]; then
-  GRADLE_TASKS+=("bundleReleaseAar")
+  GRADLE_TASKS+=(":ironside-shell:assembleRelease")
 fi
 
 echo "==> Running Gradle ($GRADLE_BIN ${GRADLE_TASKS[*]}) in $ANDROID_DIR ..."

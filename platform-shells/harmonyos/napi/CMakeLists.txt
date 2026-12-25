@@ -5,7 +5,6 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
-# Prebuilt Rust library produced for HarmonyOS (e.g. aarch64-unknown-linux-ohos -> arm64-v8a)
 set(IRONSIDE_UI_LIB
     "${CMAKE_CURRENT_SOURCE_DIR}/../libs/${OHOS_ARCH}/libironside_ui.so"
     CACHE FILEPATH "Path to prebuilt libironside_ui.so for OHOS_ARCH"
@@ -17,11 +16,18 @@ set_target_properties(
     PROPERTIES IMPORTED_LOCATION "${IRONSIDE_UI_LIB}"
 )
 
-add_library(ironside_napi SHARED ironside_napi.c)
+add_library(
+    ironside_napi
+    SHARED
+        ironside_napi.c
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ironside/src/main/cpp/ironside_control_napi_gen.c"
+)
 
 target_include_directories(
     ironside_napi
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../ios"
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ironside/src/main/cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../ios"
 )
 
 target_compile_options(

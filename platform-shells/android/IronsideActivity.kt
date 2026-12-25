@@ -624,14 +624,87 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
         }
     }
 
-    private external fun nativeCreateDefaultRegistered(): Long
-    private external fun nativeCreateRegistered(name: String): Long
-    private external fun nativeCreateTodoKernel(): Long
+    // Layer B control-plane methods delegate to auto-generated `IronsideControlPlaneNative`
+    // (`cargo run -p ironside-xtask -- bindgen`, ADR-0030; zero handwritten control-plane JNI).
+    private fun nativeCreateDefaultRegistered(): Long =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeCreateDefaultRegistered()
+
+    private fun nativeCreateRegistered(name: String): Long =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeCreateRegistered(name)
+
+    private fun nativeCreateTodoKernel(): Long =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeCreateTodoKernel()
+
+    private fun nativeTriggerHaptic(handle: Long, kindCode: Int): Int =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeTriggerHaptic(handle, kindCode)
+
+    private fun nativeOnImePreedit(handle: Long, text: String, cursorStart: Int, cursorEnd: Int): Int =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeOnImePreedit(
+            handle, text, cursorStart, cursorEnd
+        )
+
+    private fun nativeOnTextInput(handle: Long, text: String): Int =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeTextInput(handle, text)
+
+    private fun nativeOnBackspace(handle: Long): Int =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeBackspace(handle)
+
+    private fun nativeOnSubmit(handle: Long): Int =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeSubmit(handle)
+
+    private fun nativeOnKeySpecial(handle: Long, keyCode: Int): Int =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeOnKeySpecial(handle, keyCode)
+
+    private fun nativeImeCaretRect(handle: Long): FloatArray? =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeImeCaretRect(handle)
+
+    private fun nativeImeTextContextJson(
+        handle: Long,
+        maxBeforeChars: Int,
+        maxAfterChars: Int,
+    ): String? =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeImeTextContext(
+            handle, maxBeforeChars, maxAfterChars
+        )
+
+    private fun nativeSetSystemColorScheme(handle: Long, isDark: Boolean): Int {
+        window?.decorView?.setBackgroundColor(
+            if (isDark) 0xFF12161E.toInt() else 0xFFF5F7FA.toInt()
+        )
+        return ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeSetSystemColorScheme(
+            handle, isDark
+        )
+    }
+
+    private fun nativeRevision(handle: Long): Long =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeRevision(handle)
+
+    private fun nativePendingApprovalsJson(handle: Long): String? =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativePendingApprovals(handle)
+
+    private fun nativeDecideApproval(
+        handle: Long,
+        approvalId: Long,
+        approve: Boolean,
+        reason: String
+    ): Int =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeDecideApproval(
+            handle, approvalId, approve, reason
+        )
+
+    private fun nativeExportA11ySnapshotJson(handle: Long): String? =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeExportA11ySnapshot(handle)
+
+    private fun nativeDispatchA11yActionJson(handle: Long, actionJson: String): Int =
+        ai.yundu.ironside.generated.IronsideControlPlaneNative.nativeDispatchA11yActionJson(
+            handle, actionJson
+        )
+
+    // Layer A hot-path zero-allocation C-ABI JNI entries (`platform-shells/android/jni/ironside_jni.c`)
     private external fun nativeRegisterRedrawCallback(handle: Long, activity: IronsideActivity)
     private external fun nativeClearRedrawCallback(handle: Long)
     private external fun nativeRegisterHapticCallback(handle: Long, activity: IronsideActivity)
     private external fun nativeClearHapticCallback(handle: Long)
-    private external fun nativeTriggerHaptic(handle: Long, kindCode: Int): Int
     private external fun nativeAttachSurface(handle: Long, surface: Surface, w: Int, h: Int, scale: Float): Int
     private external fun nativeResize(handle: Long, w: Int, h: Int, scale: Float)
     private external fun nativeOnTouch(handle: Long, actionMasked: Int, x: Float, y: Float): Int
@@ -644,17 +717,6 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
         y: Float,
         timestampMs: Long
     ): Int
-    private external fun nativeOnImePreedit(handle: Long, text: String, cursorStart: Int, cursorEnd: Int): Int
-    private external fun nativeOnTextInput(handle: Long, text: String): Int
-    private external fun nativeOnBackspace(handle: Long): Int
-    private external fun nativeOnSubmit(handle: Long): Int
-    private external fun nativeOnKeySpecial(handle: Long, keyCode: Int): Int
-    private external fun nativeImeCaretRect(handle: Long): FloatArray?
-    private external fun nativeImeTextContextJson(
-        handle: Long,
-        maxBeforeChars: Int,
-        maxAfterChars: Int,
-    ): String?
     private external fun nativeSetSafeAreaInsets(
         handle: Long,
         top: Float,
@@ -664,17 +726,11 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
     ): Int
     private external fun nativeSetSoftKeyboardHeight(handle: Long, logicalHeight: Float): Float
     private external fun nativeSoftKeyboardVisible(handle: Long): Boolean
-    private external fun nativeSetSystemColorScheme(handle: Long, isDark: Boolean): Int
     private external fun nativeAdvanceTime(handle: Long, nowMs: Long): Int
     private external fun nativeNextDeadlineMs(handle: Long): Long
     private external fun nativeOrientation(handle: Long): Int
     private external fun nativeOverscrollY(handle: Long): Float
     private external fun nativeSyncAndRender(handle: Long): Int
-    private external fun nativeRevision(handle: Long): Long
-    private external fun nativePendingApprovalsJson(handle: Long): String?
-    private external fun nativeDecideApproval(handle: Long, approvalId: Long, approve: Boolean, reason: String): Int
-    private external fun nativeExportA11ySnapshotJson(handle: Long): String?
-    private external fun nativeDispatchA11yActionJson(handle: Long, actionJson: String): Int
     private external fun nativeOnBackground(handle: Long)
     private external fun nativeDestroy(handle: Long)
 

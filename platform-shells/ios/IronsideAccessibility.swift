@@ -4,129 +4,10 @@ import UIKit
 import CIronsideBridge
 #endif
 
-// MARK: - Accessibility Snapshot & Action DTOs (matching ironside_core::a11y)
-
-struct A11yRectDto: Codable {
-    let x: Float
-    let y: Float
-    let width: Float
-    let height: Float
-
-    var cgRect: CGRect {
-        CGRect(
-            x: CGFloat(x),
-            y: CGFloat(y),
-            width: CGFloat(max(0.0, width)),
-            height: CGFloat(max(0.0, height))
-        )
-    }
-}
-
-struct A11yStateDto: Codable {
-    let selected: Bool?
-    let pressed: Bool?
-    let checked: Bool?
-    let disabled: Bool?
-    let expanded: Bool?
-    let focused: Bool?
-    let modal: Bool?
-    let readonly: Bool?
-    let busy: Bool?
-    let liveRegion: String?
-    let headingLevel: UInt8?
-
-    enum CodingKeys: String, CodingKey {
-        case selected
-        case pressed
-        case checked
-        case disabled
-        case expanded
-        case focused
-        case modal
-        case readonly
-        case busy
-        case liveRegion = "live_region"
-        case headingLevel = "heading_level"
-    }
-}
-
-struct A11yNodeDto: Codable {
-    let id: UInt64
-    let semanticKey: String?
-    let role: String
-    let label: String?
-    let value: String?
-    let description: String?
-    let state: A11yStateDto
-    let children: [UInt64]?
-    let bounds: A11yRectDto
-    let supportedActions: [String]?
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case semanticKey = "semantic_key"
-        case role
-        case label
-        case value
-        case description
-        case state
-        case children
-        case bounds
-        case supportedActions = "supported_actions"
-    }
-}
-
-struct A11ySnapshotDto: Codable {
-    let revision: UInt64
-    let scaleFactor: Float
-    let rootId: UInt64?
-    let focusId: UInt64?
-    let nodes: [A11yNodeDto]
-
-    enum CodingKeys: String, CodingKey {
-        case revision
-        case scaleFactor = "scale_factor"
-        case rootId = "root_id"
-        case focusId = "focus_id"
-        case nodes
-    }
-}
-
-enum A11yActionPayloadDto: Encodable {
-    case text(String)
-    case numeric(Double)
-
-    enum CodingKeys: String, CodingKey {
-        case kind
-        case value
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        switch self {
-        case .text(let value):
-            try container.encode("text", forKey: .kind)
-            try container.encode(value, forKey: .value)
-        case .numeric(let value):
-            try container.encode("numeric", forKey: .kind)
-            try container.encode(value, forKey: .value)
-        }
-    }
-}
-
-struct A11yActionRequestDto: Encodable {
-    let targetId: UInt64?
-    let targetKey: String?
-    let action: String
-    let payload: A11yActionPayloadDto?
-
-    enum CodingKeys: String, CodingKey {
-        case targetId = "target_id"
-        case targetKey = "target_key"
-        case action
-        case payload
-    }
-}
+// All Layer B A11y DTO types (`A11yRectDto`, `A11yStateDto`, `A11yNodeDto`, `A11ySnapshotDto`,
+// `A11yActionPayloadDto`, `A11yActionRequestDto`, including `A11yRectDto.cgRect`) are generated
+// from the single Rust source of truth in `Generated/IronsideControlPlane.swift` via
+// `cargo run -p ironside-xtask -- bindgen`.
 
 // MARK: - Live UIAccessibilityElement Wrapper
 
@@ -220,7 +101,7 @@ final class IronsideAccessibilityElement: UIAccessibilityElement {
         case "dialog", "alert_dialog", "alert":
             traits.insert(.summaryElement)
         default:
-            if (node.supportedActions ?? []).contains("click") {
+            if node.supportedActions.contains("click") {
                 traits.insert(.button)
             }
         }
@@ -324,7 +205,7 @@ final class IronsideAccessibilityBridge {
             if shouldExposeElement(node) {
                 ordered.append(node)
             }
-            for childId in node.children ?? [] {
+            for childId in node.children {
                 visit(childId)
             }
         }
@@ -348,8 +229,8 @@ final class IronsideAccessibilityBridge {
         let hasContent = !(node.label?.isEmpty ?? true)
             || !(node.value?.isEmpty ?? true)
             || !(node.description?.isEmpty ?? true)
-        let hasActions = !(node.supportedActions?.isEmpty ?? true)
-        let hasChildren = !(node.children?.isEmpty ?? true)
+        let hasActions = !node.supportedActions.isEmpty
+        let hasChildren = !node.children.isEmpty
 
         let containerRoles: Set<String> = [
             "window", "region", "group", "list", "form", "main", "navigation",

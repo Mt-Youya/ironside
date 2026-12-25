@@ -68,10 +68,13 @@ elif ! command -v python3 >/dev/null 2>&1; then
   report_fail "python3 is required for C header <-> Rust FFI prototype & call-site arity check"
 else
   if ABI_REPORT="$(python3 - "$HEADER_FILE" "$FFI_DIR" \
+    "platform-shells/ios/Generated/IronsideControlPlane.swift" \
     "platform-shells/ios/IronsideViewController.swift" \
     "platform-shells/ios/IronsideAccessibility.swift" \
     "platform-shells/android/jni/ironside_jni.c" \
-    "platform-shells/harmonyos/napi/ironside_napi.c" <<'PYEOF'
+    "platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c" \
+    "platform-shells/harmonyos/napi/ironside_napi.c" \
+    "platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c" <<'PYEOF'
 import pathlib
 import re
 import sys
@@ -181,6 +184,8 @@ def parse_c_header(path: pathlib.Path):
         if not line.lstrip().startswith("#") and 'extern "C"' not in line
     ]
     cleaned = "\n".join(lines)
+    # Strip header-only bounds-safety macros (e.g. IRONSIDE_COUNTED_BY(len)) before prototype parsing.
+    cleaned = re.sub(r"\bIRONSIDE_COUNTED_BY\s*\([^)]*\)", "", cleaned)
     pattern = re.compile(
         r"([A-Za-z_][A-Za-z0-9_\s\*]*?)\b(ironside_[a-z0-9_]+)\s*\(([^)]*)\)\s*;",
         re.S,
@@ -408,14 +413,21 @@ for required in \
   platform-shells/README.md \
   platform-shells/scripts/build-ios.sh \
   platform-shells/scripts/build-android.sh \
+  platform-shells/scripts/build-harmonyos.sh \
   platform-shells/ios/IronsideBridge.h \
+  platform-shells/ios/Generated/IronsideControlPlane.swift \
   platform-shells/ios/IronsideAccessibility.swift \
   platform-shells/ios/IronsideViewController.swift \
   platform-shells/ios/Package.swift \
   platform-shells/ios/README.md \
+  platform-shells/android/settings.gradle.kts \
   platform-shells/android/IronsideActivity.kt \
   platform-shells/android/IronsideAccessibilityProvider.kt \
   platform-shells/android/build.gradle.kts \
+  platform-shells/android/app/build.gradle.kts \
+  platform-shells/android/ironside-shell/build.gradle.kts \
+  platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/generated/IronsideControlPlane.kt \
+  platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c \
   platform-shells/android/AndroidManifest.xml \
   platform-shells/android/jni/ironside_jni.c \
   platform-shells/android/jni/CMakeLists.txt \
@@ -423,6 +435,11 @@ for required in \
   platform-shells/harmonyos/IronsidePage.ets \
   platform-shells/harmonyos/oh-package.json5 \
   platform-shells/harmonyos/build-profile.json5 \
+  platform-shells/harmonyos/AppScope/app.json5 \
+  platform-shells/harmonyos/entry/build-profile.json5 \
+  platform-shells/harmonyos/ironside/build-profile.json5 \
+  platform-shells/harmonyos/ironside/src/main/ets/generated/IronsideControlPlane.ets \
+  platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c \
   platform-shells/harmonyos/napi/ironside_napi.c \
   platform-shells/harmonyos/napi/CMakeLists.txt \
   platform-shells/harmonyos/README.md; do
@@ -438,6 +455,7 @@ fi
 # 7. Shell build script syntax check (`bash -n`)
 if bash -n platform-shells/scripts/build-ios.sh \
   && bash -n platform-shells/scripts/build-android.sh \
+  && bash -n platform-shells/scripts/build-harmonyos.sh \
   && bash -n platform-shells/scripts/check-mobile-env.sh; then
   report_pass "Mobile build & check scripts syntax verified (bash -n)"
 else
@@ -528,9 +546,10 @@ EOF
       -sdk "$IOS_SDK_PATH" \
       -module-cache-path "$SWIFT_TMP/module-cache" \
       -I "$SWIFT_TMP/headers" \
+      platform-shells/ios/Generated/IronsideControlPlane.swift \
       platform-shells/ios/IronsideViewController.swift \
       platform-shells/ios/IronsideAccessibility.swift >/dev/null 2>&1; then
-      report_pass "iOS Swift SDK typecheck (IronsideViewController + IronsideAccessibility against iphoneos SDK)"
+      report_pass "iOS Swift SDK typecheck (Generated/IronsideControlPlane + IronsideViewController + IronsideAccessibility against iphoneos SDK)"
     else
       report_fail "iOS Swift SDK typecheck failed"
     fi

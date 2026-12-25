@@ -11,6 +11,14 @@
 		A10000020000000000000002 /* IronsideViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000020000000000000002 /* IronsideViewController.swift */; };
 		A10000030000000000000003 /* IronsideAccessibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000030000000000000003 /* IronsideAccessibility.swift */; };
 		A10000040000000000000004 /* build/IronsideCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10000040000000000000004 /* build/IronsideCore.xcframework */; };
+		A10000050000000000000005 /* Generated/IronsideControlPlane.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000090000000000000009 /* Generated/IronsideControlPlane.swift */; };
+		A10000060000000000000006 /* IronsideMetalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000100000000000000010 /* IronsideMetalView.swift */; };
+		A10000070000000000000007 /* IronsideKeyboardInsetAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000110000000000000011 /* IronsideKeyboardInsetAnimator.swift */; };
+		A10000080000000000000008 /* IronsideSystemCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000120000000000000012 /* IronsideSystemCapabilities.swift */; };
+		A10000090000000000000009 /* IronsideTextInputBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000130000000000000013 /* IronsideTextInputBridge.swift */; };
+		A10000100000000000000010 /* IronsidePlatformViewDtos.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000140000000000000014 /* IronsidePlatformViewDtos.swift */; };
+		A10000110000000000000011 /* IronsidePlatformViewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000150000000000000015 /* IronsidePlatformViewHost.swift */; };
+		A10000120000000000000012 /* IronsideGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000160000000000000016 /* IronsideGlassTabBar.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -22,6 +30,14 @@
 		B10000060000000000000006 /* App/Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = App/Info.plist; sourceTree = "<group>"; };
 		B10000070000000000000007 /* IronsideDemoApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = IronsideDemoApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000080000000000000008 /* LocalSigning.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = LocalSigning.xcconfig; sourceTree = "<group>"; };
+		B10000090000000000000009 /* Generated/IronsideControlPlane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Generated/IronsideControlPlane.swift; sourceTree = "<group>"; };
+		B10000100000000000000010 /* IronsideMetalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideMetalView.swift; sourceTree = "<group>"; };
+		B10000110000000000000011 /* IronsideKeyboardInsetAnimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideKeyboardInsetAnimator.swift; sourceTree = "<group>"; };
+		B10000120000000000000012 /* IronsideSystemCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideSystemCapabilities.swift; sourceTree = "<group>"; };
+		B10000130000000000000013 /* IronsideTextInputBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideTextInputBridge.swift; sourceTree = "<group>"; };
+		B10000140000000000000014 /* IronsidePlatformViewDtos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePlatformViewDtos.swift; sourceTree = "<group>"; };
+		B10000150000000000000015 /* IronsidePlatformViewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePlatformViewHost.swift; sourceTree = "<group>"; };
+		B10000160000000000000016 /* IronsideGlassTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideGlassTabBar.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -36,16 +52,33 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		6ECD7F4A30DE660F00DB7534 /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				B10000080000000000000008 /* LocalSigning.xcconfig */,
+			);
+			name = "Recovered References";
+			sourceTree = "<group>";
+		};
 		D10000010000000000000001 = {
 			isa = PBXGroup;
 			children = (
 				B10000010000000000000001 /* App/IronsideAppDelegate.swift */,
 				B10000020000000000000002 /* IronsideViewController.swift */,
 				B10000030000000000000003 /* IronsideAccessibility.swift */,
+				B10000090000000000000009 /* Generated/IronsideControlPlane.swift */,
+				B10000100000000000000010 /* IronsideMetalView.swift */,
+				B10000110000000000000011 /* IronsideKeyboardInsetAnimator.swift */,
+				B10000120000000000000012 /* IronsideSystemCapabilities.swift */,
+				B10000130000000000000013 /* IronsideTextInputBridge.swift */,
+				B10000140000000000000014 /* IronsidePlatformViewDtos.swift */,
+				B10000150000000000000015 /* IronsidePlatformViewHost.swift */,
+				B10000160000000000000016 /* IronsideGlassTabBar.swift */,
 				B10000050000000000000005 /* IronsideBridge.h */,
 				B10000060000000000000006 /* App/Info.plist */,
 				D10000020000000000000002 /* Frameworks */,
 				D10000030000000000000003 /* Products */,
+				6ECD7F4A30DE660F00DB7534 /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -120,6 +153,14 @@
 				A10000010000000000000001 /* App/IronsideAppDelegate.swift in Sources */,
 				A10000020000000000000002 /* IronsideViewController.swift in Sources */,
 				A10000030000000000000003 /* IronsideAccessibility.swift in Sources */,
+				A10000050000000000000005 /* Generated/IronsideControlPlane.swift in Sources */,
+				A10000060000000000000006 /* IronsideMetalView.swift in Sources */,
+				A10000070000000000000007 /* IronsideKeyboardInsetAnimator.swift in Sources */,
+				A10000080000000000000008 /* IronsideSystemCapabilities.swift in Sources */,
+				A10000090000000000000009 /* IronsideTextInputBridge.swift in Sources */,
+				A10000100000000000000010 /* IronsidePlatformViewDtos.swift in Sources */,
+				A10000110000000000000011 /* IronsidePlatformViewHost.swift in Sources */,
+				A10000120000000000000012 /* IronsideGlassTabBar.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
