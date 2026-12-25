@@ -1,3 +1,5 @@
+//! Integration tests for Workstream 3: Desktop OS Native Integrations
+//! (menus, tray configs, desktop notifications, window attention, touch, drop, a11y, native islands).
 
 use ironside_core::component::{
     BuildContext, Component, Event, EventPropagation, OverlaySpec, WidgetNode,
@@ -32,8 +34,5 @@ use ironside_ui::WinitHost;
 
 mod part_1;
 mod part_2;
-
-//! Integration tests for Workstream 3: Desktop OS Native Integrations
-//! (menus, tray configs, desktop notifications, window attention, touch, drop, a11y, native islands).
 
 use std::sync::{Arc, Mutex};

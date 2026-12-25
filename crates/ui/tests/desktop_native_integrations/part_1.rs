@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[test]
 fn desktop_menu_and_tray_specs_capture_nested_entries_and_tooltips() {
     let menu = AppMenuSpec::new()

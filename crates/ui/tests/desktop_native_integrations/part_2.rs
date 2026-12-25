@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn winit_host_trackpad_pinch_and_rotation_gestures_dispatch_scaled_events() {

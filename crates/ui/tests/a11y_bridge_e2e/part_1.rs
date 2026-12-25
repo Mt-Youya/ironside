@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[test]
 fn seam1_all_eight_families_layout_geometry_schema_and_accesskit_integrity() {
     let agent = ActorSelector::Kind {

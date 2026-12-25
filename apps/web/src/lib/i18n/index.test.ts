@@ -42,10 +42,10 @@ describe("i18next JSON namespaces", () => {
     expect(collectShape(resources["zh-CN"].home)).toEqual(collectShape(resources.en.home))
     expect(collectShape(resources["zh-CN"].docs)).toEqual(collectShape(resources.en.docs))
 
-    expect(resources.en.home.crates.items).toHaveLength(16)
-    expect(resources["zh-CN"].home.crates.items).toHaveLength(16)
-    expect(resources.en.home.crates.items.filter((item) => item.published)).toHaveLength(13)
-    expect(resources["zh-CN"].home.crates.items.filter((item) => item.published)).toHaveLength(13)
+    expect(resources.en.home.crates.items).toHaveLength(17)
+    expect(resources["zh-CN"].home.crates.items).toHaveLength(17)
+    expect(resources.en.home.crates.items.filter((item) => item.published)).toHaveLength(14)
+    expect(resources["zh-CN"].home.crates.items.filter((item) => item.published)).toHaveLength(14)
   })
 
   it("stays aligned on v0.6.0 across English and Simplified Chinese bundles", () => {

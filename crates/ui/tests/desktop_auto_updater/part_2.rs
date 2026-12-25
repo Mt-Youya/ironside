@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[test]
 fn e2e_approval_rejection_and_first_boot_failure_rollback_with_audit() {
     let root = temp_dir("rollback-and-reject");

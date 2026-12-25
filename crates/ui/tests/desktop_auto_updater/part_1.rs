@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[test]
 fn e2e_governed_https_upgrade_respects_edit_lease_approval_and_action_log() {
     let root = temp_dir("governed-upgrade");

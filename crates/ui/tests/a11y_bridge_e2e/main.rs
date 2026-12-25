@@ -1,3 +1,7 @@
+//! Offline 3-Seam E2E verification for Phase 3C:
+//! - Seam 1: All 8 semantic families + MediaTrack + VectorGraphic + Approval -> layout geometry + DTO Schema + AccessKit TreeUpdate
+//! - Seam 2: TodoKernelApp focus shift, list head deletion ID stability, and Assertive Approval live announcement
+//! - Seam 3: MockAccessibilityHost + DesktopApp + AppController action replay driving TodoKernelApp + error notice flush
 
 use std::collections::HashSet;
 
@@ -24,11 +28,6 @@ use serde_json::json;
 
 mod part_1;
 mod part_2;
-
-//! Offline 3-Seam E2E verification for Phase 3C:
-//! - Seam 1: All 8 semantic families + MediaTrack + VectorGraphic + Approval -> layout geometry + DTO Schema + AccessKit TreeUpdate
-//! - Seam 2: TodoKernelApp focus shift, list head deletion ID stability, and Assertive Approval live announcement
-//! - Seam 3: MockAccessibilityHost + DesktopApp + AppController action replay driving TodoKernelApp + error notice flush
 
 #[allow(dead_code)]
 mod common {

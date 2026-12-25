@@ -154,7 +154,7 @@ fn software_renderer_renders_all_primitives_and_reports_capabilities() {
     assert!(renderer.supports("dirty_rects"));
     assert!(renderer.supports("software_fallback"));
 
-    let green_4x4 = vec![40u8, 220, 90, 255].repeat(16);
+    let green_4x4 = [40u8, 220, 90, 255].repeat(16);
     renderer
         .upload_rgba_texture(ImageId(7), 4, 4, &green_4x4)
         .expect("upload image");
@@ -189,7 +189,7 @@ fn software_renderer_renders_all_primitives_and_reports_capabilities() {
 #[test]
 fn software_incremental_dirty_rect_redraw_matches_full_redraw_byte_for_byte() {
     let mut renderer = SoftwareRenderer::new();
-    let green_4x4 = vec![40u8, 220, 90, 255].repeat(16);
+    let green_4x4 = [40u8, 220, 90, 255].repeat(16);
     renderer
         .upload_rgba_texture(ImageId(7), 4, 4, &green_4x4)
         .expect("upload image");

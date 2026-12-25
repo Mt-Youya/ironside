@@ -77,7 +77,7 @@ fn scroll_container_consumes_wheel_shifts_hit_test_clips_scene_and_scrolls_into_
     )));
     assert!(scene.draw_calls.iter().any(|dc| matches!(
         dc,
-        DrawCall::Rectangle { color, .. } if *color == Color::rgba(160, 170, 185, 160)
+        DrawCall::Rectangle { color, .. } if *color == Color::rgba(120, 125, 135, 95)
     )));
 
     // Scrolling past bottom clamps at 140px; further scroll returns false (bubbles).

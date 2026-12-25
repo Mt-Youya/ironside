@@ -303,6 +303,16 @@ fn render_scalar_body(out: &mut String, method: &AbiMethodDef) {
                 );
                 c_args.push(pname.clone());
             }
+            AbiType::U32 => {
+                let _ = writeln!(
+                    out,
+                    "    uint32_t {pname} = 0;\n\
+                     \x20   if (napi_get_value_uint32(env, argv[{idx}], &{pname}) != napi_ok) {{\n\
+                     \x20       return {make_ret}(env, -1);\n\
+                     \x20   }}"
+                );
+                c_args.push(pname.clone());
+            }
             AbiType::U64 => {
                 let _ = writeln!(
                     out,
@@ -312,6 +322,16 @@ fn render_scalar_body(out: &mut String, method: &AbiMethodDef) {
                      \x20   }}"
                 );
                 c_args.push(format!("(uint64_t){pname}_raw"));
+            }
+            AbiType::F32 => {
+                let _ = writeln!(
+                    out,
+                    "    double {pname}_raw = 0.0;\n\
+                     \x20   if (napi_get_value_double(env, argv[{idx}], &{pname}_raw) != napi_ok) {{\n\
+                     \x20       return {make_ret}(env, -1);\n\
+                     \x20   }}"
+                );
+                c_args.push(format!("(float){pname}_raw"));
             }
             AbiType::String => {
                 let _ = writeln!(

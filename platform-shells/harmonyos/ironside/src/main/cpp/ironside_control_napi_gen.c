@@ -422,7 +422,11 @@ static napi_value napi_cp_set_dynamic_type_scale(napi_env env, napi_callback_inf
     if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
         return ironside_napi_make_int32(env, -1);
     }
-    return ironside_napi_make_int32(env, ironside_app_set_dynamic_type_scale(app));
+    double scale_raw = 0.0;
+    if (napi_get_value_double(env, argv[0], &scale_raw) != napi_ok) {
+        return ironside_napi_make_int32(env, -1);
+    }
+    return ironside_napi_make_int32(env, ironside_app_set_dynamic_type_scale(app, (float)scale_raw));
 }
 
 static napi_value napi_cp_set_reduce_motion(napi_env env, napi_callback_info info) {

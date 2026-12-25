@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[test]
 fn seam3_mock_host_and_app_controller_replay_todo_e2e_with_action_log_audit() {
     let handle = spawn_todo_kernel();

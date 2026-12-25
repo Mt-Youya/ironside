@@ -71,6 +71,13 @@ else
     "platform-shells/ios/Generated/IronsideControlPlane.swift" \
     "platform-shells/ios/IronsideViewController.swift" \
     "platform-shells/ios/IronsideAccessibility.swift" \
+    "platform-shells/ios/IronsideMetalView.swift" \
+    "platform-shells/ios/IronsideTextInputBridge.swift" \
+    "platform-shells/ios/IronsideKeyboardInsetAnimator.swift" \
+    "platform-shells/ios/IronsidePlatformViewDtos.swift" \
+    "platform-shells/ios/IronsidePlatformViewHost.swift" \
+    "platform-shells/ios/IronsideSystemCapabilities.swift" \
+    "platform-shells/ios/IronsideGlassTabBar.swift" \
     "platform-shells/android/jni/ironside_jni.c" \
     "platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c" \
     "platform-shells/harmonyos/napi/ironside_napi.c" \
@@ -548,8 +555,15 @@ EOF
       -I "$SWIFT_TMP/headers" \
       platform-shells/ios/Generated/IronsideControlPlane.swift \
       platform-shells/ios/IronsideViewController.swift \
-      platform-shells/ios/IronsideAccessibility.swift >/dev/null 2>&1; then
-      report_pass "iOS Swift SDK typecheck (Generated/IronsideControlPlane + IronsideViewController + IronsideAccessibility against iphoneos SDK)"
+      platform-shells/ios/IronsideAccessibility.swift \
+      platform-shells/ios/IronsideMetalView.swift \
+      platform-shells/ios/IronsideTextInputBridge.swift \
+      platform-shells/ios/IronsideKeyboardInsetAnimator.swift \
+      platform-shells/ios/IronsidePlatformViewDtos.swift \
+      platform-shells/ios/IronsidePlatformViewHost.swift \
+      platform-shells/ios/IronsideSystemCapabilities.swift \
+      platform-shells/ios/IronsideGlassTabBar.swift >/dev/null 2>&1; then
+      report_pass "iOS Swift SDK typecheck (all 10 iOS Swift shell & generated files against iphoneos SDK)"
     else
       report_fail "iOS Swift SDK typecheck failed"
     fi

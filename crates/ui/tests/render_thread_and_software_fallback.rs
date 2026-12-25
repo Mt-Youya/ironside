@@ -122,7 +122,7 @@ fn gpu_and_cpu_software_renderer_achieve_golden_pixel_parity() {
     let mut gpu = GpuRenderer::new_headless().expect("headless GPU adapter");
     let mut sw = SoftwareRenderer::new();
 
-    let tex = vec![30u8, 190, 210, 255].repeat(16);
+    let tex = [30u8, 190, 210, 255].repeat(16);
     gpu.upload_rgba_texture(ImageId(42), 4, 4, &tex)
         .expect("gpu upload");
     sw.upload_rgba_texture(ImageId(42), 4, 4, &tex)

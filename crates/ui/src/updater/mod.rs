@@ -74,7 +74,7 @@ pub enum ApplyDecision {
     /// Authorized and atomically applied via the configured platform adapter.
     Applied(UpdateApplyOutcome),
     /// Approval was rejected or cancelled; no installed files were modified.
-    Rejected { approval: ApprovalRecord },
+    Rejected { approval: Box<ApprovalRecord> },
 }
 
 /// Wraps [`AppUpdater`] with [`AgentKernel`] `Capability`, `Approval`, `EditLease`, and `ActionLog`
@@ -318,7 +318,7 @@ impl<T: UpdateTransport, A: PlatformUpdaterAdapter> GovernedAppUpdater<T, A> {
                 Ok(ApplyDecision::Applied(outcome))
             }
             _ => Ok(ApplyDecision::Rejected {
-                approval: resolution.approval,
+                approval: Box::new(resolution.approval),
             }),
         }
     }

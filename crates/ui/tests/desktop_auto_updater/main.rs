@@ -1,3 +1,5 @@
+//! End-to-end offline integration tests for desktop auto-updating and Agent Kernel governance.
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,8 +25,6 @@ use ironside_ui::updater::{
 
 mod part_1;
 mod part_2;
-
-//! End-to-end offline integration tests for desktop auto-updating and Agent Kernel governance.
 
 use std::collections::BTreeMap;
 
