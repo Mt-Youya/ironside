@@ -161,8 +161,11 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 self.opacity = plan.inner_opacity;
                 self.transform = next_transform;
 
-                let overflow = style.and_then(|s| s.overflow).unwrap_or_default();
-                if overflow.clips_children() {
+                let overflow_x = style.map(Style::effective_overflow_x).unwrap_or_default();
+                let overflow_y = style.map(Style::effective_overflow_y).unwrap_or_default();
+                let clips_children = overflow_x.clips_children() || overflow_y.clips_children();
+                let is_scrollable = overflow_x.is_scrollable() || overflow_y.is_scrollable();
+                if clips_children {
                     let len_before = self.scene.draw_calls.len();
                     let clip_idx = self.scene.add_draw_call(DrawCall::PushClip(Clip {
                         rect,
@@ -173,9 +176,11 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     }
                     self.clip_stack.push(rect);
                     let prev_offset = self.scroll_offset;
-                    if overflow.is_scrollable() {
+                    if is_scrollable {
                         let (sx, sy) = (self.scroll_for)(widget.id());
-                        self.scroll_offset = (prev_offset.0 + sx, prev_offset.1 + sy);
+                        let eff_sx = if overflow_x.is_scrollable() { sx } else { 0.0 };
+                        let eff_sy = if overflow_y.is_scrollable() { sy } else { 0.0 };
+                        self.scroll_offset = (prev_offset.0 + eff_sx, prev_offset.1 + eff_sy);
                     }
                     self.visit_children(widget);
                     self.scroll_offset = prev_offset;
@@ -185,14 +190,15 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     } else {
                         self.scene.add_draw_call(DrawCall::PopClip);
                     }
-                    if overflow.is_scrollable() {
+                    if is_scrollable {
                         emit_scrollbars_if_needed(
                             self.scene,
                             self.tree,
                             self.layout,
                             widget.id(),
                             rect,
-                            overflow,
+                            overflow_x,
+                            overflow_y,
                             (self.scroll_for)(widget.id()),
                             self.is_cell_grid,
                         );

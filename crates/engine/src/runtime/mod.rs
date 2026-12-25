@@ -8,16 +8,18 @@ mod dirty;
 mod dispatch;
 mod dnd;
 mod focus;
-mod gesture;
+pub mod gesture;
 mod ime;
 mod keymap;
+pub mod motion;
 mod overlay;
 mod pointer;
 mod reconcile;
 pub(crate) mod scroll;
 mod semantic_projection;
 mod state;
-mod transition;
+#[cfg(test)]
+mod state_tests;
 mod ui_proxy;
 
 pub use caret::CARET_BLINK_INTERVAL;
@@ -25,9 +27,13 @@ pub use change::{ChangeSubscription, WidgetChanges};
 pub use clock::{DoubleClickConfig, TimerId};
 pub use dirty::{
     RuntimeDirtyFlags, cancel_deferred_timer, release_pointer_capture, request_pointer_capture,
-    schedule_deferred_timer,
+    schedule_deferred_timer, schedule_unowned_timer,
 };
-pub use gesture::GestureRecognizer;
+pub use gesture::{
+    ArenaOutcome, ArenaParticipant, ArenaRecognizerKind, AxisScrollPhysics, GestureArena,
+    GestureRecognizer, NestedScrollContainer, NestedScrollResult, ScreenEdge, ScrollAxisLock,
+    ScrollPhysicsProfile, resolve_nested_scroll_delta,
+};
 pub use ime::ImeSnapshot;
 pub use ironside_core::component::{
     Clipboard, ClipboardText, DismissEvent, DismissPolicy, DismissReason, DragEvent, DragEventKind,
@@ -39,9 +45,12 @@ pub use ironside_core::component::{
 };
 pub use ironside_core::style::WidgetInteractionState;
 pub use keymap::{EditCommand, Keymap, MemoryClipboard};
+pub use motion::{
+    AnimatedReorderState, CoverflowCardPose, CoverflowCarouselState, Easing, SheetTransitionState,
+    SpringConfig, SpringState, TransitionSpec, lerp_color, lerp_f32,
+};
 pub use overlay::{OverlayEntry, TooltipDelay};
 pub use scroll::ScrollOffset;
 pub use semantic_projection::project_widget_tree_to_semantic_tree;
 pub use state::Runtime;
-pub use transition::{Easing, TransitionSpec, lerp_color, lerp_f32};
 pub use ui_proxy::{UiProxy, UiTask, UiTaskQueue, WakeCallback, ui_channel};

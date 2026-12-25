@@ -1,6 +1,5 @@
 use ironside_core::component::{PointerButton, PointerEventKind, ScrollDelta};
 use ironside_core::geometry::Rect;
-use ironside_core::style::Overflow;
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{Widget, WidgetTree};
 
@@ -188,18 +187,24 @@ impl Runtime {
                 geom.rect.height,
             );
             if let Some((cw, ch)) = content_extent(tree, layout, id) {
+                let (can_x, can_y) = scrollable_axes(widget);
                 let off = self.scroll_offset(id);
-                if let Some(m) = vertical_bar_metrics(rect, ch, off.y)
+                if can_y
+                    && let Some(m) = vertical_bar_metrics(rect, ch, off.y)
                     && rect_contains_pt(m.track, pos)
                 {
                     *best = Some((id, ScrollAxis::Vertical, m));
                 }
-                if let Some(m) = horizontal_bar_metrics(rect, cw, off.x)
+                if can_x
+                    && let Some(m) = horizontal_bar_metrics(rect, cw, off.x)
                     && rect_contains_pt(m.track, pos)
                 {
                     *best = Some((id, ScrollAxis::Horizontal, m));
                 }
-                next_scroll = (anc_scroll.0 + off.x, anc_scroll.1 + off.y);
+                next_scroll = (
+                    anc_scroll.0 + if can_x { off.x } else { 0.0 },
+                    anc_scroll.1 + if can_y { off.y } else { 0.0 },
+                );
             }
         }
         for &child_id in widget.children() {
@@ -228,13 +233,22 @@ impl Runtime {
             let Some(widget) = tree.get(id) else {
                 break;
             };
-            if is_scrollable(widget)
+            let (can_x, can_y) = scrollable_axes(widget);
+            if (can_x || can_y)
                 && let Some((max_x, max_y)) = max_scroll_bounds(tree, layout, id)
             {
                 let prev = self.scroll_offset(id);
                 let next = ScrollOffset {
-                    x: (prev.x + dx).clamp(0.0, max_x),
-                    y: (prev.y + dy).clamp(0.0, max_y),
+                    x: if can_x {
+                        (prev.x + dx).clamp(0.0, max_x)
+                    } else {
+                        prev.x
+                    },
+                    y: if can_y {
+                        (prev.y + dy).clamp(0.0, max_y)
+                    } else {
+                        prev.y
+                    },
                 };
                 if (next.x - prev.x).abs() > 1e-4 || (next.y - prev.y).abs() > 1e-4 {
                     self.set_scroll_offset(id, next);
@@ -392,9 +406,19 @@ fn max_scroll_bounds(
     Some(((cw - vp.width).max(0.0), (ch - vp.height).max(0.0)))
 }
 
-fn is_scrollable(widget: &Widget) -> bool {
+fn scrollable_axes(widget: &Widget) -> (bool, bool) {
     widget
         .style()
-        .and_then(|s| s.overflow)
-        .is_some_and(Overflow::is_scrollable)
+        .map(|s| {
+            (
+                s.effective_overflow_x().is_scrollable(),
+                s.effective_overflow_y().is_scrollable(),
+            )
+        })
+        .unwrap_or((false, false))
+}
+
+fn is_scrollable(widget: &Widget) -> bool {
+    let (can_x, can_y) = scrollable_axes(widget);
+    can_x || can_y
 }

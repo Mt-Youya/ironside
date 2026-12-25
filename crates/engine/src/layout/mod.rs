@@ -1,14 +1,16 @@
 //! Taffy-backed Flex/Stack layout engine in logical coordinates, scene building, and injectable text measurement.
 
 mod geometry;
+#[cfg(test)]
+mod geometry_tests;
 mod hit_test;
 mod placement;
 mod scene_builder;
 mod sync;
 mod taffy_map;
-#[cfg(test)]
-mod taffy_map_tests;
 mod text;
+#[cfg(test)]
+mod text_tests;
 mod tree;
 
 pub use geometry::{ComputedGeometry, Constraints};

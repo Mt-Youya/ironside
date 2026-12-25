@@ -5,7 +5,6 @@ mod extract;
 mod tests;
 
 use ironside_core::geometry::Rect;
-use ironside_core::style::Overflow;
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
 
@@ -235,11 +234,9 @@ impl Runtime {
                 under_overlay = true;
                 break;
             }
-            if anc
-                .style()
-                .and_then(|s| s.overflow)
-                .is_some_and(Overflow::is_scrollable)
-            {
+            if anc.style().is_some_and(|s| {
+                s.effective_overflow_x().is_scrollable() || s.effective_overflow_y().is_scrollable()
+            }) {
                 let off = self.scroll_offset(anc_id);
                 scroll_x += off.x;
                 scroll_y += off.y;

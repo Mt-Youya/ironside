@@ -306,6 +306,24 @@ pub fn schedule_deferred_timer(delay: Duration, callback: impl FnOnce() + 'stati
     schedule_in_active_runtime(delay, callback)
 }
 
+/// Schedules a Sans-I/O timer on the currently active [`super::Runtime`] without binding its
+/// lifetime to a transient child widget (so child rebuilds during animation never cancel it).
+pub fn schedule_unowned_timer(delay: Duration, callback: impl FnOnce() + 'static) -> Option<u64> {
+    ACTIVE_TIMER_CTX.with(|slot| {
+        let binding = slot.borrow();
+        let ctx = binding.as_ref()?;
+        let handle = next_deferred_handle();
+        let deadline = ctx.now.saturating_add(delay);
+        ctx.queue.borrow_mut().pending.push(DeferredTimerEntry {
+            handle,
+            owner: None,
+            deadline,
+            callback: Box::new(callback),
+        });
+        Some(handle)
+    })
+}
+
 /// Cancels a timer previously scheduled via [`schedule_deferred_timer`].
 pub fn cancel_deferred_timer(handle: u64) {
     cancel_in_active_runtime(handle);

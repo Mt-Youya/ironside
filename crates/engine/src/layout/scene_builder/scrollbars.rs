@@ -14,7 +14,8 @@ pub(super) fn emit_scrollbars_if_needed(
     layout: &LayoutTree,
     id: WidgetId,
     rect: Rect<f32>,
-    overflow: Overflow,
+    overflow_x: Overflow,
+    overflow_y: Overflow,
     scroll: (f32, f32),
     is_cell_grid: bool,
 ) {
@@ -26,21 +27,26 @@ pub(super) fn emit_scrollbars_if_needed(
     let bar_size = if is_cell_grid {
         1.0
     } else {
-        8.0_f32.min(rect.width * 0.25).min(rect.height * 0.25)
+        3.0_f32.min(rect.width * 0.25).min(rect.height * 0.25)
     };
     let radius = if is_cell_grid { 0.0 } else { bar_size * 0.5 };
-    let min_thumb = if is_cell_grid { 1.0 } else { 16.0 };
+    let min_thumb = if is_cell_grid { 1.0 } else { 24.0 };
 
-    let v_overflows = content_h > rect.height + 0.5;
-    if rect.height > 0.0 && rect.width >= min_span && (v_overflows || overflow == Overflow::Scroll)
+    let v_overflows = overflow_y.is_scrollable() && content_h > rect.height + 0.5;
+    if overflow_y.is_scrollable()
+        && rect.height > 0.0
+        && rect.width >= min_span
+        && (v_overflows || overflow_y == Overflow::Scroll)
     {
-        let track_x = rect.x + rect.width - bar_size;
-        scene.add_draw_call(DrawCall::Rectangle {
-            rect: Rect::new(track_x, rect.y, bar_size, rect.height),
-            color: Color::rgba(120, 130, 145, 50),
-            corner_radius: radius,
-            border: None,
-        });
+        let track_x = rect.x + rect.width - bar_size - if is_cell_grid { 0.0 } else { 2.0 };
+        if is_cell_grid {
+            scene.add_draw_call(DrawCall::Rectangle {
+                rect: Rect::new(track_x, rect.y, bar_size, rect.height),
+                color: Color::rgba(120, 130, 145, 50),
+                corner_radius: radius,
+                border: None,
+            });
+        }
         if v_overflows {
             let ratio = (rect.height / content_h).clamp(0.1, 1.0);
             let thumb_h = (rect.height * ratio).max(min_thumb).min(rect.height);
@@ -49,15 +55,19 @@ pub(super) fn emit_scrollbars_if_needed(
                 rect.y + (scroll.1 / max_scroll).clamp(0.0, 1.0) * (rect.height - thumb_h);
             scene.add_draw_call(DrawCall::Rectangle {
                 rect: Rect::new(track_x, thumb_y, bar_size, thumb_h),
-                color: Color::rgba(160, 170, 185, 160),
+                color: Color::rgba(120, 125, 135, 95),
                 corner_radius: radius,
                 border: None,
             });
         }
     }
 
-    let h_overflows = content_w > rect.width + 0.5;
-    if rect.width > 0.0 && rect.height >= min_span && h_overflows {
+    let h_overflows = overflow_x.is_scrollable() && content_w > rect.width + 0.5;
+    if overflow_x.is_scrollable()
+        && rect.width > 0.0
+        && rect.height >= min_span
+        && (h_overflows || overflow_x == Overflow::Scroll)
+    {
         let track_y = rect.y + rect.height - bar_size;
         let track_w = if v_overflows {
             (rect.width - bar_size).max(0.0)

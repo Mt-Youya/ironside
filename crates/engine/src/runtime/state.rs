@@ -16,11 +16,11 @@ use super::dirty::{DeferredTimerQueue, DeferredTimerScope, RuntimeDirtyFlags};
 use super::dispatch;
 use super::dnd::DragDropState;
 use super::keymap::{Keymap, MemoryClipboard};
+use super::motion::TransitionManager;
 use super::overlay::OverlayEntry;
 use super::pointer::PointerTracker;
 use super::reconcile::{BuiltComponent, MountedEntry, Reconciler};
 use super::scroll::{ScrollOffset, ScrollbarDragState};
-use super::transition::TransitionManager;
 
 pub struct Runtime {
     id_generator: IdGenerator,
@@ -402,16 +402,5 @@ impl Runtime {
 impl Default for Runtime {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_runtime_creation() {
-        let rt = Runtime::new();
-        assert!(rt.widget_tree.is_none());
     }
 }

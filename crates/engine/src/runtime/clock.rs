@@ -191,7 +191,14 @@ impl super::Runtime {
 
     /// Advances to `now`, firing timers and transitions and toggling the caret blink phase.
     pub fn advance_time(&mut self, now: Duration) -> usize {
-        let timers = self.clock.advance_to(now);
+        let timers = {
+            let _timer_scope = super::dirty::DeferredTimerScope::enter(
+                &self.deferred_timers,
+                now.max(self.clock.now()),
+            );
+            self.clock.advance_to(now)
+        };
+        self.flush_deferred_timers();
         let transitions = self.transitions.advance_to(self.clock.now());
         let caret = usize::from(self.clock.caret.advance(self.clock.now()));
         timers + transitions + caret

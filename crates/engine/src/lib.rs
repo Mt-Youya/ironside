@@ -10,12 +10,17 @@ pub use ironside_kernel;
 pub use serde_json;
 
 pub mod bitmap;
+pub mod dirty_diff;
 pub mod layout;
 pub mod media;
 pub mod memory_renderer;
+#[cfg(test)]
+mod memory_renderer_tests;
 pub mod runtime;
 #[cfg(feature = "svg")]
 pub mod vector;
+
+pub use dirty_diff::{DEFAULT_MAX_DIRTY_RECTS, DirtyRegions, diff_render_scenes};
 
 #[derive(Default)]
 pub(crate) struct WidgetIdHasher(u64);
