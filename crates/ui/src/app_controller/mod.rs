@@ -15,6 +15,7 @@ use ironside_core::component::Component;
 use ironside_core::geometry::Size;
 use ironside_core::types::Error;
 use ironside_render_gpu::{GpuRenderer, HeadlessFrame, SurfaceTarget, SurfaceTargetUnsafe};
+use ironside_render_software::SoftwareRenderer;
 
 use crate::desktop_host::DesktopApp;
 
@@ -50,9 +51,19 @@ pub enum TouchPhase {
     Cancel,
 }
 
+/// Active rendering backend selected by [`AppController`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderBackendKind {
+    None,
+    HeadlessGpu,
+    LiveSurfaceGpu,
+    SoftwareCpu,
+}
+
 enum RenderBackend {
     Headless(GpuRenderer),
     LiveSurface(GpuRenderer),
+    Software(SoftwareRenderer),
 }
 
 /// Controlled lifecycle boundary for external mobile and HarmonyOS native hosts.
@@ -87,6 +98,17 @@ impl AppController {
         self.state
     }
 
+    /// Returns which rendering backend is currently attached (`HeadlessGpu`, `LiveSurfaceGpu`,
+    /// `SoftwareCpu`, or `None`).
+    pub fn backend_kind(&self) -> RenderBackendKind {
+        match &self.backend {
+            None => RenderBackendKind::None,
+            Some(RenderBackend::Headless(_)) => RenderBackendKind::HeadlessGpu,
+            Some(RenderBackend::LiveSurface(_)) => RenderBackendKind::LiveSurfaceGpu,
+            Some(RenderBackend::Software(_)) => RenderBackendKind::SoftwareCpu,
+        }
+    }
+
     pub fn app(&self) -> Option<&DesktopApp> {
         self.app.as_ref()
     }
@@ -102,6 +124,60 @@ impl AppController {
         self.is_paused.store(false, Ordering::SeqCst);
         self.wake_pending.store(false, Ordering::SeqCst);
         self.state = AppLifecycleState::StartedNoSurface;
+    }
+
+    /// Attaches an offscreen pure-Rust CPU [`SoftwareRenderer`] directly (ADR-0029 §3).
+    pub fn attach_software_surface(
+        &mut self,
+        physical_width: u32,
+        physical_height: u32,
+        scale_factor: f32,
+    ) -> Result<(), Error> {
+        let Some(app) = self.app.as_mut() else {
+            return Err(Error::PlatformError(
+                "AppController::attach_software_surface called before start()".into(),
+            ));
+        };
+        app.handle_resize(physical_width, physical_height, scale_factor);
+        self.backend = Some(RenderBackend::Software(SoftwareRenderer::new()));
+        self.activate_and_sync();
+        Ok(())
+    }
+
+    /// Attaches a headless GPU renderer and automatically falls back to CPU [`SoftwareRenderer`]
+    /// when no GPU adapter is available (or when `force_gpu_failure` simulates GPU unavailability).
+    pub fn attach_headless_or_software_fallback(
+        &mut self,
+        physical_width: u32,
+        physical_height: u32,
+        scale_factor: f32,
+        force_gpu_failure: bool,
+    ) -> Result<RenderBackendKind, Error> {
+        if !force_gpu_failure
+            && self
+                .attach_headless_surface(physical_width, physical_height, scale_factor)
+                .is_ok()
+        {
+            return Ok(RenderBackendKind::HeadlessGpu);
+        }
+        self.attach_software_surface(physical_width, physical_height, scale_factor)?;
+        Ok(RenderBackendKind::SoftwareCpu)
+    }
+
+    /// Transitions an active controller to CPU [`SoftwareRenderer`] after an unrecoverable GPU
+    /// `DeviceLost` event, preserving widget/kernel state and requesting an immediate redraw.
+    pub fn fallback_to_software_on_device_lost(&mut self) -> Result<(), Error> {
+        if self.app.is_none() {
+            return Err(Error::PlatformError(
+                "AppController::fallback_to_software_on_device_lost called before start()".into(),
+            ));
+        }
+        self.backend = Some(RenderBackend::Software(SoftwareRenderer::new()));
+        if let Some(app) = self.app.as_mut() {
+            app.request_redraw();
+        }
+        self.activate_and_sync();
+        Ok(())
     }
 
     /// Attaches an offscreen headless GPU renderer and transitions to [`AppLifecycleState::Active`].
@@ -228,6 +304,15 @@ impl AppController {
             RenderBackend::LiveSurface(gpu) => {
                 gpu.render_to_surface(&scene)?;
                 Ok(None)
+            }
+            RenderBackend::Software(sw) => {
+                let (frame, _) =
+                    sw.render_to_rgba_incremental(&scene, app.logical_size(), app.scale_factor())?;
+                Ok(Some(HeadlessFrame {
+                    width: frame.width,
+                    height: frame.height,
+                    pixels: frame.pixels,
+                }))
             }
         }
     }

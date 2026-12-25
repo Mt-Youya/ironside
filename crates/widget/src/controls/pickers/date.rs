@@ -7,6 +7,9 @@ use ironside_core::component::{
     PointerEventKind, WidgetNode, WidgetSemantics,
 };
 use ironside_core::geometry::Insets;
+use ironside_core::native_control::{
+    DatePickerMode, NativeControlDescriptor, NativeControlEvent, NativeControlKind,
+};
 use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
@@ -31,6 +34,8 @@ pub struct DatePicker {
     width: f32,
     on_change: Option<DateCallback>,
     semantic_key: Option<SemanticKey>,
+    picker_mode: DatePickerMode,
+    use_native: bool,
 }
 
 impl DatePicker {
@@ -42,6 +47,8 @@ impl DatePicker {
             width: 190.0,
             on_change: None,
             semantic_key: None,
+            picker_mode: DatePickerMode::Date,
+            use_native: false,
         }
     }
 
@@ -67,6 +74,17 @@ impl DatePicker {
 
     pub fn semantic_key(mut self, key: SemanticKey) -> Self {
         self.semantic_key = Some(key);
+        self
+    }
+
+    pub fn mode(mut self, mode: DatePickerMode) -> Self {
+        self.picker_mode = mode;
+        self
+    }
+
+    /// Opts into OS-native date picker rendering via Native View Island (ADR-0041).
+    pub fn native(mut self) -> Self {
+        self.use_native = true;
         self
     }
 }
@@ -147,6 +165,52 @@ impl Component for DateTrigger {
 impl Component for DatePicker {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
+        if self.use_native {
+            let selected_sig = self.selected.clone();
+            let on_change = self.on_change.clone();
+            ctx.on_event(move |event| match event {
+                Event::NativeControl(NativeControlEvent::DateChanged {
+                    year, month, day, ..
+                }) => {
+                    let picked = SimpleDate::new(*year, *month, *day);
+                    selected_sig.set(picked);
+                    if let Some(cb) = &on_change {
+                        cb(picked);
+                    }
+                    EventPropagation::Stop
+                }
+                _ => EventPropagation::Continue,
+            });
+            let tokens = current_theme_tokens();
+            let cur = self.selected.get();
+            let desc = NativeControlDescriptor::new(NativeControlKind::DatePicker {
+                year: cur.year,
+                month: cur.month,
+                day: cur.day,
+                mode: self.picker_mode,
+                disabled: false,
+            })
+            .with_corner_radius(10.0)
+            .with_accent_color(tokens.accent_primary)
+            .with_dark_mode(tokens.surface_canvas.r < 128);
+            let key = self.semantic_key.clone().unwrap_or_else(|| {
+                SemanticKey::new("native/date_picker").expect("valid fallback key")
+            });
+            let mut semantics = WidgetSemantics::new(key, SemanticRole::TextInput)
+                .with_value(cur.format_iso())
+                .with_native_control(desc);
+            if let Some(label) = &self.label {
+                semantics = semantics.with_label(label.clone());
+            }
+            return WidgetNode::placeholder("native_date_picker")
+                .semantics(semantics)
+                .with_style(Style {
+                    width: Some(self.width),
+                    height: Some(36.0),
+                    flex_shrink: Some(0.0),
+                    ..Style::empty()
+                });
+        }
 
         let initial = self.selected.get_untracked();
         let view_month_state = ctx.use_state("view_month", || {

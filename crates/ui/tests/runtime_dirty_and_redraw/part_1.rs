@@ -1,81 +1,4 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Duration;
-
-use ironside_core::component::{
-    BuildContext, Component, Key, Modifiers, PointerButton, PointerEventKind, PointerType,
-    ScrollDelta, WidgetNode,
-};
-use ironside_core::geometry::{Point, Size};
-use ironside_core::scene::DrawCall;
-use ironside_core::style::{
-    Color, FlexLayout, LayoutMode, Overflow, StateStyle, Style, StyleTransition, TransitionEasing,
-};
-use ironside_core::text::TextEditor;
-use ironside_core::widget::WidgetKind;
-use ironside_reactivity::Signal;
-use ironside_render_terminal::{TerminalApp, TerminalColorMode, TerminalInput};
-use ironside_ui::DesktopApp;
-use ironside_widget::{
-    Button, CodeEditor, ComboBox, DatePicker, Dialog, DropdownMenu, MenuItem, Popover,
-    SelectOption, SimpleDate, TextInput, TextInputMode, Tooltip,
-};
-
-struct HoverTransitionAndScrollHost;
-
-impl Component for HoverTransitionAndScrollHost {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let base_bg = Color::rgb(20, 40, 60);
-        let hover_bg = Color::rgb(220, 40, 60);
-        let hover_box =
-            WidgetNode::container(vec![WidgetNode::text("HoverTarget")]).with_style(Style {
-                width: Some(120.0),
-                height: Some(40.0),
-                background_color: Some(base_bg),
-                states: Some(Box::new(StateStyle {
-                    hovered: Style {
-                        background_color: Some(hover_bg),
-                        ..Style::empty()
-                    },
-                    ..StateStyle::default()
-                })),
-                transition: Some(StyleTransition {
-                    duration_ms: 200,
-                    easing: TransitionEasing::Linear,
-                }),
-                ..Style::default()
-            });
-
-        let list = WidgetNode::container(
-            (0..10)
-                .map(|i| {
-                    WidgetNode::container(vec![WidgetNode::text(format!("Row {i}"))]).with_style(
-                        Style {
-                            width: Some(180.0),
-                            height: Some(36.0),
-                            flex_shrink: Some(0.0),
-                            ..Style::default()
-                        },
-                    )
-                })
-                .collect(),
-        )
-        .with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout::column())),
-            width: Some(200.0),
-            height: Some(100.0),
-            overflow: Some(Overflow::Auto),
-            ..Style::default()
-        });
-
-        WidgetNode::container(vec![hover_box, list]).with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout::column())),
-            width: Some(320.0),
-            height: Some(240.0),
-            ..Style::default()
-        })
-    }
-}
+use super::*;
 
 #[test]
 fn desktop_app_redraws_on_hover_scrollbar_drag_and_transition_frames() {
@@ -159,64 +82,6 @@ fn desktop_app_redraws_on_hover_scrollbar_drag_and_transition_frames() {
     assert!(app.needs_redraw());
 }
 
-struct OutsideDismissHarness {
-    dialog_open: Signal<bool>,
-    popover_open: Signal<bool>,
-    menu_open: Signal<bool>,
-    combo_open: Signal<bool>,
-    date_open: Signal<bool>,
-    behind_clicks: Rc<RefCell<usize>>,
-}
-
-impl Component for OutsideDismissHarness {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let clicks = Rc::clone(&self.behind_clicks);
-        let behind = WidgetNode::component(
-            Button::new("Behind").on_click(move || *clicks.borrow_mut() += 1),
-        );
-
-        let dialog =
-            WidgetNode::component(Dialog::new(self.dialog_open.clone(), "Confirm", |_| {
-                WidgetNode::text("Dialog body")
-            }));
-        let popover = WidgetNode::component(Popover::new(
-            self.popover_open.clone(),
-            |_| WidgetNode::text("PopTrigger"),
-            |_| WidgetNode::text("PopBody"),
-        ));
-        let menu = WidgetNode::component(
-            DropdownMenu::new(
-                self.menu_open.clone(),
-                vec![MenuItem::new("a", "Alpha"), MenuItem::new("b", "Beta")],
-            )
-            .anchor_point(Point::new(260.0, 120.0)),
-        );
-        let combo = WidgetNode::component(
-            ComboBox::new(
-                vec![
-                    SelectOption::new("rs", "Rust"),
-                    SelectOption::new("go", "Go"),
-                ],
-                Signal::new(String::new()),
-            )
-            .open_signal(self.combo_open.clone()),
-        );
-        let picker = WidgetNode::component(
-            DatePicker::new(Signal::new(SimpleDate::new(2026, 12, 24)))
-                .open_signal(self.date_open.clone()),
-        );
-
-        WidgetNode::container(vec![behind, dialog, popover, menu, combo, picker]).with_style(
-            Style {
-                layout: Some(LayoutMode::Flex(FlexLayout::column())),
-                width: Some(640.0),
-                height: Some(480.0),
-                ..Style::default()
-            },
-        )
-    }
-}
-
 #[test]
 fn desktop_app_outside_pointer_dismisses_dialog_popover_menu_combobox_and_datepicker() {
     let dialog_open = Signal::new(true);
@@ -281,37 +146,6 @@ fn desktop_app_outside_pointer_dismisses_dialog_popover_menu_combobox_and_datepi
     assert!(app.handle_physical_click(620.0, 460.0, PointerButton::Left));
     assert!(!date_open.get());
     assert!(app.needs_redraw());
-}
-
-struct CodeEditorAndButtonApp {
-    code: Signal<TextEditor>,
-    multiline: Signal<TextEditor>,
-}
-
-impl Component for CodeEditorAndButtonApp {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        WidgetNode::container(vec![
-            WidgetNode::component(
-                CodeEditor::new(self.code.clone())
-                    .tab_size(2)
-                    .width(360.0)
-                    .height(100.0),
-            ),
-            WidgetNode::component(Button::new("NextBtn")),
-            WidgetNode::component(
-                TextInput::new(self.multiline.clone())
-                    .mode(TextInputMode::MultiLine)
-                    .width(360.0)
-                    .height(80.0),
-            ),
-        ])
-        .with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout::column())),
-            width: Some(400.0),
-            height: Some(320.0),
-            ..Style::default()
-        })
-    }
 }
 
 #[test]
@@ -415,39 +249,6 @@ fn desktop_app_code_editor_consumes_tab_and_maps_scrolled_clicks_accurately() {
     );
 }
 
-struct TooltipDelayHost {
-    visible: Signal<bool>,
-}
-
-impl Component for TooltipDelayHost {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        WidgetNode::container(vec![
-            WidgetNode::component(
-                Tooltip::new("Delayed Hint", |_| {
-                    WidgetNode::container(vec![WidgetNode::text("Trigger")]).with_style(Style {
-                        width: Some(100.0),
-                        height: Some(30.0),
-                        ..Style::default()
-                    })
-                })
-                .delay_ms(300)
-                .visible_signal(self.visible.clone()),
-            ),
-            WidgetNode::container(vec![WidgetNode::text("Elsewhere")]).with_style(Style {
-                width: Some(100.0),
-                height: Some(30.0),
-                ..Style::default()
-            }),
-        ])
-        .with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout::column())),
-            width: Some(300.0),
-            height: Some(200.0),
-            ..Style::default()
-        })
-    }
-}
-
 #[test]
 fn desktop_app_tooltip_waits_for_hover_delay_and_cancels_on_leave() {
     let visible = Signal::new(false);
@@ -514,51 +315,6 @@ fn desktop_app_tooltip_waits_for_hover_delay_and_cancels_on_leave() {
     )));
 }
 
-struct TerminalScrollAndOverlayHost {
-    pop_open: Signal<bool>,
-    clicked_item: Signal<Option<usize>>,
-}
-
-impl Component for TerminalScrollAndOverlayHost {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let items: Vec<WidgetNode> = (0..10)
-            .map(|i| {
-                let clicked = self.clicked_item.clone();
-                WidgetNode::component(
-                    Button::new(format!("Item{i}")).on_click(move || clicked.set(Some(i))),
-                )
-                .with_style(Style {
-                    height: Some(1.0),
-                    padding: Some(ironside_core::geometry::Insets::all(0.0)),
-                    flex_shrink: Some(0.0),
-                    ..Style::empty()
-                })
-            })
-            .collect();
-
-        let scroll_list = WidgetNode::container(items).with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout::column())),
-            width: Some(20.0),
-            height: Some(4.0),
-            overflow: Some(Overflow::Auto),
-            ..Style::empty()
-        });
-
-        let pop = WidgetNode::component(Popover::new(
-            self.pop_open.clone(),
-            |_| WidgetNode::text("PopBtn"),
-            |_| WidgetNode::text("PopContent"),
-        ));
-
-        WidgetNode::container(vec![scroll_list, pop]).with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout::column())),
-            width: Some(30.0),
-            height: Some(10.0),
-            ..Style::empty()
-        })
-    }
-}
-
 #[test]
 fn terminal_app_wheel_scrolls_hit_tests_overlays_and_dismisses_on_outside_click() {
     let pop_open = Signal::new(true);
@@ -617,80 +373,4 @@ fn terminal_app_wheel_scrolls_hit_tests_overlays_and_dismisses_on_outside_click(
     }
     assert!(has_text);
     assert!(app.handle_input(TerminalInput::PointerMove { col: 2, row: 1 }));
-}
-
-struct ScrollableDisabledButtonsApp;
-
-impl Component for ScrollableDisabledButtonsApp {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let items: Vec<WidgetNode> = (0..6)
-            .map(|i| {
-                WidgetNode::component(Button::new(format!("Btn{i}"))).with_style(Style {
-                    width: Some(160.0),
-                    height: Some(40.0),
-                    flex_shrink: Some(0.0),
-                    ..Style::empty()
-                })
-            })
-            .collect();
-        WidgetNode::container(items).with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout::column())),
-            width: Some(200.0),
-            height: Some(90.0),
-            overflow: Some(Overflow::Auto),
-            ..Style::default()
-        })
-    }
-}
-
-#[test]
-fn desktop_app_tab_skips_disabled_controls_and_scrolls_focus_into_view() {
-    let mut app = DesktopApp::new(ScrollableDisabledButtonsApp, Size::new(200.0, 90.0), 1.0);
-    let _ = app.take_scene_if_needed();
-
-    let root = app.runtime().widget_tree().unwrap().root_id();
-    let btns = app.runtime().get_widget(root).unwrap().children().to_vec();
-    app.runtime_mut().set_disabled(btns[1], true);
-    app.runtime_mut().set_disabled(btns[2], true);
-    let _ = app.flush_external_updates();
-    let _ = app.take_scene_if_needed();
-
-    // First Tab -> Btn0.
-    assert!(app.handle_keyboard(Key::Tab, Modifiers::default()));
-    assert_eq!(app.runtime().focused_widget(), Some(btns[0]));
-    assert!(app.needs_redraw());
-    let _ = app.take_scene_if_needed();
-
-    // Second Tab skips disabled Btn1 & Btn2 -> Btn3 (offscreen) and scrolls container into view.
-    assert!(app.handle_keyboard(Key::Tab, Modifiers::default()));
-    assert_eq!(app.runtime().focused_widget(), Some(btns[3]));
-    assert!(
-        app.runtime().scroll_offset(root).y > 0.0,
-        "expected DesktopApp Tab focus change to scroll offscreen button into view"
-    );
-    assert!(app.needs_redraw());
-}
-
-#[test]
-fn terminal_app_code_editor_consumes_tab_for_indentation() {
-    let code = Signal::new(TextEditor::with_text("let a = 1;"));
-    let mut app = TerminalApp::new(
-        CodeEditor::new(code.clone()).tab_size(2),
-        40,
-        10,
-        TerminalColorMode::TrueColor,
-    );
-    app.focus_next();
-    let mut ed = code.get();
-    ed.set_cursor_at_byte(0, false);
-    code.set(ed);
-    let _ = app.flush_frame();
-
-    let outcome = app.handle_input_with_outcome(TerminalInput::Key {
-        key: Key::Tab,
-        modifiers: Modifiers::default(),
-    });
-    assert!(outcome.handled);
-    assert!(outcome.rendered);
-    assert_eq!(code.get().text, "  let a = 1;");
 }

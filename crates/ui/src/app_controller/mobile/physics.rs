@@ -7,7 +7,7 @@ use super::super::AppController;
 
 pub(super) const INERTIA_FRICTION_PER_SEC: f32 = 5.0;
 pub(super) const INERTIA_MIN_VELOCITY_PX_PER_SEC: f32 = 25.0;
-pub(super) const INERTIA_FRAME_INTERVAL: Duration = Duration::from_millis(16);
+pub(super) const INERTIA_FRAME_INTERVAL: Duration = Duration::from_millis(8);
 
 /// Maximum rubber-band overscroll displacement in logical pixels.
 pub const OVERSCROLL_MAX_LOGICAL_PX: f32 = 96.0;

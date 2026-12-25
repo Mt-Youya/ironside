@@ -25,6 +25,7 @@ debug = [
   "ironside-engine/debug",
   "ironside-widget/debug",
   "ironside-render-gpu/debug",
+  "ironside-render-software/debug",
   "ironside-render-terminal/debug",
 ]
 desktop-clipboard = ["ironside-platform/desktop-clipboard"]
@@ -52,6 +53,7 @@ ironside-kernel = { workspace = true, features = ["async-handle"] }
 ironside-engine.workspace = true
 ironside-platform = { workspace = true, default-features = false }
 ironside-render-gpu.workspace = true
+ironside-render-software.workspace = true
 ironside-render-terminal.workspace = true
 ironside-widget.workspace = true
 ironside-plugins.workspace = true

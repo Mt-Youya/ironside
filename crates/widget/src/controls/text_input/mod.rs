@@ -1,6 +1,7 @@
 //! Editable text input control supporting single-line, multi-line, password, mouse selection,
 //! selection highlighting, inline IME preedit, and theme tokens.
 
+mod native_binding;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,7 @@ use ironside_core::component::{
     PointerButton, PointerEventKind, WidgetNode, WidgetSemantics,
 };
 use ironside_core::geometry::Insets;
+use ironside_core::native_control::{KeyboardKind, ReturnKeyKind};
 use ironside_core::semantic::{ActionBinding, SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
@@ -60,6 +62,9 @@ pub struct TextInput {
     label: Option<String>,
     on_change: Option<ChangeCallback>,
     on_submit: Option<ChangeCallback>,
+    pub(super) keyboard_kind: KeyboardKind,
+    pub(super) return_key: ReturnKeyKind,
+    pub(super) use_native: bool,
 }
 
 impl TextInput {
@@ -80,6 +85,9 @@ impl TextInput {
             label: None,
             on_change: None,
             on_submit: None,
+            keyboard_kind: native_binding::default_keyboard_kind(),
+            return_key: native_binding::default_return_key_kind(),
+            use_native: false,
         }
     }
 
@@ -142,6 +150,9 @@ impl TextInput {
 impl Component for TextInput {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
+        if self.use_native {
+            return self.build_native_island(ctx);
+        }
 
         let editor_sig = self.editor.clone();
         let focused_sig = ctx.use_state("focused", || self.focused.clone());

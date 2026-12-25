@@ -7,6 +7,9 @@ use ironside_core::component::{
     WidgetNode, WidgetSemantics,
 };
 use ironside_core::geometry::Insets;
+use ironside_core::native_control::{
+    NativeControlDescriptor, NativeControlEvent, NativeControlKind,
+};
 use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
@@ -24,6 +27,7 @@ pub struct Switch {
     disabled: bool,
     on_change: Option<BoolCallback>,
     semantic_key: Option<SemanticKey>,
+    use_native: bool,
 }
 
 impl Switch {
@@ -34,6 +38,7 @@ impl Switch {
             disabled: false,
             on_change: None,
             semantic_key: None,
+            use_native: false,
         }
     }
 
@@ -51,11 +56,64 @@ impl Switch {
         self.semantic_key = Some(key);
         self
     }
+
+    /// Opts into OS-native switch rendering via Native View Island (ADR-0041).
+    pub fn native(mut self) -> Self {
+        self.use_native = true;
+        self
+    }
 }
 
 impl Component for Switch {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(!self.disabled);
+        if self.use_native {
+            let checked_sig = self.checked.clone();
+            let disabled = self.disabled;
+            let on_change = self.on_change.clone();
+            ctx.on_event(move |event| match event {
+                Event::NativeControl(NativeControlEvent::SwitchToggled { checked, .. })
+                    if !disabled =>
+                {
+                    checked_sig.set(*checked);
+                    if let Some(cb) = &on_change {
+                        cb(*checked);
+                    }
+                    EventPropagation::Stop
+                }
+                _ => EventPropagation::Continue,
+            });
+            let tokens = current_theme_tokens();
+            let is_on = self.checked.get();
+            let desc = NativeControlDescriptor::new(NativeControlKind::Switch {
+                checked: is_on,
+                label: self.label.clone(),
+                disabled: self.disabled,
+            })
+            .with_corner_radius(16.0)
+            .with_accent_color(tokens.accent_primary)
+            .with_dark_mode(tokens.surface_canvas.r < 128);
+            let key = self
+                .semantic_key
+                .clone()
+                .unwrap_or_else(|| SemanticKey::new("native/switch").expect("valid fallback key"));
+            let semantics = WidgetSemantics::new(key, SemanticRole::Switch)
+                .with_label(self.label.clone())
+                .with_state(SemanticState {
+                    checked: Some(is_on),
+                    disabled: self.disabled,
+                    ..SemanticState::default()
+                })
+                .with_native_control(desc);
+            return WidgetNode::placeholder("native_switch")
+                .semantics(semantics)
+                .with_style(Style {
+                    width: Some(54.0),
+                    height: Some(32.0),
+                    flex_shrink: Some(0.0),
+                    ..Style::empty()
+                });
+        }
         let checked_sig = self.checked.clone();
         let disabled = self.disabled;
         let on_change = self.on_change.clone();

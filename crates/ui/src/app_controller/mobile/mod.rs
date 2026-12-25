@@ -1,5 +1,6 @@
 //! Mobile touch/gesture input, safe-area/IME viewport offsets, and scroll/overscroll physics.
 
+mod controls;
 mod ime;
 mod input;
 mod physics;

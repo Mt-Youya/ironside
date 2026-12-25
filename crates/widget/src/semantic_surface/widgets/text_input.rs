@@ -25,20 +25,42 @@ impl Component for SemanticTextInput {
         let initial_value = self.node.value.clone().unwrap_or_default();
         let binding = self.node.actions.first().cloned();
         let view_ctx = self.view_ctx.clone();
+        let preedit_state = ctx.use_state("ime_preedit", || {
+            ironside_reactivity::Signal::new(None::<String>)
+        });
+        let preedit_for_event = preedit_state.clone();
 
         ctx.on_event(move |event| match event {
             Event::Focus(focus) => {
                 if focus.focused {
                     view_ctx.acquire_or_renew_lease(&key);
                 } else {
+                    preedit_for_event.set(None);
                     view_ctx.release_lease(&key);
                 }
                 EventPropagation::Stop
             }
             Event::Ime(ime) => {
-                if let ironside_core::component::ImeEventKind::Commit(text) = &ime.kind {
-                    view_ctx.edit_draft(&key, &initial_value, |ed| ed.insert(text));
-                    view_ctx.acquire_or_renew_lease(&key);
+                match &ime.kind {
+                    ironside_core::component::ImeEventKind::Preedit { text, .. } => {
+                        if text.is_empty() {
+                            preedit_for_event.set(None);
+                        } else {
+                            preedit_for_event.set(Some(text.clone()));
+                            view_ctx.acquire_or_renew_lease(&key);
+                        }
+                    }
+                    ironside_core::component::ImeEventKind::Commit(text) => {
+                        preedit_for_event.set(None);
+                        if !text.is_empty() {
+                            view_ctx.edit_draft(&key, &initial_value, |ed| ed.insert(text));
+                            view_ctx.acquire_or_renew_lease(&key);
+                        }
+                    }
+                    ironside_core::component::ImeEventKind::Disabled => {
+                        preedit_for_event.set(None);
+                    }
+                    _ => {}
                 }
                 EventPropagation::Stop
             }
@@ -151,8 +173,10 @@ impl Component for SemanticTextInput {
             .unwrap_or("输入内容后按 Enter...");
 
         let tokens = current_theme_tokens();
+        let preedit = preedit_state.get();
         let line_node = build_input_line(
             &editor,
+            preedit.as_deref(),
             placeholder,
             focused,
             m.font_size,
@@ -192,6 +216,7 @@ impl Component for SemanticTextInput {
 
 fn build_input_line(
     editor: &TextEditor,
+    preedit: Option<&str>,
     placeholder: &str,
     focused: bool,
     font_size: f32,
@@ -210,8 +235,9 @@ fn build_input_line(
         ..Style::empty()
     });
 
+    let active_preedit = preedit.filter(|s| !s.is_empty());
     let mut row = vec![prompt];
-    if editor.text.is_empty() && !focused {
+    if editor.text.is_empty() && active_preedit.is_none() && !focused {
         row.push(WidgetNode::text(placeholder).with_style(Style {
             color: Some(tokens.text_muted),
             font_size: Some(font_size),
@@ -231,6 +257,14 @@ fn build_input_line(
                 ..Style::empty()
             }));
         }
+        if let Some(comp) = active_preedit {
+            row.push(WidgetNode::text(comp).with_style(Style {
+                color: Some(tokens.text_primary),
+                font_size: Some(font_size),
+                text_modifiers: Some(TextModifiers::UNDERLINE),
+                ..Style::empty()
+            }));
+        }
         row.push(WidgetNode::container(vec![]).with_style(Style {
             width: Some(if is_terminal { 0.0 } else { 1.0 }),
             height: Some(if is_terminal { 1.0 } else { font_size }),
@@ -244,7 +278,7 @@ fn build_input_line(
                 font_size: Some(font_size),
                 ..Style::empty()
             }));
-        } else if editor.text.is_empty() {
+        } else if editor.text.is_empty() && active_preedit.is_none() {
             row.push(WidgetNode::text(placeholder).with_style(Style {
                 color: Some(tokens.text_muted),
                 font_size: Some(font_size),

@@ -1,10 +1,12 @@
 //! Mobile host bridges: C-FFI entry points for iOS/C/JNI/N-API callers, plus Android and HarmonyOS
 //! touch action mappers.
 
+pub mod abi_schema;
 mod ime;
 mod input;
 mod kernel;
 mod lifecycle;
+mod native_controls;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +16,11 @@ use ironside_kernel::KernelHandle;
 use crate::app_controller::{AppController, TouchPhase};
 
 pub use ime::{ironside_app_ime_caret_rect, ironside_app_ime_text_context_json};
+pub use native_controls::{
+    ironside_app_dispatch_native_control_event_json, ironside_app_export_native_controls_json,
+    ironside_app_on_memory_warning, ironside_app_preferred_status_bar_style,
+    ironside_app_set_dynamic_type_scale, ironside_app_set_reduce_motion,
+};
 
 pub use input::{
     IronsideHapticCallback, ironside_app_advance_time, ironside_app_backspace,

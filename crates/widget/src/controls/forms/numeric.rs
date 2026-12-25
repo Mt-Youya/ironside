@@ -7,6 +7,9 @@ use ironside_core::component::{
     WidgetNode, WidgetSemantics,
 };
 use ironside_core::geometry::Insets;
+use ironside_core::native_control::{
+    NativeControlDescriptor, NativeControlEvent, NativeControlKind,
+};
 use ironside_core::semantic::{SemanticKey, SemanticRole};
 use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
@@ -45,6 +48,7 @@ pub struct NumberInput {
     on_change: Option<F64Callback>,
     semantic_key: Option<SemanticKey>,
     label: Option<String>,
+    use_native: bool,
 }
 
 impl NumberInput {
@@ -60,6 +64,7 @@ impl NumberInput {
             on_change: None,
             semantic_key: None,
             label: None,
+            use_native: false,
         }
     }
 
@@ -85,6 +90,12 @@ impl NumberInput {
 
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Opts into OS-native numeric control rendering via Native View Island (ADR-0041).
+    pub fn native(mut self) -> Self {
+        self.use_native = true;
         self
     }
 
@@ -161,6 +172,54 @@ impl Component for SpinStepButton {
 impl Component for NumberInput {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
+        if self.use_native {
+            let value_sig = self.value.clone();
+            let min = self.min;
+            let max = self.max;
+            let step = self.step;
+            let on_change = self.on_change.clone();
+            ctx.on_event(move |event| match event {
+                Event::NativeControl(NativeControlEvent::NumberChanged { value, .. }) => {
+                    let next = snap_and_clamp_f64(*value, min, max, step);
+                    value_sig.set(next);
+                    if let Some(cb) = &on_change {
+                        cb(next);
+                    }
+                    EventPropagation::Stop
+                }
+                _ => EventPropagation::Continue,
+            });
+            let tokens = current_theme_tokens();
+            let val = self.value.get();
+            let desc = NativeControlDescriptor::new(NativeControlKind::NumberInput {
+                value: val,
+                min: self.min,
+                max: self.max,
+                step: self.step,
+                precision: self.precision as u8,
+                disabled: false,
+            })
+            .with_corner_radius(10.0)
+            .with_accent_color(tokens.accent_primary)
+            .with_dark_mode(tokens.surface_canvas.r < 128);
+            let key = self.semantic_key.clone().unwrap_or_else(|| {
+                SemanticKey::new("native/number_input").expect("valid fallback key")
+            });
+            let mut semantics = WidgetSemantics::new(key, SemanticRole::SpinButton)
+                .with_value(format!("{val:.prec$}", prec = self.precision))
+                .with_native_control(desc);
+            if let Some(label) = &self.label {
+                semantics = semantics.with_label(label.clone());
+            }
+            return WidgetNode::placeholder("native_number_input")
+                .semantics(semantics)
+                .with_style(Style {
+                    width: Some(130.0),
+                    height: Some(36.0),
+                    flex_shrink: Some(0.0),
+                    ..Style::empty()
+                });
+        }
         let value_sig = self.value.clone();
         let draft_sig = self.draft.clone();
         let min = self.min;

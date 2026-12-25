@@ -4,10 +4,12 @@
 pub mod app_controller;
 pub mod application;
 pub mod desktop_host;
+pub mod flagship;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mobile_bridge;
 pub mod plugin_bridge;
 pub mod todo_app;
+pub mod updater;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use app_controller::{

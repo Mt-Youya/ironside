@@ -10,6 +10,7 @@ use ironside_kernel::{AgentKernel, KernelHandle};
 use ironside_widget::semantic_surface::SemanticRenderMetrics;
 
 use crate::app_controller::{AppController, AppLifecycleState};
+use crate::flagship::DaypulseApp;
 use crate::todo_app::{
     TodoApp, TodoKernelApp, TodoMetrics, todo_default_kernel_config, todo_view_overrides,
 };
@@ -89,6 +90,11 @@ pub unsafe extern "C" fn ironside_app_create_registered(
         .and_then(|guard| guard.get(name).cloned());
     match factory {
         Some(f) => IronsideAppHandle::from_controller(f()),
+        None if name == "daypulse" => {
+            let mut controller = AppController::new();
+            controller.start(DaypulseApp::new());
+            IronsideAppHandle::from_controller(controller)
+        }
         None => ptr::null_mut(),
     }
 }

@@ -21,8 +21,9 @@ pub use app_chrome::{
 pub use charts::{BarChart, ChartSeries, DataPoint, LineChart, Sparkline};
 pub use code_editor::CodeEditor;
 pub use data::{
-    CheckState, FlatTreeRow, TreeNode, TreeState, TreeView, VirtualList, VirtualListSource,
-    max_scroll_offset, visible_row_range,
+    CheckState, FlatTreeRow, ScrollAnchor, TreeNode, TreeState, TreeView, VariableHeightIndex,
+    VirtualGridMetrics, VirtualKeyedStatePool, VirtualList, VirtualListSource, VirtualScrollAction,
+    WindowedSemanticsSnapshot, max_scroll_offset, visible_row_range,
 };
 pub use feedback::{
     Badge, Card, CircularProgress, Divider, ProgressBar, ProgressSegment, SegmentedProgressBar,

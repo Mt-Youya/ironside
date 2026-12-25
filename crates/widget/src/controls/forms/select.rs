@@ -7,6 +7,9 @@ use ironside_core::component::{
     PointerEventKind, WidgetNode, WidgetSemantics,
 };
 use ironside_core::geometry::Insets;
+use ironside_core::native_control::{
+    NativeControlDescriptor, NativeControlEvent, NativeControlKind, NativeSelectOption,
+};
 use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
@@ -46,6 +49,7 @@ pub struct Select {
     semantic_key: Option<SemanticKey>,
     placeholder: String,
     width: f32,
+    use_native: bool,
 }
 
 impl Select {
@@ -59,6 +63,7 @@ impl Select {
             semantic_key: None,
             placeholder: "Select...".to_string(),
             width: 180.0,
+            use_native: false,
         }
     }
 
@@ -84,6 +89,12 @@ impl Select {
 
     pub fn semantic_key(mut self, key: SemanticKey) -> Self {
         self.semantic_key = Some(key);
+        self
+    }
+
+    /// Opts into OS-native popup/menu rendering via Native View Island (ADR-0041).
+    pub fn native(mut self) -> Self {
+        self.use_native = true;
         self
     }
 }
@@ -151,6 +162,52 @@ impl Component for Select {
         let open = self.open.clone();
         let highlighted = self.highlighted.clone();
         let on_change = self.on_change.clone();
+
+        if self.use_native {
+            let sel_sig = selected.clone();
+            let cb_sig = on_change.clone();
+            ctx.on_event(move |event| match event {
+                Event::NativeControl(NativeControlEvent::SelectionChanged { value, .. }) => {
+                    sel_sig.set(value.clone());
+                    if let Some(cb) = &cb_sig {
+                        cb(value.clone());
+                    }
+                    EventPropagation::Stop
+                }
+                _ => EventPropagation::Continue,
+            });
+            let tokens = current_theme_tokens();
+            let cur = self.selected.get();
+            let native_opts = self
+                .options
+                .iter()
+                .map(|o| NativeSelectOption::new(o.value.clone(), o.label.clone()))
+                .collect();
+            let desc = NativeControlDescriptor::new(NativeControlKind::Select {
+                options: native_opts,
+                selected_value: cur.clone(),
+                placeholder: self.placeholder.clone(),
+                disabled: false,
+            })
+            .with_corner_radius(10.0)
+            .with_accent_color(tokens.accent_primary)
+            .with_dark_mode(tokens.surface_canvas.r < 128);
+            let key = self
+                .semantic_key
+                .clone()
+                .unwrap_or_else(|| SemanticKey::new("native/select").expect("valid fallback key"));
+            let semantics = WidgetSemantics::new(key, SemanticRole::Select)
+                .with_value(cur)
+                .with_native_control(desc);
+            return WidgetNode::placeholder("native_select")
+                .semantics(semantics)
+                .with_style(Style {
+                    width: Some(self.width),
+                    height: Some(36.0),
+                    flex_shrink: Some(0.0),
+                    ..Style::empty()
+                });
+        }
 
         ctx.on_event(move |event| match event {
             Event::Dismiss(_) => {

@@ -9,7 +9,8 @@ use ironside_kernel::{KernelConfig, KernelHandle};
 use ironside_ui::mobile_bridge::{
     IronsideAppHandle, ironside_app_attach_headless, ironside_app_create_default_registered,
     ironside_app_create_registered, ironside_app_create_todo_kernel, ironside_app_destroy,
-    ironside_app_ime_caret_rect, ironside_app_ime_text_context_json, ironside_app_revision,
+    ironside_app_export_a11y_snapshot_json, ironside_app_ime_caret_rect,
+    ironside_app_ime_text_context_json, ironside_app_pending_approvals_json, ironside_app_revision,
     ironside_app_state, ironside_app_submit, ironside_app_text_input, ironside_string_free,
     register_default_mobile_app_factory, register_mobile_app_factory,
 };
@@ -466,6 +467,33 @@ fn semantic_text_input_ime_context_excludes_prompt_and_placeholder() {
         ironside_string_free(raw_filled);
         assert_eq!(filled_json["text_before"].as_str(), Some("买咖啡"));
         assert_eq!(filled_json["text_after"].as_str(), Some(""));
+
+        // Layer B ABI contract: 4-byte Emoji UTF-8 round-trip, A11y/Approval JSON, RAII free.
+        let emoji_payload = " 🚀🔥👨‍👩‍👧‍👦";
+        assert_eq!(
+            ironside_app_text_input(handle, emoji_payload.as_ptr(), emoji_payload.len()),
+            1
+        );
+        let raw_emoji = ironside_app_ime_text_context_json(handle, 64, 64);
+        assert!(!raw_emoji.is_null());
+        let emoji_json: Value =
+            serde_json::from_str(CStr::from_ptr(raw_emoji).to_str().unwrap()).unwrap();
+        ironside_string_free(raw_emoji);
+        assert_eq!(emoji_json["text_before"].as_str(), Some("买咖啡 🚀🔥👨‍👩‍👧‍👦"));
+
+        let raw_a11y = ironside_app_export_a11y_snapshot_json(handle);
+        assert!(!raw_a11y.is_null());
+        let a11y_json: Value =
+            serde_json::from_str(CStr::from_ptr(raw_a11y).to_str().unwrap()).unwrap();
+        ironside_string_free(raw_a11y);
+        assert!(a11y_json["nodes"].as_array().is_some_and(|n| !n.is_empty()));
+
+        let raw_approvals = ironside_app_pending_approvals_json(handle);
+        assert!(!raw_approvals.is_null());
+        let approvals_json: Value =
+            serde_json::from_str(CStr::from_ptr(raw_approvals).to_str().unwrap()).unwrap();
+        ironside_string_free(raw_approvals);
+        assert!(approvals_json.is_array());
 
         ironside_app_destroy(handle);
     }
