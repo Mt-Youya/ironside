@@ -8,19 +8,21 @@ pub mod test_seam;
 pub mod theme;
 
 pub use controls::{
-    Accordion, AccordionSection, Badge, BarChart, Breadcrumb, BreadcrumbItem, Button, Card,
-    ChartSeries, CheckState, Checkbox, CircularProgress, CodeEditor, CodeLanguage, CodeView,
-    ColorPicker, ComboBox, CommandItem, CommandPalette, ContextMenuItem, DEFAULT_COLOR_PALETTE,
-    DataPoint, DataTable, DatePicker, Dialog, Divider, Drawer, DrawerSide, DropdownMenu,
-    FlatTreeRow, FormField, FormFieldState, FormState, LineChart, MarkdownBlock, MarkdownView,
-    MenuItem, NavigationStack, NumberInput, Pagination, Popover, ProgressBar, ProgressSegment,
-    RadioGroup, RadioOption, RouteEntry, RouterView, SegmentedProgressBar, Select, SelectOption,
-    SelectableText, SimpleDate, Slider, SortDirection, Sparkline, Spinner, SplitDirection,
-    SplitPane, StatusBar, Switch, TabItem, TableColumn, TableRowData, TableState, Tabs, TextInput,
+    Accordion, AccordionSection, Badge, BarChart, BentoGrid, BentoItem, Breadcrumb, BreadcrumbItem,
+    Button, Card, CardStack, Carousel, ChartSeries, CheckState, Checkbox, CircularProgress,
+    CodeEditor, CodeLanguage, CodeView, ColorPicker, ComboBox, CommandItem, CommandPalette,
+    ContextMenuItem, DEFAULT_COLOR_PALETTE, DataPoint, DataTable, DatePicker, Dialog, Divider,
+    Drawer, DrawerSide, DropdownMenu, FlatTreeRow, Form, FormField, FormFieldState, FormRow,
+    FormSection, FormState, LazyGrid, LineChart, MarkdownBlock, MarkdownView, MenuItem,
+    NavigationStack, NumberInput, Pagination, PagingAxis, PagingFeed, Popover, ProgressBar,
+    ProgressSegment, RadioGroup, RadioOption, RouteEntry, RouterView, SegmentedProgressBar, Select,
+    SelectOption, SelectableText, Sheet, SheetDetent, SimpleDate, Slider, SortDirection, Sparkline,
+    Spinner, SplitDirection, SplitPane, StatusBar, StickyHeaderList, StickySection, StretchyHeader,
+    SwipeDirection, Switch, TabItem, TableColumn, TableRowData, TableState, Tabs, TextInput,
     TextInputMode, TextSelectionState, ToastHost, ToastItem, ToastQueue, Tone, Toolbar, Tooltip,
-    TreeNode, TreeState, TreeView, ValidationRule, VirtualList, VirtualListSource, format_hex,
-    highlight_code_line, max_scroll_offset, parse_inline_spans, parse_markdown_blocks,
-    visible_row_range,
+    TreeNode, TreeState, TreeView, ValidationRule, VirtualList, VirtualListSource,
+    card_stack_transform, format_hex, highlight_code_line, max_scroll_offset, next_page_after_drag,
+    parse_inline_spans, parse_markdown_blocks, visible_row_range,
 };
 pub use ergonomics::{
     Interactive, col, interactive, on_click, on_event, row, spacer, spacer_px, stack,
