@@ -4,6 +4,10 @@
 mod appkit;
 mod backend;
 #[cfg(target_os = "macos")]
+mod control_views;
+#[cfg(target_os = "macos")]
+mod controls;
+#[cfg(target_os = "macos")]
 mod delegate;
 pub mod fake;
 pub mod model;

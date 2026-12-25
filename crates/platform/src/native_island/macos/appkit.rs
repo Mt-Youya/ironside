@@ -5,6 +5,7 @@ use std::ffi::c_void;
 use std::rc::Rc;
 
 use ironside_core::geometry::{Rect, Size};
+use ironside_core::native_control::NativeControlEvent;
 use ironside_core::types::WidgetId;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -12,8 +13,8 @@ use objc2_app_kit::{NSTextField, NSTextFieldDelegate, NSView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 
 use super::super::{
-    NativeCustomViewState, NativeIslandCapability, NativeIslandError, NativeIslandEvent,
-    NativeViewHost, NativeViewKind,
+    NativeControlState, NativeCustomViewState, NativeIslandCapability, NativeIslandError,
+    NativeIslandEvent, NativeViewHost, NativeViewKind,
 };
 use super::delegate::{MacOsFieldDelegate, MacOsSharedEvents, read_field_text};
 use super::model::{MacOsBackend, MacOsHostCore, MacOsRawEvent};
@@ -284,6 +285,7 @@ impl MacOsBackend for RealMacOsBackend {
 /// attached to a parent `NSView`.
 pub struct MacOsNativeViewHost {
     core: MacOsHostCore<RealMacOsBackend>,
+    controls: super::controls::AppKitControlRegistry,
 }
 
 impl MacOsNativeViewHost {
@@ -295,8 +297,11 @@ impl MacOsNativeViewHost {
     #[allow(unsafe_code)]
     pub unsafe fn new(parent_view_ptr: *mut c_void, content_height: f32) -> Self {
         let backend = unsafe { RealMacOsBackend::new(parent_view_ptr) };
+        let controls =
+            unsafe { super::controls::AppKitControlRegistry::new(parent_view_ptr, content_height) };
         Self {
             core: MacOsHostCore::new(backend, content_height),
+            controls,
         }
     }
 
@@ -379,10 +384,26 @@ impl NativeViewHost for MacOsNativeViewHost {
 
     fn update_viewport(&mut self, logical_size: Size<f32>, scale_factor: f32) {
         self.core.update_viewport(logical_size, scale_factor);
+        self.controls.set_content_height(logical_size.height);
     }
 
     fn drain_events(&mut self) -> Vec<NativeIslandEvent> {
         self.core.drain_events()
+    }
+
+    fn upsert_native_control(
+        &mut self,
+        state: &NativeControlState,
+    ) -> Result<(), NativeIslandError> {
+        self.controls.upsert(state)
+    }
+
+    fn destroy_native_control(&mut self, id: WidgetId) {
+        self.controls.destroy(id);
+    }
+
+    fn drain_control_events(&mut self) -> Vec<NativeControlEvent> {
+        self.controls.drain_events()
     }
 
     fn capability(&self) -> NativeIslandCapability {

@@ -1,24 +1,27 @@
 mod batch;
 mod blur;
 mod buffer_pool;
+mod cache_codec;
 mod clip;
 pub(crate) mod color;
 mod effects;
 mod encode;
 mod layer;
+mod media;
 mod pass;
-mod pipeline;
+pub(crate) mod pipeline;
 mod present;
 mod readback;
 mod targets;
 
 use ironside_core::geometry::Size;
 use ironside_core::render::Renderer;
-use ironside_core::scene::{ImageId, RenderScene};
-use ironside_core::semantic::{MediaCapabilityMatrix, MediaRenderMode};
+use ironside_core::scene::RenderScene;
 use ironside_core::types::Error;
 
-use crate::image::{ImagePipelineState, VECTOR_CACHE_ID_BIT};
+use crate::image::{
+    ExternalTextureReleaseGuard, ImagePipelineState, YUV_WGSL_SOURCE, YuvPipelineState,
+};
 use crate::surface::{SurfaceLifecycle, SurfaceState};
 use crate::text::TextPipelineState;
 #[cfg(feature = "vector")]
@@ -28,7 +31,13 @@ use clip::ClipUniformPool;
 use color::{negotiate_sample_count, select_surface_format};
 use layer::LayerPipelineState;
 use pass::PendingDraws;
-use pipeline::{create_rect_pipeline, create_shader_module, request_adapter, request_device};
+use pipeline::cache::{
+    PipelineCacheConfig, PipelineCacheKey, PipelineCacheMetrics, PipelineCacheSession,
+    combined_wgsl_hash,
+};
+use pipeline::{
+    MAIN_WGSL_SOURCE, create_rect_pipeline, create_shader_module, request_adapter, request_device,
+};
 
 struct ActiveSurface {
     surface: wgpu::Surface<'static>,
@@ -48,9 +57,12 @@ pub struct GpuRenderer {
     rect_pipeline: wgpu::RenderPipeline,
     text_state: TextPipelineState,
     image_state: ImagePipelineState,
+    yuv_state: YuvPipelineState,
     layer_state: LayerPipelineState,
     #[cfg(feature = "vector")]
     vector_rasterizer: VectorRasterizer,
+    frame_external_guards: Vec<ExternalTextureReleaseGuard>,
+    pipeline_cache_metrics: PipelineCacheMetrics,
     surface: Option<ActiveSurface>,
     lifecycle: SurfaceLifecycle,
     last_scene: Option<RenderScene>,
@@ -63,10 +75,28 @@ impl GpuRenderer {
         Self::new_headless_msaa(1)
     }
 
+    /// Creates a headless renderer synchronously with explicit persistent pipeline cache config.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_headless_with_cache(cache_config: PipelineCacheConfig) -> Result<Self, Error> {
+        Self::new_headless_msaa_with_cache(1, cache_config)
+    }
+
     /// Creates a headless renderer synchronously with explicit MSAA `sample_count` (`1` or `4`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_headless_msaa(sample_count: u32) -> Result<Self, Error> {
-        pollster::block_on(Self::new_headless_msaa_async(sample_count))
+        Self::new_headless_msaa_with_cache(sample_count, PipelineCacheConfig::default())
+    }
+
+    /// Creates a headless renderer synchronously with explicit MSAA and pipeline cache config.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_headless_msaa_with_cache(
+        sample_count: u32,
+        cache_config: PipelineCacheConfig,
+    ) -> Result<Self, Error> {
+        pollster::block_on(Self::new_headless_msaa_with_cache_async(
+            sample_count,
+            cache_config,
+        ))
     }
 
     /// Asynchronously creates a headless renderer (`sample_count = 1`).
@@ -76,16 +106,28 @@ impl GpuRenderer {
 
     /// Asynchronously creates a headless renderer with explicit MSAA `sample_count` (`1` or `4`).
     pub async fn new_headless_msaa_async(sample_count: u32) -> Result<Self, Error> {
+        Self::new_headless_msaa_with_cache_async(sample_count, PipelineCacheConfig::default()).await
+    }
+
+    /// Asynchronously creates a headless renderer with explicit MSAA and pipeline cache config.
+    pub async fn new_headless_msaa_with_cache_async(
+        sample_count: u32,
+        cache_config: PipelineCacheConfig,
+    ) -> Result<Self, Error> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let adapter = request_adapter(&instance, None).await?;
+        let adapter_info = adapter.get_info();
         let target_format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let format_flags = adapter.get_texture_format_features(target_format).flags;
         let negotiated = negotiate_sample_count(sample_count, format_flags)?;
-        let (device, queue) = request_device(&adapter).await?;
+        let (device, queue, hw_cache_supported) = request_device(&adapter).await?;
 
         Ok(Self::build_renderer(
             device,
             queue,
+            &adapter_info,
+            hw_cache_supported,
+            &cache_config,
             target_format,
             negotiated,
             None,
@@ -160,6 +202,7 @@ impl GpuRenderer {
             logical_size,
             scale_factor,
             sample_count,
+            PipelineCacheConfig::default(),
         ))
     }
 
@@ -185,7 +228,15 @@ impl GpuRenderer {
         let surface = instance
             .create_surface(target)
             .map_err(|err| Error::RenderError(format!("failed to create wgpu surface: {err}")))?;
-        Self::finish_surface_init(instance, surface, logical_size, scale_factor, sample_count).await
+        Self::finish_surface_init(
+            instance,
+            surface,
+            logical_size,
+            scale_factor,
+            sample_count,
+            PipelineCacheConfig::default(),
+        )
+        .await
     }
 
     async fn finish_surface_init(
@@ -194,14 +245,16 @@ impl GpuRenderer {
         logical_size: Size<f32>,
         scale_factor: f32,
         requested_sample_count: u32,
+        cache_config: PipelineCacheConfig,
     ) -> Result<Self, Error> {
         let adapter = request_adapter(&instance, Some(&surface)).await?;
+        let adapter_info = adapter.get_info();
         let caps = surface.get_capabilities(&adapter);
         let target_format = select_surface_format(&caps.formats)
             .ok_or_else(|| Error::RenderError("surface supports no texture formats".into()))?;
         let format_flags = adapter.get_texture_format_features(target_format).flags;
         let sample_count = negotiate_sample_count(requested_sample_count, format_flags)?;
-        let (device, queue) = request_device(&adapter).await?;
+        let (device, queue, hw_cache_supported) = request_device(&adapter).await?;
 
         let supports_copy_src = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
         let usage = if supports_copy_src {
@@ -234,6 +287,9 @@ impl GpuRenderer {
         Ok(Self::build_renderer(
             device,
             queue,
+            &adapter_info,
+            hw_cache_supported,
+            &cache_config,
             target_format,
             sample_count,
             Some(ActiveSurface {
@@ -245,25 +301,71 @@ impl GpuRenderer {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_renderer(
         device: wgpu::Device,
         queue: wgpu::Queue,
+        adapter_info: &wgpu::AdapterInfo,
+        hw_cache_supported: bool,
+        cache_config: &PipelineCacheConfig,
         target_format: wgpu::TextureFormat,
         sample_count: u32,
         surface: Option<ActiveSurface>,
         lifecycle: SurfaceLifecycle,
     ) -> Self {
+        let wgsl_hash = cache_config
+            .wgsl_override_hash
+            .unwrap_or_else(|| combined_wgsl_hash(&[MAIN_WGSL_SOURCE, YUV_WGSL_SOURCE]));
+        let cache_key = PipelineCacheKey::from_adapter_info(
+            adapter_info,
+            target_format,
+            sample_count,
+            wgsl_hash,
+            cache_config.driver_override.as_deref(),
+        );
+        let cache_session =
+            PipelineCacheSession::open(&device, hw_cache_supported, cache_key, cache_config);
+        let wgpu_cache = cache_session.wgpu_cache();
+
         let clip_pool = ClipUniformPool::new(&device);
         let clip_bgl = clip_pool.bind_group_layout();
         let shader = create_shader_module(&device);
-        let rect_pipeline =
-            create_rect_pipeline(&device, &shader, clip_bgl, target_format, sample_count);
-        let text_state =
-            TextPipelineState::new(&device, &shader, clip_bgl, target_format, sample_count);
-        let image_state =
-            ImagePipelineState::new(&device, &shader, clip_bgl, target_format, sample_count);
-        let layer_state =
-            LayerPipelineState::new(&device, &shader, clip_bgl, target_format, sample_count);
+        let rect_pipeline = create_rect_pipeline(
+            &device,
+            &shader,
+            clip_bgl,
+            target_format,
+            sample_count,
+            wgpu_cache,
+        );
+        let text_state = TextPipelineState::new(
+            &device,
+            &shader,
+            clip_bgl,
+            target_format,
+            sample_count,
+            wgpu_cache,
+        );
+        let image_state = ImagePipelineState::new(
+            &device,
+            &shader,
+            clip_bgl,
+            target_format,
+            sample_count,
+            wgpu_cache,
+        );
+        let yuv_state =
+            YuvPipelineState::new(&device, clip_bgl, target_format, sample_count, wgpu_cache);
+        let layer_state = LayerPipelineState::new(
+            &device,
+            &shader,
+            clip_bgl,
+            target_format,
+            sample_count,
+            wgpu_cache,
+        );
+        let pipeline_cache_metrics = cache_session.finish_and_persist();
+
         Self {
             device,
             queue,
@@ -275,9 +377,12 @@ impl GpuRenderer {
             rect_pipeline,
             text_state,
             image_state,
+            yuv_state,
             layer_state,
             #[cfg(feature = "vector")]
             vector_rasterizer: VectorRasterizer::new(),
+            frame_external_guards: Vec::new(),
+            pipeline_cache_metrics,
             surface,
             lifecycle,
             last_scene: None,
@@ -312,82 +417,6 @@ impl GpuRenderer {
         self.text_state.load_font_bytes(bytes);
     }
 
-    /// Uploads or updates an external Straight RGBA8 texture (video frame or bitmap).
-    ///
-    /// IDs with the reserved high bit (`1u64 << 63`) are rejected to keep the internal vector cache isolated.
-    pub fn upload_rgba_texture(
-        &mut self,
-        id: ImageId,
-        width: u32,
-        height: u32,
-        rgba: &[u8],
-    ) -> Result<(), Error> {
-        if (id.0 & VECTOR_CACHE_ID_BIT) != 0 {
-            return Err(Error::RenderError(format!(
-                "ImageId({}) uses reserved high-bit vector cache namespace",
-                id.0
-            )));
-        }
-        let _ = self.image_state.upload_rgba(
-            &self.device,
-            &self.queue,
-            id,
-            width,
-            height,
-            rgba,
-            false,
-        )?;
-        Ok(())
-    }
-
-    /// Removes a cached external RGBA8 texture by `ImageId`.
-    pub fn remove_rgba_texture(&mut self, id: ImageId) -> bool {
-        if (id.0 & VECTOR_CACHE_ID_BIT) != 0 {
-            return false;
-        }
-        self.image_state.remove(id)
-    }
-
-    /// Clears all external RGBA8 textures while retaining internal vector raster cache entries.
-    pub fn clear_rgba_textures(&mut self) {
-        self.image_state.clear_external();
-    }
-
-    /// Configures bounded LRU entry count and byte budget for the GPU texture cache.
-    pub fn set_texture_cache_limits(&mut self, max_entries: usize, max_bytes: usize) {
-        self.image_state.set_cache_limits(max_entries, max_bytes);
-    }
-
-    /// Returns `(entry_count, total_bytes)` currently resident in the GPU texture cache.
-    pub fn texture_cache_stats(&self) -> (usize, usize) {
-        (
-            self.image_state.cached_texture_count(),
-            self.image_state.cached_texture_bytes(),
-        )
-    }
-
-    /// Returns the media & vector capability matrix for this renderer configuration.
-    pub fn media_capabilities(&self, has_media_provider: bool) -> MediaCapabilityMatrix {
-        if cfg!(feature = "vector") {
-            if has_media_provider {
-                MediaCapabilityMatrix::gpu_with_media_provider()
-            } else {
-                MediaCapabilityMatrix::gpu_without_media_provider()
-            }
-        } else {
-            MediaCapabilityMatrix {
-                video: if has_media_provider {
-                    MediaRenderMode::GpuTexture
-                } else {
-                    MediaRenderMode::FallbackSummary
-                },
-                audio: MediaRenderMode::FallbackSummary,
-                vector_graphic: MediaRenderMode::FallbackSummary,
-                canvas: MediaRenderMode::FallbackSummary,
-            }
-        }
-    }
-
     pub fn texture_format(&self) -> wgpu::TextureFormat {
         self.target_format
     }
@@ -418,6 +447,11 @@ impl Renderer for GpuRenderer {
                 | "backdrop_blur"
                 | "opacity_group"
                 | "msaa"
+                | "pipeline_cache"
+                | "external_texture"
+                | "yuv_nv12"
+                | "yuv_p010"
+                | "render_thread"
         ) || (cfg!(feature = "vector") && matches!(feature, "path" | "vector_graphic"))
     }
 }

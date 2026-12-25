@@ -1,12 +1,13 @@
 //! Unified cross-platform [`DesktopNativeViewHost`] facade hiding OS-specific host selection.
 
 use ironside_core::geometry::{Rect, Size};
+use ironside_core::native_control::NativeControlEvent;
 use ironside_core::types::WidgetId;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 use super::{
-    FallbackNativeViewHost, NativeCustomViewState, NativeIslandCapability, NativeIslandError,
-    NativeIslandEvent, NativeIslandUnsupportedReason, NativeViewHost,
+    FallbackNativeViewHost, NativeControlState, NativeCustomViewState, NativeIslandCapability,
+    NativeIslandError, NativeIslandEvent, NativeIslandUnsupportedReason, NativeViewHost,
 };
 
 /// Cross-platform desktop native view island host wrapping macOS, Windows, Linux, and fallback paths.
@@ -315,6 +316,45 @@ impl NativeViewHost for DesktopNativeViewHost {
             #[cfg(target_os = "linux")]
             Self::Linux(host) => host.drain_events(),
             Self::Fallback(host) => host.drain_events(),
+        }
+    }
+
+    fn upsert_native_control(
+        &mut self,
+        state: &NativeControlState,
+    ) -> Result<(), NativeIslandError> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::MacOs(host) => host.upsert_native_control(state),
+            #[cfg(target_os = "windows")]
+            Self::Win32(host) => host.upsert_native_control(state),
+            #[cfg(target_os = "linux")]
+            Self::Linux(host) => host.upsert_native_control(state),
+            Self::Fallback(host) => host.upsert_native_control(state),
+        }
+    }
+
+    fn destroy_native_control(&mut self, id: WidgetId) {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::MacOs(host) => host.destroy_native_control(id),
+            #[cfg(target_os = "windows")]
+            Self::Win32(host) => host.destroy_native_control(id),
+            #[cfg(target_os = "linux")]
+            Self::Linux(host) => host.destroy_native_control(id),
+            Self::Fallback(host) => host.destroy_native_control(id),
+        }
+    }
+
+    fn drain_control_events(&mut self) -> Vec<NativeControlEvent> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::MacOs(host) => host.drain_control_events(),
+            #[cfg(target_os = "windows")]
+            Self::Win32(host) => host.drain_control_events(),
+            #[cfg(target_os = "linux")]
+            Self::Linux(host) => host.drain_control_events(),
+            Self::Fallback(host) => host.drain_control_events(),
         }
     }
 

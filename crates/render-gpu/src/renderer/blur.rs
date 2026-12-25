@@ -269,6 +269,7 @@ pub(super) fn build_layer_pipeline(
     target_format: wgpu::TextureFormat,
     blend: wgpu::BlendState,
     sample_count: u32,
+    pipeline_cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -299,7 +300,7 @@ pub(super) fn build_layer_pipeline(
             ..Default::default()
         },
         multiview: None,
-        cache: None,
+        cache: pipeline_cache,
     })
 }
 

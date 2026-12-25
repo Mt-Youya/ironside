@@ -1,6 +1,8 @@
 //! Offscreen layer compositing, bucketed layer pool with idle reclamation, ROI backdrop blur
 //! scratch pool, fallback main target, and MSAA attachment state.
 
+mod pass;
+
 use bytemuck::{Pod, Zeroable};
 
 use super::blur::{
@@ -86,6 +88,7 @@ impl LayerPipelineState {
         clip_bgl: &wgpu::BindGroupLayout,
         target_format: wgpu::TextureFormat,
         sample_count: u32,
+        pipeline_cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("ironside-layer-sampler"),
@@ -144,6 +147,7 @@ impl LayerPipelineState {
             target_format,
             wgpu::BlendState::REPLACE,
             1,
+            pipeline_cache,
         );
         let composite_pipeline = build_layer_pipeline(
             device,
@@ -154,6 +158,7 @@ impl LayerPipelineState {
             target_format,
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
             sample_count,
+            pipeline_cache,
         );
         let backdrop_pipeline = build_layer_pipeline(
             device,
@@ -164,6 +169,7 @@ impl LayerPipelineState {
             target_format,
             wgpu::BlendState::REPLACE,
             sample_count,
+            pipeline_cache,
         );
 
         Self {

@@ -4,7 +4,7 @@ use ironside_core::geometry::{Point, Rect, Transform};
 use ironside_core::scene::{ImageId, RenderScene};
 use ironside_core::style::{Border, BorderStyle, Color};
 
-use crate::image::ImageInstance;
+use crate::image::{ImageInstance, YuvFrameDescriptor, YuvInstance};
 use crate::text::GlyphInstance;
 
 use super::clip::ClipUniform;
@@ -190,6 +190,61 @@ pub(super) fn push_image_quad(
         return;
     }
     batches.push(DrawBatch::Images {
+        scissor,
+        clip_slot,
+        image_id,
+        start,
+        count: 1,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_yuv_quad(
+    batches: &mut Vec<DrawBatch>,
+    yuv_instances: &mut Vec<YuvInstance>,
+    scissor: ScissorRect,
+    clip_slot: u32,
+    rect: Rect<f32>,
+    image_id: ImageId,
+    uv: [f32; 4],
+    opacity: f32,
+    descriptor: YuvFrameDescriptor,
+    is_srgb_target: bool,
+    scale: f32,
+    viewport: [f32; 2],
+) {
+    let start = yuv_instances.len() as u32;
+    yuv_instances.push(YuvInstance {
+        rect: [
+            rect.x * scale,
+            rect.y * scale,
+            rect.width * scale,
+            rect.height * scale,
+        ],
+        uv,
+        params: [
+            viewport[0],
+            viewport[1],
+            opacity.clamp(0.0, 1.0),
+            if is_srgb_target { 1.0 } else { 0.0 },
+        ],
+        yuv_mode: descriptor.shader_mode(),
+    });
+    if let Some(DrawBatch::YuvImages {
+        scissor: prev_scissor,
+        clip_slot: prev_clip,
+        image_id: prev_id,
+        count,
+        ..
+    }) = batches.last_mut()
+        && *prev_scissor == scissor
+        && *prev_clip == clip_slot
+        && *prev_id == image_id
+    {
+        *count += 1;
+        return;
+    }
+    batches.push(DrawBatch::YuvImages {
         scissor,
         clip_slot,
         image_id,

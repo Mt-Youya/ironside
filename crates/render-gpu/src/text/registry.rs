@@ -108,6 +108,14 @@ impl SharedFontRegistry {
         if count > 0 {
             select_preferred_ios_families(font_system.db_mut());
         }
+        #[cfg(target_os = "android")]
+        if count > 0 {
+            select_preferred_android_families(font_system.db_mut());
+        }
+        #[cfg(target_env = "ohos")]
+        if count > 0 {
+            select_preferred_harmonyos_families(font_system.db_mut());
+        }
         count > 0
     }
 }
@@ -118,9 +126,9 @@ impl Default for SharedFontRegistry {
     }
 }
 
-/// Creates a [`FontSystem`] with platform system fonts loaded, including iOS system font
-/// directories (including `PingFangUI.ttc`, rasterized via CoreText fallback for Apple `hvgl`
-/// tables) where `fontdb`'s default `load_system_fonts()` is a no-op.
+/// Creates a [`FontSystem`] with platform system fonts loaded, including iOS (`PingFangUI.ttc`
+/// via CoreText), Android (`fonts.xml` `zh-Hans` fallback chain), and HarmonyOS
+/// (`HarmonyOS_Sans_SC`) via memory-mapped `load_font_file` (zero multi-10MB heap copy).
 pub(crate) fn create_font_system() -> FontSystem {
     #[cfg(target_os = "ios")]
     {
@@ -128,9 +136,123 @@ pub(crate) fn create_font_system() -> FontSystem {
         load_ios_system_fonts(&mut db);
         FontSystem::new_with_locale_and_db("zh-Hans".to_string(), db)
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let mut db = cosmic_text::fontdb::Database::new();
+        load_android_system_fonts(&mut db);
+        FontSystem::new_with_locale_and_db("zh-Hans".to_string(), db)
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        let mut db = cosmic_text::fontdb::Database::new();
+        load_harmonyos_system_fonts(&mut db);
+        FontSystem::new_with_locale_and_db("zh-Hans".to_string(), db)
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
     {
         FontSystem::new()
+    }
+}
+
+#[cfg(target_os = "android")]
+fn load_android_system_fonts(db: &mut cosmic_text::fontdb::Database) {
+    use std::path::Path;
+
+    let paths = super::mobile_fonts::discover_android_system_font_paths(
+        Path::new("/system/fonts"),
+        Some(Path::new("/system/etc/fonts.xml")),
+        24,
+    );
+    for path in paths {
+        let _ = db.load_font_file(&path);
+    }
+    select_preferred_android_families(db);
+}
+
+#[cfg(target_os = "android")]
+fn select_preferred_android_families(db: &mut cosmic_text::fontdb::Database) {
+    let mut preferred_sans: Option<String> = None;
+    let mut fallback_sans: Option<String> = None;
+    let mut mono_family: Option<String> = None;
+    for face in db.faces() {
+        for (name, _) in &face.families {
+            if preferred_sans.is_none() && name == "Roboto" {
+                preferred_sans = Some(name.clone());
+            }
+            if fallback_sans.is_none()
+                && (name.contains("Noto Sans CJK SC")
+                    || name.contains("Noto Sans SC")
+                    || name.contains("Noto Sans CJK")
+                    || name.contains("Droid Sans"))
+            {
+                fallback_sans = Some(name.clone());
+            }
+            if mono_family.is_none()
+                && (name.contains("Droid Sans Mono")
+                    || name.contains("Roboto Mono")
+                    || name.contains("Mono")
+                    || face.monospaced)
+            {
+                mono_family = Some(name.clone());
+            }
+        }
+    }
+    if let Some(sans) = preferred_sans.or(fallback_sans).or_else(|| {
+        db.faces()
+            .next()
+            .and_then(|f| f.families.first().map(|(n, _)| n.clone()))
+    }) {
+        db.set_sans_serif_family(sans);
+    }
+    if let Some(mono) = mono_family {
+        db.set_monospace_family(mono);
+    }
+}
+
+#[cfg(target_env = "ohos")]
+fn load_harmonyos_system_fonts(db: &mut cosmic_text::fontdb::Database) {
+    use std::path::Path;
+
+    let paths =
+        super::mobile_fonts::discover_harmonyos_system_font_paths(Path::new("/system/fonts"), 24);
+    for path in paths {
+        let _ = db.load_font_file(&path);
+    }
+    select_preferred_harmonyos_families(db);
+}
+
+#[cfg(target_env = "ohos")]
+fn select_preferred_harmonyos_families(db: &mut cosmic_text::fontdb::Database) {
+    let mut preferred_sans: Option<String> = None;
+    let mut fallback_sans: Option<String> = None;
+    let mut mono_family: Option<String> = None;
+    for face in db.faces() {
+        for (name, _) in &face.families {
+            if preferred_sans.is_none() && (name == "HarmonyOS Sans SC" || name == "HarmonyOS Sans")
+            {
+                preferred_sans = Some(name.clone());
+            }
+            if fallback_sans.is_none()
+                && (name.contains("HarmonyOS")
+                    || name.contains("Noto Sans CJK SC")
+                    || name.contains("Noto Sans CJK"))
+            {
+                fallback_sans = Some(name.clone());
+            }
+            if mono_family.is_none() && (name.contains("Mono") || face.monospaced) {
+                mono_family = Some(name.clone());
+            }
+        }
+    }
+    if let Some(sans) = preferred_sans.or(fallback_sans).or_else(|| {
+        db.faces()
+            .next()
+            .and_then(|f| f.families.first().map(|(n, _)| n.clone()))
+    }) {
+        db.set_sans_serif_family(sans);
+    }
+    if let Some(mono) = mono_family {
+        db.set_monospace_family(mono);
     }
 }
 

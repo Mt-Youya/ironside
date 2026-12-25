@@ -1,0 +1,313 @@
+//! AppKit subview constructors and property updaters for the 6 unified `.native()` controls
+//! (ADR-0041). Split out of `controls.rs` to keep every production module strictly `<= 500` lines.
+
+#![allow(unsafe_code)]
+
+use objc2::rc::Retained;
+use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSPopUpButton, NSSecureTextField,
+    NSSwitch, NSTextField, NSTextView, NSView,
+};
+use objc2_foundation::{NSCalendar, NSDateComponents, NSPoint, NSRect, NSSize, NSString};
+
+use ironside_core::native_control::{KeyboardKind, NativeControlKind, NativeSelectOption};
+
+use super::super::NativeControlState;
+
+pub(super) enum HostedAppKitView {
+    TextField {
+        view: Retained<NSTextField>,
+        is_password: bool,
+        last_value: String,
+    },
+    NumberField {
+        view: Retained<NSTextField>,
+        min: f64,
+        max: f64,
+        precision: u8,
+        last_value: f64,
+    },
+    TextArea {
+        view: Retained<NSTextView>,
+        last_value: String,
+    },
+    DatePicker {
+        view: Retained<NSDatePicker>,
+        last_ymd: (i32, u8, u8),
+    },
+    Select {
+        view: Retained<NSPopUpButton>,
+        options: Vec<NativeSelectOption>,
+        last_value: String,
+    },
+    Switch {
+        view: Retained<NSSwitch>,
+        last_checked: bool,
+    },
+}
+
+pub(super) struct LiveControlEntry {
+    pub(super) kind_tag: &'static str,
+    pub(super) view: HostedAppKitView,
+    pub(super) revision: u64,
+}
+
+impl HostedAppKitView {
+    pub(super) fn as_ns_view(&self) -> &NSView {
+        match self {
+            Self::TextField { view, .. } | Self::NumberField { view, .. } => view,
+            Self::TextArea { view, .. } => view,
+            Self::DatePicker { view, .. } => view,
+            Self::Select { view, .. } => view,
+            Self::Switch { view, .. } => view,
+        }
+    }
+}
+
+pub(super) fn create_appkit_view(
+    mtm: MainThreadMarker,
+    rect: NSRect,
+    kind: &NativeControlKind,
+) -> HostedAppKitView {
+    match kind {
+        NativeControlKind::TextInput {
+            value,
+            placeholder,
+            keyboard,
+            disabled,
+            ..
+        } => {
+            let is_password = *keyboard == KeyboardKind::Password;
+            let field: Retained<NSTextField> = if is_password {
+                let sec = NSSecureTextField::initWithFrame(NSSecureTextField::alloc(mtm), rect);
+                Retained::into_super(sec)
+            } else {
+                NSTextField::initWithFrame(NSTextField::alloc(mtm), rect)
+            };
+            field.setStringValue(&NSString::from_str(value));
+            field.setPlaceholderString(Some(&NSString::from_str(placeholder)));
+            field.setEnabled(!disabled);
+            HostedAppKitView::TextField {
+                view: field,
+                is_password,
+                last_value: value.clone(),
+            }
+        }
+        NativeControlKind::NumberInput {
+            value,
+            min,
+            max,
+            precision,
+            disabled,
+            ..
+        } => {
+            let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), rect);
+            let text = format!("{value:.prec$}", prec = usize::from(*precision));
+            field.setStringValue(&NSString::from_str(&text));
+            field.setEnabled(!disabled);
+            HostedAppKitView::NumberField {
+                view: field,
+                min: *min,
+                max: *max,
+                precision: *precision,
+                last_value: *value,
+            }
+        }
+        NativeControlKind::TextArea {
+            value, disabled, ..
+        } => {
+            let tv = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect);
+            tv.setString(&NSString::from_str(value));
+            tv.setEditable(!disabled);
+            HostedAppKitView::TextArea {
+                view: tv,
+                last_value: value.clone(),
+            }
+        }
+        NativeControlKind::DatePicker {
+            year,
+            month,
+            day,
+            disabled,
+            ..
+        } => {
+            let dp = NSDatePicker::initWithFrame(NSDatePicker::alloc(mtm), rect);
+            dp.setEnabled(!disabled);
+            set_date_picker_ymd(&dp, *year, *month, *day);
+            HostedAppKitView::DatePicker {
+                view: dp,
+                last_ymd: (*year, *month, *day),
+            }
+        }
+        NativeControlKind::Select {
+            options,
+            selected_value,
+            disabled,
+            ..
+        } => {
+            let popup =
+                NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), rect, false);
+            popup.setEnabled(!disabled);
+            sync_popup_items(&popup, options, selected_value);
+            HostedAppKitView::Select {
+                view: popup,
+                options: options.clone(),
+                last_value: selected_value.clone(),
+            }
+        }
+        NativeControlKind::Switch {
+            checked, disabled, ..
+        } => {
+            let sw = NSSwitch::initWithFrame(NSSwitch::alloc(mtm), rect);
+            sw.setEnabled(!disabled);
+            sw.setState(if *checked {
+                NSControlStateValueOn
+            } else {
+                NSControlStateValueOff
+            });
+            HostedAppKitView::Switch {
+                view: sw,
+                last_checked: *checked,
+            }
+        }
+    }
+}
+
+pub(super) fn update_control_props(entry: &mut LiveControlEntry, state: &NativeControlState) {
+    entry.revision = entry.revision.max(state.descriptor.sync_revision);
+    match (&mut entry.view, &state.descriptor.kind) {
+        (
+            HostedAppKitView::TextField {
+                view, last_value, ..
+            },
+            NativeControlKind::TextInput {
+                value,
+                placeholder,
+                disabled,
+                ..
+            },
+        ) => {
+            view.setEnabled(!disabled);
+            view.setPlaceholderString(Some(&NSString::from_str(placeholder)));
+            if *last_value != *value {
+                *last_value = value.clone();
+                view.setStringValue(&NSString::from_str(value));
+            }
+        }
+        (
+            HostedAppKitView::NumberField {
+                view,
+                min,
+                max,
+                precision,
+                last_value,
+            },
+            NativeControlKind::NumberInput {
+                value,
+                min: nmin,
+                max: nmax,
+                precision: nprec,
+                disabled,
+                ..
+            },
+        ) => {
+            (*min, *max, *precision) = (*nmin, *nmax, *nprec);
+            view.setEnabled(!disabled);
+            if (*last_value - *value).abs() > 1e-6 {
+                *last_value = *value;
+                let text = format!("{value:.prec$}", prec = usize::from(*nprec));
+                view.setStringValue(&NSString::from_str(&text));
+            }
+        }
+        (
+            HostedAppKitView::TextArea { view, last_value },
+            NativeControlKind::TextArea {
+                value, disabled, ..
+            },
+        ) => {
+            view.setEditable(!disabled);
+            if *last_value != *value {
+                *last_value = value.clone();
+                view.setString(&NSString::from_str(value));
+            }
+        }
+        (
+            HostedAppKitView::DatePicker { view, last_ymd },
+            NativeControlKind::DatePicker {
+                year,
+                month,
+                day,
+                disabled,
+                ..
+            },
+        ) => {
+            view.setEnabled(!disabled);
+            if *last_ymd != (*year, *month, *day) {
+                *last_ymd = (*year, *month, *day);
+                set_date_picker_ymd(view, *year, *month, *day);
+            }
+        }
+        (
+            HostedAppKitView::Select {
+                view,
+                options,
+                last_value,
+            },
+            NativeControlKind::Select {
+                options: next_opts,
+                selected_value,
+                disabled,
+                ..
+            },
+        ) => {
+            view.setEnabled(!disabled);
+            if *options != *next_opts || *last_value != *selected_value {
+                *options = next_opts.clone();
+                *last_value = selected_value.clone();
+                sync_popup_items(view, next_opts, selected_value);
+            }
+        }
+        (
+            HostedAppKitView::Switch { view, last_checked },
+            NativeControlKind::Switch {
+                checked, disabled, ..
+            },
+        ) => {
+            view.setEnabled(!disabled);
+            if *last_checked != *checked {
+                *last_checked = *checked;
+                view.setState(if *checked {
+                    NSControlStateValueOn
+                } else {
+                    NSControlStateValueOff
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+fn set_date_picker_ymd(dp: &NSDatePicker, year: i32, month: u8, day: u8) {
+    let comps = NSDateComponents::new();
+    comps.setYear(year as isize);
+    comps.setMonth(isize::from(month));
+    comps.setDay(isize::from(day));
+    if let Some(date) = NSCalendar::currentCalendar().dateFromComponents(&comps) {
+        dp.setDateValue(&date);
+    }
+}
+
+fn sync_popup_items(popup: &NSPopUpButton, options: &[NativeSelectOption], selected: &str) {
+    popup.removeAllItems();
+    for opt in options {
+        popup.addItemWithTitle(&NSString::from_str(&opt.label));
+    }
+    if let Some(idx) = options.iter().position(|o| o.value == selected) {
+        popup.selectItemAtIndex(idx as isize);
+    }
+}
+
+pub(super) fn to_ns_rect((x, y, w, h): (f64, f64, f64, f64)) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w.max(1.0), h.max(1.0)))
+}

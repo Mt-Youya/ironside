@@ -4,7 +4,7 @@ use super::GpuRenderer;
 use super::batch::{
     ClipEntry, apply_point_transform, apply_rect_transform, encode_solid_rect,
     is_valid_positive_rect, push_glyph_batches, push_image_quad, push_rect_batch, push_rect_range,
-    resolve_radii,
+    push_yuv_quad, resolve_radii,
 };
 use super::clip::ClipUniform;
 use super::color::color_to_f32_with_opacity;
@@ -34,6 +34,7 @@ impl GpuRenderer {
             "render.height" => target_h,
             "render.scale" => scale,
         );
+        self.frame_external_guards.clear();
         self.text_state.begin_frame();
         self.clip_pool.begin_frame();
         self.buffer_pool.begin_frame();
@@ -256,9 +257,18 @@ impl GpuRenderer {
                     if !pos.x.is_finite() || !pos.y.is_finite() {
                         continue;
                     }
-                    let clip_right_logical = (clip.scissor.x + clip.scissor.width) as f32 / scale;
-                    let wrap_max =
-                        (clip_stack.len() > 1).then(|| (clip_right_logical - pos.x).max(1.0));
+                    let text_style = scene.text_style_for(call_idx);
+                    // Preserve Taffy's computed box_width when present so partially clipped cards
+                    // (e.g. Coverflow edges) are clipped by hardware scissor instead of re-wrapped
+                    // to single characters.
+                    let wrap_max = text_style
+                        .and_then(|s| s.box_width)
+                        .filter(|w| w.is_finite() && *w > 0.0)
+                        .or_else(|| {
+                            let clip_right_logical =
+                                (clip.scissor.x + clip.scissor.width) as f32 / scale;
+                            (clip_stack.len() > 1).then(|| (clip_right_logical - pos.x).max(1.0))
+                        });
                     let prepared = self.text_state.prepare_text_styled(
                         &self.device,
                         &self.queue,
@@ -267,7 +277,7 @@ impl GpuRenderer {
                         *color,
                         *font_size,
                         scene.text_modifiers_for(call_idx),
-                        scene.text_style_for(call_idx),
+                        text_style,
                         opacity,
                         scale,
                         viewport,
@@ -300,10 +310,33 @@ impl GpuRenderer {
                     if !is_valid_positive_rect(t_rect) || opacity <= 0.0 {
                         continue;
                     }
+                    if let Some(yuv_desc) = self.yuv_state.touch_descriptor(*image_id) {
+                        if let Some(guard) = self.yuv_state.share_release_guard(*image_id) {
+                            self.frame_external_guards.push(guard);
+                        }
+                        push_yuv_quad(
+                            &mut pending.batches,
+                            &mut pending.yuv_images,
+                            clip.scissor,
+                            clip.clip_slot,
+                            t_rect,
+                            *image_id,
+                            scene.image_uv_for(call_idx),
+                            opacity,
+                            yuv_desc,
+                            is_srgb,
+                            scale,
+                            viewport,
+                        );
+                        continue;
+                    }
                     let Some(premultiplied) = self.image_state.touch_premultiplied(*image_id)
                     else {
                         continue;
                     };
+                    if let Some(guard) = self.image_state.share_release_guard(*image_id) {
+                        self.frame_external_guards.push(guard);
+                    }
                     push_image_quad(
                         &mut pending.batches,
                         &mut pending.images,
@@ -407,6 +440,7 @@ impl GpuRenderer {
             &mut self.clip_pool,
             &self.text_state,
             &self.image_state,
+            &self.yuv_state,
             &self.layer_state,
             encoder,
             main_view,

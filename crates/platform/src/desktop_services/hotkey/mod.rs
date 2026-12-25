@@ -1,7 +1,7 @@
 //! Cross-platform global hotkey specifications, keycode mappers, and OS registration hooks.
 
 pub mod keymap;
-mod platform;
+mod native;
 #[cfg(test)]
 mod tests;
 
@@ -41,7 +41,7 @@ pub struct GlobalHotkeyEvent {
 }
 
 enum HotkeyBackend {
-    Native(Box<platform::NativeHotkeyBackend>),
+    Native(Box<native::NativeHotkeyBackend>),
     InMemory(Vec<u32>),
 }
 

@@ -5,7 +5,7 @@
 //!   deferred async `NIM_DELETE` cleanup so the notification stays visible; no `powershell`)
 //! - Linux: pure-Rust D-Bus `org.freedesktop.Notifications.Notify` (no `notify-send` subprocess)
 
-mod platform;
+mod native;
 
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -243,17 +243,17 @@ pub fn send_desktop_notification_with_id(spec: &NotificationSpec) -> Result<u32,
 
     #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
     {
-        platform::send_macos_native(spec)
+        native::send_macos_native(spec)
     }
 
     #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
     {
-        platform::send_linux_dbus(spec)
+        native::send_linux_dbus(spec)
     }
 
     #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
     {
-        platform::send_windows_native(spec)
+        native::send_windows_native(spec)
     }
 
     #[cfg(not(any(

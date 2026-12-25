@@ -122,9 +122,45 @@ impl GpuRenderer {
             self.encode_scene(&mut encoder, &view, main_tex, scene, width, height, scale);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.arm_external_release_callbacks();
         output.present();
         self.lifecycle.mark_rendered();
         Ok(true)
+    }
+
+    /// Returns `true` when this renderer owns an active presentation surface.
+    pub fn has_surface(&self) -> bool {
+        self.surface.is_some()
+    }
+
+    /// Blocks until all previously submitted GPU work and `on_submitted_work_done` callbacks complete.
+    pub fn poll_gpu_callbacks(&self) -> Result<(), Error> {
+        self.device
+            .poll(wgpu::PollType::Wait)
+            .map_err(|err| Error::RenderError(format!("device poll failed: {err}")))?;
+        Ok(())
+    }
+
+    /// Pauses presentation, drains in-flight GPU work, resets transient targets, and releases
+    /// any active GPU surface so mobile/desktop hosts can safely enter background state.
+    pub fn suspend_and_release_surface(&mut self) -> Result<(), Error> {
+        self.lifecycle.pause();
+        let poll_res = self.poll_gpu_callbacks();
+        self.layer_state.reset_transient_targets();
+        self.surface = None;
+        poll_res
+    }
+
+    /// Registers a platform-neutral device-lost callback invoked only on unexpected GPU resets
+    /// (clean renderer shutdown / destruction does not trigger this callback).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_device_lost_callback(&self, on_lost: impl Fn(String) + Send + 'static) {
+        self.device
+            .set_device_lost_callback(move |reason, message| {
+                if !matches!(reason, wgpu::DeviceLostReason::Destroyed) {
+                    on_lost(message);
+                }
+            });
     }
 
     pub(super) fn reconfigure_surface_if_active(&mut self) {

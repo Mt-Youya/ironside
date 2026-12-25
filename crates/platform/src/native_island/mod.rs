@@ -5,12 +5,14 @@ use std::collections::{HashMap, HashSet};
 use ironside_core::geometry::{Rect, Size};
 use ironside_core::types::WidgetId;
 
+pub mod control_binding;
 pub mod desktop;
 pub mod linux;
 pub mod macos;
 pub mod types;
 pub mod windows;
 
+pub use control_binding::NativeControlState;
 pub use desktop::DesktopNativeViewHost;
 pub use linux::LinuxDisplayServer;
 pub use types::{
@@ -19,6 +21,8 @@ pub use types::{
     NativeTextInputState, NativeViewHost, NativeViewKind,
 };
 
+#[cfg(test)]
+mod control_binding_tests;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +46,7 @@ pub struct NativeIslandManager<H: NativeViewHost> {
     host: H,
     live: HashMap<WidgetId, LiveIsland>,
     live_custom: HashMap<WidgetId, LiveCustomView>,
+    live_controls: HashMap<WidgetId, control_binding::LiveNativeControl>,
     native_focused: Option<WidgetId>,
 }
 
@@ -51,6 +56,7 @@ impl<H: NativeViewHost> NativeIslandManager<H> {
             host,
             live: HashMap::new(),
             live_custom: HashMap::new(),
+            live_controls: HashMap::new(),
             native_focused: None,
         }
     }
@@ -322,6 +328,13 @@ impl<H: NativeViewHost> NativeIslandManager<H> {
         for id in custom_ids {
             self.host.destroy_custom_view(id);
         }
+
+        let mut control_ids: Vec<WidgetId> = self.live_controls.keys().copied().collect();
+        control_ids.sort_by_key(|id| id.as_u64());
+        self.live_controls.clear();
+        for id in control_ids {
+            self.host.destroy_native_control(id);
+        }
     }
 
     pub fn live_count(&self) -> usize {
@@ -339,7 +352,7 @@ impl<H: NativeViewHost> Drop for NativeIslandManager<H> {
     }
 }
 
-fn is_occluded(
+pub(super) fn is_occluded(
     frame: Rect<f32>,
     has_modal_overlay: bool,
     non_modal_overlay_rects: &[Rect<f32>],

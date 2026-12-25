@@ -2,10 +2,12 @@
 mod apple_raster;
 mod atlas;
 mod measurer;
+mod mobile_fonts;
 mod registry;
 mod shaping_cache;
 
 pub use measurer::CosmicTextMeasurer;
+pub use mobile_fonts::{discover_android_system_font_paths, discover_harmonyos_system_font_paths};
 pub use registry::SharedFontRegistry;
 
 use bytemuck::{Pod, Zeroable};
@@ -78,6 +80,7 @@ impl TextPipelineState {
         clip_bgl: &wgpu::BindGroupLayout,
         target_format: wgpu::TextureFormat,
         sample_count: u32,
+        pipeline_cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let is_srgb = target_format.is_srgb();
         let atlas = GlyphAtlas::new(device, is_srgb);
@@ -117,7 +120,7 @@ impl TextPipelineState {
                 ..Default::default()
             },
             multiview: None,
-            cache: None,
+            cache: pipeline_cache,
         });
 
         let registry = SharedFontRegistry::global();

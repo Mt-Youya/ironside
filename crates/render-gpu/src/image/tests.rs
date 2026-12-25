@@ -1,6 +1,10 @@
 use ironside_core::scene::ImageId;
 
-use super::{TextureCache, VECTOR_CACHE_ID_BIT, validate_rgba8};
+use super::yuv::validate_yuv_planes;
+use super::{
+    TextureCache, VECTOR_CACHE_ID_BIT, YuvColorRange, YuvColorSpace, YuvFrameDescriptor,
+    validate_rgba8,
+};
 
 #[test]
 fn validate_rgba8_rejects_zero_dimensions_and_mismatched_lengths() {
@@ -47,4 +51,27 @@ fn texture_cache_retain_separates_external_and_vector_namespaces() {
     assert!(!cache.contains(ext));
     assert!(cache.contains(vec_id));
     assert_eq!(cache.total_bytes(), 32);
+}
+
+#[test]
+fn validate_yuv_planes_checks_nv12_and_p010_dimensions_and_lengths() {
+    let nv12 = YuvFrameDescriptor::nv12(16, 8, YuvColorSpace::Bt709, YuvColorRange::Limited);
+    assert_eq!(
+        validate_yuv_planes(nv12, &[0u8; 16 * 8], &[0u8; 8 * 4 * 2]).unwrap(),
+        (8, 4, 192)
+    );
+    assert!(validate_yuv_planes(nv12, &[0u8; 10], &[0u8; 64]).is_err());
+    assert!(validate_yuv_planes(nv12, &[0u8; 128], &[0u8; 10]).is_err());
+
+    let p010 = YuvFrameDescriptor::p010(16, 8, YuvColorSpace::Bt2020, YuvColorRange::Limited);
+    assert_eq!(
+        validate_yuv_planes(p010, &[0u8; 16 * 8 * 2], &[0u8; 8 * 4 * 4]).unwrap(),
+        (8, 4, 384)
+    );
+
+    let zero = YuvFrameDescriptor::nv12(0, 8, YuvColorSpace::Bt709, YuvColorRange::Full);
+    assert!(validate_yuv_planes(zero, &[], &[]).is_err());
+
+    assert_eq!(nv12.shader_mode(), [0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(p010.shader_mode(), [1.0, 1.0, 0.0, 0.0]);
 }

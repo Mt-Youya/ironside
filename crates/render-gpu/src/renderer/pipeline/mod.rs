@@ -1,3 +1,5 @@
+pub(crate) mod cache;
+
 use bytemuck::{Pod, Zeroable};
 use ironside_core::geometry::Rect;
 use ironside_core::scene::ImageId;
@@ -108,6 +110,8 @@ impl ScissorRect {
     }
 }
 
+pub(super) const MAIN_WGSL_SOURCE: &str = include_str!("../../shader.wgsl");
+
 pub(super) enum DrawBatch {
     Rects {
         scissor: ScissorRect,
@@ -123,6 +127,13 @@ pub(super) enum DrawBatch {
         count: u32,
     },
     Images {
+        scissor: ScissorRect,
+        clip_slot: u32,
+        image_id: ImageId,
+        start: u32,
+        count: u32,
+    },
+    YuvImages {
         scissor: ScissorRect,
         clip_slot: u32,
         image_id: ImageId,
@@ -158,24 +169,31 @@ pub(super) async fn request_adapter(
 
 pub(super) async fn request_device(
     adapter: &wgpu::Adapter,
-) -> Result<(wgpu::Device, wgpu::Queue), Error> {
-    adapter
+) -> Result<(wgpu::Device, wgpu::Queue, bool), Error> {
+    let supports_pipeline_cache = adapter.features().contains(wgpu::Features::PIPELINE_CACHE);
+    let required_features = if supports_pipeline_cache {
+        wgpu::Features::PIPELINE_CACHE
+    } else {
+        wgpu::Features::empty()
+    };
+    let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("ironside-gpu-device"),
-            required_features: wgpu::Features::empty(),
+            required_features,
             required_limits: wgpu::Limits::downlevel_webgl2_defaults()
                 .using_resolution(adapter.limits()),
             memory_hints: wgpu::MemoryHints::default(),
             trace: wgpu::Trace::Off,
         })
         .await
-        .map_err(|err| Error::RenderError(format!("failed to create wgpu device: {err}")))
+        .map_err(|err| Error::RenderError(format!("failed to create wgpu device: {err}")))?;
+    Ok((device, queue, supports_pipeline_cache))
 }
 
 pub(super) fn create_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ironside-gpu-shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("../shader.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(MAIN_WGSL_SOURCE.into()),
     })
 }
 
@@ -185,6 +203,7 @@ pub(super) fn create_rect_pipeline(
     clip_bgl: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
     sample_count: u32,
+    pipeline_cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("ironside-rect-pipeline-layout"),
@@ -221,6 +240,6 @@ pub(super) fn create_rect_pipeline(
             ..Default::default()
         },
         multiview: None,
-        cache: None,
+        cache: pipeline_cache,
     })
 }

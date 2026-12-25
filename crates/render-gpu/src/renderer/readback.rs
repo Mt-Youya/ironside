@@ -88,6 +88,7 @@ impl GpuRenderer {
         );
 
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.arm_external_release_callbacks();
 
         let slice = readback_buffer.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -116,5 +117,53 @@ impl GpuRenderer {
             height,
             pixels,
         })
+    }
+
+    /// Encodes and submits `scene` to an offscreen GPU target without blocking for CPU readback.
+    ///
+    /// Used by decoupled headless render threads and async release-guard tests; call
+    /// [`Self::poll_gpu_callbacks`] to wait for completion and drain `on_submitted_work_done`.
+    pub fn submit_headless_frame(
+        &mut self,
+        scene: &RenderScene,
+        logical_size: Size<f32>,
+        scale_factor: f32,
+    ) -> Result<(), Error> {
+        let scale = sanitize_scale(scale_factor);
+        let width = ((logical_size.width * scale).round().max(1.0)) as u32;
+        let height = ((logical_size.height * scale).round().max(1.0)) as u32;
+
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ironside-headless-submit-target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.target_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ironside-headless-submit-encoder"),
+            });
+        self.encode_scene(
+            &mut encoder,
+            &view,
+            Some(&texture),
+            scene,
+            width,
+            height,
+            scale,
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+        self.arm_external_release_callbacks();
+        Ok(())
     }
 }

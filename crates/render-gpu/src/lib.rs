@@ -5,15 +5,30 @@ mod image;
 mod renderer;
 mod surface;
 mod text;
+mod thread;
 #[cfg(feature = "vector")]
 mod vector;
 
 pub use frame::HeadlessFrame;
+pub use image::{
+    ExternalTextureHandle, ExternalTextureImportMode, ExternalTexturePlatform,
+    ExternalTextureReleaseGuard, YuvColorRange, YuvColorSpace, YuvFormat, YuvFrameDescriptor,
+};
 #[cfg(feature = "svg")]
 pub use ironside_engine::vector as svg;
 pub use renderer::GpuRenderer;
+pub use renderer::pipeline::cache::{
+    PipelineCacheConfig, PipelineCacheKey, PipelineCacheMetrics, PipelineCacheStatus,
+    default_pipeline_cache_dir,
+};
 pub use surface::{SurfaceLifecycle, SurfaceState};
-pub use text::{CosmicTextMeasurer, SharedFontRegistry};
+pub use text::{
+    CosmicTextMeasurer, SharedFontRegistry, discover_android_system_font_paths,
+    discover_harmonyos_system_font_paths,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use thread::RenderThreadHost;
+pub use thread::{ConflatingMailbox, RenderFrameSnapshot, RenderThreadStats, RenderThreadStatus};
 pub use wgpu::{SurfaceTarget, SurfaceTargetUnsafe};
 
 #[cfg(test)]

@@ -3,7 +3,10 @@
 use std::fmt;
 
 use ironside_core::geometry::{Rect, Size};
+use ironside_core::native_control::NativeControlEvent;
 use ironside_core::types::WidgetId;
+
+use super::control_binding::NativeControlState;
 
 /// Structured reason explaining why a platform host cannot embed native child controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +207,22 @@ pub trait NativeViewHost {
         Vec::new()
     }
 
+    /// Creates or updates one of the 6 unified `.native()` controls (ADR-0041).
+    fn upsert_native_control(
+        &mut self,
+        _state: &NativeControlState,
+    ) -> Result<(), NativeIslandError> {
+        Ok(())
+    }
+
+    /// Destroys a unified `.native()` control island by `WidgetId`.
+    fn destroy_native_control(&mut self, _id: WidgetId) {}
+
+    /// Drains inbound events from unified `.native()` controls.
+    fn drain_control_events(&mut self) -> Vec<NativeControlEvent> {
+        Vec::new()
+    }
+
     /// Declares runtime native embedding and IME capabilities of this host.
     fn capability(&self) -> NativeIslandCapability {
         NativeIslandCapability::full_native()
@@ -301,6 +320,12 @@ pub enum NativeHostCall {
     DestroyCustomView {
         id: WidgetId,
     },
+    UpsertControl {
+        state: NativeControlState,
+    },
+    DestroyControl {
+        id: WidgetId,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -308,6 +333,7 @@ pub struct MockNativeViewHost {
     calls: Vec<NativeHostCall>,
     viewport_updates: Vec<(Size<f32>, f32)>,
     pending_events: Vec<NativeIslandEvent>,
+    pending_control_events: Vec<NativeControlEvent>,
 }
 
 impl MockNativeViewHost {
@@ -329,6 +355,10 @@ impl MockNativeViewHost {
 
     pub fn push_event(&mut self, event: NativeIslandEvent) {
         self.pending_events.push(event);
+    }
+
+    pub fn push_control_event(&mut self, event: NativeControlEvent) {
+        self.pending_control_events.push(event);
     }
 }
 
@@ -399,5 +429,23 @@ impl NativeViewHost for MockNativeViewHost {
 
     fn drain_events(&mut self) -> Vec<NativeIslandEvent> {
         std::mem::take(&mut self.pending_events)
+    }
+
+    fn upsert_native_control(
+        &mut self,
+        state: &NativeControlState,
+    ) -> Result<(), NativeIslandError> {
+        self.calls.push(NativeHostCall::UpsertControl {
+            state: state.clone(),
+        });
+        Ok(())
+    }
+
+    fn destroy_native_control(&mut self, id: WidgetId) {
+        self.calls.push(NativeHostCall::DestroyControl { id });
+    }
+
+    fn drain_control_events(&mut self) -> Vec<NativeControlEvent> {
+        std::mem::take(&mut self.pending_control_events)
     }
 }
