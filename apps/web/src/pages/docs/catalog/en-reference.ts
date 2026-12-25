@@ -354,6 +354,26 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
               "Six native platforms zero-subprocess OS integration, single-source ABI, and packaging gates",
               "docs/adr/0027-six-native-platforms-os-integration-and-abi-gates.md",
             ],
+            [
+              "ADR-028",
+              "Android and HarmonyOS native device pipelines, system CJK font discovery, and promotion gates",
+              "docs/adr/0028-android-and-harmonyos-native-device-pipelines.md",
+            ],
+            [
+              "ADR-029",
+              "Decoupled render submission thread, persistent GPU PipelineCache, dirty-rect diff, and CPU SoftwareRenderer",
+              "docs/adr/0029-decoupled-render-thread-pipeline-cache-and-software-renderer.md",
+            ],
+            [
+              "ADR-030",
+              "Declarative single-source cross-language ABI codegen (xtask bindgen & __counted_by)",
+              "docs/adr/0030-declarative-cross-language-abi-codegen.md",
+            ],
+            [
+              "ADR-031",
+              "Six-platform zero-copy hardware media pipeline and governed desktop auto-update",
+              "docs/adr/0031-zero-copy-hardware-media-and-desktop-auto-update.md",
+            ],
           ],
         },
       },

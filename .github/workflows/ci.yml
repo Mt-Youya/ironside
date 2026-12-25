@@ -48,6 +48,7 @@ jobs:
         run: |
           cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
           cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
+          cargo clippy -p ironside-render-software --target wasm32-unknown-unknown --locked -- -D warnings
           cargo clippy -p ironside-render-terminal --target wasm32-unknown-unknown --locked -- -D warnings
           cargo clippy -p ironside-render-terminal --target wasm32-wasip2 --locked -- -D warnings
           cargo clippy -p ironside-ui --target wasm32-unknown-unknown --locked -- -D warnings
@@ -88,8 +89,10 @@ jobs:
       - name: Run facade example
         run: cargo run -p ironside-ui --example hello-world --locked
 
-      - name: Verify mobile offline contract & FFI symbol parity
-        run: bash platform-shells/scripts/check-mobile-env.sh --skip-cargo
+      - name: Verify declarative ABI bindings zero-drift & mobile offline contract
+        run: |
+          cargo run -p ironside-xtask --locked -- bindgen --check
+          bash platform-shells/scripts/check-mobile-env.sh --skip-cargo
 
       - name: Verify crates.io packaging
         run: cargo publish --workspace --dry-run --locked
@@ -114,10 +117,10 @@ jobs:
       - name: Run Clippy on native host
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Run native platform, GPU (Metal/DX12), widget, devtools, and facade tests
+      - name: Run native platform, GPU (Metal/DX12), CPU software renderer, widget, devtools, and facade tests
         run: |
           cargo test -p ironside-platform --features "a11y-accesskit,desktop-services,desktop-menus,desktop-tray" --locked
-          cargo test -p ironside-render-gpu --locked
+          cargo test -p ironside-render-gpu -p ironside-render-software --locked
           cargo test -p ironside-engine -p ironside-widget -p ironside-render-terminal -p ironside-protocol -p ironside-devtools -p ironside-xtask --locked
           cargo test -p ironside-ui --lib --locked
           cargo test -p ironside-ui --features debug --test debug_mode_e2e --locked
@@ -128,6 +131,35 @@ jobs:
           rustup target add aarch64-apple-ios-sim
           cargo build -p ironside-ui --target aarch64-apple-ios-sim --no-default-features --features bitmap --locked
           bash platform-shells/scripts/check-mobile-env.sh --skip-cargo
+
+  android-check:
+    name: Android NDK & Multi-Module Gradle Build (APK + AAR)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain and Android Rust targets
+        run: |
+          rustup show
+          rustup target add aarch64-linux-android x86_64-linux-android
+
+      - name: Setup Java 17 & Android SDK / NDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify Android zero-winit zero-Web-DOM native libraries & JNI/Gradle assembly
+        run: |
+          cargo run -p ironside-xtask --locked -- bindgen --check
+          bash platform-shells/scripts/build-android.sh --all --debug --aar
 
   coverage:
     name: Rust Code Coverage (cargo-llvm-cov)

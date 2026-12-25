@@ -5,9 +5,9 @@ description: Ironside 十六包扁平 Cargo Workspace 的五层单向依赖架�
 
 # Ironside Rust 架构与编码规范（`crates/`）
 
-## 1. 十六包扁平 Workspace 与五层单向依赖
+## 1. 十七包扁平 Workspace 与五层单向依赖
 
-`crates/` 采用按功能域划分的扁平 Cargo Workspace（`members = ["crates/*"]`），无冗余中间分类目录。所有 Crate 严格遵守自上而下的五层单向依赖（详见 ADR-0013、ADR-0014、ADR-0015、ADR-0019 与 ADR-0020），严禁下层反向依赖上层，第 4 层各后端、平台、控件库、插件与协议层之间严禁横向依赖：
+`crates/` 采用按功能域划分的扁平 Cargo Workspace（`members = ["crates/*"]`），无冗余中间分类目录。所有 Crate 严格遵守自上而下的五层单向依赖（详见 ADR-0013、ADR-0014、ADR-0015、ADR-0019、ADR-0020 与 ADR-0029），严禁下层反向依赖上层，第 4 层各后端、平台、控件库、插件与协议层之间严禁横向依赖：
 
 1. **第 1 层 — 独立响应式内核与零依赖调试原语**：
    - `crates/reactivity`（`ironside-reactivity`）：默认零外部依赖、零内部依赖（仅开启 `debug` 时依赖 `ironside-debug`），按 ADR-002 可独立分发使用；提供 `Signal`、`ReadSignal`、`WriteSignal`、`Observer` 与订阅管理。
@@ -20,7 +20,8 @@ description: Ironside 十六包扁平 Cargo Workspace 的五层单向依赖架�
    - `crates/engine`（`ironside-engine`）：单向依赖 `ironside-core`、`ironside-reactivity`、`ironside-kernel` 与 `taffy`，负责 `runtime/`（组件挂载、差分重建、焦点与事件冒泡）、`layout/`（Taffy 样式映射、增量同步、半开区间 `Hit Test` 与共享 `SceneBuilder`）以及 `memory_renderer.rs`。
 4. **第 4 层 — 平台、渲染后端、控件库、插件与外部规范协议层（彼此零横向依赖）**：
    - `crates/platform`（`ironside-platform`）：仅依赖 `ironside-core`、`winit` 与平台绑定（macOS `objc2-app-kit`），提供窗口事件、Surface 与 Native View Island 宿主。
-   - `crates/render-gpu`（`ironside-render-gpu`）：仅依赖 `ironside-core`、`ironside-engine`、`wgpu` 与 `cosmic-text`。
+   - `crates/render-gpu`（`ironside-render-gpu`）：仅依赖 `ironside-core`、`ironside-engine`、`wgpu` 与 `cosmic-text`（含独立渲染线程、磁盘 `PipelineCache`、`ExternalTextureHandle`、`NV12`/`P010` 着色器与移动 CJK 字体发现）。
+   - `crates/render-software`（`ironside-render-software`）：仅依赖 `ironside-core`、`ironside-engine`、`tiny-skia` 与 `cosmic-text`，提供纯 Rust CPU 软件光栅化兜底与帧间局部脏区增量重绘（ADR-0029）。
    - `crates/render-terminal`（`ironside-render-terminal`）：仅依赖 `ironside-core`、`ironside-engine`、`crossterm` 与 `unicode-width`。
    - `crates/widget`（`ironside-widget`）：仅依赖 `ironside-core`、`ironside-reactivity`、`ironside-kernel`、`ironside-engine`、`serde_json` 与其伴生编译期过程宏包 `ironside-widget-macros`（按 ADR-0015 决策 6 豁免第 4 层横向依赖规则），承载标准控件库（`controls/`）与 `Semantic Tree` 默认渲染映射（`semantic_surface/`）。
    - `crates/widget-macros`（`ironside-widget-macros`）：声明式界面过程宏（`proc-macro = true`），仅依赖编译期 `proc-macro2`/`quote`/`syn`，零 Ironside 运行时依赖。
@@ -69,10 +70,12 @@ python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in
 # 纯原生六端零 Web DOM/WebView 与无头 WASI 门禁（ADR-0024 / ADR-0026；浏览器调试宿主仅在显式 `--features wasm-debug-host` 下编译）：
 cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
 cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
+cargo clippy -p ironside-render-software --target wasm32-unknown-unknown --locked -- -D warnings
 cargo clippy -p ironside-render-terminal --target wasm32-unknown-unknown --locked -- -D warnings
 cargo clippy -p ironside-render-terminal --target wasm32-wasip2 --locked -- -D warnings
 cargo clippy -p ironside-ui --target wasm32-unknown-unknown --locked -- -D warnings
 cargo clippy -p ironside-ui --features wasm-debug-host --target wasm32-unknown-unknown --locked -- -D warnings
+cargo run -p ironside-xtask --locked -- bindgen --check
 cargo test -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-protocol --target wasm32-wasip2 --locked
 cargo test -p ironside-kernel --features async-handle --target wasm32-wasip2 --locked
 ! cargo tree -p ironside-ui --edges normal --locked | grep -Eq "(web-sys|wasm-bindgen|js-sys|wry) "

@@ -22,7 +22,7 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生六端 Rust-fi
 - **Renderer Independent**：组件模型、语义默认渲染映射面与 `RenderScene` 同具体 Renderer 解耦
 - **GPU First + Native Island**：默认采用 GPU 自绘（`wgpu` + `cosmic-text`），按需通过 Native View Island 混合原生控件
 - **Terminal Is First-class**：独立的 Terminal Cell Renderer 后端（`crossterm` + `CellBuffer`），支持外部异步唤醒同步
-- **清晰分层模块化**：16 包扁平 Cargo Workspace（v0.6.0），严格五层单向依赖
+- **清晰分层模块化**：17 包扁平 Cargo Workspace（v0.6.0），严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端）
 - **Plugin System**：正式的运行期插件协议、清单模型与统一的默认拒绝 `Capability` 治理
 
 ## 目标平台
@@ -32,19 +32,19 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生六端 Rust-fi
 | 平台                                   | 状态        | Renderer / 架构边界                                              |
 | -------------------------------------- | ----------- | ---------------------------------------------------------------- |
 | Headless / CLI / MCP                   | Verified    | Agent Kernel + Protocol Adapter                                  |
-| Windows                                | Verified    | GPU（`wgpu` DX12/Vulkan）/ Win32 Native Island                   |
-| macOS                                  | Verified    | GPU（`wgpu` Metal）/ AppKit Native Island                        |
-| Linux                                  | Verified    | GPU（`wgpu` Vulkan）/ Wayland 与 X11 Native Island               |
+| Windows                                | Verified    | GPU（`wgpu` DX12/Vulkan）/ CPU `SoftwareRenderer` / Win32 Native Island |
+| macOS                                  | Verified    | GPU（`wgpu` Metal）/ CPU `SoftwareRenderer` / AppKit Native Island |
+| Linux                                  | Verified    | GPU（`wgpu` Vulkan）/ CPU `SoftwareRenderer` / Wayland 与 X11 Native Island |
 | Terminal                               | Verified    | Terminal Cell（`crossterm` + `CellBuffer`）                      |
 | 无头 WebAssembly（`wasm32-wasip2`）    | Verified    | 无头内核单测与 Wasmtime 插件沙箱（零浏览器 DOM）                 |
-| Android                                | Scaffold    | GPU / Native（46 符号 C-FFI + JNI 原生薄壳）                     |
-| iOS                                    | Scaffold    | GPU（Metal 120Hz）/ UIKit（46 符号 C-FFI 原生薄壳）              |
-| HarmonyOS                              | Scaffold    | GPU / ArkUI `XComponent`（N-API 原生薄壳）                       |
+| iOS                                    | Partial     | GPU（Metal 120Hz + CoreText `hvgl`）/ UIKit（47 符号分层 ABI；物理 iPhone 17 Pro `xctrace` 实测通过） |
+| Android                                | Scaffold    | GPU / Native（多模块 Gradle APK+AAR + 生成 Layer B Kotlin/JNI + `NotoSansCJK` 内存映射） |
+| HarmonyOS                              | Scaffold    | GPU / ArkUI `XComponent`（DevEco HAP+HAR + 生成 Layer B ArkTS/N-API + `HarmonyOS_Sans_SC` 内存映射） |
 | Web 浏览器端 / DOM 生产交付            | Unsupported | 明确不支持生产交付（`wasm-debug-host` 仅限开发调试；Native Atom AOT） |
 
 ## 项目结构
 
-按功能域组织的 16 包扁平 Cargo Workspace（五层单向依赖，详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
+按功能域组织的 17 包扁平 Cargo Workspace（五层单向依赖，详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
 
 ```text
 crates/
@@ -52,9 +52,10 @@ crates/
 ├── debug/            # 第 1 层 · ironside-debug：零依赖调试事件、环形缓冲与零残留埋点宏
 ├── core/             # 第 2 层 · ironside-core：纯数据与协议内核（types / geometry / style / component / widget / scene / render / text / a11y / semantic / agent）
 ├── kernel/           # 第 3 层 · ironside-kernel：Sans-I/O 无头 Agent Kernel、Semantic Tree、Action/Revision/EditLease/Capability/Approval/Action Log
-├── engine/           # 第 3 层 · ironside-engine：核心引擎（runtime、组件持久状态、Taffy layout、Hit Test、SceneBuilder、memory_renderer）
-├── platform/         # 第 4 层 · ironside-platform：平台宿主（可选 winit-host、Window、Surface、Native View Island、桌面系统服务）
-├── render-gpu/       # 第 4 层 · ironside-render-gpu：wgpu（WGSL）+ cosmic-text GPU 自绘渲染后端
+├── engine/           # 第 3 层 · ironside-engine：核心引擎（runtime、组件持久状态、Taffy layout、Hit Test、SceneBuilder、dirty_diff、memory_renderer）
+├── platform/         # 第 4 层 · ironside-platform：平台宿主（可选 winit-host、Window、Surface、Native View Island、桌面系统服务与 AppUpdater）
+├── render-gpu/       # 第 4 层 · ironside-render-gpu：wgpu（WGSL）+ cosmic-text GPU 自绘后端、独立渲染线程、PipelineCache 与零拷贝 YUV 媒体
+├── render-software/  # 第 4 层 · ironside-render-software：纯 Rust CPU tiny-skia + cosmic-text 软件兜底后端（局部脏区增量重绘）
 ├── render-terminal/  # 第 4 层 · ironside-render-terminal：crossterm 独立终端 Cell 渲染后端
 ├── widget/           # 第 4 层 · ironside-widget：标准 UI 控件库与 Semantic Tree 默认渲染映射（semantic_surface）
 ├── widget-macros/    # 第 4 层 · ironside-widget-macros：声明式界面过程宏（仅编译期依赖）

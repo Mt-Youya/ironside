@@ -107,15 +107,15 @@
     "act3Title": "Ready to ship Agent-First Rust apps?",
     "act3Body": "Start with runnable v0.6.0 workspace examples covering headless Agent CLI/MCP 2026-07-28, wgpu desktop, macOS AppKit Native View Island and Terminal Cell rendering.",
     "act3PrimaryCta": "Read the docs",
-    "act3SecondaryCta": "Inspect 16 crates"
+    "act3SecondaryCta": "Inspect 17 crates"
   },
   "crates": {
-    "eyebrow": "// 04 · FLAT 16-CRATE WORKSPACE",
-    "title": "Sixteen Rust crates in five layers",
+    "eyebrow": "// 04 · FLAT 17-CRATE WORKSPACE",
+    "title": "Seventeen Rust crates in five layers",
     "badgePublished": "crates.io",
     "badgeWorkspace": "workspace",
     "layerFilters": [
-      { "id": 0, "label": "All 16 crates" },
+      { "id": 0, "label": "All 17 crates" },
       { "id": 1, "label": "L1 Reactivity & Debug" },
       { "id": 2, "label": "L2 Core" },
       { "id": 3, "label": "L3 Kernel & Engine" },
@@ -162,7 +162,13 @@
       {
         "name": "ironside-render-gpu",
         "layer": 4,
-        "summary": "Hardware wgpu drawing pipeline, WGSL shaders, HiDPI surfaces, ROI backdrop blur and cosmic-text shaping.",
+        "summary": "Hardware wgpu pipeline, decoupled render thread, disk PipelineCache, zero-copy NV12/P010 media, ROI blur and cosmic-text shaping.",
+        "published": true
+      },
+      {
+        "name": "ironside-render-software",
+        "layer": 4,
+        "summary": "Pure-Rust CPU tiny-skia + cosmic-text fallback backend with dirty-rect partial redraws and automatic GPU/DeviceLost fallback.",
         "published": true
       },
       {

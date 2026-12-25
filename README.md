@@ -22,7 +22,7 @@ Ironside is a **Rust-first, zero-Web-runtime, pure-native six-platform applicati
 - **Renderer Independent**: The component/widget model, `Semantic Tree` default surface mapping, and `RenderScene` are decoupled from concrete rendering backends.
 - **GPU First with Native Islands**: Defaults to custom GPU rendering (`wgpu` + `cosmic-text`) with opt-in Native View Islands for platform controls.
 - **Terminal as a First-Class Citizen**: Dedicated `TerminalRenderer` backend (`crossterm` + `CellBuffer`) with external wakeup sync.
-- **Clean Layered Modularity**: Flat 16-crate Cargo workspace (v0.6.0) with strict 5-layer unidirectional dependencies.
+- **Clean Layered Modularity**: Flat 17-crate Cargo workspace (v0.6.0) with strict 5-layer unidirectional dependencies (including pure-Rust CPU `ironside-render-software` automatic fallback).
 - **Plugin System**: Formal runtime plugin API, manifest model, and unified Default-Deny `Capability` governance.
 
 ## Target Platforms
@@ -32,19 +32,19 @@ See [FEATURE_MATRIX.md](FEATURE_MATRIX.md) for the full evidence-backed capabili
 | Platform                                 | Status      | Renderer / Boundary                                                  |
 | ---------------------------------------- | ----------- | -------------------------------------------------------------------- |
 | Headless / CLI / MCP                     | Verified    | Agent Kernel + Protocol Adapter                                      |
-| Windows                                  | Verified    | GPU (`wgpu` DX12/Vulkan) / Win32 Native Island                       |
-| macOS                                    | Verified    | GPU (`wgpu` Metal) / AppKit Native Island                            |
-| Linux                                    | Verified    | GPU (`wgpu` Vulkan) / Wayland & X11 Native Island                    |
+| Windows                                  | Verified    | GPU (`wgpu` DX12/Vulkan) / CPU `SoftwareRenderer` / Win32 Native Island |
+| macOS                                    | Verified    | GPU (`wgpu` Metal) / CPU `SoftwareRenderer` / AppKit Native Island   |
+| Linux                                    | Verified    | GPU (`wgpu` Vulkan) / CPU `SoftwareRenderer` / Wayland & X11 Native Island |
 | Terminal                                 | Verified    | Terminal Cell (`crossterm` + `CellBuffer`)                           |
 | Headless WebAssembly (`wasm32-wasip2`)   | Verified    | Headless Kernel tests / Wasmtime plugin sandbox (zero browser DOM)   |
-| Android                                  | Scaffold    | GPU / Native (46-symbol C-FFI + JNI thin shell)                      |
-| iOS                                      | Scaffold    | GPU (Metal 120Hz) / UIKit (46-symbol C-FFI thin shell)               |
-| HarmonyOS                                | Scaffold    | GPU / ArkUI `XComponent` (N-API thin shell)                          |
+| iOS                                      | Partial     | GPU (Metal 120Hz + CoreText `hvgl`) / UIKit (47-symbol tiered ABI; verified on physical iPhone 17 Pro via `xctrace`) |
+| Android                                  | Scaffold    | GPU / Native (multi-module Gradle APK+AAR + generated Layer B Kotlin/JNI + `NotoSansCJK` mmap) |
+| HarmonyOS                                | Scaffold    | GPU / ArkUI `XComponent` (DevEco HAP+HAR + generated Layer B ArkTS/N-API + `HarmonyOS_Sans_SC` mmap) |
 | Web Browser / DOM Production             | Unsupported | Out of scope (`wasm-debug-host` dev debug only; Native Atom AOT)     |
 
 ## Project Structure
 
-A flat 16-crate Cargo workspace organized by functional domain with strict 5-layer unidirectional dependencies (see [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)):
+A flat 17-crate Cargo workspace organized by functional domain with strict 5-layer unidirectional dependencies (see [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)):
 
 ```text
 crates/
@@ -52,9 +52,10 @@ crates/
 ├── debug/            # Layer 1 · ironside-debug: zero-dependency debug events, ring buffer & zero-residue macros
 ├── core/             # Layer 2 · ironside-core: pure data & protocol kernel (types / geometry / style / component / widget / scene / render / text / a11y / semantic / agent)
 ├── kernel/           # Layer 3 · ironside-kernel: Sans-I/O headless Agent Kernel, Semantic Tree, Action/Revision/EditLease/Capability/Approval/Action Log
-├── engine/           # Layer 3 · ironside-engine: reactive runtime, retained component state, Taffy layout, Hit Test, SceneBuilder, memory_renderer
-├── platform/         # Layer 4 · ironside-platform: platform host (optional winit-host, Window, Surface, Native View Island, desktop services)
-├── render-gpu/       # Layer 4 · ironside-render-gpu: wgpu (WGSL) + cosmic-text GPU rendering backend
+├── engine/           # Layer 3 · ironside-engine: reactive runtime, retained component state, Taffy layout, Hit Test, SceneBuilder, dirty_diff, memory_renderer
+├── platform/         # Layer 4 · ironside-platform: platform host (optional winit-host, Window, Surface, Native View Island, desktop services & AppUpdater)
+├── render-gpu/       # Layer 4 · ironside-render-gpu: wgpu (WGSL) + cosmic-text GPU renderer, render thread, PipelineCache & zero-copy YUV media
+├── render-software/  # Layer 4 · ironside-render-software: pure-Rust CPU tiny-skia + cosmic-text fallback renderer with dirty-rect partial redraws
 ├── render-terminal/  # Layer 4 · ironside-render-terminal: standalone crossterm Terminal Cell rendering backend
 ├── widget/           # Layer 4 · ironside-widget: standard UI component library & Semantic Tree surface projection
 ├── widget-macros/    # Layer 4 · ironside-widget-macros: declarative UI procedural macros (compile-time only)

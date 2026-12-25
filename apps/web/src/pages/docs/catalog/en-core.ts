@@ -89,15 +89,15 @@ fn main() {
     group: "core-architecture",
     order: 2,
     tag: "02 // WORKSPACE",
-    title: "Five-Layer 16-Crate Architecture",
+    title: "Five-Layer 17-Crate Architecture",
     summary:
-      "Sixteen workspace crates across five strict unidirectional layers targeting six native OS platforms plus Terminal and Headless, with zero production Web browser runtime.",
+      "Seventeen workspace crates across five strict unidirectional layers targeting six native OS platforms plus Terminal and Headless, with zero production Web browser runtime.",
     sections: [
       {
         id: "layer-model",
         heading: "Unidirectional dependency layers",
         paragraphs: [
-          "Every crate in crates/* belongs to one of five strict layers defined by ADR-013, ADR-014, ADR-019, ADR-020 and ADR-024. Lower layers depend solely on upper layers, and Layer 4 crates maintain zero lateral dependencies (only ironside-widget -> ironside-widget-macros is exempt per ADR-015).",
+          "Every crate in crates/* belongs to one of five strict layers defined by ADR-013, ADR-014, ADR-019, ADR-020, ADR-024 and ADR-029. Lower layers depend solely on upper layers, and Layer 4 crates maintain zero lateral dependencies (only ironside-widget -> ironside-widget-macros is exempt per ADR-015).",
           "Production GUI targets are strictly six native OS platforms (Windows, macOS, Linux, Android, iOS, HarmonyOS) plus Terminal TUI and Headless CLI/MCP. Production Web browser delivery is explicitly unsupported: browser wasm-debug-host is opt-in dev debug only, and any future web-like declarative syntax lowers AOT at compile time to Native Atom native binaries (ADR-024 & ADR-026).",
         ],
         table: {

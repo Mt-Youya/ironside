@@ -107,15 +107,15 @@
     "act3Title": "准备好交付 Agent-First 原生 Rust 应用了吗？",
     "act3Body": "从可本地运行的 v0.6.0 工作区示例起步，完整覆盖无头 Agent CLI/MCP 2026-07-28、wgpu 桌面、macOS AppKit 原生岛与终端字符网格渲染。",
     "act3PrimaryCta": "阅读文档",
-    "act3SecondaryCta": "查看 16 个核心 Crate"
+    "act3SecondaryCta": "查看 17 个核心 Crate"
   },
   "crates": {
-    "eyebrow": "// 04 · 十六包扁平工作区",
-    "title": "五个严格层级，十六个 Rust Crate",
+    "eyebrow": "// 04 · 十七包扁平工作区",
+    "title": "五个严格层级，十七个 Rust Crate",
     "badgePublished": "crates.io",
     "badgeWorkspace": "工作区内部",
     "layerFilters": [
-      { "id": 0, "label": "全部 16 个包" },
+      { "id": 0, "label": "全部 17 个包" },
       { "id": 1, "label": "L1 响应式与调试" },
       { "id": 2, "label": "L2 核心协议" },
       { "id": 3, "label": "L3 双核心运行时" },
@@ -162,7 +162,13 @@
       {
         "name": "ironside-render-gpu",
         "layer": 4,
-        "summary": "硬件 wgpu 绘制管线、WGSL 着色器、HiDPI 表面、ROI 毛玻璃与 cosmic-text 文本塑形。",
+        "summary": "硬件 wgpu 渲染管线、独立渲染线程、磁盘 PipelineCache、零拷贝 NV12/P010 媒体、ROI 毛玻璃与 cosmic-text 文本塑形。",
+        "published": true
+      },
+      {
+        "name": "ironside-render-software",
+        "layer": 4,
+        "summary": "纯 Rust CPU tiny-skia + cosmic-text 软件兜底后端，支持帧间脏区局部重绘与无 GPU/DeviceLost 自动降级。",
         "published": true
       },
       {

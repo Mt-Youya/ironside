@@ -86,14 +86,14 @@ fn main() {
     group: "core-architecture",
     order: 2,
     tag: "02 // 工作区架构",
-    title: "十六包五层扁平工作区架构",
-    summary: "按功能域划分的 16 个工作区 Crate，严格遵守五层单向依赖，面向六大原生平台 + Terminal / Headless，明确不支持生产 Web 浏览器端。",
+    title: "十七包五层扁平工作区架构",
+    summary: "按功能域划分的 17 个工作区 Crate，严格遵守五层单向依赖，面向六大原生平台 + Terminal / Headless，明确不支持生产 Web 浏览器端。",
     sections: [
       {
         id: "layer-model",
         heading: "严格五层单向依赖",
         paragraphs: [
-          "crates/* 中的全部 16 个 Crate 归属 ADR-013、ADR-014、ADR-019、ADR-020 与 ADR-024 确立的五层单向拓扑。下层严禁反向依赖上层，第 4 层彼此零横向依赖（仅按 ADR-015 豁免 ironside-widget -> ironside-widget-macros）。",
+          "crates/* 中的全部 17 个 Crate 归属 ADR-013、ADR-014、ADR-019、ADR-020、ADR-024 与 ADR-029 确立的五层单向拓扑。下层严禁反向依赖上层，第 4 层彼此零横向依赖（仅按 ADR-015 豁免 ironside-widget -> ironside-widget-macros）。",
           "官方生产 GUI 渲染目标严格限定为六大原生操作系统（Windows / macOS / Linux / Android / iOS / HarmonyOS），外加 Terminal TUI 与 Headless CLI / MCP。明确不支持 Web 浏览器端生产交付：`wasm-debug-host` 仅限默认关闭的开发期调试；未来若提供类 Web 声明式语法，仅允许编译期 AOT 降低为各平台 Native Atom 原生二进制（ADR-024 / ADR-026）。",
         ],
         table: {

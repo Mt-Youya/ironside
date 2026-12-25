@@ -312,6 +312,26 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
               "六大原生平台去子进程化系统集成、三端 ABI 单源门禁与分发打包标准",
               "docs/adr/0027-six-native-platforms-os-integration-and-abi-gates.md",
             ],
+            [
+              "ADR-028",
+              "Android 与 HarmonyOS 原生真机闭环、系统 CJK 字体发现与上机验收门禁",
+              "docs/adr/0028-android-and-harmonyos-native-device-pipelines.md",
+            ],
+            [
+              "ADR-029",
+              "独立渲染提交线程、持久化 GPU 管线缓存、局部脏区与纯 CPU SoftwareRenderer",
+              "docs/adr/0029-decoupled-render-thread-pipeline-cache-and-software-renderer.md",
+            ],
+            [
+              "ADR-030",
+              "声明式单一真源跨语言 ABI 代码生成（xtask bindgen 与 __counted_by）",
+              "docs/adr/0030-declarative-cross-language-abi-codegen.md",
+            ],
+            [
+              "ADR-031",
+              "六大原生平台零拷贝硬件媒体管线与桌面三端安全自动更新闭环",
+              "docs/adr/0031-zero-copy-hardware-media-and-desktop-auto-update.md",
+            ],
           ],
         },
       },

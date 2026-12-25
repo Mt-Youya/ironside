@@ -129,12 +129,16 @@ _Avoid_: Render Tree、Draw List
 _Avoid_: Paint Pipeline、Draw Builder
 
 **Renderer**：
-消费 **RenderScene**（或原生视图节点）并输出像素、终端 Cell 或平台控件的后端实现。三种官方类型：**GPU Renderer**、**Native Renderer**、**Terminal Renderer**。
+消费 **RenderScene**（或原生视图节点）并输出像素、终端 Cell 或平台控件的后端实现。四种官方类型：**GPU Renderer**、**Software Renderer**、**Native Renderer**、**Terminal Renderer**。
 _Avoid_: 后端（歧义）
 
 **GPU Renderer**：
-使用 GPU（wgpu 路径）将 **RenderScene** 转换为帧缓冲像素的 **Renderer**。
+使用 GPU（`wgpu` 路径）将 **RenderScene** 转换为帧缓冲像素的 **Renderer**，支持独立渲染提交线程、持久化 `PipelineCache` 与零拷贝外部硬件纹理（`ExternalTextureHandle` + `NV12`/`P010` YUV 着色器，ADR-0029 / ADR-0031）。
 _Avoid_: 自绘渲染器
+
+**Software Renderer**：
+归属第 4 层的纯 Rust CPU 软件光栅化渲染后端（`ironside-render-software`，基于 `tiny-skia` 与 `cosmic-text`），消费与 **GPU Renderer** 完全相同的 **RenderScene**，支持帧间局部脏矩形增量重绘，并在无 GPU 适配器或不可恢复 `DeviceLost` 时作为自动回退后端（ADR-0029）。
+_Avoid_: CPU 回退桩、软渲染模拟
 
 **Native Renderer**：
 通过 **Platform Host** 创建和管理真实操作系统原生控件的 **Renderer**，不绘制像素。
@@ -156,7 +160,15 @@ _Avoid_: 原生视图、Native View（指单个视图对象，Island 特指混�
 六大原生生产平台（Windows / macOS / Linux / Android / iOS / HarmonyOS）上的最细粒度原生渲染与交互原语，包含两类形态：(1) **GPU Renderer** 提交至 Metal / DX12 / Vulkan 硬件管线的不可分割绘制图元，(2) 经由 **Native Renderer** 或受控 **Native View Island** 创建的操作系统原生原子视图。若未来提供类 Web DOM 声明式编译前端，也仅允许在编译期 AOT 降低为 **Native Atom** 原生程序，运行期零 WebView 与零浏览器 DOM（ADR-0026）。
 _Avoid_: WebView Element、DOM Node
 
+**Native Control Binding**：
+上层声明式标准控件通过显式切换（如 `.native()`），在运行期经由 **Native View Island** 挂载至对应操作系统标准原生控件并与核心状态保持双向受控同步的机制；未显式开启时控件默认由 **GPU Renderer** 自绘（ADR-0041）。
+_Avoid_: 原生替换、Native Wrapper
+
 ### 平台层
+
+**Platform Embedder**：
+框架内置于各目标操作系统之上的黑盒原生宿主底座，负责承载 **Surface**、原生 VSync、软硬件键盘与输入法动画、无障碍投影、系统偏好与 **Native View Island** 宿主；业务应用开发者只编写跨端 Rust 代码，无需直接维护 **Platform Embedder**（ADR-0041）。
+_Avoid_: 薄壳、原生胶水层
 
 **Platform Host**：
 提供窗口、Surface、系统事件循环、输入设备、IME、剪贴板、原生 View 宿主等宿主系统能力的抽象层，生产交付严格面向六大原生操作系统（桌面 winit / 原生桌面宿主、Android / iOS / HarmonyOS 原生壳）与终端/无头环境；浏览器端 `<canvas>` 宿主 `WebHost` 仅作为默认关闭的开发期调试特性（`wasm-debug-host`），不属于生产交付平台（ADR-0024 / ADR-0026）。不决定 UI 如何布局或绘制。
