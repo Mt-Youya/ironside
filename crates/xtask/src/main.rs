@@ -1,14 +1,22 @@
-//! Zero-dependency workspace orchestrator CLI (`release` and `package` subcommands).
+//! Zero-dependency workspace orchestrator CLI (`release`, `package`, `bindgen`, `update-manifest`).
 //!
 //! - `cargo release <version> [--dry-run] [--push]`
 //! - `cargo xtask package <target> --name <AppName> --bin <bin_name> --version <semver> ...`
+//! - `cargo xtask bindgen [--check]`
+//! - `cargo xtask update-manifest --version <semver> --target <triple> --url <https://...> ...`
 
+mod bindgen;
 mod package;
 mod release;
 
 use std::env;
 use std::process::ExitCode;
 
+use bindgen::{BindgenCommand, parse_bindgen_args, print_bindgen_help, run_bindgen};
+use package::update_manifest::{
+    UpdateManifestCommand, parse_update_manifest_args, print_update_manifest_help,
+    run_update_manifest,
+};
 use package::{PackageCommand, parse_package_args, print_package_help, run_package};
 use release::version::{CliCommand, parse_args};
 use release::{print_help, run_release};
@@ -17,6 +25,10 @@ fn print_root_help() {
     print_help();
     println!("\n---\n");
     print_package_help();
+    println!("\n---\n");
+    print_bindgen_help();
+    println!("\n---\n");
+    print_update_manifest_help();
 }
 
 fn main() -> ExitCode {
@@ -24,6 +36,48 @@ fn main() -> ExitCode {
     if raw_args.is_empty() || matches!(raw_args[0].as_str(), "-h" | "--help") {
         print_root_help();
         return ExitCode::SUCCESS;
+    }
+
+    if raw_args[0] == "bindgen" {
+        return match parse_bindgen_args(&raw_args[1..]) {
+            Ok(BindgenCommand::Help) => {
+                print_bindgen_help();
+                ExitCode::SUCCESS
+            }
+            Ok(BindgenCommand::Run(args)) => match run_bindgen(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("\n[bindgen 中止] {err}");
+                    ExitCode::FAILURE
+                }
+            },
+            Err(msg) => {
+                eprintln!("参数错误: {msg}\n");
+                print_bindgen_help();
+                ExitCode::from(2)
+            }
+        };
+    }
+
+    if raw_args[0] == "update-manifest" {
+        return match parse_update_manifest_args(&raw_args[1..]) {
+            Ok(UpdateManifestCommand::Help) => {
+                print_update_manifest_help();
+                ExitCode::SUCCESS
+            }
+            Ok(UpdateManifestCommand::Run(args)) => match run_update_manifest(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("\n[update-manifest 中止] {err}");
+                    ExitCode::FAILURE
+                }
+            },
+            Err(msg) => {
+                eprintln!("参数错误: {msg}\n");
+                print_update_manifest_help();
+                ExitCode::from(2)
+            }
+        };
     }
 
     if raw_args[0] == "package" {

@@ -26,7 +26,50 @@ pub struct CliArgs {
 #[derive(Debug, Clone, Subcommand)]
 pub enum CliCommand {
     /// Check toolchain, protocol versions, core schemas, and local discovery status (works offline).
-    Doctor,
+    Doctor {
+        /// Optional native platform target diagnostics (`desktop`, `macos`, `linux`, `windows`, `ios`).
+        #[arg(long, value_enum)]
+        target: Option<DevTarget>,
+    },
+    /// Build, sign, install, and run an Ironside app on desktop or iOS in one command.
+    Run {
+        /// Target native platform.
+        #[arg(long, value_enum, default_value_t = DevTarget::Desktop)]
+        target: DevTarget,
+        /// Optional physical/simulator device identifier (e.g. iPhone UDID).
+        #[arg(long)]
+        device: Option<String>,
+        /// Build in release mode (strips all debug & dev-reload hooks).
+        #[arg(long)]
+        release: bool,
+        /// Print the resolved command plan without executing it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Start development loop with Action-Log-backed State-Preserving Dev Reload (zero JS/Web runtime).
+    Dev {
+        /// Target native platform.
+        #[arg(long, value_enum, default_value_t = DevTarget::Desktop)]
+        target: DevTarget,
+        /// Optional physical/simulator device identifier.
+        #[arg(long)]
+        device: Option<String>,
+        /// Optional path to persist dev reload snapshots.
+        #[arg(long)]
+        state_file: Option<PathBuf>,
+        /// Run a single dry-run plan verification cycle and exit.
+        #[arg(long)]
+        once: bool,
+    },
+    /// Package a distributable native bundle via `ironside-xtask` with zero Web DOM & Debug audit.
+    Package {
+        /// Target native platform.
+        #[arg(long, value_enum, default_value_t = DevTarget::Desktop)]
+        target: DevTarget,
+        /// Print the packaging command plan without executing it.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Discover or resolve live Debug Mode Ironside applications.
     Apps {
         #[command(subcommand)]
@@ -130,6 +173,27 @@ pub enum CliCommand {
         #[arg(value_enum)]
         shell: ShellKind,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum DevTarget {
+    Desktop,
+    Macos,
+    Linux,
+    Windows,
+    Ios,
+}
+
+impl DevTarget {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Macos => "macos",
+            Self::Linux => "linux",
+            Self::Windows => "windows",
+            Self::Ios => "ios",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Subcommand)]

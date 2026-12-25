@@ -52,7 +52,25 @@ fn main() -> ExitCode {
         .or_else(|| std::env::var_os("IRONSIDE_DISCOVERY_DIR").map(std::path::PathBuf::from));
 
     let code = match parsed.command {
-        CliCommand::Doctor => commands::doctor::run(&mut ctx, discovery_dir),
+        CliCommand::Doctor { target } => match target {
+            Some(t) => commands::dev::run_target_doctor(&mut ctx, t),
+            None => commands::doctor::run(&mut ctx, discovery_dir),
+        },
+        CliCommand::Run {
+            target,
+            device,
+            release,
+            dry_run,
+        } => commands::dev::run_app(&mut ctx, target, device, release, dry_run),
+        CliCommand::Dev {
+            target,
+            device,
+            state_file,
+            once,
+        } => commands::dev::dev_app(&mut ctx, target, device, state_file, once),
+        CliCommand::Package { target, dry_run } => {
+            commands::dev::package_app(&mut ctx, target, dry_run)
+        }
         CliCommand::Apps { action } => commands::apps::run(&mut ctx, action, discovery_dir),
         CliCommand::Observe {
             pid,

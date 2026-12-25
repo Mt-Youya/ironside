@@ -1,11 +1,13 @@
 //! Zero-dependency app packaging CLI (`cargo xtask package <target> ...`).
 
+pub(crate) mod crypto;
 pub(crate) mod icon;
 pub(crate) mod linux;
 pub(crate) mod macos;
 pub(crate) mod manifest;
 pub(crate) mod mobile;
 pub(crate) mod support;
+pub(crate) mod update_manifest;
 pub(crate) mod windows;
 
 #[cfg(test)]

@@ -144,6 +144,7 @@ pub(crate) fn verify_workspace_release_residue(root: &Path) -> Result<(), String
         "ironside-core",
         "ironside-kernel",
         "ironside-engine",
+        "ironside-render-software",
         "ironside-widget",
         "ironside-protocol",
     ];

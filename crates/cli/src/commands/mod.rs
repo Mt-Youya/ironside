@@ -1,5 +1,6 @@
-//! Subcommand implementations grouped into `offline` and `live` modules.
+//! Subcommand implementations grouped into `offline`, `live`, and `dev` modules.
 
+pub mod dev;
 pub mod live;
 pub mod offline;
 

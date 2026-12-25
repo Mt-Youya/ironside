@@ -9,6 +9,7 @@ use std::path::Path;
 const LAYER_4_CRATES: &[(&str, &str)] = &[
     ("platform", "ironside-platform"),
     ("render-gpu", "ironside-render-gpu"),
+    ("render-software", "ironside-render-software"),
     ("render-terminal", "ironside-render-terminal"),
     ("widget", "ironside-widget"),
     ("widget-macros", "ironside-widget-macros"),
