@@ -60,6 +60,18 @@ pub enum CliCommand {
         /// Run a single dry-run plan verification cycle and exit.
         #[arg(long)]
         once: bool,
+        /// Start the long-lived LAN `RenderScene` preview relay and print a scannable terminal QR code.
+        #[arg(long)]
+        qr: bool,
+        /// Override the advertised LAN host/IP embedded in the `ironside-dev://` preview URI.
+        #[arg(long)]
+        host: Option<String>,
+        /// TCP port for the preview relay server (`0` auto-assigns an available port).
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Print wired USB forwarding hints (`iproxy` for iOS / `adb reverse` for Android).
+        #[arg(long)]
+        usb: bool,
     },
     /// Package a distributable native bundle via `ironside-xtask` with zero Web DOM & Debug audit.
     Package {

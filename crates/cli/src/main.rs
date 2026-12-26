@@ -67,7 +67,23 @@ fn main() -> ExitCode {
             device,
             state_file,
             once,
-        } => commands::dev::dev_app(&mut ctx, target, device, state_file, once),
+            qr,
+            host,
+            port,
+            usb,
+        } => commands::dev::dev_app(
+            &mut ctx,
+            commands::dev::DevCommandOptions {
+                target,
+                device,
+                state_file,
+                once,
+                qr,
+                host,
+                port,
+                usb,
+            },
+        ),
         CliCommand::Package { target, dry_run } => {
             commands::dev::package_app(&mut ctx, target, dry_run)
         }

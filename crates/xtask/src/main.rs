@@ -6,6 +6,7 @@
 //! - `cargo xtask update-manifest --version <semver> --target <triple> --url <https://...> ...`
 
 mod bindgen;
+mod budget;
 mod package;
 mod release;
 
@@ -19,10 +20,12 @@ use package::update_manifest::{
 };
 use package::{PackageCommand, parse_package_args, print_package_help, run_package};
 use release::version::{CliCommand, parse_args};
-use release::{print_help, run_release};
+use release::{print_audit_help, print_help, run_audit, run_release};
 
 fn print_root_help() {
     print_help();
+    println!("\n---\n");
+    print_audit_help();
     println!("\n---\n");
     print_package_help();
     println!("\n---\n");
@@ -36,6 +39,30 @@ fn main() -> ExitCode {
     if raw_args.is_empty() || matches!(raw_args[0].as_str(), "-h" | "--help") {
         print_root_help();
         return ExitCode::SUCCESS;
+    }
+
+    if raw_args[0] == "audit" {
+        if raw_args.iter().skip(1).any(|a| a == "-h" || a == "--help") {
+            print_audit_help();
+            return ExitCode::SUCCESS;
+        }
+        return match run_audit() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("\n[audit 中止] {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    if raw_args[0] == "budget" {
+        return match budget::run_budget(&raw_args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("\n[budget 中止] {err}");
+                ExitCode::FAILURE
+            }
+        };
     }
 
     if raw_args[0] == "bindgen" {

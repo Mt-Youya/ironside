@@ -211,3 +211,37 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     let _ = fs::remove_dir_all(&verified_out);
     let _ = fs::remove_dir_all(&dry_out);
 }
+
+#[test]
+fn package_pipeline_blocks_injected_preview_residue_in_staged_outputs() {
+    let root = workspace_root().expect("workspace root");
+
+    let ios_out = temp_dir("preview-poison-ios");
+    let poisoned_plist = ios_out.join("PoisonApp-ios-xcframework/Info.plist");
+    fs::create_dir_all(poisoned_plist.parent().unwrap()).unwrap();
+    fs::write(
+        &poisoned_plist,
+        "<plist><dict><key>NSLocalNetworkUsageDescription</key><string>LAN preview</string></dict></plist>",
+    )
+    .unwrap();
+    let err = execute_package(
+        &root,
+        &mobile_args("ios-xcframework", "PoisonApp", &ios_out, &[]),
+    )
+    .expect_err("iOS package must reject NSLocalNetworkUsageDescription residue");
+    assert!(err.contains("NSLocalNetworkUsageDescription"));
+
+    let android_out = temp_dir("preview-poison-android");
+    let poisoned_host = android_out.join("PoisonApp-android-aar/IronsidePreviewHost.kt");
+    fs::create_dir_all(poisoned_host.parent().unwrap()).unwrap();
+    fs::write(&poisoned_host, "class IronsidePreviewHost").unwrap();
+    let err = execute_package(
+        &root,
+        &mobile_args("android-aar", "PoisonApp", &android_out, &[]),
+    )
+    .expect_err("Android package must reject IronsidePreviewHost residue");
+    assert!(err.contains("IronsidePreviewHost"));
+
+    let _ = fs::remove_dir_all(&ios_out);
+    let _ = fs::remove_dir_all(&android_out);
+}

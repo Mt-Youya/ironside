@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::geometry::{Point, Rect, Transform};
 use crate::semantic::VectorGraphicData;
 use crate::style::{
@@ -9,14 +11,14 @@ use crate::style::{
 use crate::text::TextAlign;
 
 /// Hardware text-caret placement emitted into a [`RenderScene`] for focused inputs.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SceneCursor {
     pub position: Point<f32>,
     pub shape: CaretShape,
 }
 
 /// Optional rich font & spacing metadata attached to a [`DrawCall::Text`] entry.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SceneTextStyle {
     pub font_family: Option<String>,
     pub font_weight: Option<FontWeight>,
@@ -37,7 +39,7 @@ impl SceneTextStyle {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RenderScene {
     pub draw_calls: Vec<DrawCall>,
     pub clips: Vec<Clip>,
@@ -58,6 +60,9 @@ pub struct RenderScene {
     pub gradient_stops: Vec<(usize, Vec<(f32, Color)>)>,
     /// Sparse per-draw-call optional fill color for [`DrawCall::Path`] entries.
     pub path_fills: Vec<(usize, Color)>,
+    /// Sparse per-draw-call flag marking directional [`DrawCall::VectorGraphic`] entries
+    /// that are automatically horizontally flipped when rendered in RTL layout direction.
+    pub rtl_flipped_draws: Vec<(usize, bool)>,
     /// Active hardware text-caret placement for terminal and IME hosts.
     pub cursor: Option<SceneCursor>,
 }
@@ -179,6 +184,22 @@ impl RenderScene {
         lookup_sparse(&self.path_fills, index).copied()
     }
 
+    /// Records whether the draw call at `index` is horizontally auto-flipped for RTL.
+    pub fn set_auto_flip_rtl(&mut self, index: usize, flip: bool) {
+        if flip {
+            upsert_sparse(&mut self.rtl_flipped_draws, index, true);
+        } else {
+            remove_sparse(&mut self.rtl_flipped_draws, index);
+        }
+    }
+
+    /// Returns `true` when the draw call at `index` is marked as auto-flipped for RTL.
+    pub fn auto_flip_rtl_for(&self, index: usize) -> bool {
+        lookup_sparse(&self.rtl_flipped_draws, index)
+            .copied()
+            .unwrap_or(false)
+    }
+
     /// Appends a [`DrawCall::Path`] with an optional fill color and stroke parameters.
     pub fn push_filled_path(
         &mut self,
@@ -238,7 +259,7 @@ fn lookup_sparse<T>(entries: &[(usize, T)], index: usize) -> Option<&T> {
         .map(|pos| &entries[pos].1)
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DrawCall {
     Rectangle {
         rect: Rect<f32>,
@@ -291,6 +312,7 @@ pub enum DrawCall {
     },
     VectorGraphic {
         rect: Rect<f32>,
+        #[serde(with = "arc_vector_graphic_serde")]
         data: Arc<VectorGraphicData>,
         current_color: Color,
     },
@@ -298,7 +320,7 @@ pub enum DrawCall {
     PopClip,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ImageId(pub u64);
 
 impl ImageId {
@@ -307,20 +329,20 @@ impl ImageId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     pub rect: Rect<f32>,
     pub corner_radius: f32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TransformOp {
     Translate { x: f32, y: f32 },
     Scale { scale_x: f32, scale_y: f32 },
     Rotate { angle: f32, center: Point<f32> },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PathOp {
     MoveTo(Point<f32>),
     LineTo(Point<f32>),
@@ -334,4 +356,25 @@ pub enum PathOp {
         end: Point<f32>,
     },
     ClosePath,
+}
+
+mod arc_vector_graphic_serde {
+    use std::sync::Arc;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::semantic::VectorGraphicData;
+
+    pub fn serialize<S: Serializer>(
+        value: &Arc<VectorGraphicData>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.as_ref().serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<VectorGraphicData>, D::Error> {
+        VectorGraphicData::deserialize(deserializer).map(Arc::new)
+    }
 }

@@ -48,6 +48,7 @@ pub(crate) fn render_artifact_manifest_json(spec: &ArtifactManifestSpec<'_>) -> 
 
     out.push_str("  \"audits\": {\n");
     push_kv_str(&mut out, 4, "zero_web_dom_artifacts", "enforced", true);
+    push_kv_str(&mut out, 4, "zero_preview_residue", "enforced", true);
     push_kv_str(
         &mut out,
         4,
@@ -62,6 +63,7 @@ pub(crate) fn render_artifact_manifest_json(spec: &ArtifactManifestSpec<'_>) -> 
         &[
             "winit",
             "ironside-debug",
+            "ironside-devtools",
             "web-sys",
             "wasm-bindgen",
             "wasm-bindgen-futures",

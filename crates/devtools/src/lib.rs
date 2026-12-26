@@ -4,7 +4,9 @@
 
 pub mod attach;
 pub mod doctor;
+pub mod harness;
 pub mod inspector;
+pub mod preview;
 pub mod trace;
 
 // Backward-compatible module re-exports preserving prior flat paths.
@@ -21,7 +23,16 @@ pub use attach::{
 };
 pub use doctor::{
     CausalStep, DoctorFinding, DoctorSeverity, FrameAnalyzer, FrameCausalChain, FrameReport,
-    TreeDoctor, UiDebugSnapshot, UiNodeSnapshot, capture_ui_snapshot, explain_frame,
+    MIN_TOUCH_TARGET_LP, TreeDoctor, UiDebugSnapshot, UiNodeSnapshot,
+    WCAG_AA_LARGE_AND_UI_CONTRAST, WCAG_AA_TEXT_CONTRAST, WcagAuditor, WcagReport, WcagRule,
+    WcagViolation, capture_ui_snapshot, composite_over, contrast_ratio, explain_frame,
+    relative_luminance,
+};
+pub use harness::{
+    DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH, HarnessConfig, HarnessDigest, HarnessError,
+    IdleReport, Locator, MemoryFrame, NodeHandle, ReplayReport, TerminalFrame, TestHarness,
+    TraceAction, TraceKey, TraceModifiers, TracePointerButton, TraceScrollDelta,
+    UI_TRACE_FORMAT_VERSION, UiInteractionTrace, project_semantic_tree_to_a11y,
 };
 pub use inspector::{
     CapturedFrameSnapshot, InspectorApp, InspectorRpcState, InspectorViewData, URI_DEBUG_DOCTOR,
@@ -30,6 +41,13 @@ pub use inspector::{
     render_inspector_headless,
 };
 pub use ironside_debug;
+pub use preview::{
+    AssetPayload, NativeControlSyncGuard, PREVIEW_PROTOCOL_VERSION, PreviewAssetKey,
+    PreviewAssetLru, PreviewAssetRegistry, PreviewClient, PreviewClientConfig,
+    PreviewClientDebugEvent, PreviewClientEvent, PreviewClientMsg, PreviewEncoding,
+    PreviewErrorCode, PreviewHostMsg, PreviewInputEvent, PreviewNativeControlItem,
+    PreviewPointerKind, PreviewServer, PreviewServerConfig, PreviewUri, ViewportMetrics,
+};
 pub use trace::{
     LayerSummary, TerminalPrettySink, TimeTravelReplayer, TimeTravelSnapshot, TraceRecord,
     TraceRecorder, debug_value_to_json, export_chrome_trace_json, format_debug_event, layer_tid,

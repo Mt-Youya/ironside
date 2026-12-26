@@ -29,6 +29,7 @@ let package = Package(
                 "IronsidePlatformViewHost.swift",
                 "IronsideGlassTabBar.swift",
                 "IronsideAccessibility.swift",
+                "IronsidePreviewHost.swift",
                 "IronsideViewController.swift",
             ]
         )

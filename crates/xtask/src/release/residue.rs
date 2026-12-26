@@ -8,13 +8,16 @@ use std::process::Command;
 
 use super::web_guard::line_references_crate;
 
-/// Forbidden debug-runtime symbols and environment markers that must not leak into release builds.
+/// Forbidden debug-runtime and preview-host symbols/markers that must not leak into release builds.
 pub(crate) const FORBIDDEN_DEBUG_MARKERS: &[&str] = &[
     "ironside_debug::",
     "ironside-debug",
     "IRONSIDE_DEBUG",
     "DebugRingBuffer",
     "flush_to_sinks",
+    "ironside_devtools::",
+    "IronsidePreviewHost",
+    "IRONSIDE_PREVIEW",
 ];
 
 /// Result of checking a package's release dependency graph for `ironside-debug` linkage.

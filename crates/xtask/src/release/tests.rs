@@ -1,6 +1,11 @@
 use super::layering::{
     extract_normal_dep_names, validate_layer4_deps, verify_layer4_no_lateral_deps,
 };
+use super::preview_guard::{
+    audit_preview_zero_residue, find_preview_markers_in_manifest,
+    verify_debug_crate_zero_deps_toml, verify_package_output_no_preview_residue,
+    verify_release_manifest_no_preview_residue, verify_ui_cargo_toml_no_default_preview,
+};
 use super::residue::{
     find_debug_in_cargo_tree, scan_bytes_for_debug_residue, verify_binary_no_debug_residue,
     verify_workspace_release_residue,
@@ -229,4 +234,109 @@ fn mobile_zero_winit_guard_uses_exact_tokens_and_passes_real_workspace() {
         .to_path_buf();
     verify_mobile_zero_winit(&workspace_root)
         .expect("mobile minimal builds must contain zero winit and zero Web/DOM crates");
+}
+
+#[test]
+fn preview_zero_residue_audit_passes_real_workspace() {
+    let workspace_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf();
+    audit_preview_zero_residue(&workspace_root)
+        .expect("real workspace must pass preview zero-residue audit");
+}
+
+#[test]
+fn preview_zero_residue_guards_reject_debug_deps_and_ui_default_devtools() {
+    let clean_debug = "[package]\nname = \"ironside-debug\"\n\n[dependencies]\n";
+    assert!(verify_debug_crate_zero_deps_toml(clean_debug).is_ok());
+
+    let dirty_debug = "[package]\nname = \"ironside-debug\"\n\n[dependencies]\nserde = \"1\"\n";
+    let err = verify_debug_crate_zero_deps_toml(dirty_debug).unwrap_err();
+    assert!(err.contains("ironside-debug") && err.contains("serde"));
+
+    let clean_ui = r#"
+[features]
+default = ["bitmap", "desktop-winit"]
+debug = ["dep:ironside-debug", "dep:ironside-devtools"]
+
+[dependencies]
+ironside-debug = { workspace = true, optional = true }
+ironside-devtools = { workspace = true, optional = true }
+"#;
+    assert!(verify_ui_cargo_toml_no_default_preview(clean_ui).is_ok());
+
+    let default_debug_ui = r#"
+[features]
+default = ["bitmap", "debug"]
+
+[dependencies]
+ironside-devtools = { workspace = true, optional = true }
+"#;
+    assert!(verify_ui_cargo_toml_no_default_preview(default_debug_ui).is_err());
+
+    let non_optional_devtools_ui = r#"
+[features]
+default = ["bitmap"]
+
+[dependencies]
+ironside-devtools = { workspace = true }
+"#;
+    let err = verify_ui_cargo_toml_no_default_preview(non_optional_devtools_ui).unwrap_err();
+    assert!(err.contains("ironside-devtools") && err.contains("optional = true"));
+}
+
+#[test]
+fn preview_manifest_guard_blocks_injected_preview_host_and_local_network_markers() {
+    // Structured artifact-manifest.json declaring forbidden_deps must not false-positive.
+    let clean_manifest = r#"{
+  "audits": {
+    "zero_preview_residue": "enforced",
+    "forbidden_deps": ["ironside-debug", "ironside-devtools"]
+  },
+  "staged_files": ["include/IronsideBridge.h"]
+}"#;
+    assert!(find_preview_markers_in_manifest(clean_manifest).is_empty());
+    assert!(
+        verify_release_manifest_no_preview_residue("artifact-manifest.json", clean_manifest)
+            .is_ok()
+    );
+
+    // Injecting IronsidePreviewHost or NSLocalNetworkUsageDescription must fail loudly.
+    let poisoned_plist = r#"
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Demo</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Preview LAN</string>
+</dict></plist>
+"#;
+    let plist_err =
+        verify_release_manifest_no_preview_residue("Info.plist", poisoned_plist).unwrap_err();
+    assert!(plist_err.contains("NSLocalNetworkUsageDescription"));
+
+    let poisoned_manifest = r#"{
+  "audits": { "forbidden_deps": ["ironside-devtools"] },
+  "staged_files": ["swift/IronsidePreviewHost.swift"]
+}"#;
+    let manifest_err =
+        verify_release_manifest_no_preview_residue("artifact-manifest.json", poisoned_manifest)
+            .unwrap_err();
+    assert!(manifest_err.contains("IronsidePreviewHost"));
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "ironside-preview-guard-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(tmp_dir.join("Contents")).expect("create staged dir");
+    std::fs::write(tmp_dir.join("Contents/Info.plist"), poisoned_plist).expect("write plist");
+    let dir_err = verify_package_output_no_preview_residue(&[tmp_dir.as_path()]).unwrap_err();
+    assert!(dir_err.contains("NSLocalNetworkUsageDescription"));
+
+    // Binary scanner must also reject preview host symbols.
+    let tmp_bin = tmp_dir.join("app.bin");
+    std::fs::write(&tmp_bin, b"\x7fELF IronsidePreviewHost").expect("write bin");
+    assert!(verify_binary_no_debug_residue(&tmp_bin).is_err());
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }

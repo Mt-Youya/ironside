@@ -22,6 +22,9 @@ public final class IronsideViewController: UIViewController {
     private var systemCapabilities: IronsideSystemCapabilities?
     private var glassTabBar: IronsideGlassTabBar?
     private var tabBarRevision: UInt64 = 0
+    #if DEBUG
+    private var previewHost: IronsidePreviewHost?
+    #endif
 
     public init(registeredAppName: String? = nil) { self.registeredAppName = registeredAppName; super.init(nibName: nil, bundle: nil) }
     @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -78,6 +81,9 @@ public final class IronsideViewController: UIViewController {
         }
         observeLifecycleNotifications()
         metalView.ensureDisplayLinkRunning()
+        #if DEBUG
+        installDebugPreviewHostIfNeeded()
+        #endif
     }
 
     public override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); metalView.ensureDisplayLinkRunning() }
@@ -95,12 +101,18 @@ public final class IronsideViewController: UIViewController {
             metalView.resizeSurface(handle: handle)
         }
         renderFrameAndSync()
+        #if DEBUG
+        previewHost?.sendViewportChanged()
+        #endif
     }
 
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             systemCapabilities?.syncColorScheme(traitCollection: traitCollection)
+            #if DEBUG
+            previewHost?.sendViewportChanged()
+            #endif
         }
     }
 
@@ -114,6 +126,18 @@ public final class IronsideViewController: UIViewController {
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { forwardTouches(touches, phase: 3) }
 
     private func forwardTouches(_ touches: Set<UITouch>, phase: Int32) {
+        #if DEBUG
+        if let previewHost, previewHost.isConnected {
+            let kind: PreviewPointerKind = phase == 0 ? .down : (phase == 1 ? .move : (phase == 2 ? .up : .cancel))
+            for touch in touches {
+                let pt = touch.location(in: view)
+                let ptrId = UInt64(bitPattern: Int64(ObjectIdentifier(touch).hashValue))
+                previewHost.enqueueInputEvent(.pointer(pointerId: ptrId, kind: kind, position: PreviewPoint(x: Float(pt.x), y: Float(pt.y))))
+            }
+            if phase != 1 { previewHost.flushInputBatchIfNeeded() }
+            return
+        }
+        #endif
         guard let handle = appHandle else { return }
         let scale = Float(metalView.currentDisplayScale())
         let nowMs = UInt64(max(0.0, (CACurrentMediaTime() - clockStart) * 1000.0))
@@ -132,6 +156,9 @@ public final class IronsideViewController: UIViewController {
     }
 
     private func handleDisplayLinkTick() {
+        #if DEBUG
+        previewHost?.flushInputBatchIfNeeded()
+        #endif
         guard let handle = appHandle, ironside_app_state(handle) == 2 else { return }
         let nowMs = UInt64(max(0.0, (CACurrentMediaTime() - clockStart) * 1000.0))
         let advanced = ironside_app_advance_time(handle, nowMs) == 1
@@ -166,8 +193,10 @@ public final class IronsideViewController: UIViewController {
     @objc private func onBecomeActive() { guard let h = appHandle, ironside_app_state(h) == 2 else { return }; metalView.setPaused(false); renderFrameAndSync() }
     @objc private func onEnterBackground() { if let h = appHandle { metalView.enterBackground(handle: h) } }
     @objc private func onEnterForeground() { if let h = appHandle { metalView.resumeSurface(handle: h); renderFrameAndSync() } }
-
     deinit {
+        #if DEBUG
+        previewHost?.disconnect()
+        #endif
         NotificationCenter.default.removeObserver(self)
         metalView.invalidate()
         platformViewHost?.destroyAll()
@@ -177,4 +206,15 @@ public final class IronsideViewController: UIViewController {
             ironside_app_destroy(handle)
         }
     }
+
+    #if DEBUG
+    private func installDebugPreviewHostIfNeeded() {
+        let host = IronsidePreviewHost(hostViewController: self)
+        host.installDebugLauncherButton(in: view)
+        previewHost = host
+        if let envUri = ProcessInfo.processInfo.environment["IRONSIDE_PREVIEW_URI"], !envUri.isEmpty {
+            host.connect(uriString: envUri)
+        }
+    }
+    #endif
 }

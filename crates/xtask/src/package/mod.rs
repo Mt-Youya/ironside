@@ -15,6 +15,7 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
+use crate::release::preview_guard::verify_package_output_no_preview_residue;
 use crate::release::version::validate_semver;
 use crate::release::web_guard::scan_package_dir_for_web_artifacts;
 
@@ -302,6 +303,12 @@ pub(crate) fn execute_package(root: &Path, args: &PackageArgs) -> Result<Package
                 listed
             ));
         }
+        let mut preview_audit_paths = Vec::with_capacity(1 + report.extra_audit_paths.len());
+        preview_audit_paths.push(report.output_path.as_path());
+        for extra in &report.extra_audit_paths {
+            preview_audit_paths.push(extra.as_path());
+        }
+        verify_package_output_no_preview_residue(&preview_audit_paths)?;
     }
     Ok(report)
 }

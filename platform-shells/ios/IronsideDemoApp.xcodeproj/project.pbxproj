@@ -19,6 +19,7 @@
 		A10000100000000000000010 /* IronsidePlatformViewDtos.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000140000000000000014 /* IronsidePlatformViewDtos.swift */; };
 		A10000110000000000000011 /* IronsidePlatformViewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000150000000000000015 /* IronsidePlatformViewHost.swift */; };
 		A10000120000000000000012 /* IronsideGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000160000000000000016 /* IronsideGlassTabBar.swift */; };
+		A10000130000000000000013 /* IronsidePreviewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000170000000000000017 /* IronsidePreviewHost.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -38,6 +39,8 @@
 		B10000140000000000000014 /* IronsidePlatformViewDtos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePlatformViewDtos.swift; sourceTree = "<group>"; };
 		B10000150000000000000015 /* IronsidePlatformViewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePlatformViewHost.swift; sourceTree = "<group>"; };
 		B10000160000000000000016 /* IronsideGlassTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideGlassTabBar.swift; sourceTree = "<group>"; };
+		B10000170000000000000017 /* IronsidePreviewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePreviewHost.swift; sourceTree = "<group>"; };
+		B10000180000000000000018 /* App/Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = App/Info-Debug.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -74,8 +77,10 @@
 				B10000140000000000000014 /* IronsidePlatformViewDtos.swift */,
 				B10000150000000000000015 /* IronsidePlatformViewHost.swift */,
 				B10000160000000000000016 /* IronsideGlassTabBar.swift */,
+				B10000170000000000000017 /* IronsidePreviewHost.swift */,
 				B10000050000000000000005 /* IronsideBridge.h */,
 				B10000060000000000000006 /* App/Info.plist */,
+				B10000180000000000000018 /* App/Info-Debug.plist */,
 				D10000020000000000000002 /* Frameworks */,
 				D10000030000000000000003 /* Products */,
 				6ECD7F4A30DE660F00DB7534 /* Recovered References */,
@@ -161,6 +166,7 @@
 				A10000100000000000000010 /* IronsidePlatformViewDtos.swift in Sources */,
 				A10000110000000000000011 /* IronsidePlatformViewHost.swift in Sources */,
 				A10000120000000000000012 /* IronsideGlassTabBar.swift in Sources */,
+				A10000130000000000000013 /* IronsidePreviewHost.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -174,6 +180,7 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 			};
@@ -198,7 +205,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = App/Info.plist;
+				INFOPLIST_FILE = App/Info-Debug.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
