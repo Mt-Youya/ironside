@@ -4,10 +4,14 @@
 
 **Blocked by:** 03: 声明式控制面 ABI 扩展与 `xtask bindgen` 零漂移代码生成
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] 原单体视图控制器彻底拆分为独立专业模块，所有 Swift 模块文件严格 `<= 350` 行（协调器 `< 180` 行），并完整接入 Xcode 工程与 Swift Package
-- [ ] 软键盘弹起与收起时通过 `IronsideKeyboardInsetAnimator` 逐帧平滑同步避让高度，消除界面瞬移跳动
-- [ ] 自绘输入路径支持按控件契约动态切换标准/数字/邮箱/URL/密码键盘与 Return 键样式，同时保持中文预编辑、候选词上屏、地球键清晰与原生编辑菜单正常
-- [ ] 系统设置变更 Dynamic Type、Reduce Motion、深浅色模式及收到低内存警告时，实时通知 Rust 引擎响应并动态同步状态栏前景色
-- [ ] 全部模块通过真实 iPhoneOS SDK `swiftc -typecheck`、Xcode 真机构建与物理 iPhone 17 Pro 启动验证零错误
+- [x] 原单体视图控制器彻底拆分为独立专业模块，所有 Swift 模块文件严格 `<= 350` 行（协调器 `< 180` 行），并完整接入 Xcode 工程与 Swift Package
+- [x] 软键盘弹起与收起时通过 `IronsideKeyboardInsetAnimator` 逐帧平滑同步避让高度，消除界面瞬移跳动
+- [x] 自绘输入路径支持按控件契约动态切换标准/数字/邮箱/URL/密码键盘与 Return 键样式，同时保持中文预编辑、候选词上屏、地球键清晰与原生编辑菜单正常
+- [x] 系统设置变更 Dynamic Type、Reduce Motion、深浅色模式及收到低内存警告时，实时通知 Rust 引擎响应并动态同步状态栏前景色
+- [ ] 全部模块通过真实 iPhoneOS SDK `swiftc -typecheck`、Xcode 真机构建与物理 iPhone 17 Pro 启动验证零错误（`iphoneos` SDK `swiftc -typecheck` 已通过；物理 iPhone 17 Pro 真机启动待人工签核）
+
+## Verification
+
+- 2026-12-26: 手写 iOS 模块行数均 `<= 344` 行，协调器 `IronsideViewController.swift` 收敛至 `< 180` 行；`check-mobile-env.sh --skip-cargo` 验证全部 10 个 iOS Swift 模块通过真实 `iPhoneOS` SDK `swiftc -typecheck`。物理 iPhone 17 Pro 真机启动项保留为 `ready-for-human`。

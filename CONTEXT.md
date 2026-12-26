@@ -66,14 +66,20 @@
     - **引擎滚动裁剪与局部滚动路由根治**：修复 `SceneBuilder`、`runtime::scroll` 与 `runtime::ime` 仅检查 `style.overflow` 遗漏 `effective_overflow_x`/`effective_overflow_y` 的根因，确保 `overflow-y: auto` / `overflow-x: clip` 容器严格压入几何裁剪且按轴消费局部滚动；同步修复 `render-gpu/src/renderer/encode.rs` 在有 Taffy `box_width` 时误用裁剪框剩余宽度压缩文本折行的底层 Bug（根治 Coverflow 侧边卡片文字单字母折行）；
     - **统一 6 类 `.native()` 原生控件规范（双轨）**：`ironside-core::native_control` 定义零平台依赖的 `TextInput`/`NumberInput`/`TextArea`/`DatePicker`/`Select`/`Switch` 契约与 `NativeControlEvent`；`ironside-widget` 全部 6 类标准控件暴露显式 `.native()` 链式开关（默认 GPU 自绘，显式 `.native()` 挂载 **Native View Island**）；`ironside-platform` 落地带单调 `sync_revision` 回环去重与浮层遮挡保护的 `NativeIslandManager::sync_controls`，并在 macOS AppKit（`controls.rs`）落地 6 类真原生控件，Windows/Linux 交叉 Clippy 零警告；
     - **工业级 6+1 模块化 iOS `Platform Embedder` & 声明式控制面**：扩展 `abi_schema.rs`（53 符号）并经 `xtask bindgen --check` 零漂移生成三端控制面绑定；将 1121 行单体 `IronsideViewController.swift` 拆分为 `IronsideMetalView`、`IronsideKeyboardInsetAnimator`（`CADisplayLink` 键盘动画曲线逐帧插值）、`IronsidePlatformViewHost`（6 类真实 UIKit 原生控件挂载与双向同步）、`IronsideTextInputBridge`、`IronsideAccessibility`、`IronsideSystemCapabilities`（Dynamic Type / Reduce Motion / 低内存警告 / 动态状态栏 / 触觉）+ `173` 行薄协调器；**Daypulse** `New session` 表单已实装 `.native()` 控件并与 GPU 自绘卡片/轮播同屏共存，通过真实 iPhoneOS SDK 编译与物理 iPhone 17 Pro 编签部署。
-  - **剩余升级 `Verified` 条件**：在物理 iPhone 17 Pro 上完成现场手动触控、中文拼音软键盘输入、VoiceOver 音频遍历与锁屏切后台 30 秒恢复复核。
+  - **2026-12-26 基于 Remote `RenderScene` 的移动端扫码本地真机预览（Ironside Preview，ADR-0042）落地沉淀**：
+    - `ironside-core` 为 `RenderScene`、`DrawCall`、`SceneTextStyle`、`SceneCursor` 及关联几何/样式类型补齐 `serde` 序列化契约与往返单测（复用已支持 `serde` 的 `.native()` 控件契约）；
+    - `ironside-devtools` 新增高内聚 `preview/` 子模块（`protocol` / `asset_cache` / `server` / `session` / `client` / `tests`，全部 `<= 409` 行），落地版本化长度前缀 TCP 帧协议、128-bit 一次性 Token 鉴权、多客户端 1-slot 合并与乱序丢弃、`ImageId` + `VectorGraphic` 内容哈希 LRU 去重缓存、高频输入合并、`.native()` `sync_revision` 光标防回跳以及端侧 `DebugEvent` 回流至 `Inspector`/MCP；
+    - `ironside-cli`（`is`）扩展 `is dev --qr [--host <ip>] [--port <u16>] [--usb]`，内置零外部依赖 ISO/IEC 18004 QR Code（V1–V8, Byte + ECC L + RS 纠错 + 8 掩码）纯 Rust 编码器与终端 Unicode 半块字符渲染、长驻 `PreviewRelayHandle`（源码重编期间保持 TCP 不断连并广播 `Rebuilding`）以及自定义原生桥接代码检测与 `is run` 回退提示；
+    - `platform-shells/ios/` 新增 `#if DEBUG` 隔离的 `IronsidePreviewHost.swift`（390 行：`NWConnection` TCP 帧流、Token 握手、`AVFoundation` 扫码器与手工兜底、顶部 `Rebuilding` 胶囊）与 Debug-only `App/Info-Debug.plist`（Release `App/Info.plist` 零权限残留），通过 `iphoneos` SDK `swiftc -typecheck`（Debug & Release 双模式）与 `check-mobile-env.sh` 零漂移自检；
+    - `ironside-xtask` 新增 `preview_guard.rs` 与 `cargo run -p ironside-xtask -- audit` 4 合 1 生产零残留硬门禁（校验 `ironside-ui` 零 `ironside-devtools`、`ironside-debug` 零依赖及 Release 清单/二进制零 Preview 残留）。
+  - **剩余升级 `Verified` 条件**：在物理 iPhone 17 Pro 上完成现场手动触控、中文拼音软键盘输入、VoiceOver 音频遍历、锁屏切后台 30 秒恢复以及 `is dev --qr` 实机扫码预览复核。
 - **Android 与 HarmonyOS（`Scaffold`，待真实 SDK/真机实测晋升 `Verified`）**：
   - **2026-12-25 下一代架构闭环落地沉淀（ADR-0028 – ADR-0031）**：
     - **ADR-0029（渲染架构代差升级）**：落地 `Arc<RenderScene>` 1-slot 合并邮箱独立渲染线程与后台同步屏障、版本化磁盘 `PipelineCache`（冷/热/损坏自愈）、帧间 `dirty_diff`（≤ 8 合并脏矩形）、独立第 4 层纯 Rust `tiny-skia` **`ironside-render-software`**（脏区局部重绘逐字节一致 + `AppController` 无 GPU/`DeviceLost` 自动降级 + 跨后端 GPU/CPU 像素黄金基线）；
     - **ADR-0030（声明式跨语言 ABI 自动化）**：`IronsideBridge.h` 层 A 热路径补齐 header-only C11 `__counted_by` 注解；`abi_schema.rs` + `cargo run -p ironside-xtask -- bindgen [--check]` 自动生成 Swift / Kotlin-JNI / ArkTS-N-API 层 B 绑定，已清退 33 个重复手写 JNI/N-API 胶水函数并通过 47 原型 + 181 调用点 + `iphoneos` SDK `swiftc -typecheck` 零漂移校验；
     - **ADR-0031（零拷贝硬件媒体与桌面自动更新）**：`ironside-render-gpu` 落地 `ExternalTextureHandle` 提交完成释放守卫与双平面 `NV12`/`P010` YUV → 线性 sRGB 片元着色器及 RGBA8 回退；`ironside-platform::updater` + `ironside-ui::updater` + `xtask update-manifest` 落地纯 Rust RFC 8032 Ed25519 + SHA-256 + HTTPS + 原子替换回滚 + `Agent Kernel` Capability/Approval/EditLease 治理与桌面三端适配器；
     - **ADR-0028（Android & HarmonyOS 工程闭环）**：落地 Android（`NotoSansCJK`/`Roboto`/`fonts.xml`）与 HarmonyOS（`HarmonyOS_Sans_SC`）内存映射 CJK 字体发现、Android 多模块 Gradle（`:app` APK + `:ironside-shell` AAR + CI `android-check` 作业）、HarmonyOS 完整 DevEco HAP/HAR 模板与 `build-harmonyos.sh`；因本机未安装 Android NDK/Emulator 与 DevEco/OHOS NDK，真机/模拟器 6 项运行验收诚实保留待办，矩阵维持 `Scaffold`。
-- **后续下一代核心演进路线（ADR-0028 – ADR-0041，已立项决策）**：
+- **后续下一代核心演进路线（ADR-0028 – ADR-0042，已立项决策）**：
   1. **ADR-0028（Android & HarmonyOS 真实上机闭环）**：按物理 iPhone 17 Pro 实机踩坑经验，补齐 Android（Vulkan/GLES + NDK/Gradle APK&AAR + `NotoSansCJK` 内存映射）与 HarmonyOS（`OHNativeWindow` + `HarmonyOS_Sans_SC` + DevEco HAP/HAR）真机/模拟器 6 项验收门禁；
   2. **ADR-0029（独立渲染线程 + 管线缓存 + 局部脏区 + CPU `SoftwareRenderer`）**：不可变 `Arc<RenderScene>` 1-slot 邮箱解耦渲染提交线程、持久化 `wgpu::PipelineCache`、内置纯 Rust `tiny-skia` 生产级软件光栅回退与帧间局部脏区差分；
   3. **ADR-0030（声明式跨语言 ABI 代码生成）**：分层双轨 ABI——保留 10–15 个 120Hz 热路径极薄 C-ABI（加 header-only `__counted_by` 边界注解），将控制面/IME/A11y/Approval/硬件接口迁入 Rust 单一真源自动生成（`uniffi` + `ohos-rs`/N-API），彻底清退 1300+ 行手工 JNI/N-API 胶水；
@@ -88,7 +94,8 @@
   12. **ADR-0039（六端自适应多形态导航、企业级重组件与多窗口/矢量打印）**：引入 `ViewportClass` 四档断点 + `InputModality` 驱动 `AdaptiveScaffold`/`AdaptiveSheet`，补齐多选表格/树、`DockLayout` 可序列化停靠工作台、可插拔 `SyntaxHighlighter`、AI 原生 `StreamingMarkdownView`、桌面多窗口协同与基于 `RenderScene` 的矢量 PDF/打印接缝；
   13. **ADR-0040（全六端 RTL 逻辑镜像布局、动态字号/无障碍合规与 ICU4X 格式化）**：落地逻辑方向 `start`/`end` 全链路 RTL 自动镜像、`0.8×–2.0×` 动态字号与高对比度偏好响应、轻量核心 + 可选裁剪版 ICU4X 本地化格式化，以及移动端增量 `A11yTreePatch`、`SemanticKey` 原生 ID 透传、Live Region 与 WCAG 2.2 AA 自动化审计；
   14. **ADR-0041（统一跨端 `.native()` 原生控件规范与 6+1 模块化 iOS `Platform Embedder`）**：6 类标准表单控件（`TextInput`/`NumberInput`/`TextArea`/`DatePicker`/`Select`/`Switch`）支持显式 `.native()` 切至真实操作系统原生控件（未声明时默认走 GPU 自绘），Rust 保持布局与状态单一真源 + 浮层遮挡保护，本阶段实机打穿 iOS（UIKit）与 macOS（AppKit）；彻底拆分 `platform-shells/ios/` 为 6+1 工业级模块并全面收口至声明式控制面绑定（ADR-0030）；
-  15. 可选的编译期前端（ADR-0026）：类 Web DOM 声明式语法 → AOT 编译降低为各平台 **Native Atom**。
+  15. **ADR-0042（基于 Remote `RenderScene` 流式传输的移动端扫码本地真机预览）**：开发机运行 Rust 业务并推送序列化 `RenderScene` + `.native()` 描述，手机端一次性安装纯原生预览壳扫码建连（LAN TCP + 一次性 Token / USB 转发）并以本地 Metal/Vulkan GPU 与原生控件 1:1 渲染，串联 `is dev --qr` 与 `Action Log` 状态保活，零 JS/WebView 且严格守卫 Layer 1 `ironside-debug` 零依赖与生产零残留；
+  16. 可选的编译期前端（ADR-0026）：类 Web DOM 声明式语法 → AOT 编译降低为各平台 **Native Atom**。
 
 ---
 
@@ -101,7 +108,7 @@
 | `skills/`（软链至 `.agents/skills` & `.claude/skills`） | `ironside`、`ironside-cli`、`ironside-protocol` 三个项目专属 Skill | 涉及框架开发/CLI/MCP 时按需读取 |
 | `GLOSSARY.md` | 全仓唯一领域术语真源（含 **Native Atom**、**Agent Kernel**、**SemanticKey**、**EditLease** 等） | 设计 API、写 ADR/文档时核对 |
 | `FEATURE_MATRIX.md` | 全平台与子系统实证能力矩阵（`Verified`/`Partial`/`Scaffold`/`Unsupported`） | 评估或更新平台支持状态时必核对 |
-| `docs/adr/` | 架构决策记录（`001`–`0041`） | 重点看 `0013`（Agent Kernel）、`0021`–`0023`（GPU/响应式/解耦）、`0024`–`0027`（纯原生六端、iOS 120Hz、零 WebView/Native Atom、OS 原生集成）、`0028`–`0034`（Android/OHOS 真机、独立渲染线程/软件回退、声明式 ABI、零拷贝媒体与自动更新、移动交互保真与手势仲裁、多行文本与虚拟化列表、旗舰吃狗粮与 `is dev` CLI）、`0035`–`0041`（六端 OS 能力与移动 `Native View Island`、字形级排版与高刷动画、无头测试与视觉/性能门禁、高可读 API 与亚秒热重载、自适应导航与企业重组件/多窗打印、全六端 RTL 镜像与动态字号/ICU4X/无障碍合规、统一 `.native()` 原生控件规范与 6+1 模块化 iOS `Platform Embedder`） |
+| `docs/adr/` | 架构决策记录（`001`–`0042`） | 重点看 `0013`（Agent Kernel）、`0021`–`0023`（GPU/响应式/解耦）、`0024`–`0027`（纯原生六端、iOS 120Hz、零 WebView/Native Atom、OS 原生集成）、`0028`–`0034`（Android/OHOS 真机、独立渲染线程/软件回退、声明式 ABI、零拷贝媒体与自动更新、移动交互保真与手势仲裁、多行文本与虚拟化列表、旗舰吃狗粮与 `is dev` CLI）、`0035`–`0042`（六端 OS 能力与移动 `Native View Island`、字形级排版与高刷动画、无头测试与视觉/性能门禁、高可读 API 与亚秒热重载、自适应导航与企业重组件/多窗打印、全六端 RTL 镜像与动态字号/ICU4X/无障碍合规、统一 `.native()` 原生控件规范与 6+1 模块化 iOS `Platform Embedder`、基于 Remote `RenderScene` 的移动端扫码本地真机预览） |
 | `docs/avoiding-pitfalls-guide/` | 历史踩坑与避坑指南（CI、依赖、Agent 工作流、内核契约） | 遇到构建/发布/契约坑时先查 |
 | `docs/agents/` & `.scratch/<feature>/` | 本地 Markdown Issue Tracker、Spec、Triage 标签与 Xcode 工具链适配清单（`docs/agents/xcode-tooling.md`） | 拆解多步骤需求或进行 iOS/macOS Xcode 调试与验收时查阅 |
 | `platform-shells/` | iOS / Android / HarmonyOS 原生薄壳、47 符号 C-FFI 头文件与检查/构建脚本 | 移动端/鸿蒙开发必读 |
