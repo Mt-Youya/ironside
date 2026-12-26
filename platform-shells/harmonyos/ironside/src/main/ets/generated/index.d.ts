@@ -44,6 +44,8 @@ export interface IronsideNativeModule {
   backspace(): number;
   submit(): number;
   exportA11ySnapshotJson(): string | null;
+  setScreenReaderActive(active: boolean): number;
+  exportA11yUpdateJson(): string | null;
   dispatchA11yActionJson(actionJson: string): number;
   revision(): number;
   pendingApprovalCount(): number;
@@ -58,6 +60,8 @@ export interface IronsideNativeModule {
   setReduceMotion(enabled: boolean): number;
   onMemoryWarning(): number;
   preferredStatusBarStyle(): number;
+  dispatchOsCapabilityJson(requestJson: string): number;
+  takeOsCapabilityResultJson(): string | null;
   registerFontBytes(bytes: ArrayBuffer): number;
 }
 

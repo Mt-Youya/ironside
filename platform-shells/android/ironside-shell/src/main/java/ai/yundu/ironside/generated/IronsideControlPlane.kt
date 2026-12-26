@@ -384,6 +384,8 @@ object IronsideControlPlaneNative {
     @JvmStatic external fun nativeBackspace(handle: Long): Int
     @JvmStatic external fun nativeSubmit(handle: Long): Int
     @JvmStatic external fun nativeExportA11ySnapshot(handle: Long): String?
+    @JvmStatic external fun nativeSetScreenReaderActive(handle: Long, active: Boolean): Int
+    @JvmStatic external fun nativeExportA11yUpdate(handle: Long): String?
     @JvmStatic external fun nativeDispatchA11yActionJson(handle: Long, actionJson: String): Int
     @JvmStatic external fun nativeRevision(handle: Long): Long
     @JvmStatic external fun nativePendingApprovalCount(handle: Long): Int
@@ -398,6 +400,8 @@ object IronsideControlPlaneNative {
     @JvmStatic external fun nativeSetReduceMotion(handle: Long, enabled: Boolean): Int
     @JvmStatic external fun nativeOnMemoryWarning(handle: Long): Int
     @JvmStatic external fun nativePreferredStatusBarStyle(handle: Long): Int
+    @JvmStatic external fun nativeDispatchOsCapabilityJson(handle: Long, requestJson: String): Int
+    @JvmStatic external fun nativeTakeOsCapabilityResultJson(handle: Long): String?
     @JvmStatic external fun nativeRegisterFontBytes(bytes: ByteArray): Int
 }
 
@@ -483,6 +487,17 @@ object IronsideControlPlane {
         return try { A11ySnapshotDto.fromJson(JSONObject(raw)) } catch (_: Exception) { null }
     }
 
+    fun setScreenReaderActive(handle: Long, active: Boolean): Int {
+        if (handle == 0L) return -1
+        return IronsideControlPlaneNative.nativeSetScreenReaderActive(handle, active)
+    }
+
+    fun exportA11yUpdate(handle: Long): A11yTreeUpdateDto? {
+        if (handle == 0L) return null
+        val raw = IronsideControlPlaneNative.nativeExportA11yUpdate(handle) ?: return null
+        return try { A11yTreeUpdateDto.fromJson(JSONObject(raw)) } catch (_: Exception) { null }
+    }
+
     fun dispatchA11yActionJson(handle: Long, actionJson: String): Int {
         if (handle == 0L) return -1
         return IronsideControlPlaneNative.nativeDispatchA11yActionJson(handle, actionJson)
@@ -555,6 +570,16 @@ object IronsideControlPlane {
     fun preferredStatusBarStyle(handle: Long): Int {
         if (handle == 0L) return -1
         return IronsideControlPlaneNative.nativePreferredStatusBarStyle(handle)
+    }
+
+    fun dispatchOsCapabilityJson(handle: Long, requestJson: String): Int {
+        if (handle == 0L) return -1
+        return IronsideControlPlaneNative.nativeDispatchOsCapabilityJson(handle, requestJson)
+    }
+
+    fun takeOsCapabilityResultJson(handle: Long): String? {
+        if (handle == 0L) return null
+        return IronsideControlPlaneNative.nativeTakeOsCapabilityResultJson(handle)
     }
 
     fun registerFontBytes(bytes: ByteArray): Int {

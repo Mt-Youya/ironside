@@ -248,6 +248,22 @@ export class IronsideControlPlane {
     }
   }
 
+  static setScreenReaderActive(active: boolean): number {
+    return ironsideNative.setScreenReaderActive(active);
+  }
+
+  static exportA11yUpdate(): A11yTreeUpdateDto | null {
+    const raw = ironsideNative.exportA11yUpdateJson();
+    if (!raw) {
+      return null;
+    }
+    try {
+      return JSON.parse(raw) as A11yTreeUpdateDto;
+    } catch {
+      return null;
+    }
+  }
+
   static dispatchA11yActionJson(actionJson: string): number {
     return ironsideNative.dispatchA11yActionJson(actionJson);
   }
@@ -310,6 +326,14 @@ export class IronsideControlPlane {
 
   static preferredStatusBarStyle(): number {
     return ironsideNative.preferredStatusBarStyle();
+  }
+
+  static dispatchOsCapabilityJson(requestJson: string): number {
+    return ironsideNative.dispatchOsCapabilityJson(requestJson);
+  }
+
+  static takeOsCapabilityResultJson(): string | null {
+    return ironsideNative.takeOsCapabilityResultJson();
   }
 
   static registerFontBytes(bytes: ArrayBuffer): number {

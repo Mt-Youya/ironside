@@ -6,6 +6,7 @@ pub mod a11y;
 pub mod desktop_services;
 pub mod drop;
 pub mod native_island;
+pub mod os_capabilities;
 pub mod updater;
 #[cfg(all(
     feature = "wasm-debug-host",
@@ -56,11 +57,13 @@ pub use window_control::{
 };
 
 pub use native_island::{
-    DesktopNativeViewHost, FallbackNativeViewHost, LinuxDisplayServer, MockNativeViewHost,
-    NativeControlState, NativeCustomViewState, NativeHostCall, NativeIslandCapability,
-    NativeIslandError, NativeIslandEvent, NativeIslandManager, NativeIslandUnsupportedReason,
-    NativeTextInputState, NativeViewHost, NativeViewKind,
+    DesktopNativeViewHost, FallbackNativeViewHost, LinuxDisplayServer,
+    MobileNativeIslandCoordinator, MockNativeViewHost, NativeControlState, NativeCustomViewState,
+    NativeHostCall, NativeIslandCapability, NativeIslandError, NativeIslandEvent,
+    NativeIslandManager, NativeIslandUnsupportedReason, NativeTextInputState, NativeViewHost,
+    NativeViewKind,
 };
+pub use os_capabilities::DesktopOsCapabilityHost;
 
 pub type Result<T> = std::result::Result<T, Error>;
 

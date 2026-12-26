@@ -837,6 +837,18 @@ public enum IronsideControlPlane {
     }
 
     @discardableResult
+    public static func setScreenReaderActive(_ handle: OpaquePointer, active: Bool) -> Int32 {
+        ironside_app_set_screen_reader_active(handle, active ? 1 : 0)
+    }
+
+    public static func exportA11yUpdate(_ handle: OpaquePointer) -> A11yTreeUpdateDto? {
+        guard let owned = IronsideOwnedCString(raw: ironside_app_export_a11y_update_json(handle)),
+              let data = owned.utf8Data
+        else { return nil }
+        return try? decoder.decode(A11yTreeUpdateDto.self, from: data)
+    }
+
+    @discardableResult
     public static func dispatchA11yActionJson(_ handle: OpaquePointer, actionJson: String) -> Int32 {
         withUtf8Bytes(actionJson) { ptr, len in
             ironside_app_dispatch_a11y_action_json(handle, ptr, len)
@@ -909,6 +921,17 @@ public enum IronsideControlPlane {
     @discardableResult
     public static func preferredStatusBarStyle(_ handle: OpaquePointer) -> Int32 {
         ironside_app_preferred_status_bar_style(handle)
+    }
+
+    @discardableResult
+    public static func dispatchOsCapabilityJson(_ handle: OpaquePointer, requestJson: String) -> Int32 {
+        withUtf8Bytes(requestJson) { ptr, len in
+            ironside_app_dispatch_os_capability_json(handle, ptr, len)
+        }
+    }
+
+    public static func takeOsCapabilityResultJson(_ handle: OpaquePointer) -> String? {
+        IronsideOwnedCString(raw: ironside_app_take_os_capability_result_json(handle))?.utf8String
     }
 
     @discardableResult

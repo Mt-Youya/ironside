@@ -314,6 +314,7 @@ impl MacOsNativeViewHost {
     /// and repositions live subviews to match the new coordinate origin.
     pub fn set_content_height(&mut self, content_height: f32) {
         self.core.set_content_height(content_height);
+        self.controls.set_content_height(content_height);
     }
 
     pub fn poll_texts(&self) -> Vec<(WidgetId, String)> {
@@ -357,6 +358,7 @@ impl NativeViewHost for MacOsNativeViewHost {
 
     fn blur(&mut self, id: WidgetId) {
         self.core.blur(id);
+        self.controls.blur(id);
     }
 
     fn set_visible(&mut self, id: WidgetId, visible: bool) {

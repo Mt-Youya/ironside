@@ -9,12 +9,14 @@ pub mod control_binding;
 pub mod desktop;
 pub mod linux;
 pub mod macos;
+pub mod mobile;
 pub mod types;
 pub mod windows;
 
 pub use control_binding::NativeControlState;
 pub use desktop::DesktopNativeViewHost;
 pub use linux::LinuxDisplayServer;
+pub use mobile::MobileNativeIslandCoordinator;
 pub use types::{
     FallbackNativeViewHost, MockNativeViewHost, NativeCustomViewState, NativeHostCall,
     NativeIslandCapability, NativeIslandError, NativeIslandEvent, NativeIslandUnsupportedReason,

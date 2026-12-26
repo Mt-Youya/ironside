@@ -252,6 +252,42 @@ Java_ai_yundu_ironside_generated_IronsideControlPlaneNative_nativeExportA11ySnap
 }
 
 JNIEXPORT jint JNICALL
+Java_ai_yundu_ironside_generated_IronsideControlPlaneNative_nativeSetScreenReaderActive(
+    JNIEnv *env,
+    jclass clazz,
+    jlong handle,
+    jboolean active
+) {
+    (void)clazz;
+    (void)env;
+    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
+    if (ctx == NULL || ctx->app == NULL) {
+        return -1;
+    }
+    return (jint)ironside_app_set_screen_reader_active(ctx->app, active ? 1 : 0);
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_yundu_ironside_generated_IronsideControlPlaneNative_nativeExportA11yUpdate(
+    JNIEnv *env,
+    jclass clazz,
+    jlong handle
+) {
+    (void)clazz;
+    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
+    if (ctx == NULL || ctx->app == NULL) {
+        return NULL;
+    }
+    char *raw = ironside_app_export_a11y_update_json(ctx->app);
+    if (raw == NULL) {
+        return NULL;
+    }
+    jstring result = ironside_jni_utf8_to_jstring(env, raw);
+    ironside_string_free(raw);
+    return result;
+}
+
+JNIEXPORT jint JNICALL
 Java_ai_yundu_ironside_generated_IronsideControlPlaneNative_nativeDispatchA11yActionJson(
     JNIEnv *env,
     jclass clazz,
@@ -511,6 +547,51 @@ Java_ai_yundu_ironside_generated_IronsideControlPlaneNative_nativePreferredStatu
         return -1;
     }
     return (jint)ironside_app_preferred_status_bar_style(ctx->app);
+}
+
+JNIEXPORT jint JNICALL
+Java_ai_yundu_ironside_generated_IronsideControlPlaneNative_nativeDispatchOsCapabilityJson(
+    JNIEnv *env,
+    jclass clazz,
+    jlong handle,
+    jstring request_json
+) {
+    (void)clazz;
+    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
+    if (ctx == NULL || ctx->app == NULL) {
+        return -1;
+    }
+    if (request_json == NULL) {
+        return -1;
+    }
+    size_t len = 0;
+    uint8_t *utf8 = ironside_jni_jstring_to_utf8(env, request_json, &len);
+    if (utf8 == NULL) {
+        return -1;
+    }
+    int32_t rc = ironside_app_dispatch_os_capability_json(ctx->app, utf8, len);
+    free(utf8);
+    return (jint)rc;
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_yundu_ironside_generated_IronsideControlPlaneNative_nativeTakeOsCapabilityResultJson(
+    JNIEnv *env,
+    jclass clazz,
+    jlong handle
+) {
+    (void)clazz;
+    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
+    if (ctx == NULL || ctx->app == NULL) {
+        return NULL;
+    }
+    char *raw = ironside_app_take_os_capability_result_json(ctx->app);
+    if (raw == NULL) {
+        return NULL;
+    }
+    jstring result = ironside_jni_utf8_to_jstring(env, raw);
+    ironside_string_free(raw);
+    return result;
 }
 
 JNIEXPORT jint JNICALL

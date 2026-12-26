@@ -11,6 +11,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSCalendar, NSDateComponents, NSPoint, NSRect, NSSize, NSString};
 
+use ironside_core::geometry::Rect;
 use ironside_core::native_control::{KeyboardKind, NativeControlKind, NativeSelectOption};
 
 use super::super::NativeControlState;
@@ -50,7 +51,9 @@ pub(super) enum HostedAppKitView {
 pub(super) struct LiveControlEntry {
     pub(super) kind_tag: &'static str,
     pub(super) view: HostedAppKitView,
+    pub(super) logical_frame: Rect<f32>,
     pub(super) revision: u64,
+    pub(super) last_focused: bool,
 }
 
 impl HostedAppKitView {
@@ -175,6 +178,8 @@ pub(super) fn create_appkit_view(
 }
 
 pub(super) fn update_control_props(entry: &mut LiveControlEntry, state: &NativeControlState) {
+    let stale_revision =
+        state.descriptor.sync_revision > 0 && state.descriptor.sync_revision < entry.revision;
     entry.revision = entry.revision.max(state.descriptor.sync_revision);
     match (&mut entry.view, &state.descriptor.kind) {
         (
@@ -190,7 +195,7 @@ pub(super) fn update_control_props(entry: &mut LiveControlEntry, state: &NativeC
         ) => {
             view.setEnabled(!disabled);
             view.setPlaceholderString(Some(&NSString::from_str(placeholder)));
-            if *last_value != *value {
+            if !stale_revision && *last_value != *value {
                 *last_value = value.clone();
                 view.setStringValue(&NSString::from_str(value));
             }
@@ -214,7 +219,7 @@ pub(super) fn update_control_props(entry: &mut LiveControlEntry, state: &NativeC
         ) => {
             (*min, *max, *precision) = (*nmin, *nmax, *nprec);
             view.setEnabled(!disabled);
-            if (*last_value - *value).abs() > 1e-6 {
+            if !stale_revision && (*last_value - *value).abs() > 1e-6 {
                 *last_value = *value;
                 let text = format!("{value:.prec$}", prec = usize::from(*nprec));
                 view.setStringValue(&NSString::from_str(&text));
@@ -227,7 +232,7 @@ pub(super) fn update_control_props(entry: &mut LiveControlEntry, state: &NativeC
             },
         ) => {
             view.setEditable(!disabled);
-            if *last_value != *value {
+            if !stale_revision && *last_value != *value {
                 *last_value = value.clone();
                 view.setString(&NSString::from_str(value));
             }
@@ -243,7 +248,7 @@ pub(super) fn update_control_props(entry: &mut LiveControlEntry, state: &NativeC
             },
         ) => {
             view.setEnabled(!disabled);
-            if *last_ymd != (*year, *month, *day) {
+            if !stale_revision && *last_ymd != (*year, *month, *day) {
                 *last_ymd = (*year, *month, *day);
                 set_date_picker_ymd(view, *year, *month, *day);
             }
@@ -262,7 +267,7 @@ pub(super) fn update_control_props(entry: &mut LiveControlEntry, state: &NativeC
             },
         ) => {
             view.setEnabled(!disabled);
-            if *options != *next_opts || *last_value != *selected_value {
+            if !stale_revision && (*options != *next_opts || *last_value != *selected_value) {
                 *options = next_opts.clone();
                 *last_value = selected_value.clone();
                 sync_popup_items(view, next_opts, selected_value);
@@ -275,7 +280,7 @@ pub(super) fn update_control_props(entry: &mut LiveControlEntry, state: &NativeC
             },
         ) => {
             view.setEnabled(!disabled);
-            if *last_checked != *checked {
+            if !stale_revision && *last_checked != *checked {
                 *last_checked = *checked;
                 view.setState(if *checked {
                     NSControlStateValueOn

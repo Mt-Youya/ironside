@@ -7,6 +7,7 @@ mod config;
 mod handle;
 mod lease;
 mod observe;
+pub mod os_capabilities;
 mod pipeline;
 mod replay;
 mod store;
@@ -21,6 +22,11 @@ pub use handle::{
     KernelChangeEvent, KernelFuture, KernelHandle, KernelSnapshot, KernelSubscription,
 };
 pub use observe::{apply_rfc6902_patch, build_summary, compute_rfc6902_patch, query_subtree};
+pub use os_capabilities::{
+    OsCapabilitiesApp, OsCapabilityAuditEntry, OsCapabilityAuditVerdict, OsCapabilityGateway,
+    default_os_capability_descriptors, os_capability_agent_governed_policy,
+    os_capability_default_deny_policy, require_approval_for_high_sensitivity_os,
+};
 pub use pipeline::{AgentKernel, ApprovalResolution, ClockAdvanceReport};
 pub use replay::replay_action_log_ndjson;
 #[cfg(feature = "sqlite-store")]

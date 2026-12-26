@@ -210,3 +210,102 @@ fn real_macos_delegate_registers_appkit_control_text_editing_selectors() {
     assert!(cls.responds_to(sel!(controlTextDidChange:)));
     assert!(cls.responds_to(sel!(controlTextDidEndEditing:)));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn real_macos_host_supports_all_six_native_control_classes_and_guards_null_parent() {
+    use ironside_core::native_control::{
+        DatePickerMode, KeyboardKind, NativeControlDescriptor, NativeControlKind,
+        NativeSelectOption, ReturnKeyKind,
+    };
+    use objc2::{ClassType, sel};
+    use objc2_app_kit::{
+        NSDatePicker, NSPopUpButton, NSSecureTextField, NSSwitch, NSTextField, NSTextView,
+    };
+
+    // Verify all 6 AppKit view classes required by ADR-0041 are linked and respond to mutations.
+    assert!(NSTextField::class().responds_to(sel!(setStringValue:)));
+    assert!(NSSecureTextField::class().responds_to(sel!(setStringValue:)));
+    assert!(NSTextView::class().responds_to(sel!(setString:)));
+    assert!(NSDatePicker::class().responds_to(sel!(setDateValue:)));
+    assert!(NSPopUpButton::class().responds_to(sel!(addItemWithTitle:)));
+    assert!(NSSwitch::class().responds_to(sel!(setState:)));
+
+    // SAFETY: Null parent pointer is never dereferenced because `upsert_native_control`
+    // checks main-thread & non-null parent before accessing `NSView`.
+    #[allow(unsafe_code)]
+    let mut host = unsafe { super::MacOsNativeViewHost::new(std::ptr::null_mut(), 400.0) };
+    let specs = [
+        super::super::NativeControlState::new(
+            WidgetId::new(101),
+            Rect::new(0.0, 0.0, 180.0, 32.0),
+            NativeControlDescriptor::new(NativeControlKind::TextInput {
+                value: "hi".into(),
+                placeholder: "Email".into(),
+                keyboard: KeyboardKind::Password,
+                return_key: ReturnKeyKind::Done,
+                disabled: false,
+            }),
+        ),
+        super::super::NativeControlState::new(
+            WidgetId::new(102),
+            Rect::new(0.0, 40.0, 120.0, 32.0),
+            NativeControlDescriptor::new(NativeControlKind::NumberInput {
+                value: 25.0,
+                min: 0.0,
+                max: 100.0,
+                step: 5.0,
+                precision: 0,
+                disabled: false,
+            }),
+        ),
+        super::super::NativeControlState::new(
+            WidgetId::new(103),
+            Rect::new(0.0, 80.0, 200.0, 80.0),
+            NativeControlDescriptor::new(NativeControlKind::TextArea {
+                value: "notes".into(),
+                placeholder: "Notes".into(),
+                max_lines: Some(4),
+                disabled: false,
+            }),
+        ),
+        super::super::NativeControlState::new(
+            WidgetId::new(104),
+            Rect::new(0.0, 170.0, 160.0, 32.0),
+            NativeControlDescriptor::new(NativeControlKind::DatePicker {
+                year: 2026,
+                month: 12,
+                day: 25,
+                mode: DatePickerMode::Date,
+                disabled: false,
+            }),
+        ),
+        super::super::NativeControlState::new(
+            WidgetId::new(105),
+            Rect::new(0.0, 210.0, 160.0, 32.0),
+            NativeControlDescriptor::new(NativeControlKind::Select {
+                options: vec![NativeSelectOption::new("a", "Alpha")],
+                selected_value: "a".into(),
+                placeholder: "Pick".into(),
+                disabled: false,
+            }),
+        ),
+        super::super::NativeControlState::new(
+            WidgetId::new(106),
+            Rect::new(0.0, 250.0, 54.0, 32.0),
+            NativeControlDescriptor::new(NativeControlKind::Switch {
+                checked: true,
+                label: "Remind".into(),
+                disabled: false,
+            }),
+        ),
+    ];
+
+    for spec in &specs {
+        assert!(host.upsert_native_control(spec).is_err());
+        host.blur(spec.id);
+        host.destroy_native_control(spec.id);
+    }
+    host.set_content_height(600.0);
+    assert!(host.drain_control_events().is_empty());
+}

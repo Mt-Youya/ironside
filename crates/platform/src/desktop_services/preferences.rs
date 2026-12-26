@@ -308,3 +308,75 @@ fn query_linux() -> SystemVisualPreferences {
         high_contrast,
     }
 }
+
+/// Queries the full six-platform [`ironside_core::a11y::AccessibilityPreferences`] snapshot
+/// (`font_scale`, `high_contrast`, `reduced_motion`, `reduced_transparency`, `screen_reader_active`)
+/// using zero-subprocess host OS APIs (ADR-0040 §2).
+pub fn query_accessibility_preferences() -> ironside_core::a11y::AccessibilityPreferences {
+    let base = query_system_visual_preferences();
+    let mut prefs = ironside_core::a11y::AccessibilityPreferences {
+        font_scale: 1.0,
+        high_contrast: base.high_contrast,
+        forced_colors: None,
+        reduced_motion: base.reduced_motion,
+        reduced_transparency: base.high_contrast,
+        screen_reader_active: false,
+    };
+
+    #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
+    {
+        use objc2::msg_send;
+        use objc2::rc::autoreleasepool;
+        use objc2::runtime::{AnyClass, AnyObject, Bool};
+        autoreleasepool(|_| unsafe {
+            if let Some(ws_cls) = AnyClass::get(c"NSWorkspace") {
+                let ws: *mut AnyObject = msg_send![ws_cls, sharedWorkspace];
+                if !ws.is_null() {
+                    let rt: Bool = msg_send![ws, accessibilityDisplayShouldReduceTransparency];
+                    let vo: Bool = msg_send![ws, isVoiceOverEnabled];
+                    prefs.reduced_transparency |= rt.as_bool();
+                    prefs.screen_reader_active = vo.as_bool();
+                }
+            }
+        });
+    }
+
+    #[cfg(target_os = "windows")]
+    #[allow(unsafe_code)]
+    {
+        use std::ffi::c_void;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETSCREENREADER, SystemParametersInfoW,
+        };
+        let mut sr: i32 = 0;
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETSCREENREADER,
+                0,
+                (&mut sr as *mut i32).cast::<c_void>(),
+                0,
+            )
+        };
+        if ok != 0 {
+            prefs.screen_reader_active = sr != 0;
+        }
+        if prefs.high_contrast {
+            prefs.forced_colors = Some(match base.color_scheme {
+                PreferredColorScheme::Light => {
+                    ironside_core::a11y::ForcedColorPalette::high_contrast_white()
+                }
+                _ => ironside_core::a11y::ForcedColorPalette::high_contrast_black(),
+            });
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var("ACCESSIBILITY_ENABLED").is_ok_and(|v| v == "1") {
+            prefs.screen_reader_active = true;
+        }
+    }
+
+    prefs
+}

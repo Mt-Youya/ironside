@@ -229,6 +229,42 @@ static napi_value napi_cp_export_a11y_snapshot(napi_env env, napi_callback_info 
     return out;
 }
 
+static napi_value napi_cp_set_screen_reader_active(napi_env env, napi_callback_info info) {
+    IronsideAppHandle *app = ironside_napi_app_handle();
+    if (app == NULL) {
+        return ironside_napi_make_int32(env, -1);
+    }
+    size_t argc = 1;
+    napi_value argv[1];
+    argv[0] = NULL;
+    if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+        return ironside_napi_make_int32(env, -1);
+    }
+    bool active = false;
+    if (napi_get_value_bool(env, argv[0], &active) != napi_ok) {
+        return ironside_napi_make_int32(env, -1);
+    }
+    return ironside_napi_make_int32(env, ironside_app_set_screen_reader_active(app, active ? 1 : 0));
+}
+
+static napi_value napi_cp_export_a11y_update(napi_env env, napi_callback_info info) {
+    (void)info;
+    IronsideAppHandle *app = ironside_napi_app_handle();
+    napi_value null_val = NULL;
+    (void)napi_get_null(env, &null_val);
+    if (app == NULL) {
+        return null_val;
+    }
+    char *json = ironside_app_export_a11y_update_json(app);
+    if (json == NULL) {
+        return null_val;
+    }
+    napi_value out = NULL;
+    (void)napi_create_string_utf8(env, json, NAPI_AUTO_LENGTH, &out);
+    ironside_string_free(json);
+    return out;
+}
+
 static napi_value napi_cp_dispatch_a11y_action_json(napi_env env, napi_callback_info info) {
     IronsideAppHandle *app = ironside_napi_app_handle();
     if (app == NULL) {
@@ -465,6 +501,45 @@ static napi_value napi_cp_preferred_status_bar_style(napi_env env, napi_callback
     return ironside_napi_make_int32(env, ironside_app_preferred_status_bar_style(app));
 }
 
+static napi_value napi_cp_dispatch_os_capability_json(napi_env env, napi_callback_info info) {
+    IronsideAppHandle *app = ironside_napi_app_handle();
+    if (app == NULL) {
+        return ironside_napi_make_int32(env, -1);
+    }
+    size_t argc = 1;
+    napi_value argv[1];
+    argv[0] = NULL;
+    if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+        return ironside_napi_make_int32(env, -1);
+    }
+    size_t request_json_len = 0;
+    char *request_json_utf8 = ironside_napi_read_utf8_arg(env, argv[0], &request_json_len);
+    if (request_json_utf8 == NULL) {
+        return ironside_napi_make_int32(env, -1);
+    }
+    int32_t rc = ironside_app_dispatch_os_capability_json(app, (const uint8_t *)request_json_utf8, request_json_len);
+    free(request_json_utf8);
+    return ironside_napi_make_int32(env, rc);
+}
+
+static napi_value napi_cp_take_os_capability_result_json(napi_env env, napi_callback_info info) {
+    (void)info;
+    IronsideAppHandle *app = ironside_napi_app_handle();
+    napi_value null_val = NULL;
+    (void)napi_get_null(env, &null_val);
+    if (app == NULL) {
+        return null_val;
+    }
+    char *json = ironside_app_take_os_capability_result_json(app);
+    if (json == NULL) {
+        return null_val;
+    }
+    napi_value out = NULL;
+    (void)napi_create_string_utf8(env, json, NAPI_AUTO_LENGTH, &out);
+    ironside_string_free(json);
+    return out;
+}
+
 static napi_value napi_cp_register_font_bytes(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value argv[1] = {NULL};
@@ -494,6 +569,8 @@ void ironside_napi_register_control_plane(napi_env env, napi_value exports) {
         {"backspace", NULL, napi_cp_backspace, NULL, NULL, NULL, napi_default, NULL},
         {"submit", NULL, napi_cp_submit, NULL, NULL, NULL, napi_default, NULL},
         {"exportA11ySnapshotJson", NULL, napi_cp_export_a11y_snapshot, NULL, NULL, NULL, napi_default, NULL},
+        {"setScreenReaderActive", NULL, napi_cp_set_screen_reader_active, NULL, NULL, NULL, napi_default, NULL},
+        {"exportA11yUpdateJson", NULL, napi_cp_export_a11y_update, NULL, NULL, NULL, napi_default, NULL},
         {"dispatchA11yActionJson", NULL, napi_cp_dispatch_a11y_action_json, NULL, NULL, NULL, napi_default, NULL},
         {"revision", NULL, napi_cp_revision, NULL, NULL, NULL, napi_default, NULL},
         {"pendingApprovalCount", NULL, napi_cp_pending_approval_count, NULL, NULL, NULL, napi_default, NULL},
@@ -508,6 +585,8 @@ void ironside_napi_register_control_plane(napi_env env, napi_value exports) {
         {"setReduceMotion", NULL, napi_cp_set_reduce_motion, NULL, NULL, NULL, napi_default, NULL},
         {"onMemoryWarning", NULL, napi_cp_on_memory_warning, NULL, NULL, NULL, napi_default, NULL},
         {"preferredStatusBarStyle", NULL, napi_cp_preferred_status_bar_style, NULL, NULL, NULL, napi_default, NULL},
+        {"dispatchOsCapabilityJson", NULL, napi_cp_dispatch_os_capability_json, NULL, NULL, NULL, napi_default, NULL},
+        {"takeOsCapabilityResultJson", NULL, napi_cp_take_os_capability_result_json, NULL, NULL, NULL, napi_default, NULL},
         {"registerFontBytes", NULL, napi_cp_register_font_bytes, NULL, NULL, NULL, napi_default, NULL},
     };
     (void)napi_define_properties(env, exports, sizeof(props) / sizeof(props[0]), props);

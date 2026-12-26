@@ -10,6 +10,7 @@ use std::ffi::c_void;
 use ironside_core::native_control::{KeyboardKind, NativeControlEvent, NativeControlKind};
 use ironside_core::types::WidgetId;
 use objc2::MainThreadMarker;
+use objc2::rc::Retained;
 use objc2_app_kit::{NSControlStateValueOn, NSView};
 use objc2_foundation::{NSCalendar, NSCalendarUnit};
 
@@ -37,6 +38,31 @@ impl AppKitControlRegistry {
 
     pub(super) fn set_content_height(&mut self, height: f32) {
         self.content_height = height.max(0.0);
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
+        for entry in self.controls.values() {
+            let cocoa_rect = to_ns_rect(logical_to_cocoa_rect(
+                entry.logical_frame,
+                self.content_height,
+            ));
+            entry.view.as_ns_view().setFrame(cocoa_rect);
+        }
+    }
+
+    pub(super) fn blur(&mut self, id: WidgetId) {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
+        let Some(entry) = self.controls.get_mut(&id) else {
+            return;
+        };
+        if is_control_focused(&entry.view)
+            && let Some(window) = entry.view.as_ns_view().window()
+        {
+            let _ = window.makeFirstResponder(None);
+        }
+        entry.last_focused = false;
     }
 
     pub(super) fn upsert(&mut self, state: &NativeControlState) -> Result<(), NativeIslandError> {
@@ -65,6 +91,13 @@ impl AppKitControlRegistry {
         }
 
         if let Some(entry) = self.controls.get_mut(&state.id) {
+            if !state.visible && is_control_focused(&entry.view) {
+                if let Some(window) = entry.view.as_ns_view().window() {
+                    let _ = window.makeFirstResponder(None);
+                }
+                entry.last_focused = false;
+            }
+            entry.logical_frame = state.frame;
             let ns_view = entry.view.as_ns_view();
             ns_view.setFrame(cocoa_rect);
             ns_view.setHidden(!state.visible);
@@ -82,19 +115,33 @@ impl AppKitControlRegistry {
             LiveControlEntry {
                 kind_tag,
                 view: created,
+                logical_frame: state.frame,
                 revision: state.descriptor.sync_revision,
+                last_focused: false,
             },
         );
         Ok(())
     }
 
     pub(super) fn destroy(&mut self, id: WidgetId) {
+        if MainThreadMarker::new().is_none() {
+            self.controls.remove(&id);
+            return;
+        }
         if let Some(entry) = self.controls.remove(&id) {
+            if is_control_focused(&entry.view)
+                && let Some(window) = entry.view.as_ns_view().window()
+            {
+                let _ = window.makeFirstResponder(None);
+            }
             entry.view.as_ns_view().removeFromSuperview();
         }
     }
 
     pub(super) fn drain_events(&mut self) -> Vec<NativeControlEvent> {
+        if MainThreadMarker::new().is_none() {
+            return Vec::new();
+        }
         let mut events = Vec::new();
         let mut ids: Vec<WidgetId> = self.controls.keys().copied().collect();
         ids.sort_by_key(|id| id.as_u64());
@@ -103,6 +150,15 @@ impl AppKitControlRegistry {
             let Some(entry) = self.controls.get_mut(&id) else {
                 continue;
             };
+            let focused = is_control_focused(&entry.view);
+            if focused != entry.last_focused {
+                entry.last_focused = focused;
+                events.push(if focused {
+                    NativeControlEvent::Focused { widget_id: id }
+                } else {
+                    NativeControlEvent::Blurred { widget_id: id }
+                });
+            }
             match &mut entry.view {
                 HostedAppKitView::TextField {
                     view, last_value, ..
@@ -227,5 +283,49 @@ impl AppKitControlRegistry {
             });
         }
         Ok(unsafe { &*(self.parent_view_ptr.cast::<NSView>()) })
+    }
+}
+
+impl Drop for AppKitControlRegistry {
+    fn drop(&mut self) {
+        if MainThreadMarker::new().is_none() {
+            self.controls.clear();
+            return;
+        }
+        for (_, entry) in self.controls.drain() {
+            if is_control_focused(&entry.view)
+                && let Some(window) = entry.view.as_ns_view().window()
+            {
+                let _ = window.makeFirstResponder(None);
+            }
+            entry.view.as_ns_view().removeFromSuperview();
+        }
+    }
+}
+
+fn is_control_focused(view: &HostedAppKitView) -> bool {
+    let ns_view = view.as_ns_view();
+    let Some(window) = ns_view.window() else {
+        return false;
+    };
+    let Some(responder) = window.firstResponder() else {
+        return false;
+    };
+    let resp_ptr = Retained::as_ptr(&responder).cast::<c_void>();
+    let view_ptr = std::ptr::from_ref(ns_view).cast::<c_void>();
+    if resp_ptr == view_ptr {
+        return true;
+    }
+    match view {
+        HostedAppKitView::TextField { view: field, .. }
+        | HostedAppKitView::NumberField { view: field, .. } => {
+            if let Some(editor) = field.currentEditor() {
+                return resp_ptr == Retained::as_ptr(&editor).cast::<c_void>();
+            }
+            false
+        }
+        _ => responder
+            .downcast::<NSView>()
+            .is_ok_and(|rv| rv.isDescendantOf(ns_view)),
     }
 }

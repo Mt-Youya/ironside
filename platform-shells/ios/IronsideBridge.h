@@ -338,6 +338,17 @@ int32_t ironside_app_set_reduce_motion(IronsideAppHandle *handle, int32_t enable
 int32_t ironside_app_on_memory_warning(IronsideAppHandle *handle);
 int32_t ironside_app_preferred_status_bar_style(const IronsideAppHandle *handle);
 
+/* --- Layer B.7: Incremental Screen-Reader A11y & Unified 8-Domain OS Capabilities (ADR-0035/0040) --- */
+
+int32_t ironside_app_set_screen_reader_active(IronsideAppHandle *handle, int32_t active);
+char *ironside_app_export_a11y_update_json(IronsideAppHandle *handle);
+int32_t ironside_app_dispatch_os_capability_json(
+    IronsideAppHandle *handle,
+    const uint8_t *IRONSIDE_COUNTED_BY(json_len) json_ptr,
+    size_t json_len
+);
+char *ironside_app_take_os_capability_result_json(IronsideAppHandle *handle);
+
 #ifdef __cplusplus
 }
 #endif

@@ -41,7 +41,7 @@ pub use hotkey::{
 };
 pub use preferences::{
     PreferredColorScheme, SystemVisualPreferences, VisualPreferencesWatcher,
-    map_xdg_portal_appearance, query_system_visual_preferences,
+    map_xdg_portal_appearance, query_accessibility_preferences, query_system_visual_preferences,
 };
 
 #[cfg(all(
