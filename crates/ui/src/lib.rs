@@ -5,6 +5,8 @@ pub mod app_controller;
 pub mod application;
 pub mod desktop_host;
 pub mod flagship;
+#[cfg(feature = "hot-reload")]
+pub mod hot_reload;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mobile_bridge;
 pub mod plugin_bridge;
@@ -16,7 +18,7 @@ pub use app_controller::{
     AppController, AppLifecycleState, HapticFeedbackKind, RedrawCallback, SafeAreaInsets,
     ScreenOrientation, TouchPhase,
 };
-pub use application::{Application, ApplicationStep};
+pub use application::{Application, ApplicationStep, is_headless_environment, run_window};
 pub use desktop_host::{CloseAction, DesktopApp, WindowEntry, WindowRegistry, WindowRegistryError};
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 pub use desktop_host::{
@@ -126,7 +128,8 @@ pub use ironside_render_terminal::{
 pub use ironside_render_terminal::{TerminalHost, map_crossterm_event};
 pub use ironside_widget as widget;
 pub use ironside_widget::{
-    Interactive, col, interactive, on_click, on_event, row, spacer, spacer_px, stack, ui,
+    Interactive, StyledNode, col, interactive, on_click, on_event, primary_button, row, spacer,
+    spacer_px, stack, text, ui,
 };
 
 #[cfg(test)]

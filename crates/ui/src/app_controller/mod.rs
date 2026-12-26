@@ -77,10 +77,53 @@ pub struct AppController {
     is_paused: Arc<AtomicBool>,
     wake_pending: Arc<AtomicBool>,
     mobile: MobileInputState,
+    screen_reader_active: bool,
+    last_os_capability_result: Option<String>,
+    os_capabilities_kernel: ironside_kernel::AgentKernel<
+        ironside_kernel::OsCapabilitiesApp<ironside_core::os_capabilities::MemoryOsCapabilities>,
+    >,
 }
 
 impl AppController {
     pub fn new() -> Self {
+        let mut policy = ironside_core::agent::CapabilityPolicy::default_deny();
+        for &cap in ironside_core::os_capabilities::ALL_OS_CAPABILITIES {
+            let rule = if ironside_core::os_capabilities::is_high_sensitivity_capability(cap) {
+                ironside_core::agent::CapabilityRule::allow(
+                    ironside_core::agent::ActorSelector::Kind {
+                        kind: ironside_core::agent::ActorKind::Human,
+                    },
+                )
+                .with_action_pattern(cap)
+            } else {
+                ironside_core::agent::CapabilityRule::allow(
+                    ironside_core::agent::ActorSelector::Any,
+                )
+                .with_action_pattern(cap)
+            };
+            policy.add_rule(rule);
+            if ironside_core::os_capabilities::is_high_sensitivity_capability(cap) {
+                policy.add_rule(
+                    ironside_core::agent::CapabilityRule::require_approval(
+                        ironside_core::agent::ActorSelector::Kind {
+                            kind: ironside_core::agent::ActorKind::Agent,
+                        },
+                    )
+                    .with_action_pattern(cap),
+                );
+            }
+        }
+        let os_kernel = ironside_kernel::AgentKernel::mount_with_config(
+            ironside_kernel::OsCapabilitiesApp::new(
+                ironside_core::os_capabilities::MemoryOsCapabilities::new(),
+            ),
+            ironside_kernel::KernelConfig {
+                policy,
+                ..ironside_kernel::KernelConfig::default()
+            },
+        )
+        .expect("OsCapabilitiesApp mount must succeed");
+
         Self {
             state: AppLifecycleState::Uninitialized,
             app: None,
@@ -91,6 +134,9 @@ impl AppController {
             is_paused: Arc::new(AtomicBool::new(false)),
             wake_pending: Arc::new(AtomicBool::new(false)),
             mobile: MobileInputState::default(),
+            screen_reader_active: false,
+            last_os_capability_result: None,
+            os_capabilities_kernel: os_kernel,
         }
     }
 
@@ -293,6 +339,9 @@ impl AppController {
         let (Some(app), Some(backend)) = (self.app.as_mut(), self.backend.as_mut()) else {
             return Ok(None);
         };
+        if app.flush_external_updates() {
+            app.request_redraw();
+        }
         let Some(scene) = app.take_scene_if_needed() else {
             return Ok(None);
         };

@@ -335,6 +335,15 @@ impl DesktopApp {
         self.runtime.next_deadline()
     }
 
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.runtime.set_reduced_motion(enabled);
+        self.needs_redraw |= self.runtime.has_visual_dirty();
+    }
+
+    pub fn reduced_motion(&self) -> bool {
+        self.runtime.reduced_motion()
+    }
+
     pub fn cursor_shape(&self) -> ironside_core::style::CursorShape {
         self.runtime.hovered_cursor()
     }

@@ -132,7 +132,12 @@ impl Component for MenuItemRow {
                 },
             )])
             .with_style(Style {
-                padding: Some(Insets::new(5.0, 10.0, 5.0, 10.0)),
+                padding_logical: Some(ironside_core::geometry::LogicalInsets::new(
+                    Some(5.0),
+                    Some(10.0),
+                    Some(5.0),
+                    Some(10.0),
+                )),
                 background_color: Some(if self.highlighted && !self.item.disabled {
                     tokens.accent_primary
                 } else {

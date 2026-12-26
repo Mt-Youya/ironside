@@ -1,5 +1,9 @@
-//! First-class layout composition primitives (`row`, `col`, `stack`, `spacer`) and inline
-//! interactive event wrappers (`Interactive`, `interactive`, `on_click`, `on_event`).
+//! First-class layout composition primitives (`row`, `col`, `stack`, `spacer`), zero-macro fluent
+//! styling (`StyledNode`, `text`, `primary_button`), and inline interactive event wrappers.
+
+mod fluent;
+
+pub use fluent::{StyledNode, primary_button, text};
 
 use std::cell::RefCell;
 use std::rc::Rc;

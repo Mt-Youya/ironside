@@ -47,15 +47,18 @@ impl AppController {
 
         // Detect active overlays AND fixed floating chrome (e.g. Position::Absolute TabBar)
         // so UIKit/AppKit native subviews never draw above GPU-rendered floating chrome.
-        let mut has_modal_overlay = false;
-        let mut overlay_rects: Vec<Rect<f32>> = Vec::new();
+        let mut has_modal_overlay = app.has_modal_overlay();
+        let mut overlay_rects: Vec<Rect<f32>> = app.non_modal_overlay_rects();
         let mut bottom_dock_top_y: Option<f32> = None;
         let viewport_h = app.logical_size().height;
         for &widget in &all_widgets {
             if let WidgetKind::Overlay(spec) = widget.kind() {
                 if spec.modal {
                     has_modal_overlay = true;
-                } else if let Some(geom) = layout.geometry(widget.id()) {
+                } else if let Some(geom) = layout.geometry(widget.id())
+                    && geom.rect.width > 0.0
+                    && geom.rect.height > 0.0
+                {
                     overlay_rects.push(geom.rect);
                 }
             } else if widget.style().and_then(|s| s.position)

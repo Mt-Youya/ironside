@@ -1,6 +1,10 @@
 //! High-level `Application` facade driving `PlatformHost` events through `Runtime`,
 //! `LayoutTree`, `SceneBuilder`, and optional `Renderer` frames.
 
+mod run_window;
+
+pub use run_window::{is_headless_environment, run_window};
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;

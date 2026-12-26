@@ -6,9 +6,9 @@ use ironside_core::component::{
     BuildContext, Component, Event, EventPropagation, Key, PointerButton, PointerEventKind,
     WidgetNode, WidgetSemantics,
 };
-use ironside_core::geometry::Insets;
+use ironside_core::geometry::{Insets, LogicalInsets};
 use ironside_core::semantic::{SemanticKey, SemanticRole};
-use ironside_core::style::{Border, BorderStyle, CursorShape, Position, Style};
+use ironside_core::style::{Border, BorderStyle, CursorShape, LayoutDirection, Position, Style};
 use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
@@ -37,6 +37,7 @@ pub struct Slider {
     max: f32,
     step: f32,
     width: f32,
+    direction: LayoutDirection,
     on_change: Option<F32Callback>,
     semantic_key: Option<SemanticKey>,
     label: Option<String>,
@@ -52,10 +53,17 @@ impl Slider {
             max: hi,
             step: 1.0,
             width: 200.0,
+            direction: LayoutDirection::Ltr,
             on_change: None,
             semantic_key: None,
             label: None,
         }
+    }
+
+    /// Sets the layout direction (`Ltr` or `Rtl`); in RTL, dragging/stepping left increases value.
+    pub fn direction(mut self, direction: LayoutDirection) -> Self {
+        self.direction = direction;
+        self
     }
 
     pub fn step(mut self, step: f32) -> Self {
@@ -94,11 +102,13 @@ impl Component for Slider {
         let max = self.max;
         let step = self.step;
         let width = self.width;
+        let is_rtl = self.direction.is_rtl();
         let on_change = self.on_change.clone();
 
         ctx.on_event(move |event| {
             let apply_x = |local_x: f32| {
-                let ratio = (local_x / width).clamp(0.0, 1.0);
+                let raw_ratio = (local_x / width).clamp(0.0, 1.0);
+                let ratio = if is_rtl { 1.0 - raw_ratio } else { raw_ratio };
                 let raw = min + (max - min) * ratio;
                 let snapped = snap_and_clamp_f32(raw, min, max, step);
                 value_sig.set(snapped);
@@ -128,11 +138,15 @@ impl Component for Slider {
                     let cur = value_sig.get();
                     let delta = if step > 0.0 { step } else { (max - min) * 0.05 };
                     let next = match k.key {
-                        Key::ArrowRight | Key::ArrowUp => {
-                            snap_and_clamp_f32(cur + delta, min, max, step)
+                        Key::ArrowUp => snap_and_clamp_f32(cur + delta, min, max, step),
+                        Key::ArrowDown => snap_and_clamp_f32(cur - delta, min, max, step),
+                        Key::ArrowRight => {
+                            let signed = if is_rtl { -delta } else { delta };
+                            snap_and_clamp_f32(cur + signed, min, max, step)
                         }
-                        Key::ArrowLeft | Key::ArrowDown => {
-                            snap_and_clamp_f32(cur - delta, min, max, step)
+                        Key::ArrowLeft => {
+                            let signed = if is_rtl { delta } else { -delta };
+                            snap_and_clamp_f32(cur + signed, min, max, step)
                         }
                         Key::Home => min,
                         Key::End => max,
@@ -158,7 +172,7 @@ impl Component for Slider {
 
         let fill = WidgetNode::container(Vec::new()).with_style(Style {
             position: Some(Position::Absolute),
-            inset: Some(Insets::new(Some(3.0), None, None, Some(0.0))),
+            inset_logical: Some(LogicalInsets::new(Some(3.0), None, None, Some(0.0))),
             width: Some(fill_w),
             height: Some(8.0),
             background_color: Some(tokens.accent_primary),
@@ -168,7 +182,7 @@ impl Component for Slider {
 
         let thumb = WidgetNode::container(Vec::new()).with_style(Style {
             position: Some(Position::Absolute),
-            inset: Some(Insets::new(Some(0.0), None, None, Some(thumb_left))),
+            inset_logical: Some(LogicalInsets::new(Some(0.0), None, None, Some(thumb_left))),
             width: Some(thumb_size),
             height: Some(thumb_size),
             background_color: Some(tokens.text_on_accent),
@@ -197,6 +211,7 @@ impl Component for Slider {
         });
 
         let mut node = WidgetNode::container(vec![track, fill, thumb]).with_style(Style {
+            direction: Some(self.direction),
             width: Some(self.width),
             height: Some(thumb_size),
             cursor: Some(CursorShape::Pointer),

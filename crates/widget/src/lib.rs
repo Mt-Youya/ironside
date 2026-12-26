@@ -25,13 +25,24 @@ pub use controls::{
     parse_inline_spans, parse_markdown_blocks, visible_row_range,
 };
 pub use ergonomics::{
-    Interactive, col, interactive, on_click, on_event, row, spacer, spacer_px, stack,
+    Interactive, StyledNode, col, interactive, on_click, on_event, primary_button, row, spacer,
+    spacer_px, stack, text,
 };
 pub use ironside_core::component::{WidgetNode, WidgetSemantics};
 pub use ironside_core::rich_text::{TextSpan, TextSpanStyle, rich_text_plain};
 pub use ironside_core::style::Style;
 pub use ironside_widget_macros;
 pub use ironside_widget_macros::ui;
+
+#[doc(hidden)]
+pub const fn ironside_core_flex_center() -> ironside_core::style::FlexAlign {
+    ironside_core::style::FlexAlign::Center
+}
+
+#[doc(hidden)]
+pub const fn ironside_core_cursor_pointer() -> ironside_core::style::CursorShape {
+    ironside_core::style::CursorShape::Pointer
+}
 
 /// Compile-fail verification for `ui!` macro diagnostics (no external trybuild dependency needed):
 ///

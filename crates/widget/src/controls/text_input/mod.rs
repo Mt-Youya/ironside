@@ -1,6 +1,7 @@
 //! Editable text input control supporting single-line, multi-line, password, mouse selection,
 //! selection highlighting, inline IME preedit, and theme tokens.
 
+mod input;
 mod native_binding;
 mod render;
 #[cfg(test)]
@@ -10,8 +11,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use ironside_core::component::{
-    BuildContext, Clipboard, ClipboardText, Component, Event, EventPropagation, ImeEventKind, Key,
-    PointerButton, PointerEventKind, WidgetNode, WidgetSemantics,
+    BuildContext, Clipboard, Component, Event, EventPropagation, ImeEventKind, PointerButton,
+    PointerEventKind, WidgetNode, WidgetSemantics,
 };
 use ironside_core::geometry::Insets;
 use ironside_core::native_control::{KeyboardKind, ReturnKeyKind};
@@ -19,8 +20,10 @@ use ironside_core::semantic::{ActionBinding, SemanticKey, SemanticRole, Semantic
 use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
 };
-use ironside_core::text::TextEditor;
-use ironside_engine::runtime::{EditCommand, Keymap, MemoryClipboard};
+use ironside_core::text::{
+    CaretRect, SelectionRect, ShapedParagraph, TextEditor, TextLayoutAffinity,
+};
+use ironside_engine::runtime::{Keymap, MemoryClipboard};
 use ironside_reactivity::{Signal, signal};
 
 use crate::ACTION_SET_VALUE;
@@ -42,6 +45,7 @@ type ChangeCallback = Rc<dyn Fn(&str)>;
 
 const PADDING_X: f32 = 10.0;
 const PADDING_Y: f32 = 6.0;
+const BORDER_WIDTH: f32 = 1.0;
 
 /// Reusable editable text control with cursor, mouse/keyboard selection, undo/redo, clipboard,
 /// and inline IME preedit.
@@ -51,6 +55,7 @@ pub struct TextInput {
     focused: Signal<bool>,
     dragging: Signal<bool>,
     scroll_x_chars: Signal<usize>,
+    preferred_x: Signal<Option<f32>>,
     mode: TextInputMode,
     placeholder: String,
     width: f32,
@@ -74,6 +79,7 @@ impl TextInput {
             focused: signal(false),
             dragging: signal(false),
             scroll_x_chars: signal(0),
+            preferred_x: signal(None),
             mode: TextInputMode::SingleLine,
             placeholder: String::new(),
             width: 240.0,
@@ -94,6 +100,45 @@ impl TextInput {
     /// Returns the current single-line horizontal scroll offset in Unicode scalar characters.
     pub fn scroll_x_chars(&self) -> usize {
         self.scroll_x_chars.get()
+    }
+
+    /// Shapes the current display text into a [`ShapedParagraph`] using the active layout engine.
+    pub fn shaped_paragraph(&self) -> Arc<ShapedParagraph> {
+        let masked = self.mode == TextInputMode::Password;
+        self.editor
+            .with(|ed| render::shape_input_paragraph(&ed.display_text(masked), self.font_size))
+    }
+
+    /// Queries the exact glyph-accurate caret rectangle in paragraph-local logical coordinates.
+    pub fn caret_rect(&self) -> CaretRect {
+        let masked = self.mode == TextInputMode::Password;
+        self.editor.with(|ed| {
+            let disp = ed.display_text(masked);
+            render::shape_input_paragraph(&disp, self.font_size).caret_rect(
+                render::display_cursor(ed, masked),
+                TextLayoutAffinity::Downstream,
+            )
+        })
+    }
+
+    /// Queries all visual highlight rectangles for the active selection in paragraph-local coords.
+    pub fn selection_rects(&self) -> Vec<SelectionRect> {
+        let masked = self.mode == TextInputMode::Password;
+        self.editor.with(|ed| {
+            if !ed.has_selection() {
+                return Vec::new();
+            }
+            let (s, e) = render::display_selection_range(ed, masked);
+            let disp = ed.display_text(masked);
+            render::shape_input_paragraph(&disp, self.font_size).selection_rects(s..e)
+        })
+    }
+
+    pub fn font_size(mut self, font_size: f32) -> Self {
+        if font_size.is_finite() && font_size >= 8.0 {
+            self.font_size = font_size;
+        }
+        self
     }
 
     pub fn mode(mut self, mode: TextInputMode) -> Self {
@@ -158,47 +203,31 @@ impl Component for TextInput {
         let focused_sig = ctx.use_state("focused", || self.focused.clone());
         let dragging_sig = ctx.use_state("dragging", || self.dragging.clone());
         let scroll_x_sig = ctx.use_state("scroll_x_chars", || self.scroll_x_chars.clone());
+        let preferred_x_sig = ctx.use_state("preferred_x", || self.preferred_x.clone());
         let focused_read = focused_sig.clone();
         let scroll_x_read = scroll_x_sig.clone();
         let mode = self.mode;
         let font_size = self.font_size;
-        let visible_chars = render::visible_char_capacity(self.width, PADDING_X, font_size);
+        let inner_width = (self.width - (PADDING_X + BORDER_WIDTH) * 2.0).max(1.0);
+        let origin_x = PADDING_X + BORDER_WIDTH;
+        let origin_y = PADDING_Y + BORDER_WIDTH;
         let keymap = self.keymap.clone();
         let clipboard = Arc::clone(&self.clipboard);
         let on_change = self.on_change.clone();
         let on_submit = self.on_submit.clone();
 
-        let sync_scroll_x = {
-            let scroll_x_sig = scroll_x_sig.clone();
-            move |ed: &TextEditor| {
-                if mode == TextInputMode::MultiLine {
-                    return;
-                }
-                let masked = mode == TextInputMode::Password;
-                let disp = ed.display_text(masked);
-                let next = render::compute_scroll_x_chars(
-                    &disp,
-                    render::display_cursor(ed, masked),
-                    scroll_x_sig.get(),
-                    visible_chars,
-                );
-                if next != scroll_x_sig.get() {
-                    scroll_x_sig.set(next);
-                }
-            }
-        };
-
         ctx.on_event(move |event| match event {
             Event::Pointer(p) => match p.kind {
                 PointerEventKind::Down if p.button == PointerButton::Left => {
                     let local = p.local_position();
+                    preferred_x_sig.set(None);
                     editor_sig.update(|ed| {
                         let byte_pos = render::byte_offset_for_point(
-                            &ed.text,
-                            (local.0 - PADDING_X).max(0.0),
-                            (local.1 - PADDING_Y).max(0.0),
+                            ed,
+                            local.0 - origin_x,
+                            local.1 - origin_y,
                             font_size,
-                            mode == TextInputMode::MultiLine,
+                            mode,
                             scroll_x_sig.get(),
                         );
                         if p.click_count >= 3 {
@@ -211,7 +240,7 @@ impl Component for TextInput {
                             ed.set_cursor_at_byte(byte_pos, p.modifiers.shift);
                             dragging_sig.set(true);
                         }
-                        sync_scroll_x(ed);
+                        render::sync_scroll_x(ed, mode, &scroll_x_sig, inner_width, font_size);
                     });
                     EventPropagation::Stop
                 }
@@ -219,15 +248,15 @@ impl Component for TextInput {
                     let local = p.local_position();
                     editor_sig.update(|ed| {
                         let byte_pos = render::byte_offset_for_point(
-                            &ed.text,
-                            (local.0 - PADDING_X).max(0.0),
-                            (local.1 - PADDING_Y).max(0.0),
+                            ed,
+                            local.0 - origin_x,
+                            local.1 - origin_y,
                             font_size,
-                            mode == TextInputMode::MultiLine,
+                            mode,
                             scroll_x_sig.get(),
                         );
                         ed.set_cursor_at_byte(byte_pos, true);
-                        sync_scroll_x(ed);
+                        render::sync_scroll_x(ed, mode, &scroll_x_sig, inner_width, font_size);
                     });
                     EventPropagation::Stop
                 }
@@ -241,6 +270,7 @@ impl Component for TextInput {
                 focused_sig.set(f.focused);
                 if !f.focused {
                     dragging_sig.set(false);
+                    preferred_x_sig.set(None);
                     editor_sig.update_if_changed(|ed| {
                         if ed.preedit.is_some() {
                             ed.clear_preedit();
@@ -253,23 +283,24 @@ impl Component for TextInput {
                 EventPropagation::Stop
             }
             Event::Ime(ime) => {
+                preferred_x_sig.set(None);
                 let mut committed: Option<String> = None;
                 editor_sig.update_if_changed(|ed| match &ime.kind {
                     ImeEventKind::Preedit { text, cursor } => {
                         ed.set_preedit(text.clone(), *cursor);
-                        sync_scroll_x(ed);
+                        render::sync_scroll_x(ed, mode, &scroll_x_sig, inner_width, font_size);
                         true
                     }
                     ImeEventKind::Commit(text) => {
-                        let filtered = filter_for_mode(text, mode);
+                        let filtered = input::filter_for_mode(text, mode);
                         ed.commit_ime(&filtered);
                         committed = Some(ed.text.clone());
-                        sync_scroll_x(ed);
+                        render::sync_scroll_x(ed, mode, &scroll_x_sig, inner_width, font_size);
                         true
                     }
                     ImeEventKind::Disabled => {
                         ed.clear_preedit();
-                        sync_scroll_x(ed);
+                        render::sync_scroll_x(ed, mode, &scroll_x_sig, inner_width, font_size);
                         true
                     }
                     _ => false,
@@ -280,114 +311,32 @@ impl Component for TextInput {
                 EventPropagation::Stop
             }
             Event::Keyboard(kb) => {
-                let mut handled = true;
-                let mut changed_text: Option<String> = None;
-                let mut submitted_text: Option<String> = None;
+                let mut outcome = input::KeyOutcome {
+                    handled: false,
+                    changed_text: None,
+                    submitted_text: None,
+                };
                 editor_sig.update_if_changed(|ed| {
-                    let before_text = ed.text.clone();
-                    let mut submitted = false;
-
-                    if let Some(cmd) = keymap.resolve(&kb.key, kb.modifiers) {
-                        match cmd {
-                            EditCommand::SelectAll => ed.select_all(),
-                            EditCommand::Copy => {
-                                if mode != TextInputMode::Password
-                                    && let Some(sel) = ed.selected_text()
-                                {
-                                    clipboard.write_text(sel);
-                                }
-                            }
-                            EditCommand::Cut => {
-                                if mode != TextInputMode::Password
-                                    && let Some(sel) = ed.selected_text()
-                                {
-                                    clipboard.write_text(sel);
-                                    ed.delete_backward();
-                                }
-                            }
-                            EditCommand::Paste => {
-                                if let ClipboardText::Ready(Some(pasted)) = clipboard.read_text() {
-                                    let filtered = filter_for_mode(&pasted, mode);
-                                    ed.insert(&filtered);
-                                }
-                            }
-                            EditCommand::Undo => {
-                                ed.undo();
-                            }
-                            EditCommand::Redo => {
-                                ed.redo();
-                            }
-                            EditCommand::MoveLeft => ed.move_left(false),
-                            EditCommand::MoveRight => ed.move_right(false),
-                            EditCommand::SelectLeft => ed.move_left(true),
-                            EditCommand::SelectRight => ed.move_right(true),
-                            EditCommand::MoveWordLeft => ed.move_word_left(false),
-                            EditCommand::MoveWordRight => ed.move_word_right(false),
-                            EditCommand::SelectWordLeft => ed.move_word_left(true),
-                            EditCommand::SelectWordRight => ed.move_word_right(true),
-                            EditCommand::MoveLineStart => ed.move_line_start(false),
-                            EditCommand::MoveLineEnd => ed.move_line_end(false),
-                            EditCommand::SelectLineStart => ed.move_line_start(true),
-                            EditCommand::SelectLineEnd => ed.move_line_end(true),
-                            EditCommand::DeleteBackward => ed.delete_backward(),
-                            EditCommand::DeleteForward => ed.delete_forward(),
-                            EditCommand::DeleteWordBackward => ed.delete_word_backward(),
-                            EditCommand::DeleteWordForward => ed.delete_word_forward(),
-                            EditCommand::NewLine if mode == TextInputMode::MultiLine => {
-                                ed.insert("\n");
-                            }
-                            EditCommand::Submit => {
-                                submitted = true;
-                            }
-                            _ => {}
-                        }
-                    } else {
-                        match &kb.key {
-                            Key::ArrowUp if mode == TextInputMode::MultiLine => {
-                                ed.move_up(kb.modifiers.shift);
-                            }
-                            Key::ArrowDown if mode == TextInputMode::MultiLine => {
-                                ed.move_down(kb.modifiers.shift);
-                            }
-                            Key::Space
-                                if !kb.modifiers.ctrl
-                                    && !kb.modifiers.alt
-                                    && !kb.modifiers.meta =>
-                            {
-                                ed.insert(" ");
-                            }
-                            Key::Character(ch)
-                                if !kb.modifiers.ctrl
-                                    && !kb.modifiers.alt
-                                    && !kb.modifiers.meta =>
-                            {
-                                let filtered = filter_for_mode(ch, mode);
-                                ed.insert(&filtered);
-                            }
-                            _ => {
-                                handled = false;
-                                return false;
-                            }
-                        }
-                    }
-
-                    if ed.text != before_text {
-                        changed_text = Some(ed.text.clone());
-                    }
-                    if submitted {
-                        submitted_text = Some(ed.text.clone());
-                    }
-                    sync_scroll_x(ed);
-                    true
+                    outcome = input::handle_keyboard_event(
+                        ed,
+                        kb,
+                        mode,
+                        font_size,
+                        inner_width,
+                        &keymap,
+                        &*clipboard,
+                        &scroll_x_sig,
+                        &preferred_x_sig,
+                    );
+                    outcome.handled
                 });
-
-                if !handled {
+                if !outcome.handled {
                     return EventPropagation::Continue;
                 }
-                if let (Some(after_text), Some(cb)) = (changed_text, &on_change) {
+                if let (Some(after_text), Some(cb)) = (outcome.changed_text, &on_change) {
                     cb(&after_text);
                 }
-                if let (Some(after_text), Some(cb)) = (submitted_text, &on_submit) {
+                if let (Some(after_text), Some(cb)) = (outcome.submitted_text, &on_submit) {
                     cb(&after_text);
                 }
                 EventPropagation::Stop
@@ -406,13 +355,14 @@ impl Component for TextInput {
             let placeholder =
                 (display.is_empty() && !self.placeholder.is_empty()).then_some(&*self.placeholder);
             let single_line_window = (self.mode != TextInputMode::MultiLine).then(|| {
-                let scroll = render::compute_scroll_x_chars(
+                let (_, win_start, win_end) = render::compute_single_line_window(
                     &display,
                     render::display_cursor(ed, is_password),
                     scroll_x_current,
-                    visible_chars,
+                    inner_width,
+                    self.font_size,
                 );
-                (scroll, visible_chars)
+                (win_start, win_end)
             });
 
             let children = render::build_input_lines(
@@ -448,7 +398,7 @@ impl Component for TextInput {
         let mut node = WidgetNode::container(children).with_style(Style {
             layout: Some(LayoutMode::Flex(FlexLayout {
                 direction: FlexDirection::Column,
-                gap: 2.0,
+                gap: 0.0,
                 ..FlexLayout::default()
             })),
             width: Some(self.width),
@@ -456,7 +406,7 @@ impl Component for TextInput {
             padding: Some(Insets::new(PADDING_Y, PADDING_X, PADDING_Y, PADDING_X)),
             background_color: Some(tokens.surface_canvas),
             border: Some(Border {
-                width: 1.0,
+                width: BORDER_WIDTH,
                 color: if is_focused {
                     tokens.border_focus
                 } else {
@@ -488,12 +438,5 @@ impl Component for TextInput {
             node = node.semantics(sem);
         }
         node
-    }
-}
-
-fn filter_for_mode(input: &str, mode: TextInputMode) -> String {
-    match mode {
-        TextInputMode::MultiLine => input.to_string(),
-        TextInputMode::SingleLine | TextInputMode::Password => input.replace(['\r', '\n'], " "),
     }
 }

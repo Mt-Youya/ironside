@@ -2,6 +2,7 @@
 
 mod codegen;
 mod parse;
+mod shorthand;
 
 use proc_macro::TokenStream;
 use syn::parse_macro_input;

@@ -258,10 +258,13 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
             DesktopWakeEvent::VisualPreferencesChanged(prefs) => {
                 let _ = self.visual_prefs_watcher.apply_snapshot(prefs);
                 self.dispatch_primary_hook(|hooks, app| {
-                    hooks
+                    let prev = app.reduced_motion();
+                    app.set_reduced_motion(prefs.reduced_motion);
+                    let hooked = hooks
                         .on_visual_preferences
                         .as_mut()
-                        .is_some_and(|h| h(prefs, app))
+                        .is_some_and(|h| h(prefs, app));
+                    hooked || prev != prefs.reduced_motion
                 });
             }
             DesktopWakeEvent::Custom(custom) => {

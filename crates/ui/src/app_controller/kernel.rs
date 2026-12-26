@@ -227,19 +227,123 @@ impl AppController {
         result
     }
 
+    /// Toggles screen-reader activity gating on this mobile / HarmonyOS controller.
+    ///
+    /// When `false`, incremental accessibility tree projection is bypassed for zero idle overhead.
+    pub fn set_screen_reader_active(&mut self, active: bool) {
+        self.screen_reader_active = active;
+        if let Some(app) = self.app.as_mut() {
+            let mut prefs = app.runtime().accessibility_preferences();
+            prefs.screen_reader_active = active;
+            app.runtime_mut().set_accessibility_preferences(prefs);
+        }
+    }
+
+    pub const fn is_screen_reader_active(&self) -> bool {
+        self.screen_reader_active
+    }
+
     /// Exports a platform-agnostic full accessibility snapshot DTO for mobile / HarmonyOS hosts.
     pub fn export_a11y_snapshot(&self) -> Option<A11ySnapshotDto> {
         self.app.as_ref().and_then(DesktopApp::a11y_snapshot)
     }
 
     /// Syncs any pending kernel updates and returns the minimal incremental accessibility tree
-    /// delta DTO (including live-region announcements), or `None` when nothing changed.
+    /// delta DTO (including live-region announcements), or `None` when no screen reader is active
+    /// or nothing changed.
     pub fn take_a11y_update(&mut self) -> Option<A11yTreeUpdateDto> {
+        if !self.screen_reader_active {
+            return None;
+        }
         let _ = self.sync_if_dirty();
         self.app
             .as_mut()
             .and_then(|app| app.take_a11y_update(false))
             .map(|update| A11yTreeUpdateDto::from(&update))
+    }
+
+    /// Dispatches any of the 8 unified ADR-0035 OS capabilities through `AgentKernel` governance
+    /// and stores the structured JSON response for retrieval via [`Self::take_os_capability_result_json`].
+    /// Returns `0` when applied, `1` when pending approval, `-1` on invalid JSON, or `-2` on deny/error.
+    pub fn dispatch_os_capability_json(&mut self, request_json: &str) -> i32 {
+        let resp = self.invoke_os_capability_json(request_json);
+        let code = serde_json::from_str::<serde_json::Value>(&resp)
+            .ok()
+            .map_or(-2, |v| {
+                if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
+                    if v.get("status").and_then(|s| s.as_str()) == Some("pending_approval") {
+                        1
+                    } else {
+                        0
+                    }
+                } else if v.get("code").and_then(|s| s.as_str()) == Some("invalid_input") {
+                    -1
+                } else {
+                    -2
+                }
+            });
+        self.last_os_capability_result = Some(resp);
+        code
+    }
+
+    /// Takes the most recent structured JSON response produced by [`Self::dispatch_os_capability_json`].
+    pub fn take_os_capability_result_json(&mut self) -> Option<String> {
+        self.last_os_capability_result.take()
+    }
+
+    /// Executes any of the 8 unified ADR-0035 OS capabilities through `AgentKernel` governance
+    /// (Default-Deny `Capability`, `Approval`, and `Action Log`) via a single declarative JSON
+    /// request envelope (`{"action":"os.*","actor":"human"|"agent","params":{...}}`).
+    pub fn invoke_os_capability_json(&mut self, request_json: &str) -> String {
+        #[derive(serde::Deserialize)]
+        struct Envelope {
+            action: String,
+            #[serde(default)]
+            actor: Option<String>,
+            #[serde(default)]
+            params: serde_json::Value,
+        }
+
+        let env: Envelope = match serde_json::from_str(request_json) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                return serde_json::json!({
+                    "ok": false,
+                    "code": "invalid_input",
+                    "error": err.to_string()
+                })
+                .to_string();
+            }
+        };
+        let actor = match env.actor.as_deref() {
+            Some("agent") => ironside_core::agent::Actor::agent("mobile-agent"),
+            _ => ironside_core::agent::Actor::human("mobile-user"),
+        };
+        let req = ironside_core::agent::ActionRequest::new(actor, env.action, env.params);
+        match self.os_capabilities_kernel.dispatch(req) {
+            Ok(ironside_core::agent::DispatchOutcome::Applied(outcome)) => serde_json::json!({
+                "ok": true,
+                "status": "applied",
+                "revision": outcome.revision.value(),
+                "output": outcome.output,
+            })
+            .to_string(),
+            Ok(ironside_core::agent::DispatchOutcome::PendingApproval(approval)) => {
+                serde_json::json!({
+                    "ok": true,
+                    "status": "pending_approval",
+                    "approval_id": approval.id.value(),
+                    "action": approval.request.action,
+                })
+                .to_string()
+            }
+            Err(err) => serde_json::json!({
+                "ok": false,
+                "code": "governance_or_execution_error",
+                "error": err.to_string(),
+            })
+            .to_string(),
+        }
     }
 
     /// Routes an inbound assistive action request from a mobile or HarmonyOS host through

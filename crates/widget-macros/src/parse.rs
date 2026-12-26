@@ -63,7 +63,10 @@ pub(crate) enum UiNode {
     NodeExpr(Expr),
 }
 
+pub(crate) use crate::shorthand::StyleShorthand;
+
 pub(crate) enum UiAttr {
+    StyleShorthand(StyleShorthand),
     Style(Expr),
     Semantics(Expr),
     OnEvent { ctx: Option<Ident>, handler: Expr },
@@ -320,7 +323,7 @@ fn parse_block_items(
         }
 
         if is_attr_ahead(input) {
-            attrs.push(parse_attr(input)?);
+            attrs.push(crate::shorthand::parse_attr(input)?);
             let _ = input.parse::<Option<Token![,]>>()?;
             continue;
         }
@@ -355,58 +358,6 @@ fn is_attr_ahead(input: ParseStream<'_>) -> bool {
         }
     }
     false
-}
-
-fn parse_attr(input: ParseStream<'_>) -> Result<UiAttr> {
-    let ident: Ident = input.parse()?;
-    let name = ident.to_string();
-    match name.as_str() {
-        "style" => {
-            let _: Token![:] = input.parse()?;
-            let expr: Expr = input.parse()?;
-            Ok(UiAttr::Style(expr))
-        }
-        "semantics" => {
-            let _: Token![:] = input.parse()?;
-            let expr: Expr = input.parse()?;
-            Ok(UiAttr::Semantics(expr))
-        }
-        "on_event" => {
-            let ctx = if input.peek(syn::token::Paren) {
-                let content;
-                parenthesized!(content in input);
-                Some(content.parse::<Ident>()?)
-            } else {
-                None
-            };
-            let _: Token![:] = input.parse()?;
-            let handler: Expr = input.parse()?;
-            Ok(UiAttr::OnEvent { ctx, handler })
-        }
-        "on_click" => {
-            let _: Token![:] = input.parse()?;
-            let handler: Expr = input.parse()?;
-            Ok(UiAttr::OnClick { handler })
-        }
-        "focusable" => {
-            let ctx = if input.peek(syn::token::Paren) {
-                let content;
-                parenthesized!(content in input);
-                Some(content.parse::<Ident>()?)
-            } else {
-                None
-            };
-            let _: Token![:] = input.parse()?;
-            let value: Expr = input.parse()?;
-            Ok(UiAttr::Focusable { ctx, value })
-        }
-        other => Err(syn::Error::new(
-            ident.span(),
-            format!(
-                "unknown `ui!` attribute `{other}`; expected `style`, `semantics`, `on_click`, `on_event`, `on_event(ctx)`, `focusable`, or `focusable(ctx)`"
-            ),
-        )),
-    }
 }
 
 fn parse_if_child(input: ParseStream<'_>) -> Result<UiChild> {

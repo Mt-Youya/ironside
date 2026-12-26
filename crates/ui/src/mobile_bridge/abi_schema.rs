@@ -330,6 +330,8 @@ pub const LAYER_B_METHODS: &[AbiMethodDef] = &[
     ime_fn("backspace", "ironside_app_backspace", &[], T::I32),
     ime_fn("submit", "ironside_app_submit", &[], T::I32),
     a11y_fn("export_a11y_snapshot", "ironside_app_export_a11y_snapshot_json", &[], T::OptJsonStruct("A11ySnapshotDto")),
+    a11y_fn("set_screen_reader_active", "ironside_app_set_screen_reader_active", &[("active", T::Bool)], T::I32),
+    a11y_fn("export_a11y_update", "ironside_app_export_a11y_update_json", &[], T::OptJsonStruct("A11yTreeUpdateDto")),
     a11y_fn("dispatch_a11y_action_json", "ironside_app_dispatch_a11y_action_json", &[("action_json", T::String)], T::I32),
     approval_fn("revision", "ironside_app_revision", &[], T::I64),
     approval_fn("pending_approval_count", "ironside_app_pending_approval_count", &[], T::I32),
@@ -344,6 +346,8 @@ pub const LAYER_B_METHODS: &[AbiMethodDef] = &[
     system_fn("set_reduce_motion", "ironside_app_set_reduce_motion", &[("enabled", T::Bool)], T::I32),
     system_fn("on_memory_warning", "ironside_app_on_memory_warning", &[], T::I32),
     system_fn("preferred_status_bar_style", "ironside_app_preferred_status_bar_style", &[], T::I32),
+    system_fn("dispatch_os_capability_json", "ironside_app_dispatch_os_capability_json", &[("request_json", T::String)], T::I32),
+    system_fn("take_os_capability_result_json", "ironside_app_take_os_capability_result_json", &[], T::OptString),
     static_sys_fn("register_font_bytes", "ironside_register_font_bytes", &[("bytes", T::Bytes)], T::I32),
 ];
 

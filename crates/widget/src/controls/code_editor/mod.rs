@@ -16,7 +16,9 @@ use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow,
     Style,
 };
-use ironside_core::text::TextEditor;
+use ironside_core::text::{
+    CaretRect, SelectionRect, ShapedParagraph, TextEditor, TextLayoutAffinity,
+};
 use ironside_engine::runtime::{EditCommand, Keymap, MemoryClipboard};
 use ironside_reactivity::{Signal, signal};
 
@@ -26,6 +28,7 @@ use crate::theme::current_theme_tokens;
 use super::rich_content::CodeLanguage;
 
 pub(super) const PADDING: f32 = 10.0;
+pub(super) const BORDER_WIDTH: f32 = 1.0;
 pub(super) const ROW_GAP: f32 = 8.0;
 pub(super) const LINE_GAP: f32 = 2.0;
 
@@ -38,6 +41,7 @@ pub struct CodeEditor {
     editor: Signal<TextEditor>,
     focused: Signal<bool>,
     dragging: Signal<bool>,
+    preferred_x: Signal<Option<f32>>,
     language: CodeLanguage,
     tab_size: usize,
     show_line_numbers: bool,
@@ -57,6 +61,7 @@ impl CodeEditor {
             editor,
             focused: signal(false),
             dragging: signal(false),
+            preferred_x: signal(None),
             language: CodeLanguage::Plain,
             tab_size: 4,
             show_line_numbers: true,
@@ -69,6 +74,44 @@ impl CodeEditor {
             label: None,
             on_change: None,
         }
+    }
+
+    /// Shapes the editor's current text into an immutable [`ShapedParagraph`].
+    pub fn shaped_paragraph(&self) -> Arc<ShapedParagraph> {
+        self.editor
+            .with(|ed| render::shape_code_paragraph(&ed.display_text(false), self.font_size))
+    }
+
+    /// Returns the widget-local `(x, y)` origin of the code text box (accounting for border,
+    /// padding, and optional line-number gutter).
+    pub fn content_origin(&self) -> (f32, f32) {
+        self.editor.with(|ed| {
+            render::code_content_origin(&ed.text, self.font_size, self.show_line_numbers)
+        })
+    }
+
+    /// Queries the exact glyph-accurate caret rectangle in code-content logical coordinates.
+    pub fn caret_rect(&self) -> CaretRect {
+        self.editor.with(|ed| {
+            let disp = ed.display_text(false);
+            let cursor = (ed.cursor_position.min(ed.text.len())
+                + ed.preedit.as_ref().map_or(0, String::len))
+            .min(disp.len());
+            render::shape_code_paragraph(&disp, self.font_size)
+                .caret_rect(cursor, TextLayoutAffinity::Downstream)
+        })
+    }
+
+    /// Queries all visual highlight rectangles for the active selection in code-content coords.
+    pub fn selection_rects(&self) -> Vec<SelectionRect> {
+        self.editor.with(|ed| {
+            if !ed.has_selection() {
+                return Vec::new();
+            }
+            let (s, e) = ed.selection_range();
+            render::shape_code_paragraph(&ed.display_text(false), self.font_size)
+                .selection_rects(s..e)
+        })
     }
 
     pub fn language(mut self, language: CodeLanguage) -> Self {
@@ -136,6 +179,7 @@ impl Component for CodeEditor {
         let editor_sig = self.editor.clone();
         let focused_sig = ctx.use_state("focused", || self.focused.clone());
         let dragging_sig = ctx.use_state("dragging", || self.dragging.clone());
+        let preferred_x_sig = ctx.use_state("preferred_x", || self.preferred_x.clone());
         let focused_read = focused_sig.clone();
         let tab_size = self.tab_size;
         let show_nums = self.show_line_numbers;
@@ -148,6 +192,7 @@ impl Component for CodeEditor {
             Event::Pointer(p) => match p.kind {
                 PointerEventKind::Down if p.button == PointerButton::Left => {
                     let local = p.local_position();
+                    preferred_x_sig.set(None);
                     editor_sig.update(|ed| {
                         let pos = render::hit_byte(&ed.text, local, font_size, show_nums);
                         if p.click_count >= 3 {
@@ -181,6 +226,7 @@ impl Component for CodeEditor {
                 focused_sig.set(f.focused);
                 if !f.focused {
                     dragging_sig.set(false);
+                    preferred_x_sig.set(None);
                     editor_sig.update_if_changed(|ed| {
                         if ed.preedit.is_some() {
                             ed.clear_preedit();
@@ -193,6 +239,7 @@ impl Component for CodeEditor {
                 EventPropagation::Stop
             }
             Event::Ime(ime) => {
+                preferred_x_sig.set(None);
                 let mut committed: Option<String> = None;
                 editor_sig.update_if_changed(|ed| match &ime.kind {
                     ImeEventKind::Preedit { text, cursor } => {
@@ -220,7 +267,16 @@ impl Component for CodeEditor {
                 let mut changed_text: Option<String> = None;
                 editor_sig.update_if_changed(|ed| {
                     let before = ed.text.clone();
-                    if !handle_code_key(ed, &kb.key, kb.modifiers, &keymap, &*clipboard, tab_size) {
+                    if !handle_code_key(
+                        ed,
+                        &kb.key,
+                        kb.modifiers,
+                        &keymap,
+                        &*clipboard,
+                        tab_size,
+                        font_size,
+                        &preferred_x_sig,
+                    ) {
                         return false;
                     }
                     handled = true;
@@ -278,7 +334,7 @@ impl Component for CodeEditor {
             overflow: Some(Overflow::Auto),
             background_color: Some(tokens.surface_panel),
             border: Some(Border {
-                width: 1.0,
+                width: BORDER_WIDTH,
                 color: if is_focused {
                     tokens.border_focus
                 } else {
@@ -308,6 +364,7 @@ impl Component for CodeEditor {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_code_key(
     ed: &mut TextEditor,
     key: &Key,
@@ -315,9 +372,12 @@ fn handle_code_key(
     keymap: &Keymap,
     clipboard: &dyn Clipboard,
     tab_size: usize,
+    font_size: f32,
+    preferred_x_sig: &Signal<Option<f32>>,
 ) -> bool {
     let no_cmd = !modifiers.ctrl && !modifiers.alt && !modifiers.meta;
     if matches!(key, Key::Tab) && no_cmd {
+        preferred_x_sig.set(None);
         if modifiers.shift {
             unindent_current_line(ed, tab_size);
         } else {
@@ -326,6 +386,7 @@ fn handle_code_key(
         return true;
     }
     if let Some(cmd) = keymap.resolve(key, modifiers) {
+        preferred_x_sig.set(None);
         match cmd {
             EditCommand::SelectAll => ed.select_all(),
             EditCommand::Copy => {
@@ -374,12 +435,19 @@ fn handle_code_key(
         return true;
     }
     match key {
-        Key::ArrowUp => ed.move_up(modifiers.shift),
-        Key::ArrowDown => ed.move_down(modifiers.shift),
+        Key::ArrowUp => {
+            render::move_vertically(ed, preferred_x_sig, -1, font_size, modifiers.shift);
+            return true;
+        }
+        Key::ArrowDown => {
+            render::move_vertically(ed, preferred_x_sig, 1, font_size, modifiers.shift);
+            return true;
+        }
         Key::Space if no_cmd => ed.insert(" "),
         Key::Character(ch) if no_cmd => ed.insert(ch),
         _ => return false,
     }
+    preferred_x_sig.set(None);
     true
 }
 

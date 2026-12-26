@@ -41,6 +41,7 @@ wasm-debug-host = [
   "dep:wasm-bindgen-futures",
   "dep:web-sys",
 ]
+hot-reload = []
 http = ["ironside-protocol/http"]
 wasm-sandbox = ["ironside-plugins/wasm-sandbox"]
 

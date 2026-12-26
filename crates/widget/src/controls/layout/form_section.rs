@@ -197,13 +197,15 @@ impl FormSection {
         let mut card_items = Vec::with_capacity(self.rows.len().saturating_mul(2));
         for (idx, row) in self.rows.iter().enumerate() {
             if idx > 0 {
-                card_items.push(WidgetNode::container(Vec::new()).with_style(Style {
-                    height: Some(1.0),
-                    margin: Some(Insets::new(0.0, 0.0, 0.0, 14.0)),
-                    background_color: Some(tokens.border_normal),
-                    opacity: Some(0.35),
-                    ..Style::default()
-                }));
+                card_items.push(
+                    WidgetNode::container(Vec::new()).with_style(
+                        Style::default()
+                            .height(1.0)
+                            .margin_start(14.0)
+                            .bg(tokens.border_normal)
+                            .opacity(0.35),
+                    ),
+                );
             }
             card_items.push(row.build_node(ctx));
         }

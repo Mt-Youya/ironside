@@ -1,4 +1,5 @@
-//! Read-only selectable and copyable text control with pointer drag selection (issue 34).
+//! Read-only selectable and copyable text control with [`ShapedParagraph`]-backed glyph-accurate
+//! pointer hit-testing and multi-line/BiDi drag selection (ADR-0036).
 
 use std::sync::Arc;
 
@@ -6,9 +7,14 @@ use ironside_core::component::{
     BuildContext, Clipboard, Component, Event, EventPropagation, PointerButton, PointerEventKind,
     WidgetNode, WidgetSemantics,
 };
+use ironside_core::geometry::Point;
 use ironside_core::rich_text::{TextSpan, rich_text_plain};
 use ironside_core::semantic::{SemanticKey, SemanticRole};
 use ironside_core::style::{Color, CursorShape, Style};
+use ironside_core::text::{
+    DEFAULT_LAYOUT_FONT_SIZE, DEFAULT_LINE_HEIGHT_RATIO, FixedCellTextLayoutEngine, ParagraphSpec,
+    SelectionRect, ShapedParagraph, TextLayoutEngine, active_text_layout_engine,
+};
 use ironside_engine::runtime::{EditCommand, Keymap, MemoryClipboard};
 use ironside_reactivity::Signal;
 
@@ -39,7 +45,7 @@ pub struct SelectableText {
     selection: Signal<TextSelectionState>,
     clipboard: Arc<dyn Clipboard>,
     keymap: Keymap,
-    char_width: f32,
+    fixed_char_width: Option<f32>,
     selection_color: Option<Color>,
     style: Option<Style>,
     semantic_key: Option<SemanticKey>,
@@ -64,7 +70,7 @@ impl SelectableText {
             selection: Signal::new(TextSelectionState::default()),
             clipboard: Arc::new(MemoryClipboard::new()),
             keymap: Keymap::default(),
-            char_width: 8.4,
+            fixed_char_width: None,
             selection_color: None,
             style: None,
             semantic_key: None,
@@ -86,9 +92,11 @@ impl SelectableText {
         self
     }
 
+    /// Overrides the active [`TextLayoutEngine`] with a fixed-cell width (primarily for
+    /// deterministic cell-grid tests).
     pub fn char_width(mut self, width: f32) -> Self {
         if width.is_finite() && width > 0.5 {
-            self.char_width = width;
+            self.fixed_char_width = Some(width);
         }
         self
     }
@@ -113,17 +121,72 @@ impl SelectableText {
         let (start, end) = self.selection.get().range()?;
         self.plain.get(start..end).map(str::to_string)
     }
+
+    /// Shapes this control's spans into an immutable [`ShapedParagraph`].
+    pub fn shaped_paragraph(&self) -> Arc<ShapedParagraph> {
+        shape_selectable_paragraph(&self.spans, self.style.as_ref(), self.fixed_char_width)
+    }
+
+    /// Returns glyph-accurate visual selection rectangles for the active selection range.
+    pub fn selection_rects(&self) -> Vec<SelectionRect> {
+        let Some((start, end)) = self.selection.get().range() else {
+            return Vec::new();
+        };
+        self.shaped_paragraph().selection_rects(start..end)
+    }
 }
 
-fn byte_offset_for_x(text: &str, x: f32, char_width: f32) -> usize {
-    if !x.is_finite() || x <= 0.0 || text.is_empty() {
+fn content_origin(style: Option<&Style>) -> (f32, f32) {
+    let pad = style.and_then(|s| s.padding).unwrap_or_default();
+    let bw = style
+        .and_then(|s| s.border)
+        .map_or(0.0, |b| b.width.max(0.0));
+    (pad.left + bw, pad.top + bw)
+}
+
+fn shape_selectable_paragraph(
+    spans: &[TextSpan],
+    style: Option<&Style>,
+    fixed_char_width: Option<f32>,
+) -> Arc<ShapedParagraph> {
+    let base_fs = style
+        .and_then(|s| s.font_size)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(DEFAULT_LAYOUT_FONT_SIZE);
+    let pad = style.and_then(|s| s.padding).unwrap_or_default();
+    let bw = style
+        .and_then(|s| s.border)
+        .map_or(0.0, |b| b.width.max(0.0));
+    let max_width = style
+        .and_then(|s| s.width.or(s.max_width))
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .map(|w| (w - pad.left - pad.right - bw * 2.0).max(1.0));
+
+    let mut spec = ParagraphSpec::from_rich_spans(spans, base_fs);
+    spec.line_height_ratio = DEFAULT_LINE_HEIGHT_RATIO;
+    spec.apply_style(style, max_width);
+
+    if let Some(cell_w) = fixed_char_width {
+        FixedCellTextLayoutEngine::new(cell_w, None).layout_paragraph(&spec)
+    } else {
+        active_text_layout_engine().layout_paragraph(&spec)
+    }
+}
+
+fn hit_byte_for_point(
+    spans: &[TextSpan],
+    style: Option<&Style>,
+    fixed_char_width: Option<f32>,
+    local: (f32, f32),
+) -> usize {
+    if spans.iter().all(|s| s.text.is_empty()) {
         return 0;
     }
-    let target_chars = (x / char_width).round().max(0.0) as usize;
-    text.char_indices()
-        .nth(target_chars)
-        .map(|(byte_idx, _)| byte_idx)
-        .unwrap_or(text.len())
+    let (ox, oy) = content_origin(style);
+    let paragraph = shape_selectable_paragraph(spans, style, fixed_char_width);
+    paragraph
+        .hit_test_point(Point::new(local.0 - ox, local.1 - oy))
+        .byte_offset
 }
 
 fn apply_selection_highlight(
@@ -177,15 +240,22 @@ impl Component for SelectableText {
         ctx.set_focusable(true);
 
         let plain = self.plain.clone();
+        let spans = self.spans.clone();
+        let style_for_hit = self.style.clone();
         let selection = self.selection.clone();
         let clipboard = Arc::clone(&self.clipboard);
         let keymap = self.keymap.clone();
-        let char_width = self.char_width;
+        let fixed_char_width = self.fixed_char_width;
 
         ctx.on_event(move |event| match event {
             Event::Pointer(p) => match p.kind {
                 PointerEventKind::Down if p.button == PointerButton::Left => {
-                    let offset = byte_offset_for_x(&plain, p.local_position().0, char_width);
+                    let offset = hit_byte_for_point(
+                        &spans,
+                        style_for_hit.as_ref(),
+                        fixed_char_width,
+                        p.local_position(),
+                    );
                     if p.click_count >= 3 {
                         selection.set(TextSelectionState {
                             anchor: 0,
@@ -213,7 +283,12 @@ impl Component for SelectableText {
                 PointerEventKind::Move => {
                     let mut st = selection.get();
                     if st.dragging {
-                        st.head = byte_offset_for_x(&plain, p.local_position().0, char_width);
+                        st.head = hit_byte_for_point(
+                            &spans,
+                            style_for_hit.as_ref(),
+                            fixed_char_width,
+                            p.local_position(),
+                        );
                         selection.set(st);
                         EventPropagation::Stop
                     } else {

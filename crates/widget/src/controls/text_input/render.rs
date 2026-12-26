@@ -1,54 +1,201 @@
-//! Caret, selection highlight, inline IME preedit, and pointer hit-mapping helpers for [`super::TextInput`].
+//! Caret, selection highlight, inline IME preedit, horizontal scroll window, vertical motion, and
+//! [`ShapedParagraph`]-backed pointer hit-mapping helpers for [`super::TextInput`] (ADR-0036).
+
+use std::sync::Arc;
 
 use ironside_core::component::WidgetNode;
-use ironside_core::geometry::Insets;
+use ironside_core::geometry::{Insets, Point};
 use ironside_core::rich_text::{TextSpan, TextSpanStyle};
 use ironside_core::style::{
     CaretShape, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style, TextModifiers,
 };
-use ironside_core::text::TextEditor;
+use ironside_core::text::{
+    DEFAULT_LINE_HEIGHT_RATIO, ParagraphSpec, ShapedParagraph, TextEditor, TextLayoutAffinity,
+    WrapMode, active_text_layout_engine, next_grapheme_boundary,
+};
 use ironside_core::theme::ThemeTokens;
+use ironside_reactivity::Signal;
+
+use super::TextInputMode;
 
 /// Caret thickness in logical pixels (1 CSS px bar).
 pub(crate) const CARET_WIDTH: f32 = 1.0;
-/// Line box height as a multiple of font size, matching the GPU text measurer.
-const LINE_HEIGHT_RATIO: f32 = 1.4;
-/// Average glyph advance ratio for local-coordinate pointer hit estimation.
-const CHAR_ADVANCE_RATIO: f32 = 0.6;
 
-/// Estimates how many characters fit inside a single-line input box of logical `width`.
-pub(super) fn visible_char_capacity(width: f32, padding_x: f32, font_size: f32) -> usize {
-    let char_w = (font_size * CHAR_ADVANCE_RATIO).max(4.0);
-    let inner_w = (width - padding_x * 2.0 - 2.0).max(char_w);
-    ((inner_w / char_w).floor() as usize).max(1)
+/// Shapes `text` into an immutable [`ShapedParagraph`] via the active [`TextLayoutEngine`].
+pub(super) fn shape_input_paragraph(text: &str, font_size: f32) -> Arc<ShapedParagraph> {
+    let spec = ParagraphSpec::plain(text, font_size)
+        .line_height_ratio(DEFAULT_LINE_HEIGHT_RATIO)
+        .wrap(WrapMode::None);
+    active_text_layout_engine().layout_paragraph(&spec)
 }
 
-/// Computes the horizontal character scroll offset keeping `cursor_byte` inside the visible window.
-pub(super) fn compute_scroll_x_chars(
+/// Computes `(scroll_x_chars, win_start_byte, win_end_byte)` keeping `cursor_byte` inside a
+/// single-line input's logical `inner_width` using exact [`ShapedParagraph`] glyph coordinates.
+pub(super) fn compute_single_line_window(
     display: &str,
     cursor_byte: usize,
-    prev_scroll: usize,
-    visible_chars: usize,
+    prev_scroll_chars: usize,
+    inner_width: f32,
+    font_size: f32,
+) -> (usize, usize, usize) {
+    if display.is_empty() || !inner_width.is_finite() || inner_width <= 0.0 {
+        return (0, 0, display.len());
+    }
+    let para = shape_input_paragraph(display, font_size);
+    let visible_w = (inner_width - CARET_WIDTH).max(1.0);
+    let total_w = para.size().width;
+    if total_w <= visible_w + 0.5 {
+        return (0, 0, display.len());
+    }
+
+    let cursor_byte = para.clamp_boundary(cursor_byte);
+    let caret_x = para
+        .caret_rect(cursor_byte, TextLayoutAffinity::Downstream)
+        .rect
+        .x;
+    let prev_scroll_byte = char_to_byte(display, prev_scroll_chars);
+    let mut scroll_x = para
+        .caret_rect(prev_scroll_byte, TextLayoutAffinity::Downstream)
+        .rect
+        .x;
+    let max_scroll_x = (total_w - visible_w).max(0.0);
+    scroll_x = scroll_x.clamp(0.0, max_scroll_x);
+    if caret_x < scroll_x {
+        scroll_x = caret_x;
+    } else if caret_x > scroll_x + visible_w {
+        scroll_x = caret_x - visible_w;
+    }
+
+    // Walk grapheme boundaries so scrolling never splits multi-byte characters or ZWJ emoji.
+    let mut boundaries = Vec::new();
+    let mut pos = 0usize;
+    boundaries.push(0usize);
+    while pos < display.len() {
+        let next = next_grapheme_boundary(display, pos);
+        if next <= pos {
+            break;
+        }
+        boundaries.push(next);
+        pos = next;
+    }
+
+    let x_of = |b: usize| -> f32 { para.caret_rect(b, TextLayoutAffinity::Downstream).rect.x };
+    let mut win_start = 0usize;
+    for &b in &boundaries {
+        if b > cursor_byte {
+            break;
+        }
+        let bx = x_of(b);
+        win_start = b;
+        if bx >= scroll_x - 0.5 && (caret_x - bx) <= visible_w + 0.5 {
+            break;
+        }
+    }
+
+    let start_x = x_of(win_start);
+    let mut win_end = win_start;
+    for &b in &boundaries {
+        if b < win_start {
+            continue;
+        }
+        if x_of(b) - start_x <= inner_width + 0.5 {
+            win_end = b;
+        } else {
+            break;
+        }
+    }
+    win_end = win_end.max(cursor_byte).min(display.len());
+
+    let scroll_chars = display[..win_start].chars().count();
+    (scroll_chars, win_start, win_end)
+}
+
+/// Keeps `scroll_x_sig` synchronized with `ed`'s caret for single-line / password inputs.
+pub(super) fn sync_scroll_x(
+    ed: &TextEditor,
+    mode: TextInputMode,
+    scroll_x_sig: &Signal<usize>,
+    inner_width: f32,
+    font_size: f32,
+) {
+    if mode == TextInputMode::MultiLine {
+        return;
+    }
+    let masked = mode == TextInputMode::Password;
+    let disp = ed.display_text(masked);
+    let (next, _, _) = compute_single_line_window(
+        &disp,
+        display_cursor(ed, masked),
+        scroll_x_sig.get(),
+        inner_width,
+        font_size,
+    );
+    if next != scroll_x_sig.get() {
+        scroll_x_sig.set(next);
+    }
+}
+
+/// Maps local `(x, y)` coordinates inside the input's content box to a grapheme-aligned UTF-8
+/// byte offset using [`ShapedParagraph::hit_test_point`].
+pub(super) fn byte_offset_for_point(
+    ed: &TextEditor,
+    local_x: f32,
+    local_y: f32,
+    font_size: f32,
+    mode: TextInputMode,
+    scroll_x_chars: usize,
 ) -> usize {
-    let total_chars = display.chars().count();
-    let cap = visible_chars.max(1);
-    if total_chars <= cap {
+    if ed.text.is_empty() {
         return 0;
     }
-    let mut clamped_byte = cursor_byte.min(display.len());
-    while clamped_byte > 0 && !display.is_char_boundary(clamped_byte) {
-        clamped_byte -= 1;
+    match mode {
+        TextInputMode::MultiLine => {
+            let para = shape_input_paragraph(&ed.text, font_size);
+            para.hit_test_point(Point::new(local_x, local_y))
+                .byte_offset
+        }
+        TextInputMode::SingleLine => {
+            let start_byte = char_to_byte(&ed.text, scroll_x_chars);
+            let visible = ed.text[start_byte..].split('\n').next().unwrap_or("");
+            let para = shape_input_paragraph(visible, font_size);
+            start_byte
+                + para
+                    .hit_test_point(Point::new(local_x, local_y))
+                    .byte_offset
+        }
+        TextInputMode::Password => {
+            let masked = "•".repeat(ed.text.chars().count());
+            let start_byte = char_to_byte(&masked, scroll_x_chars);
+            let visible = &masked[start_byte..];
+            let para = shape_input_paragraph(visible, font_size);
+            let hit_byte = start_byte
+                + para
+                    .hit_test_point(Point::new(local_x, local_y))
+                    .byte_offset;
+            let char_idx = masked[..hit_byte.min(masked.len())].chars().count();
+            ed.byte_index_for_char_index(char_idx)
+        }
     }
-    let cursor_char = display[..clamped_byte].chars().count();
-    let window = cap.saturating_sub(1).max(1);
-    let max_scroll = total_chars.saturating_sub(window);
-    let mut scroll = prev_scroll.min(max_scroll);
-    if cursor_char < scroll {
-        scroll = cursor_char;
-    } else if cursor_char > scroll + window {
-        scroll = cursor_char - window;
-    }
-    scroll
+}
+
+/// Moves the caret vertically by `delta_lines` while preserving visual `preferred_x` via
+/// [`ShapedParagraph::move_vertically`].
+pub(super) fn move_vertically(
+    ed: &mut TextEditor,
+    preferred_x: &Signal<Option<f32>>,
+    delta_lines: i32,
+    font_size: f32,
+    extend_selection: bool,
+) {
+    let para = shape_input_paragraph(&ed.text, font_size);
+    let cur = para.clamp_boundary(ed.cursor_position);
+    let pref_x = preferred_x.get().unwrap_or_else(|| {
+        let x = para.caret_rect(cur, TextLayoutAffinity::Downstream).rect.x;
+        preferred_x.set(Some(x));
+        x
+    });
+    let next = para.move_vertically(cur, pref_x, delta_lines);
+    ed.set_cursor_at_byte(next, extend_selection);
 }
 
 fn char_to_byte(text: &str, char_idx: usize) -> usize {
@@ -66,7 +213,7 @@ pub(super) fn build_input_lines(
     is_password: bool,
     placeholder: Option<&str>,
     font_size: f32,
-    single_line_window: Option<(usize, usize)>,
+    single_line_byte_window: Option<(usize, usize)>,
     tokens: ThemeTokens,
 ) -> Vec<WidgetNode> {
     let sel_bg = Color::rgba(
@@ -84,10 +231,9 @@ pub(super) fn build_input_lines(
     let full_preedit = display_preedit_range(ed, is_password);
 
     let (view_text, view_cursor, sel_range, preedit_range) =
-        if let Some((scroll_chars, visible_chars)) = single_line_window {
-            let win_start = char_to_byte(display, scroll_chars);
-            let win_end = char_to_byte(display, scroll_chars.saturating_add(visible_chars))
-                .max(full_cursor.min(display.len()));
+        if let Some((win_start, win_end)) = single_line_byte_window {
+            let win_start = win_start.min(display.len());
+            let win_end = win_end.max(win_start).min(display.len());
             let slice = &display[win_start..win_end];
             let clip_range = |r: (usize, usize)| -> Option<(usize, usize)> {
                 let s = r.0.max(win_start).min(win_end);
@@ -105,9 +251,14 @@ pub(super) fn build_input_lines(
         };
 
     if is_focused {
+        let caret_height = shape_input_paragraph(view_text, font_size)
+            .caret_rect(view_cursor, TextLayoutAffinity::Downstream)
+            .rect
+            .height;
         let caret = Caret {
             visible: caret_visible,
             font_size,
+            caret_height,
             color: tokens.text_primary,
             muted: tokens.text_muted,
             accent: tokens.accent_primary,
@@ -131,59 +282,6 @@ pub(super) fn build_input_lines(
             font_size,
         )]
     }
-}
-
-/// Maps local `(x, y)` coordinates inside the input's padded content box to a UTF-8 byte offset.
-pub(super) fn byte_offset_for_point(
-    text: &str,
-    local_x: f32,
-    local_y: f32,
-    font_size: f32,
-    multiline: bool,
-    scroll_x_chars: usize,
-) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    let char_w = (font_size * CHAR_ADVANCE_RATIO).max(4.0);
-    if !multiline {
-        let start_byte = char_to_byte(text, scroll_x_chars);
-        let line = text[start_byte..].split('\n').next().unwrap_or("");
-        return start_byte + byte_in_line_for_x(line, local_x, char_w);
-    }
-    let line_h = (font_size * LINE_HEIGHT_RATIO).max(12.0);
-    let target_line = (local_y / line_h).floor().max(0.0) as usize;
-
-    let mut line_start = 0usize;
-    let mut line_idx = 0usize;
-    for (idx, line) in text.split('\n').enumerate() {
-        line_idx = idx;
-        let line_end = line_start + line.len();
-        if idx == target_line {
-            return line_start + byte_in_line_for_x(line, local_x, char_w);
-        }
-        line_start = (line_end + 1).min(text.len());
-    }
-    if target_line > line_idx {
-        text.len()
-    } else {
-        0
-    }
-}
-
-fn byte_in_line_for_x(line: &str, local_x: f32, char_w: f32) -> usize {
-    if !local_x.is_finite() || local_x <= 0.0 || line.is_empty() {
-        return 0;
-    }
-    let mut acc = 0.0_f32;
-    for (byte_idx, ch) in line.char_indices() {
-        let w = if ch.is_ascii() { char_w } else { char_w * 1.8 };
-        if local_x < acc + w * 0.5 {
-            return byte_idx;
-        }
-        acc += w;
-    }
-    line.len()
 }
 
 fn text_node(text: &str, color: Color, font_size: f32) -> WidgetNode {
@@ -210,7 +308,7 @@ pub(super) fn display_cursor(ed: &TextEditor, masked: bool) -> usize {
     display_byte_offset(ed, ed.cursor_position, masked) + ed.preedit.as_ref().map_or(0, String::len)
 }
 
-fn display_selection_range(ed: &TextEditor, masked: bool) -> (usize, usize) {
+pub(super) fn display_selection_range(ed: &TextEditor, masked: bool) -> (usize, usize) {
     let (s, e) = ed.selection_range();
     (
         display_byte_offset(ed, s, masked),
@@ -230,6 +328,7 @@ fn display_preedit_range(ed: &TextEditor, masked: bool) -> Option<(usize, usize)
 struct Caret {
     visible: bool,
     font_size: f32,
+    caret_height: f32,
     color: Color,
     muted: Color,
     accent: Color,
@@ -240,7 +339,7 @@ impl Caret {
     fn bar(&self) -> WidgetNode {
         WidgetNode::container(vec![]).with_style(Style {
             width: Some(CARET_WIDTH),
-            min_height: Some((self.font_size * LINE_HEIGHT_RATIO).ceil()),
+            min_height: Some(self.caret_height),
             margin: Some(Insets::new(0.0, -CARET_WIDTH, 0.0, 0.0)),
             caret_shape: Some(CaretShape::Bar),
             background_color: Some(if self.visible {
@@ -287,16 +386,13 @@ impl Caret {
             }
             let in_sel = sel.is_some_and(|(s, e)| a >= s && b <= e);
             let in_pre = preedit.is_some_and(|(s, e)| a >= s && b <= e);
-            let mut style = TextSpanStyle {
+            let style = TextSpanStyle {
                 color: Some(if in_pre { self.accent } else { self.color }),
                 font_size: Some(self.font_size),
                 underline: in_pre,
                 background_color: in_sel.then_some(self.sel_bg),
                 ..TextSpanStyle::default()
             };
-            if in_pre {
-                style.color = Some(self.accent);
-            }
             spans.push(TextSpan {
                 text: full_display[a..b].to_string(),
                 style,
@@ -357,21 +453,20 @@ impl Caret {
 #[cfg(test)]
 pub(crate) fn caret_lines_for_test(ed: &TextEditor) -> usize {
     let tokens = ThemeTokens::dark();
+    let display = ed.display_text(false);
+    let cursor = display_cursor(ed, false);
+    let caret_height = shape_input_paragraph(&display, 14.0)
+        .caret_rect(cursor, TextLayoutAffinity::Downstream)
+        .rect
+        .height;
     let caret = Caret {
         visible: true,
         font_size: 14.0,
+        caret_height,
         color: tokens.text_primary,
         muted: tokens.text_muted,
         accent: tokens.accent_primary,
         sel_bg: Color::rgba(59, 130, 246, 110),
     };
-    caret
-        .lines(
-            &ed.display_text(false),
-            display_cursor(ed, false),
-            None,
-            None,
-            None,
-        )
-        .len()
+    caret.lines(&display, cursor, None, None, None).len()
 }

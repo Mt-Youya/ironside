@@ -119,7 +119,12 @@ impl Component for TabButton {
                 },
             )])
             .with_style(Style {
-                padding: Some(Insets::new(6.0, 12.0, 6.0, 12.0)),
+                padding_logical: Some(ironside_core::geometry::LogicalInsets::new(
+                    Some(6.0),
+                    Some(12.0),
+                    Some(6.0),
+                    Some(12.0),
+                )),
                 background_color: Some(if self.is_active {
                     tokens.accent_primary
                 } else {

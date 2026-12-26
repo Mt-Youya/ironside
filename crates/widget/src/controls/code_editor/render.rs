@@ -1,57 +1,86 @@
-//! Syntax-highlighted row layout, gutter geometry, caret bar, and pointer hit-testing for [`super::CodeEditor`].
+//! Syntax-highlighted row layout, [`ShapedParagraph`]-backed gutter geometry, caret bar,
+//! vertical motion, and glyph-accurate pointer hit-testing for [`super::CodeEditor`] (ADR-0036).
+
+use std::sync::Arc;
 
 use ironside_core::component::WidgetNode;
-use ironside_core::geometry::Insets;
+use ironside_core::geometry::{Insets, Point};
 use ironside_core::rich_text::TextSpan;
 use ironside_core::style::{
     CaretShape, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
 };
+use ironside_core::text::{
+    DEFAULT_LINE_HEIGHT_RATIO, ParagraphSpec, ShapedParagraph, TextEditor, TextLayoutAffinity,
+    WrapMode, active_text_layout_engine,
+};
+use ironside_reactivity::Signal;
 
 use crate::theme::ThemeTokens;
 
 use super::super::rich_content::{CodeLanguage, highlight_code_line};
-use super::{LINE_GAP, PADDING, ROW_GAP};
+use super::{BORDER_WIDTH, LINE_GAP, PADDING, ROW_GAP};
 
-const LINE_HEIGHT_RATIO: f32 = 1.4;
-const CHAR_ADVANCE_RATIO: f32 = 0.6;
 const CARET_WIDTH: f32 = 1.5;
 
-fn gutter_metrics(line_count: usize, font_size: f32) -> (usize, f32) {
-    let chars = line_count.max(1).to_string().len().max(2);
-    (chars, (chars as f32) * (font_size * 0.65) + 8.0)
+/// Shapes `text` using the editor's monospace typography and exact `LINE_GAP` row spacing.
+pub(super) fn shape_code_paragraph(text: &str, font_size: f32) -> Arc<ShapedParagraph> {
+    let spec = ParagraphSpec::plain(text, font_size)
+        .font_family("monospace")
+        .line_height_ratio(DEFAULT_LINE_HEIGHT_RATIO)
+        .line_gap(LINE_GAP)
+        .wrap(WrapMode::None);
+    active_text_layout_engine().layout_paragraph(&spec)
 }
 
-pub(super) fn hit_byte(text: &str, local: (f32, f32), font_size: f32, show_nums: bool) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
+/// Computes `(digit_columns, gutter_width_px)` by shaping sample line-number digits with the
+/// active [`TextLayoutEngine`].
+pub(super) fn gutter_metrics(line_count: usize, font_size: f32) -> (usize, f32) {
+    let chars = line_count.max(1).to_string().len().max(2);
+    let sample = "0".repeat(chars);
+    let digits_w = shape_code_paragraph(&sample, font_size).size().width.ceil();
+    (chars, digits_w + 8.0)
+}
+
+/// Returns the `(x, y)` origin of code glyph coordinates inside [`super::CodeEditor`]'s local box.
+pub(super) fn code_content_origin(text: &str, font_size: f32, show_nums: bool) -> (f32, f32) {
     let gutter_px = if show_nums {
         gutter_metrics(text.split('\n').count(), font_size).1 + ROW_GAP
     } else {
         0.0
     };
-    let x = (local.0 - PADDING - gutter_px).max(0.0);
-    let y = (local.1 - PADDING).max(0.0);
-    let char_w = (font_size * CHAR_ADVANCE_RATIO).max(4.0);
-    let row_h = (font_size * LINE_HEIGHT_RATIO).ceil() + LINE_GAP;
-    let target_line = (y / row_h).floor().max(0.0) as usize;
-    let mut line_start = 0usize;
-    for (idx, line) in text.split('\n').enumerate() {
-        let line_end = line_start + line.len();
-        if idx == target_line {
-            let mut acc = 0.0_f32;
-            for (byte_idx, ch) in line.char_indices() {
-                let w = if ch.is_ascii() { char_w } else { char_w * 1.8 };
-                if x < acc + w * 0.5 {
-                    return line_start + byte_idx;
-                }
-                acc += w;
-            }
-            return line_end;
-        }
-        line_start = (line_end + 1).min(text.len());
+    (BORDER_WIDTH + PADDING + gutter_px, BORDER_WIDTH + PADDING)
+}
+
+/// Maps widget-local `(x, y)` coordinates to a grapheme-aligned UTF-8 byte offset via
+/// [`ShapedParagraph::hit_test_point`].
+pub(super) fn hit_byte(text: &str, local: (f32, f32), font_size: f32, show_nums: bool) -> usize {
+    if text.is_empty() {
+        return 0;
     }
-    text.len()
+    let (origin_x, origin_y) = code_content_origin(text, font_size, show_nums);
+    let para = shape_code_paragraph(text, font_size);
+    para.hit_test_point(Point::new(local.0 - origin_x, local.1 - origin_y))
+        .byte_offset
+}
+
+/// Moves the caret vertically by `delta_lines` while preserving visual `preferred_x` via
+/// [`ShapedParagraph::move_vertically`].
+pub(super) fn move_vertically(
+    ed: &mut TextEditor,
+    preferred_x: &Signal<Option<f32>>,
+    delta_lines: i32,
+    font_size: f32,
+    extend_selection: bool,
+) {
+    let para = shape_code_paragraph(&ed.text, font_size);
+    let cur = para.clamp_boundary(ed.cursor_position);
+    let pref_x = preferred_x.get().unwrap_or_else(|| {
+        let x = para.caret_rect(cur, TextLayoutAffinity::Downstream).rect.x;
+        preferred_x.set(Some(x));
+        x
+    });
+    let next = para.move_vertically(cur, pref_x, delta_lines);
+    ed.set_cursor_at_byte(next, extend_selection);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -68,6 +97,10 @@ pub(super) fn build_code_rows(
 ) -> Vec<WidgetNode> {
     let raw_lines: Vec<&str> = display.split('\n').collect();
     let (gutter_chars, gutter_w) = gutter_metrics(raw_lines.len(), font_size);
+    let caret_height = shape_code_paragraph(display, font_size)
+        .caret_rect(cursor, TextLayoutAffinity::Downstream)
+        .rect
+        .height;
     let sel_bg = Color::rgba(
         tokens.accent_primary.r,
         tokens.accent_primary.g,
@@ -98,7 +131,7 @@ pub(super) fn build_code_rows(
                 );
                 parts.push(rich_code_node(left, font_size, tokens.text_primary));
             }
-            parts.push(caret_bar(caret_visible, font_size, tokens.text_primary));
+            parts.push(caret_bar(caret_visible, caret_height, tokens.text_primary));
             if col < line.len() {
                 let right = apply_selection(
                     highlight_code_line(&line[col..], language, tokens),
@@ -167,10 +200,10 @@ fn rich_code_node(spans: Vec<TextSpan>, font_size: f32, color: Color) -> WidgetN
     })
 }
 
-fn caret_bar(visible: bool, font_size: f32, color: Color) -> WidgetNode {
+fn caret_bar(visible: bool, caret_height: f32, color: Color) -> WidgetNode {
     WidgetNode::container(vec![]).with_style(Style {
         width: Some(CARET_WIDTH),
-        min_height: Some((font_size * LINE_HEIGHT_RATIO).ceil()),
+        min_height: Some(caret_height),
         margin: Some(Insets::new(0.0, -CARET_WIDTH, 0.0, 0.0)),
         caret_shape: Some(CaretShape::Bar),
         background_color: Some(if visible { color } else { Color::transparent() }),

@@ -7,6 +7,7 @@ mod input;
 mod kernel;
 mod lifecycle;
 mod native_controls;
+mod os_a11y;
 #[cfg(test)]
 mod tests;
 
@@ -20,6 +21,10 @@ pub use native_controls::{
     ironside_app_dispatch_native_control_event_json, ironside_app_export_native_controls_json,
     ironside_app_on_memory_warning, ironside_app_preferred_status_bar_style,
     ironside_app_set_dynamic_type_scale, ironside_app_set_reduce_motion,
+};
+pub use os_a11y::{
+    ironside_app_dispatch_os_capability_json, ironside_app_export_a11y_update_json,
+    ironside_app_set_screen_reader_active, ironside_app_take_os_capability_result_json,
 };
 
 pub use input::{

@@ -1,7 +1,7 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 
-use crate::parse::{UiAttr, UiChild, UiNode};
+use crate::parse::{StyleShorthand, UiAttr, UiChild, UiNode};
 
 pub(crate) fn expand_root(node: &UiNode) -> TokenStream {
     expand_node(node, true)
@@ -230,6 +230,13 @@ fn apply_attrs_with_layout(
                     None => quote! { (#style) },
                 });
             }
+            UiAttr::StyleShorthand(shorthand) => {
+                let patch = expand_style_shorthand(shorthand);
+                merged_style = Some(match merged_style {
+                    Some(prev) => quote! { (#prev).merge(&(#patch)) },
+                    None => patch,
+                });
+            }
             UiAttr::Semantics(sem) => {
                 expr = quote! { (#expr).semantics(#sem) };
             }
@@ -276,5 +283,43 @@ fn apply_attrs_with_layout(
             #(#root_side_effects)*
             #expr
         }}
+    }
+}
+
+fn expand_style_shorthand(shorthand: &StyleShorthand) -> TokenStream {
+    match shorthand {
+        StyleShorthand::Pad(v) => quote! { ::ironside_widget::Style::empty().padding_all(#v) },
+        StyleShorthand::PadX(v) => {
+            quote! { ::ironside_widget::Style::empty().padding_start(#v).padding_end(#v) }
+        }
+        StyleShorthand::PadY(v) => quote! { ::ironside_widget::Style::empty().padding_xy(0.0, #v) },
+        StyleShorthand::PadStart(v) => {
+            quote! { ::ironside_widget::Style::empty().padding_start(#v) }
+        }
+        StyleShorthand::PadEnd(v) => quote! { ::ironside_widget::Style::empty().padding_end(#v) },
+        StyleShorthand::Gap(v) => quote! { ::ironside_widget::Style::empty().gap(#v) },
+        StyleShorthand::Bg(v) => quote! { ::ironside_widget::Style::empty().bg(#v) },
+        StyleShorthand::Color(v) => quote! { ::ironside_widget::Style::empty().color(#v) },
+        StyleShorthand::FontSize(v) => quote! { ::ironside_widget::Style::empty().font_size(#v) },
+        StyleShorthand::Bold(v) => quote! {
+            if #v { ::ironside_widget::Style::empty().bold() } else { ::ironside_widget::Style::empty() }
+        },
+        StyleShorthand::Rounded(v) => quote! { ::ironside_widget::Style::empty().radius(#v) },
+        StyleShorthand::Width(v) => quote! { ::ironside_widget::Style::empty().width(#v) },
+        StyleShorthand::Height(v) => quote! { ::ironside_widget::Style::empty().height(#v) },
+        StyleShorthand::ItemsCenter(v) => quote! {
+            if #v {
+                ::ironside_widget::Style::empty().cross_align(::ironside_widget::ironside_core_flex_center())
+            } else {
+                ::ironside_widget::Style::empty()
+            }
+        },
+        StyleShorthand::CursorPointer(v) => quote! {
+            if #v {
+                ::ironside_widget::Style::empty().cursor(::ironside_widget::ironside_core_cursor_pointer())
+            } else {
+                ::ironside_widget::Style::empty()
+            }
+        },
     }
 }
