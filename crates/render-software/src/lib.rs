@@ -15,4 +15,4 @@ mod text;
 mod vector;
 
 pub use renderer::{SoftwareFrame, SoftwareRenderer};
-pub use text::SoftwareTextMeasurer;
+pub use text::{SoftwareTextMeasurer, quantize_horizontal_subpixel_quarter};

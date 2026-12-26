@@ -12,4 +12,4 @@ pub use arena::{
     NestedScrollResult, ScreenEdge, ScrollAxisLock, resolve_nested_scroll_delta,
 };
 pub use physics::{AxisScrollPhysics, ScrollPhysicsProfile};
-pub use recognizer::GestureRecognizer;
+pub use recognizer::{GestureRecognizer, is_back_swipe_direction};

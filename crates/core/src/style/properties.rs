@@ -1,9 +1,17 @@
-use crate::geometry::{Insets, Transform};
+use crate::geometry::{Insets, LogicalInsets, Transform};
 use crate::text::TextAlign;
 
 use super::color::Color;
 use super::layout::{
     FlexAlign, FlexWrap, LayoutDirection, LayoutMode, MarginAuto, Overflow, Position,
+};
+use super::logical::{
+    LogicalBorderSides, LogicalTextAlign, merge_logical_borders, merge_logical_insets,
+    merge_text_align,
+};
+pub use super::visual::{
+    Border, BorderSides, BorderStyle, BoxShadow, CornerRadii, LinearGradient, RadialGradient,
+    StyleTransition, TransitionEasing,
 };
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -12,6 +20,7 @@ pub struct Style {
     pub direction: Option<LayoutDirection>,
     pub position: Option<Position>,
     pub inset: Option<Insets<Option<f32>>>,
+    pub inset_logical: Option<LogicalInsets<Option<f32>>>,
     pub width: Option<f32>,
     pub height: Option<f32>,
     /// Width as a CSS percentage (`0.0..=100.0`), mapped to `taffy::Dimension::percent(pct / 100.0)`.
@@ -36,8 +45,10 @@ pub struct Style {
     pub grid_column_span: Option<u16>,
     pub grid_row_span: Option<u16>,
     pub padding: Option<Insets<f32>>,
+    pub padding_logical: Option<LogicalInsets<Option<f32>>>,
     pub padding_percent: Option<Insets<f32>>,
     pub margin: Option<Insets<f32>>,
+    pub margin_logical: Option<LogicalInsets<Option<f32>>>,
     pub margin_percent: Option<Insets<f32>>,
     pub margin_auto: Option<MarginAuto>,
     pub overflow: Option<Overflow>,
@@ -55,10 +66,12 @@ pub struct Style {
     pub letter_spacing: Option<f32>,
     pub text_overflow: Option<TextOverflow>,
     pub text_align: Option<TextAlign>,
+    pub text_align_logical: Option<LogicalTextAlign>,
     pub cursor: Option<CursorShape>,
     pub caret_shape: Option<CaretShape>,
     pub border: Option<Border>,
     pub border_sides: Option<BorderSides>,
+    pub border_logical: Option<LogicalBorderSides>,
     pub corner_radius: Option<f32>,
     pub corner_radii: Option<CornerRadii>,
     pub box_shadow: Option<BoxShadow>,
@@ -67,6 +80,7 @@ pub struct Style {
     pub opacity: Option<f32>,
     pub opacity_group: Option<bool>,
     pub transform: Option<Transform>,
+    pub auto_flip_rtl: Option<bool>,
     pub transition: Option<StyleTransition>,
     pub states: Option<Box<StateStyle>>,
 }
@@ -84,11 +98,23 @@ impl Style {
             (Some(base), None) => Some(base.clone()),
             (None, None) => None,
         };
+        let (text_align, text_align_logical) = merge_text_align(
+            self.text_align,
+            self.text_align_logical,
+            source.text_align,
+            source.text_align_logical,
+        );
         Self {
             layout: source.layout.clone().or_else(|| self.layout.clone()),
             direction: source.direction.or(self.direction),
             position: source.position.or(self.position),
             inset: source.inset.or(self.inset),
+            inset_logical: merge_logical_insets(
+                self.inset.is_some(),
+                source.inset.is_some(),
+                self.inset_logical,
+                source.inset_logical,
+            ),
             width: source.width.or(self.width),
             height: source.height.or(self.height),
             width_percent: source.width_percent.or(self.width_percent),
@@ -111,8 +137,20 @@ impl Style {
             grid_column_span: source.grid_column_span.or(self.grid_column_span),
             grid_row_span: source.grid_row_span.or(self.grid_row_span),
             padding: source.padding.or(self.padding),
+            padding_logical: merge_logical_insets(
+                self.padding.is_some(),
+                source.padding.is_some(),
+                self.padding_logical,
+                source.padding_logical,
+            ),
             padding_percent: source.padding_percent.or(self.padding_percent),
             margin: source.margin.or(self.margin),
+            margin_logical: merge_logical_insets(
+                self.margin.is_some(),
+                source.margin.is_some(),
+                self.margin_logical,
+                source.margin_logical,
+            ),
             margin_percent: source.margin_percent.or(self.margin_percent),
             margin_auto: source.margin_auto.or(self.margin_auto),
             overflow: source.overflow.or(self.overflow),
@@ -139,11 +177,17 @@ impl Style {
             line_height: source.line_height.or(self.line_height),
             letter_spacing: source.letter_spacing.or(self.letter_spacing),
             text_overflow: source.text_overflow.or(self.text_overflow),
-            text_align: source.text_align.or(self.text_align),
+            text_align,
+            text_align_logical,
             cursor: source.cursor.or(self.cursor),
             caret_shape: source.caret_shape.or(self.caret_shape),
             border: source.border.or(self.border),
             border_sides: source.border_sides.or(self.border_sides),
+            border_logical: merge_logical_borders(
+                source.border_sides.is_some(),
+                self.border_logical,
+                source.border_logical,
+            ),
             corner_radius: source.corner_radius.or(self.corner_radius),
             corner_radii: source.corner_radii.or(self.corner_radii),
             box_shadow: source.box_shadow.or(self.box_shadow),
@@ -152,6 +196,7 @@ impl Style {
             opacity: source.opacity.or(self.opacity),
             opacity_group: source.opacity_group.or(self.opacity_group),
             transform: source.transform.or(self.transform),
+            auto_flip_rtl: source.auto_flip_rtl.or(self.auto_flip_rtl),
             transition: source.transition.or(self.transition),
             states,
         }
@@ -210,7 +255,9 @@ pub enum CursorShape {
     Grabbing,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum CaretShape {
     #[default]
     Bar,
@@ -219,7 +266,9 @@ pub enum CaretShape {
 }
 
 /// Typographic style modifiers rendered as SGR attributes in terminal backends and font styles in GPU backends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub struct TextModifiers {
     pub bold: bool,
     pub dim: bool,
@@ -294,7 +343,7 @@ impl TextModifiers {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FontWeight {
     Thin,
     ExtraLight,
@@ -305,136 +354,6 @@ pub enum FontWeight {
     Bold,
     ExtraBold,
     Black,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Border {
-    pub width: f32,
-    pub color: Color,
-    pub style: BorderStyle,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BorderStyle {
-    Solid,
-    Dashed,
-    Dotted,
-    Rounded,
-    Double,
-    Thick,
-}
-
-/// Independent per-side border definitions (`top`, `right`, `bottom`, `left`).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct BorderSides {
-    pub top: Option<Border>,
-    pub right: Option<Border>,
-    pub bottom: Option<Border>,
-    pub left: Option<Border>,
-}
-
-/// Independent per-corner radii in logical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct CornerRadii {
-    pub top_left: f32,
-    pub top_right: f32,
-    pub bottom_right: f32,
-    pub bottom_left: f32,
-}
-
-impl CornerRadii {
-    pub const fn uniform(r: f32) -> Self {
-        Self {
-            top_left: r,
-            top_right: r,
-            bottom_right: r,
-            bottom_left: r,
-        }
-    }
-
-    pub fn max_radius(self) -> f32 {
-        self.top_left
-            .max(self.top_right)
-            .max(self.bottom_right)
-            .max(self.bottom_left)
-    }
-}
-
-/// Drop shadow specification for elevated containers and overlays.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BoxShadow {
-    pub offset_x: f32,
-    pub offset_y: f32,
-    pub blur_radius: f32,
-    pub spread_radius: f32,
-    pub color: Color,
-}
-
-/// Two-stop linear background gradient (`angle_deg`: 0 = bottom-to-top, 90 = left-to-right, 180 = top-to-bottom).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LinearGradient {
-    pub angle_deg: f32,
-    pub start: Color,
-    pub end: Color,
-}
-
-/// Two-stop radial background gradient with `center` in normalized `[0.0, 1.0]` UV coordinates.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RadialGradient {
-    pub center: (f32, f32),
-    pub start: Color,
-    pub end: Color,
-}
-
-impl RadialGradient {
-    pub const fn new(center: (f32, f32), start: Color, end: Color) -> Self {
-        Self { center, start, end }
-    }
-
-    pub const fn centered(start: Color, end: Color) -> Self {
-        Self {
-            center: (0.5, 0.5),
-            start,
-            end,
-        }
-    }
-}
-
-impl Default for RadialGradient {
-    fn default() -> Self {
-        Self::centered(Color::white(), Color::black())
-    }
-}
-
-/// Declarative easing function attached to [`StyleTransition`].
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum TransitionEasing {
-    #[default]
-    Linear,
-    EaseIn,
-    EaseOut,
-    EaseInOut,
-    CubicBezier(f32, f32, f32, f32),
-    Spring {
-        stiffness: f32,
-        damping: f32,
-    },
-}
-
-/// Declarative style transition hint interpolated by the engine's `TransitionManager`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct StyleTransition {
-    pub duration_ms: u32,
-    pub easing: TransitionEasing,
-}
-
-impl StyleTransition {
-    pub const fn new(duration_ms: u32, easing: TransitionEasing) -> Self {
-        Self {
-            duration_ms,
-            easing,
-        }
-    }
 }
 
 /// Runtime interaction flags driving [`StateStyle`] resolution during scene construction.

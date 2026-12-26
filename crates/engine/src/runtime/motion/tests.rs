@@ -1,14 +1,23 @@
 use super::{
-    AnimatedReorderState, CoverflowCarouselState, SheetTransitionState, SpringConfig, SpringState,
+    AnimatedReorderState, CoverflowCarouselState, DisplayRefreshRate, SheetTransitionState,
+    SpringConfig, SpringState,
 };
 
 #[test]
 fn spring_retargets_smoothly_and_settles_with_zero_idle_deadline() {
     let mut spring = SpringState::settled(0.0, SpringConfig::snappy());
     assert_eq!(spring.next_deadline_ms(0), None);
+    assert_eq!(
+        spring.next_deadline_ns(0, Some(DisplayRefreshRate::Hz120.frame_interval_ns())),
+        None
+    );
 
     spring.set_target(100.0, 0);
-    assert_eq!(spring.next_deadline_ms(0), Some(8));
+    assert_eq!(spring.next_deadline_ms(0), Some(0));
+    assert_eq!(
+        spring.next_deadline_ns(0, Some(DisplayRefreshRate::Hz120.frame_interval_ns())),
+        Some(DisplayRefreshRate::Hz120.frame_interval_ns())
+    );
 
     let mut now = 0_u64;
     for _ in 0..8 {

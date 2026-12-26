@@ -108,7 +108,7 @@ pub(super) fn push_glyph_batches(
     glyph_instances: &mut Vec<GlyphInstance>,
     scissor: ScissorRect,
     clip_slot: u32,
-    glyphs: Vec<(usize, GlyphInstance)>,
+    glyphs: Vec<(crate::text::AtlasPageRef, GlyphInstance)>,
 ) {
     for (page, inst) in glyphs {
         let start = glyph_instances.len() as u32;

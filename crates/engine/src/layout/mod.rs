@@ -20,7 +20,14 @@ pub use ironside_core::style::{
 };
 pub use placement::{Placement, PlacementAlign, PlacementSide, place};
 pub use scene_builder::SceneBuilder;
-pub use text::{MonospaceTextMeasurer, TextMeasurer, truncate_with_ellipsis};
+pub use text::{
+    FallbackTextLayoutEngine, FixedCellTextLayoutEngine, MonospaceTextMeasurer, ParagraphLayout,
+    ParagraphSpec, RichSpanSpec, ScaledTextMeasurer, ShapedParagraph, TextLayoutAffinity,
+    TextLayoutEngine, TextLayoutMeasurer, TextLayoutProvider, TextMeasurer, WrapMode,
+    active_text_layout_engine, reset_active_text_layout_engine, set_active_text_layout_engine,
+    shape_paragraph, shape_paragraph_for_measurer, truncate_with_ellipsis,
+    with_scoped_text_layout_engine,
+};
 pub use tree::LayoutTree;
 
 #[cfg(test)]

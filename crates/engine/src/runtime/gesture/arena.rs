@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use ironside_core::style::LayoutDirection;
 use ironside_core::types::WidgetId;
 
 use super::physics::ScrollPhysicsProfile;
@@ -95,6 +96,7 @@ struct LastTapRecord {
 #[derive(Debug)]
 pub struct GestureArena {
     profile: ScrollPhysicsProfile,
+    layout_direction: LayoutDirection,
     participants: Vec<ArenaParticipant>,
     pointers: HashMap<u64, PointerTrack>,
     winner: Option<(u64, ArenaRecognizerKind)>,
@@ -114,6 +116,7 @@ impl GestureArena {
     pub fn new(profile: ScrollPhysicsProfile) -> Self {
         Self {
             profile,
+            layout_direction: LayoutDirection::Ltr,
             participants: Vec::new(),
             pointers: HashMap::new(),
             winner: None,
@@ -130,6 +133,34 @@ impl GestureArena {
 
     pub fn set_profile(&mut self, profile: ScrollPhysicsProfile) {
         self.profile = profile;
+    }
+
+    pub fn layout_direction(&self) -> LayoutDirection {
+        self.layout_direction
+    }
+
+    pub fn set_layout_direction(&mut self, direction: LayoutDirection) {
+        self.layout_direction = direction.resolve(LayoutDirection::Ltr);
+    }
+
+    pub fn with_layout_direction(mut self, direction: LayoutDirection) -> Self {
+        self.set_layout_direction(direction);
+        self
+    }
+
+    /// Returns the leading screen edge that initiates OS back-swipe under `direction`
+    /// (`ScreenEdge::Left` in LTR, `ScreenEdge::Right` in RTL).
+    pub const fn edge_for_back_swipe(direction: LayoutDirection) -> ScreenEdge {
+        if direction.is_rtl() {
+            ScreenEdge::Right
+        } else {
+            ScreenEdge::Left
+        }
+    }
+
+    /// Returns the active back-swipe screen edge for this arena's configured [`LayoutDirection`].
+    pub const fn back_swipe_edge(&self) -> ScreenEdge {
+        Self::edge_for_back_swipe(self.layout_direction)
     }
 
     pub fn winner(&self) -> Option<(u64, ArenaRecognizerKind)> {
@@ -236,21 +267,26 @@ impl GestureArena {
         // 2. Dominant axis arbitration (single winner prevents diagonal cross-axis leaks).
         let is_horizontal = total_dx.abs() > total_dy.abs();
 
-        // 3. System edge back-swipe yield on horizontal inward drag from left/right safe margin.
+        // 3. System edge back-swipe yield on horizontal inward drag from the leading back edge
+        // (left edge swiping right in LTR; right edge swiping left in RTL).
         if is_horizontal
             && self
                 .find_participant(ArenaRecognizerKind::EdgeBackSwipe)
                 .is_some()
         {
             let margin = self.profile.edge_swipe_margin_pt;
-            if start_x <= margin && total_dx > 0.0 {
-                return self.declare_edge_yield(ScreenEdge::Left);
-            }
-            if self.viewport_width > 0.0
-                && start_x >= (self.viewport_width - margin)
-                && total_dx < 0.0
-            {
-                return self.declare_edge_yield(ScreenEdge::Right);
+            match self.back_swipe_edge() {
+                ScreenEdge::Left if start_x <= margin && total_dx > 0.0 => {
+                    return self.declare_edge_yield(ScreenEdge::Left);
+                }
+                ScreenEdge::Right
+                    if self.viewport_width > 0.0
+                        && start_x >= (self.viewport_width - margin)
+                        && total_dx < 0.0 =>
+                {
+                    return self.declare_edge_yield(ScreenEdge::Right);
+                }
+                _ => {}
             }
         }
 

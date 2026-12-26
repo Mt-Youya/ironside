@@ -352,3 +352,58 @@ fn flex_reverse_alignments_grid_tracks_and_rtl_direction_mappings() {
     assert_eq!(mapped_grid.grid_template_columns.len(), 3);
     assert_eq!(mapped_grid.grid_template_rows.len(), 1);
 }
+
+#[test]
+fn logical_padding_margin_inset_border_and_inherit_resolve_by_direction() {
+    let start_border = Border {
+        width: 4.0,
+        color: Color::rgb(255, 0, 0),
+        style: BorderStyle::Solid,
+    };
+    let end_border = Border {
+        width: 1.0,
+        color: Color::rgb(0, 0, 255),
+        style: BorderStyle::Solid,
+    };
+    let style = Style::new()
+        .direction_inherit()
+        .padding_start(16.0)
+        .padding_end(4.0)
+        .margin_start(12.0)
+        .margin_end(2.0)
+        .inset_start(20.0)
+        .inset_end(6.0)
+        .border_start(start_border)
+        .border_end(end_border);
+
+    let ltr = to_taffy_style_with_direction(Some(&style), false, LayoutDirection::Ltr);
+    assert_eq!(ltr.direction, taffy::Direction::Ltr);
+    assert_eq!(ltr.padding.left, taffy::LengthPercentage::length(16.0));
+    assert_eq!(ltr.padding.right, taffy::LengthPercentage::length(4.0));
+    assert_eq!(ltr.margin.left, taffy::LengthPercentageAuto::length(12.0));
+    assert_eq!(ltr.margin.right, taffy::LengthPercentageAuto::length(2.0));
+    assert_eq!(ltr.inset.left, taffy::LengthPercentageAuto::length(20.0));
+    assert_eq!(ltr.inset.right, taffy::LengthPercentageAuto::length(6.0));
+    assert_eq!(ltr.border.left, taffy::LengthPercentage::length(4.0));
+    assert_eq!(ltr.border.right, taffy::LengthPercentage::length(1.0));
+
+    let rtl = to_taffy_style_with_direction(Some(&style), false, LayoutDirection::Rtl);
+    assert_eq!(rtl.direction, taffy::Direction::Rtl);
+    assert_eq!(rtl.padding.right, taffy::LengthPercentage::length(16.0));
+    assert_eq!(rtl.padding.left, taffy::LengthPercentage::length(4.0));
+    assert_eq!(rtl.margin.right, taffy::LengthPercentageAuto::length(12.0));
+    assert_eq!(rtl.margin.left, taffy::LengthPercentageAuto::length(2.0));
+    assert_eq!(rtl.inset.right, taffy::LengthPercentageAuto::length(20.0));
+    assert_eq!(rtl.inset.left, taffy::LengthPercentageAuto::length(6.0));
+    assert_eq!(rtl.border.right, taffy::LengthPercentage::length(4.0));
+    assert_eq!(rtl.border.left, taffy::LengthPercentage::length(1.0));
+
+    // Explicit physical insets remain unmirrored even under RTL (e.g. code gutters).
+    let physical_only = Style {
+        padding: Some(Insets::new(0.0, 4.0, 0.0, 24.0)),
+        ..Style::empty()
+    };
+    let rtl_phys = to_taffy_style_with_direction(Some(&physical_only), false, LayoutDirection::Rtl);
+    assert_eq!(rtl_phys.padding.left, taffy::LengthPercentage::length(24.0));
+    assert_eq!(rtl_phys.padding.right, taffy::LengthPercentage::length(4.0));
+}

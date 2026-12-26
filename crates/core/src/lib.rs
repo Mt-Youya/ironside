@@ -7,6 +7,8 @@ pub mod component;
 pub mod geometry;
 pub mod i18n;
 pub mod native_control;
+pub mod native_island;
+pub mod os_capabilities;
 pub mod render;
 pub mod rich_text;
 pub mod scene;

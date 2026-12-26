@@ -385,3 +385,79 @@ fn copy_from_reuses_buffer_storage_and_syncs_dimensions() {
     assert_eq!(dst.height(), 1);
     assert_eq!(dst.cells.capacity(), cap_before);
 }
+
+#[test]
+fn terminal_layout_engine_handles_cjk_zwj_flags_bidi_wrap_and_vertical_visual_x() {
+    use ironside_core::geometry::{Point, Size};
+    use ironside_core::text::{ParagraphSpec, TextLayoutAffinity, TextLayoutEngine, WrapMode};
+
+    use crate::{TerminalTextMeasurer, measurer::TerminalTextLayoutEngine};
+
+    let engine = TerminalTextLayoutEngine::new();
+    // "A买👨‍👩‍👧‍👦🇺🇸B": A(0..1), 买(1..3), family(3..5), flag(5..7), B(7..8)
+    let text = "A买👨‍👩‍👧‍👦🇺🇸B";
+    let layout = engine.layout_paragraph(&ParagraphSpec::plain(text, 1.0));
+    assert_eq!(layout.size(), Size::new(8.0, 1.0));
+
+    let emoji_start = text.find("👨‍👩‍👧‍👦").unwrap();
+    let emoji_end = emoji_start + "👨‍👩‍👧‍👦".len();
+    assert_eq!(
+        layout
+            .caret_rect(emoji_start, TextLayoutAffinity::Downstream)
+            .rect
+            .x,
+        3.0
+    );
+    assert_eq!(
+        layout
+            .caret_rect(emoji_end, TextLayoutAffinity::Downstream)
+            .rect
+            .x,
+        5.0
+    );
+    assert_eq!(
+        layout.hit_test_point(Point::new(3.3, 0.5)).byte_offset,
+        emoji_start
+    );
+    assert_eq!(
+        layout.hit_test_point(Point::new(4.7, 0.5)).byte_offset,
+        emoji_end
+    );
+
+    // Constrained column wrapping preserves grapheme integrity and soft-wrap affinity.
+    let wrapped = engine.layout_paragraph(
+        &ParagraphSpec::plain("买牛奶", 1.0)
+            .max_width(Some(5.0))
+            .wrap(WrapMode::WordOrGlyph),
+    );
+    assert_eq!(wrapped.lines().len(), 2);
+    assert_eq!(wrapped.size(), Size::new(4.0, 2.0));
+    let split = wrapped.lines()[1].byte_start;
+    assert_eq!(
+        wrapped
+            .caret_rect(split, TextLayoutAffinity::Upstream)
+            .line_index,
+        0
+    );
+    assert_eq!(
+        wrapped
+            .caret_rect(split, TextLayoutAffinity::Downstream)
+            .line_index,
+        1
+    );
+
+    // Vertical arrow across wide CJK line ("买牛奶" = 6 cols) down to narrow ("abcdef" = 6 cols).
+    let multi = engine.layout_paragraph(&ParagraphSpec::plain("买牛奶\nabcdef", 1.0));
+    let after_two_cjk = "买牛".len(); // visual col 4.0
+    let c0 = multi.caret_rect(after_two_cjk, TextLayoutAffinity::Downstream);
+    assert_eq!(c0.rect.x, 4.0);
+    let moved = multi.move_vertically(after_two_cjk, c0.rect.x, 1);
+    assert_eq!(moved, "买牛奶\n".len() + 4);
+
+    // BiDi multi-segment selection through TerminalTextMeasurer's TextLayoutEngine impl.
+    let bidi = "Hello مرحبا 123";
+    let bidi_layout = TerminalTextMeasurer.layout_paragraph(&ParagraphSpec::plain(bidi, 1.0));
+    let ar = bidi.find("مرحبا").unwrap();
+    let rects = bidi_layout.selection_rects(2..(ar + "مرح".len()));
+    assert!(rects.len() >= 2);
+}

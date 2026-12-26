@@ -382,6 +382,7 @@ impl Style {
 
     pub fn text_align(mut self, align: TextAlign) -> Self {
         self.text_align = Some(align);
+        self.text_align_logical = None;
         self
     }
 

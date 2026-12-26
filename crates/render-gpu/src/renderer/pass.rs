@@ -87,14 +87,15 @@ pub(super) fn resolve_views<'a>(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BoundPipeline {
     Rects,
-    Glyphs,
+    GlyphMask,
+    GlyphColor,
     Images,
     YuvImages,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BoundGroup1 {
-    GlyphPage(usize),
+    GlyphPage(crate::text::AtlasPageRef),
     Image(ImageId),
     YuvImage(ImageId),
 }
@@ -214,10 +215,14 @@ pub(super) fn flush_pending(
                     glyph_range.clone(),
                     text_state.bind_group_for_page(page),
                 ) {
-                    if cur_pipeline != Some(BoundPipeline::Glyphs) {
-                        pass.set_pipeline(text_state.pipeline());
+                    let target_pipe = match page.channel {
+                        crate::text::GlyphChannel::Mask => BoundPipeline::GlyphMask,
+                        crate::text::GlyphChannel::Color => BoundPipeline::GlyphColor,
+                    };
+                    if cur_pipeline != Some(target_pipe) {
+                        pass.set_pipeline(text_state.pipeline_for_channel(page.channel));
                         pass.set_vertex_buffer(0, buf.slice(range));
-                        cur_pipeline = Some(BoundPipeline::Glyphs);
+                        cur_pipeline = Some(target_pipe);
                         cur_group1 = None;
                     }
                     if cur_clip_slot != Some(clip_slot) {

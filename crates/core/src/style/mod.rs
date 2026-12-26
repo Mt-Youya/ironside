@@ -3,14 +3,17 @@
 mod builder;
 mod color;
 mod layout;
+mod logical;
 mod properties;
+mod visual;
 
-pub use crate::geometry::{Insets, Transform};
+pub use crate::geometry::{Insets, LogicalInsets, Transform};
 pub use color::Color;
 pub use layout::{
     FlexAlign, FlexDirection, FlexLayout, FlexWrap, GridLayout, GridTrack, GridTrackMax,
     LayoutDirection, LayoutMode, MarginAuto, Overflow, Position, StackAlign, StackLayout,
 };
+pub use logical::{LogicalBorderSides, LogicalTextAlign};
 pub use properties::{
     Border, BorderSides, BorderStyle, BoxShadow, CaretShape, CornerRadii, CursorShape, FontWeight,
     LinearGradient, RadialGradient, StateStyle, Style, StyleTransition, TextModifiers,
@@ -32,6 +35,7 @@ mod tests {
             direction: Some(LayoutDirection::Ltr),
             position: None,
             inset: None,
+            inset_logical: None,
             width: Some(100.0),
             height: Some(40.0),
             width_percent: Some(50.0),
@@ -54,8 +58,10 @@ mod tests {
             grid_column_span: Some(2),
             grid_row_span: None,
             padding: Some(Insets::all(4.0)),
+            padding_logical: None,
             padding_percent: Some(Insets::all(5.0)),
             margin: Some(Insets::horizontal(8.0)),
+            margin_logical: None,
             margin_percent: None,
             margin_auto: Some(MarginAuto::horizontal()),
             overflow: Some(Overflow::Visible),
@@ -73,6 +79,7 @@ mod tests {
             letter_spacing: None,
             text_overflow: None,
             text_align: Some(TextAlign::Left),
+            text_align_logical: None,
             cursor: None,
             caret_shape: None,
             border: Some(Border {
@@ -81,6 +88,7 @@ mod tests {
                 style: BorderStyle::Solid,
             }),
             border_sides: None,
+            border_logical: None,
             corner_radius: Some(4.0),
             corner_radii: None,
             box_shadow: None,
@@ -89,6 +97,7 @@ mod tests {
             opacity: Some(1.0),
             opacity_group: None,
             transform: Some(Transform::translate(1.0, 2.0)),
+            auto_flip_rtl: None,
             transition: None,
             states: None,
         };
@@ -100,6 +109,7 @@ mod tests {
             direction: Some(LayoutDirection::Rtl),
             position: Some(Position::Absolute),
             inset: Some(Insets::new(Some(4.0), None, None, Some(8.0))),
+            inset_logical: None,
             width: None,
             height: Some(60.0),
             width_percent: None,
@@ -122,8 +132,10 @@ mod tests {
             grid_column_span: None,
             grid_row_span: Some(3),
             padding: None,
+            padding_logical: None,
             padding_percent: None,
             margin: Some(Insets::vertical(12.0)),
+            margin_logical: None,
             margin_percent: Some(Insets::horizontal(2.0)),
             margin_auto: None,
             overflow: Some(Overflow::Clip),
@@ -144,10 +156,12 @@ mod tests {
             letter_spacing: Some(0.5),
             text_overflow: Some(TextOverflow::Ellipsis),
             text_align: Some(TextAlign::Center),
+            text_align_logical: None,
             cursor: Some(CursorShape::Pointer),
             caret_shape: Some(CaretShape::Bar),
             border: None,
             border_sides: None,
+            border_logical: None,
             corner_radius: Some(8.0),
             corner_radii: None,
             box_shadow: None,
@@ -162,6 +176,7 @@ mod tests {
             opacity: Some(0.5),
             opacity_group: Some(true),
             transform: Some(Transform::rotate(0.5)),
+            auto_flip_rtl: Some(true),
             transition: Some(StyleTransition::new(180, TransitionEasing::EaseOut)),
             states: None,
         };
@@ -283,5 +298,81 @@ mod tests {
         };
         assert_eq!(s.effective_overflow_x(), Overflow::Visible);
         assert_eq!(s.effective_overflow_y(), Overflow::Auto);
+        assert_eq!(
+            LayoutDirection::Inherit.resolve(LayoutDirection::Rtl),
+            LayoutDirection::Rtl
+        );
+        assert_eq!(
+            LayoutDirection::Inherit.resolve(LayoutDirection::Ltr),
+            LayoutDirection::Ltr
+        );
+        assert_eq!(
+            LayoutDirection::Ltr.resolve(LayoutDirection::Rtl),
+            LayoutDirection::Ltr
+        );
+    }
+
+    #[test]
+    fn test_logical_style_builders_merge_and_direction_resolution() {
+        let border_s = Border {
+            width: 3.0,
+            color: Color::rgb(10, 20, 30),
+            style: BorderStyle::Solid,
+        };
+        let border_e = Border {
+            width: 1.0,
+            color: Color::rgb(40, 50, 60),
+            style: BorderStyle::Solid,
+        };
+        let style = Style::new()
+            .direction_inherit()
+            .padding_start(16.0)
+            .padding_end(4.0)
+            .margin_start(12.0)
+            .margin_end(2.0)
+            .inset_start(20.0)
+            .inset_end(6.0)
+            .border_start(border_s)
+            .border_end(border_e)
+            .text_align_start()
+            .auto_flip_rtl(true);
+
+        assert_eq!(style.direction, Some(LayoutDirection::Inherit));
+        assert_eq!(style.auto_flip_rtl, Some(true));
+        assert_eq!(
+            style.resolved_padding(LayoutDirection::Ltr),
+            Some(Insets::new(0.0, 4.0, 0.0, 16.0))
+        );
+        assert_eq!(
+            style.resolved_padding(LayoutDirection::Rtl),
+            Some(Insets::new(0.0, 16.0, 0.0, 4.0))
+        );
+        assert_eq!(
+            style.resolved_margin(LayoutDirection::Rtl),
+            Some(Insets::new(0.0, 12.0, 0.0, 2.0))
+        );
+        assert_eq!(
+            style.resolved_inset(LayoutDirection::Rtl),
+            Some(Insets::new(None, Some(20.0), None, Some(6.0)))
+        );
+        let bs_rtl = style.resolved_border_sides(LayoutDirection::Rtl).unwrap();
+        assert_eq!(bs_rtl.right, Some(border_s));
+        assert_eq!(bs_rtl.left, Some(border_e));
+        assert_eq!(
+            style.resolved_text_align(LayoutDirection::Ltr),
+            TextAlign::Left
+        );
+        assert_eq!(
+            style.resolved_text_align(LayoutDirection::Rtl),
+            TextAlign::Right
+        );
+
+        // Explicit physical override clears inherited logical padding cleanly.
+        let phys_override = style.merge(&Style::new().padding_all(10.0));
+        assert_eq!(
+            phys_override.resolved_padding(LayoutDirection::Rtl),
+            Some(Insets::all(10.0))
+        );
+        assert_eq!(phys_override.padding_logical, None);
     }
 }

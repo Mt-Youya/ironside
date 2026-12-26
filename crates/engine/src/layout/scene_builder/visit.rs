@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ironside_core::geometry::{Point, Rect, Transform};
 use ironside_core::scene::{Clip, DrawCall, RenderScene};
-use ironside_core::style::{Color, Style, TextOverflow, WidgetInteractionState};
+use ironside_core::style::{Color, LayoutDirection, Style, TextOverflow, WidgetInteractionState};
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
 
@@ -22,6 +22,7 @@ use super::scrollbars::emit_scrollbars_if_needed;
 struct LeafDraw<'w> {
     rect: Rect<f32>,
     style: Option<Cow<'w, Style>>,
+    direction: LayoutDirection,
     opacity: f32,
     transform: Transform,
 }
@@ -115,9 +116,17 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
         if let Some(geom) = self.layout.geometry(widget.id()) {
             let resolved = self.effective_style(widget);
             let style = resolved.as_deref();
+            let direction = self.layout.resolved_direction(widget.id());
             self.opacity = self.effective_opacity(style);
             self.transform = self.effective_transform(style);
-            emit_rect_if_visible(self.scene, geom.rect, style, self.opacity, self.transform);
+            emit_rect_if_visible(
+                self.scene,
+                geom.rect,
+                style,
+                direction,
+                self.opacity,
+                self.transform,
+            );
             record_caret_if_present(self.scene, geom.rect, style, &self.clip_stack);
         }
         self.visit_children(widget);
@@ -139,7 +148,47 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 let rect = self.shifted_rect(geom.rect);
                 let resolved = self.effective_style(widget);
                 let style = resolved.as_deref();
-                let plan = plan_container_layer(self.opacity, style, widget.children().len());
+                let direction = self.layout.resolved_direction(widget.id());
+                let mut plan = plan_container_layer(self.opacity, style, widget.children().len());
+                let a11y_prefs = self
+                    .runtime
+                    .map(Runtime::accessibility_preferences)
+                    .unwrap_or_default();
+                let mut adjusted_style: Option<Style> = None;
+                if a11y_prefs.should_disable_blur() && plan.backdrop_blur > 0.0 {
+                    plan.backdrop_blur = 0.0;
+                    plan.push_layer = plan.layer_opacity < 1.0 - 1e-4;
+                    if let Some(s) = style {
+                        let mut solid = s.clone();
+                        solid.backdrop_blur = None;
+                        if let Some(bg) = solid.background_color
+                            && bg.a > 0
+                            && bg.a < 255
+                        {
+                            solid.background_color = Some(Color::rgba(bg.r, bg.g, bg.b, 255));
+                        }
+                        adjusted_style = Some(solid);
+                    }
+                }
+                if a11y_prefs.is_high_contrast_active() && (self.state_for)(widget.id()).focused {
+                    let mut hc = adjusted_style
+                        .take()
+                        .or_else(|| style.cloned())
+                        .unwrap_or_else(Style::empty);
+                    let min_ring = a11y_prefs.focus_ring_width();
+                    let border_color = hc
+                        .border
+                        .map(|b| b.color)
+                        .unwrap_or(Color::rgb(255, 230, 0));
+                    let width = hc.border.map_or(min_ring, |b| b.width.max(min_ring));
+                    hc.border = Some(ironside_core::style::Border {
+                        width,
+                        color: border_color,
+                        style: ironside_core::style::BorderStyle::Solid,
+                    });
+                    adjusted_style = Some(hc);
+                }
+                let style = adjusted_style.as_ref().or(style);
                 let next_transform = self.effective_transform(style);
                 if plan.push_layer {
                     let layer_idx = self.scene.add_draw_call(DrawCall::PushLayer {
@@ -153,7 +202,14 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     }
                     self.scene.set_draw_transform(layer_idx, next_transform);
                 }
-                emit_rect_if_visible(self.scene, rect, style, plan.inner_opacity, next_transform);
+                emit_rect_if_visible(
+                    self.scene,
+                    rect,
+                    style,
+                    direction,
+                    plan.inner_opacity,
+                    next_transform,
+                );
                 record_caret_if_present(self.scene, rect, style, &self.clip_stack);
 
                 let prev_opacity = self.opacity;
@@ -201,6 +257,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                             overflow_y,
                             (self.scroll_for)(widget.id()),
                             self.is_cell_grid,
+                            direction.is_rtl(),
                         );
                     }
                 } else {
@@ -223,6 +280,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                         spans,
                         leaf.rect,
                         style,
+                        leaf.direction,
                         self.measurer,
                         self.is_cell_grid,
                         leaf.opacity,
@@ -238,12 +296,16 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 record_caret_if_present(self.scene, leaf.rect, style, &self.clip_stack);
                 if !text.is_empty() && leaf.opacity > 0.0 {
                     let color = style.and_then(|s| s.color).unwrap_or(Color::black());
-                    let font_size = sanitize_font_size(style);
+                    let font_scale = self
+                        .runtime
+                        .map(|rt| rt.accessibility_preferences().clamped_font_scale())
+                        .unwrap_or(1.0);
+                    let font_size = sanitize_font_size(style) * font_scale;
                     let modifiers = resolve_text_modifiers(style);
-                    let padding = style.and_then(|s| s.padding);
+                    let padding = style.and_then(|s| s.resolved_padding(leaf.direction));
                     let inner_w =
                         (leaf.rect.width - padding.map_or(0.0, |p| p.left + p.right)).max(0.0);
-                    let text_style = resolve_scene_text_style(style, Some(inner_w));
+                    let text_style = resolve_scene_text_style(style, Some(inner_w), leaf.direction);
                     let rendered_text =
                         if style.and_then(|s| s.text_overflow) == Some(TextOverflow::Ellipsis) {
                             let spacing = style.and_then(|s| s.letter_spacing).unwrap_or(0.0);
@@ -251,8 +313,13 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                         } else {
                             text.clone()
                         };
-                    let align_offset_x =
-                        text_align_offset_x(&rendered_text, inner_w, style, self.measurer);
+                    let align_offset_x = text_align_offset_x(
+                        &rendered_text,
+                        inner_w,
+                        style,
+                        leaf.direction,
+                        self.measurer,
+                    );
                     let position = Point::new(
                         leaf.rect.x + padding.map_or(0.0, |p| p.left) + align_offset_x,
                         leaf.rect.y + padding.map_or(0.0, |p| p.top),
@@ -294,17 +361,26 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 if let Some(leaf) = self.prepare_leaf(widget)
                     && leaf.opacity > 0.0
                 {
-                    let current_color = leaf
-                        .style
-                        .as_deref()
-                        .and_then(|s| s.color)
-                        .unwrap_or(Color::black());
+                    let style = leaf.style.as_deref();
+                    let current_color = style.and_then(|s| s.color).unwrap_or(Color::black());
                     let idx = self.scene.add_draw_call(DrawCall::VectorGraphic {
                         rect: leaf.rect,
                         data: Arc::clone(data),
                         current_color,
                     });
-                    self.apply_leaf_draw(idx, &leaf);
+                    let should_flip = leaf.direction.is_rtl()
+                        && style.and_then(|s| s.auto_flip_rtl) == Some(true);
+                    if should_flip {
+                        self.scene.set_auto_flip_rtl(idx, true);
+                        let mirrored = compose_transforms(
+                            leaf.transform,
+                            Transform::flip_horizontal_in_rect(leaf.rect),
+                        );
+                        self.scene.set_opacity(idx, leaf.opacity);
+                        self.scene.set_draw_transform(idx, mirrored);
+                    } else {
+                        self.apply_leaf_draw(idx, &leaf);
+                    }
                 }
             }
         }
@@ -320,12 +396,14 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
         let rect = self.shifted_rect(geom.rect);
         let style = self.effective_style(widget);
         let style_ref = style.as_deref();
+        let direction = self.layout.resolved_direction(widget.id());
         let opacity = self.effective_opacity(style_ref);
         let transform = self.effective_transform(style_ref);
-        emit_rect_if_visible(self.scene, rect, style_ref, opacity, transform);
+        emit_rect_if_visible(self.scene, rect, style_ref, direction, opacity, transform);
         Some(LeafDraw {
             rect,
             style,
+            direction,
             opacity,
             transform,
         })

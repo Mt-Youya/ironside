@@ -228,6 +228,35 @@ impl<T> Signal<T> {
     pub fn subscribe(&self, f: impl Fn() + 'static) -> Subscription {
         self.inner.subscribe(f)
     }
+
+    /// Returns a `'static` event callback mutating this signal in place without manual cloning.
+    pub fn updater(&self, f: impl Fn(&mut T) + 'static) -> impl Fn() + 'static
+    where
+        T: 'static,
+    {
+        let sig = self.clone();
+        move || {
+            sig.update(|v| f(v));
+        }
+    }
+
+    /// Returns a `'static` event callback setting this signal to `value`.
+    pub fn setter(&self, value: T) -> impl Fn() + 'static
+    where
+        T: Clone + 'static,
+    {
+        let sig = self.clone();
+        move || {
+            sig.set(value.clone());
+        }
+    }
+}
+
+impl Signal<bool> {
+    /// Returns a `'static` event callback toggling this boolean signal.
+    pub fn toggler(&self) -> impl Fn() + 'static {
+        self.updater(|v| *v = !*v)
+    }
 }
 
 pub struct ReadSignal<T> {

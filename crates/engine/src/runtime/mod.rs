@@ -46,8 +46,12 @@ pub use ironside_core::component::{
 pub use ironside_core::style::WidgetInteractionState;
 pub use keymap::{EditCommand, Keymap, MemoryClipboard};
 pub use motion::{
-    AnimatedReorderState, CoverflowCardPose, CoverflowCarouselState, Easing, SheetTransitionState,
-    SpringConfig, SpringState, TransitionSpec, lerp_color, lerp_f32,
+    AdaptiveFramePacer, AnimatedReorderState, AnimationClock, AnimationEngine, AnimationLayer,
+    CoverflowCardPose, CoverflowCarouselState, DEFAULT_REDUCED_MOTION_CROSSFADE,
+    DisplayRefreshRate, Easing, Interpolate, Keyframe, KeyframeTrack, MotionDirtyState,
+    MotionEngine, MotionLayer, ReducedMotionPolicy, SheetTransitionState, SpringConfig,
+    SpringState, StaggerDirection, StaggerOrder, StaggerSchedule, StaggerSequence, TransitionSpec,
+    animation_layer_for_property, is_compositor_property, lerp_color, lerp_f32, lerp_transform,
 };
 pub use overlay::{OverlayEntry, TooltipDelay};
 pub use scroll::ScrollOffset;

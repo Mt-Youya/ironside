@@ -1,21 +1,28 @@
-use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
 
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Wrap};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style as FontStyle, Wrap};
 use ironside_core::geometry::Size;
 use ironside_core::style::{Style, TextModifiers};
+use ironside_core::text::{
+    FallbackTextLayoutEngine, ParagraphLayout, ParagraphSpec, TextLayoutEngine,
+};
 use ironside_engine::layout::{MonospaceTextMeasurer, TextMeasurer};
 
+use super::layout::CosmicTextLayoutEngine;
 use super::registry::SharedFontRegistry;
-use super::{LINE_HEIGHT_RATIO, build_cosmic_attrs, sanitize_font_size};
+use super::shaping_cache::{resolve_cosmic_weight, resolve_font_family_chain};
+use super::{LINE_HEIGHT_RATIO, sanitize_font_size};
 
-/// Desktop/Web text measurer backed by `cosmic-text` and synchronized with [`SharedFontRegistry`].
+/// Desktop/Web text measurer and glyph-accurate [`TextLayoutEngine`] backed by `cosmic-text`
+/// and synchronized with [`SharedFontRegistry`].
 ///
 /// Loads OS fonts by default on native targets, accepts extra font data synchronously or
 /// asynchronously via [`SharedFontRegistry::register_font_bytes`], and falls back to deterministic
-/// monospace metrics when no fonts are registered yet.
+/// metrics when no fonts are registered yet.
 pub struct CosmicTextMeasurer {
     registry: SharedFontRegistry,
-    state: RefCell<MeasurerState>,
+    state: Mutex<MeasurerState>,
+    layout_engine: CosmicTextLayoutEngine,
 }
 
 struct MeasurerState {
@@ -33,18 +40,25 @@ impl CosmicTextMeasurer {
         let mut font_system = super::registry::create_font_system();
         let mut synced_chunks = 0;
         registry.sync_into(&mut font_system, &mut synced_chunks);
+        let layout_engine = CosmicTextLayoutEngine::with_registry(registry.clone());
         Self {
             registry,
-            state: RefCell::new(MeasurerState {
+            state: Mutex::new(MeasurerState {
                 font_system,
                 synced_chunks,
             }),
+            layout_engine,
         }
     }
 
     /// Returns a handle to the underlying shared font registry.
     pub fn font_registry(&self) -> SharedFontRegistry {
         self.registry.clone()
+    }
+
+    /// Returns `(hits, misses)` for the internal LRU paragraph layout cache.
+    pub fn paragraph_cache_stats(&self) -> (u64, u64) {
+        self.layout_engine.cache_stats()
     }
 
     /// Registers additional in-memory TTF/OTF font bytes into the shared registry.
@@ -63,7 +77,10 @@ impl CosmicTextMeasurer {
 
     pub fn font_face_count(&self) -> usize {
         self.sync_registry();
-        self.state.borrow().font_system.db().len()
+        self.state
+            .lock()
+            .map(|g| g.font_system.db().len())
+            .unwrap_or(0)
     }
 
     /// Computes wrapped line count and maximum logical line width using the exact same logical
@@ -78,9 +95,13 @@ impl CosmicTextMeasurer {
             return (0, 0.0);
         }
         self.sync_registry();
-        let mut guard = self.state.borrow_mut();
+        let Ok(mut guard) = self.state.lock() else {
+            return (0, 0.0);
+        };
         if guard.font_system.db().is_empty() {
-            return (1, text.chars().count() as f32 * font_size * 0.6);
+            let layout = FallbackTextLayoutEngine::new()
+                .layout_paragraph(&ParagraphSpec::plain(text, font_size).max_width(max_width));
+            return (layout.lines().len(), layout.size().width);
         }
         let fs = sanitize_font_size(Some(font_size));
         let lh = (fs * LINE_HEIGHT_RATIO).ceil();
@@ -114,7 +135,9 @@ impl CosmicTextMeasurer {
     }
 
     fn sync_registry(&self) {
-        let mut guard = self.state.borrow_mut();
+        let Ok(mut guard) = self.state.lock() else {
+            return;
+        };
         let MeasurerState {
             font_system,
             synced_chunks,
@@ -129,6 +152,16 @@ impl Default for CosmicTextMeasurer {
     }
 }
 
+impl TextLayoutEngine for CosmicTextMeasurer {
+    fn metrics_fingerprint(&self) -> Option<u64> {
+        self.layout_engine.metrics_fingerprint()
+    }
+
+    fn layout_paragraph(&self, spec: &ParagraphSpec) -> Arc<ParagraphLayout> {
+        self.layout_engine.layout_paragraph(spec)
+    }
+}
+
 impl TextMeasurer for CosmicTextMeasurer {
     fn metrics_fingerprint(&self) -> Option<u64> {
         Some(self.registry.fingerprint())
@@ -140,7 +173,9 @@ impl TextMeasurer for CosmicTextMeasurer {
         }
 
         self.sync_registry();
-        let mut guard = self.state.borrow_mut();
+        let Ok(mut guard) = self.state.lock() else {
+            return MonospaceTextMeasurer::new().measure(text, style, max_width);
+        };
         if guard.font_system.db().is_empty() {
             return MonospaceTextMeasurer::new().measure(text, style, max_width);
         }
@@ -164,13 +199,24 @@ impl TextMeasurer for CosmicTextMeasurer {
             },
         );
         buffer.set_size(&mut guard.font_system, wrap_width, None);
-        let mut mods = style
+        let mods = style
             .and_then(|s| s.text_modifiers)
             .unwrap_or(TextModifiers::NONE);
-        if let Some(weight) = style.and_then(|s| s.font_weight) {
-            mods = mods.union(TextModifiers::from_font_weight(weight));
-        }
-        let attrs = build_cosmic_attrs(style.and_then(|s| s.font_family.as_deref()), mods);
+        let family = resolve_font_family_chain(
+            guard.font_system.db(),
+            style.and_then(|s| s.font_family.as_deref()),
+        );
+        let weight = resolve_cosmic_weight(style.and_then(|s| s.font_weight), mods);
+        let font_style = if mods.italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        };
+        let attrs = Attrs::new().family(family).weight(weight).style(font_style);
+        let letter_spacing = style
+            .and_then(|s| s.letter_spacing)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0);
         buffer.set_text(
             &mut guard.font_system,
             text,
@@ -183,7 +229,8 @@ impl TextMeasurer for CosmicTextMeasurer {
         let mut max_line_width: f32 = 0.0;
         let mut total_lines: usize = 0;
         for run in buffer.layout_runs() {
-            max_line_width = max_line_width.max(run.line_w);
+            let extra_spacing = letter_spacing * run.glyphs.len().saturating_sub(1) as f32;
+            max_line_width = max_line_width.max((run.line_w + extra_spacing).max(0.0));
             total_lines += 1;
         }
 
@@ -191,6 +238,11 @@ impl TextMeasurer for CosmicTextMeasurer {
             return Size::new(0.0, line_height);
         }
 
-        Size::new(max_line_width.ceil(), (total_lines as f32) * line_height)
+        // Add 1pt safety slack so floating-point rounding between Taffy layout and GPU shaping
+        // never triggers spurious wrap on tight single-line labels.
+        Size::new(
+            max_line_width.ceil() + 1.0,
+            (total_lines as f32) * line_height,
+        )
     }
 }

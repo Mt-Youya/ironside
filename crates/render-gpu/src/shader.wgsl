@@ -279,8 +279,9 @@ fn fs_rect(in: RectVertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(color.rgb, final_alpha);
 }
 
-// Bound as Rgba8UnormSrgb on sRGB targets (or Rgba8Unorm fallback); grayscale masks store white RGB
-// with coverage in .a, color emojis store RGBA.
+// Dual-channel glyph atlas (ADR-0036 §2):
+// - Monochrome mask pages use `R8Unorm` (coverage in `.r`, tinted by `in.color.rgb`).
+// - Full-color emoji/symbol pages use `Rgba8Unorm(Srgb)` (native colors in `.rgb`, never tinted).
 @group(1) @binding(0)
 var glyph_atlas_tex: texture_2d<f32>;
 
@@ -288,10 +289,10 @@ var glyph_atlas_tex: texture_2d<f32>;
 var glyph_atlas_sampler: sampler;
 
 struct GlyphInstance {
-    @location(0) rect: vec4<f32>,     // physical pixels: x, y, width, height
-    @location(1) uv: vec4<f32>,       // normalized atlas UVs: u0, v0, u1, v1
+    @location(0) rect: vec4<f32>,   // physical pixels: x, y, width, height
+    @location(1) uv: vec4<f32>,     // normalized atlas UVs: u0, v0, u1, v1
     @location(2) color: vec4<f32>,
-    @location(3) viewport: vec2<f32>,
+    @location(3) params: vec4<f32>, // viewport_w, viewport_h, reserved, reserved
 }
 
 struct GlyphVertexOutput {
@@ -309,14 +310,28 @@ fn vs_glyph(
     let px = inst.rect.xy + unit * inst.rect.zw;
 
     var out: GlyphVertexOutput;
-    out.clip_position = px_to_ndc(px, inst.viewport);
+    out.clip_position = px_to_ndc(px, inst.params.xy);
     out.uv = mix(inst.uv.xy, inst.uv.zw, unit);
     out.color = inst.color;
     return out;
 }
 
 @fragment
-fn fs_glyph(in: GlyphVertexOutput) -> @location(0) vec4<f32> {
+fn fs_glyph_mask(in: GlyphVertexOutput) -> @location(0) vec4<f32> {
+    let clip_a = evaluate_rounded_clips(in.clip_position.xy);
+    if clip_a <= 0.0 {
+        discard;
+    }
+    let sample = textureSample(glyph_atlas_tex, glyph_atlas_sampler, in.uv);
+    let alpha = sample.r * in.color.a * clip_a;
+    if alpha <= 0.0 {
+        discard;
+    }
+    return vec4<f32>(in.color.rgb, alpha);
+}
+
+@fragment
+fn fs_glyph_color(in: GlyphVertexOutput) -> @location(0) vec4<f32> {
     let clip_a = evaluate_rounded_clips(in.clip_position.xy);
     if clip_a <= 0.0 {
         discard;
@@ -326,7 +341,7 @@ fn fs_glyph(in: GlyphVertexOutput) -> @location(0) vec4<f32> {
     if alpha <= 0.0 {
         discard;
     }
-    return vec4<f32>(sample.rgb * in.color.rgb, alpha);
+    return vec4<f32>(sample.rgb, alpha);
 }
 
 @group(1) @binding(0)

@@ -10,6 +10,8 @@ mod cell;
 mod color;
 mod host;
 mod measurer;
+#[cfg(test)]
+mod measurer_tests;
 mod renderer;
 
 pub use cell::{Cell, CellBuffer, CellPatch, CellRect};
@@ -23,5 +25,5 @@ pub use host::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::{TerminalHost, map_crossterm_event};
-pub use measurer::TerminalTextMeasurer;
+pub use measurer::{TerminalTextLayoutEngine, TerminalTextMeasurer};
 pub use renderer::{TerminalCursor, TerminalRenderer};

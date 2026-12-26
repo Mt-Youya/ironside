@@ -4,6 +4,16 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use ironside_core::component::{GestureKind, SwipeDirection};
+use ironside_core::style::LayoutDirection;
+
+/// Returns `true` when `swipe` moves in the logical "back" direction for `direction`
+/// (`SwipeDirection::Right` in LTR, `SwipeDirection::Left` in RTL).
+pub const fn is_back_swipe_direction(swipe: SwipeDirection, direction: LayoutDirection) -> bool {
+    match direction {
+        LayoutDirection::Rtl => matches!(swipe, SwipeDirection::Left),
+        LayoutDirection::Ltr | LayoutDirection::Inherit => matches!(swipe, SwipeDirection::Right),
+    }
+}
 
 const LONG_PRESS_DURATION: Duration = Duration::from_millis(500);
 const LONG_PRESS_SLOP_PX: f32 = 10.0;

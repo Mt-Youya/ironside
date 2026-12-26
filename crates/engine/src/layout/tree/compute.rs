@@ -217,6 +217,14 @@ impl LayoutTree {
 
         let overlay_roots = self.overlay_roots.clone();
         for overlay in overlay_roots {
+            let inherited_dir = overlay
+                .parent_id
+                .or(self.root)
+                .map(|pid| self.resolved_direction(pid))
+                .unwrap_or_default();
+            self.sync_overlay_direction(overlay.widget_id, inherited_dir);
+            let overlay_is_rtl = self.resolved_direction(overlay.widget_id).is_rtl();
+
             let Some(overlay_taffy) = self.nodes.get(&overlay.widget_id).map(|e| e.taffy_node)
             else {
                 continue;
@@ -308,13 +316,17 @@ impl LayoutTree {
                             (PlacementSide::Right, _) => {
                                 (vp_rect.x + vp_rect.width - w - pad).max(vp_rect.x)
                             }
-                            (_, PlacementAlign::Start) => vp_rect.x + pad,
+                            (_, PlacementAlign::Start) if !overlay_is_rtl => vp_rect.x + pad,
+                            (_, PlacementAlign::Start) => {
+                                (vp_rect.x + vp_rect.width - w - pad).max(vp_rect.x)
+                            }
                             (_, PlacementAlign::Center) => {
                                 vp_rect.x + ((vp_rect.width - w) * 0.5).max(0.0)
                             }
-                            (_, PlacementAlign::End) => {
+                            (_, PlacementAlign::End) if !overlay_is_rtl => {
                                 (vp_rect.x + vp_rect.width - w - pad).max(vp_rect.x)
                             }
+                            (_, PlacementAlign::End) => vp_rect.x + pad,
                         };
                         let y = match (overlay.spec.placement.side, overlay.spec.placement.align) {
                             (PlacementSide::Top, _) => vp_rect.y + pad,
@@ -333,11 +345,22 @@ impl LayoutTree {
                     }
                 }
                 OverlayAnchor::Parent => {
+                    use ironside_core::component::{PlacementAlign, PlacementSide};
                     let anchor_rect = overlay
                         .parent_id
                         .and_then(|p| self.geometry(p).map(|g| g.rect))
                         .unwrap_or(vp_rect);
-                    let placed = place(anchor_rect, content_size, vp_rect, overlay.spec.placement);
+                    let mut placement = overlay.spec.placement;
+                    if overlay_is_rtl
+                        && matches!(placement.side, PlacementSide::Top | PlacementSide::Bottom)
+                    {
+                        placement.align = match placement.align {
+                            PlacementAlign::Start => PlacementAlign::End,
+                            PlacementAlign::End => PlacementAlign::Start,
+                            PlacementAlign::Center => PlacementAlign::Center,
+                        };
+                    }
+                    let placed = place(anchor_rect, content_size, vp_rect, placement);
                     Point::new(placed.x, placed.y)
                 }
                 OverlayAnchor::Point(pt) => {

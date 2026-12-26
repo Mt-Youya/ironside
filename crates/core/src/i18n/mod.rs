@@ -2,8 +2,13 @@
 //! pluralization, message catalogs, and multi-locale [`I18nBundle`] lookup with fallback chains
 //! and single-pass `{name}` interpolation.
 
+mod format;
+#[cfg(feature = "icu4x")]
+mod icu4x_format;
 mod plurals;
 
+#[cfg(test)]
+mod format_tests;
 #[cfg(test)]
 mod tests;
 
@@ -12,6 +17,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+pub use format::{
+    BuiltinLocaleFormatter, DateParts, DateTimeParts, ListStyle, LocaleFormatter, RelativeTimeUnit,
+};
+#[cfg(feature = "icu4x")]
+pub use icu4x_format::Icu4xLocaleFormatter;
 pub use plurals::{PluralCategory, PluralForms};
 
 /// Normalized BCP-47 locale identifier (e.g. `"en"`, `"zh-CN"`, `"zh-Hans-CN"`, `"ar-SA"`).

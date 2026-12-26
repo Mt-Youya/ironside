@@ -127,6 +127,54 @@ fn left_edge_horizontal_swipe_yields_to_os_back_gesture() {
 }
 
 #[test]
+fn rtl_edge_back_swipe_mirrors_from_left_to_right_edge() {
+    use ironside_core::component::SwipeDirection;
+    use ironside_core::style::LayoutDirection;
+
+    let participants = standard_participants();
+    let mut rtl_arena = GestureArena::default().with_layout_direction(LayoutDirection::Rtl);
+    assert_eq!(rtl_arena.back_swipe_edge(), ScreenEdge::Right);
+
+    // Right-edge swipe left triggers RTL OS back-swipe yield.
+    rtl_arena.on_pointer_down(1, (382.0, 400.0), 390.0, 0, &participants);
+    match rtl_arena.on_pointer_move(1, (356.0, 401.0), 16) {
+        ArenaOutcome::EdgeSwipeYielded { edge, canceled } => {
+            assert_eq!(edge, ScreenEdge::Right);
+            assert_eq!(canceled.len(), participants.len());
+        }
+        other => panic!("expected right-edge EdgeSwipeYielded in RTL, got {other:?}"),
+    }
+
+    // Left-edge swipe right does NOT trigger back-swipe in RTL; horizontal drag wins instead.
+    rtl_arena.reset();
+    rtl_arena.on_pointer_down(2, (8.0, 400.0), 390.0, 50, &participants);
+    assert!(matches!(
+        rtl_arena.on_pointer_move(2, (36.0, 401.0), 66),
+        ArenaOutcome::Winner {
+            kind: ArenaRecognizerKind::HorizontalDrag,
+            ..
+        }
+    ));
+
+    assert!(super::is_back_swipe_direction(
+        SwipeDirection::Right,
+        LayoutDirection::Ltr
+    ));
+    assert!(!super::is_back_swipe_direction(
+        SwipeDirection::Left,
+        LayoutDirection::Ltr
+    ));
+    assert!(super::is_back_swipe_direction(
+        SwipeDirection::Left,
+        LayoutDirection::Rtl
+    ));
+    assert!(!super::is_back_swipe_direction(
+        SwipeDirection::Right,
+        LayoutDirection::Rtl
+    ));
+}
+
+#[test]
 fn two_finger_pinch_preempts_single_finger_recognizers() {
     let mut arena = GestureArena::default();
     let participants = standard_participants();

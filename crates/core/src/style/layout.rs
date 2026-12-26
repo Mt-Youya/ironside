@@ -232,6 +232,8 @@ pub enum LayoutDirection {
     #[default]
     Ltr,
     Rtl,
+    /// Inherits the resolved layout direction from the nearest ancestor (defaulting to [`Self::Ltr`]).
+    Inherit,
 }
 
 impl LayoutDirection {
@@ -246,5 +248,25 @@ impl LayoutDirection {
 
     pub const fn is_rtl(self) -> bool {
         matches!(self, Self::Rtl)
+    }
+
+    pub const fn is_ltr(self) -> bool {
+        matches!(self, Self::Ltr)
+    }
+
+    pub const fn is_inherit(self) -> bool {
+        matches!(self, Self::Inherit)
+    }
+
+    /// Resolves [`Self::Inherit`] against an ancestor's resolved direction (defaulting to [`Self::Ltr`]).
+    pub const fn resolve(self, inherited: Self) -> Self {
+        match self {
+            Self::Ltr => Self::Ltr,
+            Self::Rtl => Self::Rtl,
+            Self::Inherit => match inherited {
+                Self::Rtl => Self::Rtl,
+                Self::Ltr | Self::Inherit => Self::Ltr,
+            },
+        }
     }
 }

@@ -42,6 +42,7 @@ pub struct Runtime {
     pub(super) overlay_stack: Vec<OverlayEntry>,
     pub(super) dirty_flags: RuntimeDirtyFlags,
     pub(super) deferred_timers: Rc<RefCell<DeferredTimerQueue>>,
+    pub(super) accessibility_prefs: ironside_core::a11y::AccessibilityPreferences,
 }
 
 impl Runtime {
@@ -67,7 +68,32 @@ impl Runtime {
             overlay_stack: Vec::new(),
             dirty_flags: RuntimeDirtyFlags::NONE,
             deferred_timers,
+            accessibility_prefs: ironside_core::a11y::AccessibilityPreferences::default(),
         }
+    }
+
+    /// Updates six-platform accessibility preferences (`font_scale`, `high_contrast`,
+    /// `forced_colors`, `reduced_motion`, `reduced_transparency`, `screen_reader_active`).
+    pub fn set_accessibility_preferences(
+        &mut self,
+        prefs: ironside_core::a11y::AccessibilityPreferences,
+    ) {
+        let prev = self.accessibility_prefs;
+        self.accessibility_prefs = prefs;
+        self.set_reduced_motion(prefs.reduced_motion);
+        if (prev.clamped_font_scale() - prefs.clamped_font_scale()).abs() > 1e-4 {
+            self.mark_dirty(RuntimeDirtyFlags::WIDGET_TREE);
+        }
+        if prev.reduced_transparency != prefs.reduced_transparency
+            || prev.high_contrast != prefs.high_contrast
+            || prev.forced_colors != prefs.forced_colors
+        {
+            self.mark_dirty(RuntimeDirtyFlags::WIDGET_TREE);
+        }
+    }
+
+    pub const fn accessibility_preferences(&self) -> ironside_core::a11y::AccessibilityPreferences {
+        self.accessibility_prefs
     }
 
     /// Mounts a root component, unmounting any existing tree first, and returns its `WidgetId`.

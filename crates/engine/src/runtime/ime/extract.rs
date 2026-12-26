@@ -1,21 +1,25 @@
-//! Subtree walker and rich-text selection rectangle measurement for [`super::ImeSnapshot`].
+//! Subtree walker and [`ShapedParagraph`]-backed caret/selection rectangle extraction for
+//! [`super::ImeSnapshot`] (ADR-0036).
+
+use std::ops::Range;
+use std::sync::Arc;
 
 use ironside_core::geometry::Rect;
 use ironside_core::rich_text::TextSpan;
 use ironside_core::semantic::SemanticRole;
-use ironside_core::style::{
-    CursorShape, FlexDirection, FontWeight, LayoutMode, Style, TextModifiers,
+use ironside_core::style::{CursorShape, FlexDirection, FontWeight, LayoutMode, Style};
+#[cfg(test)]
+use ironside_core::text::TextLayoutAffinity;
+use ironside_core::text::{
+    DEFAULT_LAYOUT_FONT_SIZE, DEFAULT_LINE_HEIGHT_RATIO, ParagraphSpec, ShapedParagraph,
 };
 use ironside_core::theme::ThemeTokens;
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{WidgetKind, WidgetTree};
 
-use crate::layout::{LayoutTree, TextMeasurer};
+use crate::layout::{LayoutTree, TextMeasurer, shape_paragraph_for_measurer};
 
 use super::super::Runtime;
-
-const DEFAULT_FONT_SIZE: f32 = 14.0;
-const DEFAULT_LINE_HEIGHT_RATIO: f32 = 1.4;
 
 pub(super) struct ImeCollector<'a> {
     runtime: &'a Runtime,
@@ -256,6 +260,75 @@ pub(super) fn translate_rect(rect: Rect<f32>, (dx, dy): (f32, f32)) -> Rect<f32>
     Rect::new(rect.x + dx, rect.y + dy, rect.width, rect.height)
 }
 
+fn content_box_metrics(rect: Rect<f32>, style: Option<&Style>) -> (f32, f32, Option<f32>) {
+    let padding = style.and_then(|s| s.padding);
+    let left_x = rect.x + padding.map_or(0.0, |p| p.left);
+    let top_y = rect.y + padding.map_or(0.0, |p| p.top);
+    let inner_w = (rect.width - padding.map_or(0.0, |p| p.left + p.right)).max(0.0);
+    let max_width = (inner_w > 0.0).then_some(inner_w + 0.5);
+    (left_x, top_y, max_width)
+}
+
+pub(super) fn shape_rich_text_paragraph(
+    spans: &[TextSpan],
+    style: Option<&Style>,
+    max_width: Option<f32>,
+    measurer: &dyn TextMeasurer,
+) -> Arc<ShapedParagraph> {
+    let base_font_size = style
+        .and_then(|s| s.font_size)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(DEFAULT_LAYOUT_FONT_SIZE);
+    let mut spec = ParagraphSpec::from_rich_spans(spans, base_font_size);
+    spec.line_height_ratio = DEFAULT_LINE_HEIGHT_RATIO;
+    spec.apply_style(style, max_width);
+    shape_paragraph_for_measurer(&spec, Some(measurer))
+}
+
+#[cfg(test)]
+pub(super) fn caret_rect_in_rich_text(
+    spans: &[TextSpan],
+    rect: Rect<f32>,
+    style: Option<&Style>,
+    byte_offset: usize,
+    affinity: TextLayoutAffinity,
+    measurer: &dyn TextMeasurer,
+) -> Rect<f32> {
+    let (left_x, top_y, max_width) = content_box_metrics(rect, style);
+    let paragraph = shape_rich_text_paragraph(spans, style, max_width, measurer);
+    let local = paragraph.caret_rect(byte_offset, affinity).rect;
+    Rect::new(
+        left_x + local.x,
+        top_y + local.y,
+        local.width.max(1.0),
+        local.height.max(1.0),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn selection_rects_in_rich_text(
+    spans: &[TextSpan],
+    rect: Rect<f32>,
+    style: Option<&Style>,
+    range: Range<usize>,
+    measurer: &dyn TextMeasurer,
+) -> Vec<Rect<f32>> {
+    let (left_x, top_y, max_width) = content_box_metrics(rect, style);
+    let paragraph = shape_rich_text_paragraph(spans, style, max_width, measurer);
+    paragraph
+        .selection_rects(range)
+        .into_iter()
+        .map(|seg| {
+            Rect::new(
+                left_x + seg.rect.x,
+                top_y + seg.rect.y,
+                seg.rect.width,
+                seg.rect.height,
+            )
+        })
+        .collect()
+}
+
 fn collect_rich_text_selection_rects(
     spans: &[TextSpan],
     rect: Rect<f32>,
@@ -263,116 +336,39 @@ fn collect_rich_text_selection_rects(
     measurer: &dyn TextMeasurer,
     out: &mut Vec<Rect<f32>>,
 ) {
-    if !spans
-        .iter()
-        .any(|s| s.style.background_color.is_some_and(|bg| bg.a > 0))
-    {
+    let mut selected_ranges: Vec<Range<usize>> = Vec::new();
+    let mut byte_pos = 0usize;
+    for span in spans {
+        let next = byte_pos + span.text.len();
+        if next > byte_pos && span.style.background_color.is_some_and(|bg| bg.a > 0) {
+            if let Some(last) = selected_ranges.last_mut()
+                && last.end == byte_pos
+            {
+                last.end = next;
+            } else {
+                selected_ranges.push(byte_pos..next);
+            }
+        }
+        byte_pos = next;
+    }
+    if selected_ranges.is_empty() {
         return;
     }
-    let base_font_size = style
-        .and_then(|s| s.font_size)
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(DEFAULT_FONT_SIZE);
-    let line_height_ratio = style
-        .and_then(|s| s.line_height)
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(DEFAULT_LINE_HEIGHT_RATIO);
-    let base_font_family = style.and_then(|s| s.font_family.clone());
-    let padding = style.and_then(|s| s.padding);
-    let left_x = rect.x + padding.map_or(0.0, |p| p.left);
-    let inner_w = (rect.width - padding.map_or(0.0, |p| p.left + p.right)).max(0.0);
-    let max_x = if inner_w > 0.0 {
-        left_x + inner_w
-    } else {
-        f32::INFINITY
-    };
 
-    let mut cursor_x = left_x;
-    let mut cursor_y = rect.y + padding.map_or(0.0, |p| p.top);
-    let mut line_h = (base_font_size * line_height_ratio).max(base_font_size);
-
-    for span in spans {
-        if span.text.is_empty() {
-            continue;
-        }
-        let font_size = span
-            .style
-            .font_size
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(base_font_size);
-        let span_style = Style {
-            font_size: Some(font_size),
-            font_family: if span.style.monospace {
-                Some("monospace".to_string())
-            } else {
-                base_font_family.clone()
-            },
-            text_modifiers: span.style.bold.then_some(TextModifiers::BOLD),
-            ..Style::default()
-        };
-        let selected = span.style.background_color.is_some_and(|bg| bg.a > 0);
-
-        for (seg_idx, raw_line) in span.text.split('\n').enumerate() {
-            if seg_idx > 0 {
-                cursor_x = left_x;
-                cursor_y += line_h;
-                line_h = (font_size * line_height_ratio).max(font_size);
-            }
-            if raw_line.is_empty() {
-                continue;
-            }
-            let mut rest = raw_line;
-            while !rest.is_empty() {
-                let measured = measurer.measure(rest, Some(&span_style), None);
-                let chunk_len = if cursor_x + measured.width <= max_x + 0.5 || !max_x.is_finite() {
-                    rest.len()
-                } else if cursor_x > left_x + 0.5 {
-                    cursor_x = left_x;
-                    cursor_y += line_h;
-                    continue;
-                } else {
-                    fit_prefix_bytes(rest, max_x - cursor_x, &span_style, measurer)
-                };
-                let chunk = &rest[..chunk_len];
-                let chunk_size = measurer.measure(chunk, Some(&span_style), None);
-                let h = chunk_size.height.max(font_size * line_height_ratio);
-                line_h = line_h.max(h);
-                if selected && chunk_size.width > 0.0 {
-                    out.push(Rect::new(cursor_x, cursor_y, chunk_size.width, h));
-                }
-                cursor_x += chunk_size.width;
-                rest = &rest[chunk_len..];
-                if !rest.is_empty() {
-                    cursor_x = left_x;
-                    cursor_y += line_h;
-                }
+    let (left_x, top_y, max_width) = content_box_metrics(rect, style);
+    let paragraph = shape_rich_text_paragraph(spans, style, max_width, measurer);
+    for range in selected_ranges {
+        for seg in paragraph.selection_rects(range) {
+            if seg.rect.width > 0.0 && seg.rect.height > 0.0 {
+                out.push(Rect::new(
+                    left_x + seg.rect.x,
+                    top_y + seg.rect.y,
+                    seg.rect.width,
+                    seg.rect.height,
+                ));
             }
         }
     }
-}
-
-fn fit_prefix_bytes(text: &str, avail_w: f32, style: &Style, measurer: &dyn TextMeasurer) -> usize {
-    let first_len = text.chars().next().map_or(0, char::len_utf8);
-    if avail_w <= 0.0 || text.len() <= first_len {
-        return first_len;
-    }
-    let mut bounds: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-    bounds.push(text.len());
-    let (mut lo, mut hi, mut best) = (1usize, bounds.len() - 1, first_len);
-    while lo <= hi {
-        let mid = lo + (hi - lo) / 2;
-        let end = bounds[mid];
-        if measurer.measure(&text[..end], Some(style), None).width <= avail_w {
-            best = end;
-            lo = mid + 1;
-        } else {
-            if mid <= 1 {
-                break;
-            }
-            hi = mid - 1;
-        }
-    }
-    best.max(first_len)
 }
 
 pub(super) fn merge_adjacent_line_rects(rects: &mut Vec<Rect<f32>>) {

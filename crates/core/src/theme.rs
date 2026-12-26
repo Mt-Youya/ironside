@@ -88,6 +88,94 @@ impl ThemeTokens {
         }
     }
 
+    /// Built-in high-contrast dark palette (WCAG AAA contrast & vivid focus rings, ADR-0040 §2).
+    pub const fn high_contrast_dark() -> Self {
+        Self {
+            surface_canvas: Color::rgb(0, 0, 0),
+            surface_panel: Color::rgb(10, 10, 10),
+            surface_control: Color::rgb(18, 18, 18),
+            surface_popup: Color::rgb(0, 0, 0),
+            text_primary: Color::rgb(255, 255, 255),
+            text_muted: Color::rgb(226, 232, 240),
+            text_title: Color::rgb(255, 255, 255),
+            text_on_accent: Color::rgb(0, 0, 0),
+            border_normal: Color::rgb(255, 255, 255),
+            border_focus: Color::rgb(255, 230, 0),
+            accent_primary: Color::rgb(56, 229, 255),
+            accent_hover: Color::rgb(125, 243, 255),
+            accent_active: Color::rgb(255, 230, 0),
+            status_success: Color::rgb(74, 255, 128),
+            status_warning: Color::rgb(255, 230, 0),
+            status_danger: Color::rgb(255, 102, 102),
+            disabled_bg: Color::rgb(64, 64, 64),
+        }
+    }
+
+    /// Built-in high-contrast light palette (WCAG AAA contrast & vivid focus rings, ADR-0040 §2).
+    pub const fn high_contrast_light() -> Self {
+        Self {
+            surface_canvas: Color::rgb(255, 255, 255),
+            surface_panel: Color::rgb(255, 255, 255),
+            surface_control: Color::rgb(245, 245, 245),
+            surface_popup: Color::rgb(255, 255, 255),
+            text_primary: Color::rgb(0, 0, 0),
+            text_muted: Color::rgb(24, 24, 27),
+            text_title: Color::rgb(0, 0, 0),
+            text_on_accent: Color::rgb(255, 255, 255),
+            border_normal: Color::rgb(0, 0, 0),
+            border_focus: Color::rgb(0, 0, 180),
+            accent_primary: Color::rgb(0, 0, 180),
+            accent_hover: Color::rgb(0, 0, 140),
+            accent_active: Color::rgb(0, 0, 100),
+            status_success: Color::rgb(0, 100, 0),
+            status_warning: Color::rgb(140, 80, 0),
+            status_danger: Color::rgb(180, 0, 0),
+            disabled_bg: Color::rgb(200, 200, 200),
+        }
+    }
+
+    /// Builds a palette directly from an OS `forced-colors` theme.
+    pub const fn from_forced_colors(fc: crate::a11y::ForcedColorPalette) -> Self {
+        Self {
+            surface_canvas: fc.canvas,
+            surface_panel: fc.canvas,
+            surface_control: fc.button_face,
+            surface_popup: fc.canvas,
+            text_primary: fc.text,
+            text_muted: fc.text,
+            text_title: fc.text,
+            text_on_accent: fc.highlight_text,
+            border_normal: fc.border,
+            border_focus: fc.highlight,
+            accent_primary: fc.highlight,
+            accent_hover: fc.link,
+            accent_active: fc.highlight,
+            status_success: fc.highlight,
+            status_warning: fc.link,
+            status_danger: fc.highlight,
+            disabled_bg: fc.button_face,
+        }
+    }
+
+    /// Applies host [`AccessibilityPreferences`] (forced-colors and high-contrast overrides).
+    pub const fn with_accessibility(
+        self,
+        prefs: crate::a11y::AccessibilityPreferences,
+        is_dark: bool,
+    ) -> Self {
+        if let Some(fc) = prefs.forced_colors {
+            Self::from_forced_colors(fc)
+        } else if prefs.high_contrast {
+            if is_dark {
+                Self::high_contrast_dark()
+            } else {
+                Self::high_contrast_light()
+            }
+        } else {
+            self
+        }
+    }
+
     /// Resolves the active palette for `mode` and host `system` scheme.
     pub const fn for_mode(mode: ThemeMode, system: SystemColorScheme) -> Self {
         ThemePalette::builtin().for_mode(mode, system)

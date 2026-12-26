@@ -1,8 +1,10 @@
-//! Text styling, metrics, and UTF-8/grapheme-aware editable text buffer.
+//! Text styling, metrics, glyph-accurate paragraph layout protocol, and UTF-8/grapheme-aware
+//! editable text buffer.
 
 mod bidi;
 mod boundaries;
 mod editor;
+mod layout;
 mod model;
 #[cfg(test)]
 mod tests;
@@ -13,7 +15,16 @@ pub use bidi::{
     TextDirection, VisualRun, base_direction, is_strong_ltr, is_strong_rtl, layout_bidi_line,
     logical_to_visual_x, selection_visual_spans, visual_x_to_logical,
 };
+pub use boundaries::{next_grapheme_boundary, prev_grapheme_boundary};
 pub use editor::TextEditor;
+pub use layout::{
+    Affinity, BaseDirection, CaretRect, DEFAULT_LAYOUT_FONT_SIZE, DEFAULT_LINE_HEIGHT_RATIO,
+    FallbackTextLayoutEngine, FixedCellTextLayoutEngine, GlyphClusterBox, GlyphRunBox,
+    HitTestResult, InlineBox, LineBox, LineMetrics, ParagraphAlign, ParagraphLayout, ParagraphSpan,
+    ParagraphSpec, RichSpanSpec, SelectionRect, ShapedParagraph, TextHitResult, TextLayoutAffinity,
+    TextLayoutEngine, TextLayoutProvider, WrapMode, active_text_layout_engine,
+    reset_active_text_layout_engine, set_active_text_layout_engine, with_scoped_text_layout_engine,
+};
 pub use model::{DEFAULT_UNDO_COALESCE_WINDOW_MS, TextEditorModel, TextLeaseConflict};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +50,7 @@ impl Default for TextStyle {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum TextAlign {
     #[default]
     Left,

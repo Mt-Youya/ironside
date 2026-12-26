@@ -10,10 +10,37 @@ pub(super) fn effective_direction(
     style: Option<&Style>,
     inherited: LayoutDirection,
 ) -> LayoutDirection {
-    style.and_then(|s| s.direction).unwrap_or(inherited)
+    style
+        .and_then(|s| s.direction)
+        .unwrap_or(LayoutDirection::Inherit)
+        .resolve(inherited)
 }
 
 impl LayoutTree {
+    /// Returns the resolved [`LayoutDirection`] (`Ltr` or `Rtl`) for `id`, resolving
+    /// [`LayoutDirection::Inherit`] / `None` from the nearest ancestor (defaulting to `Ltr`).
+    pub fn resolved_direction(&self, id: WidgetId) -> LayoutDirection {
+        let entry = self.nodes.get(&id).or_else(|| {
+            self.transparent_aliases
+                .get(&id)
+                .and_then(|alias| self.nodes.get(alias))
+        });
+        match entry {
+            Some(node) => effective_direction(node.style.as_ref(), node.inherited_direction),
+            None => LayoutDirection::Ltr,
+        }
+    }
+
+    /// Propagates the inherited [`LayoutDirection`] into an overlay root and its descendants.
+    pub(super) fn sync_overlay_direction(
+        &mut self,
+        overlay_id: WidgetId,
+        inherited: LayoutDirection,
+    ) {
+        let resolved_inherited = inherited.resolve(LayoutDirection::Ltr);
+        self.update_child_parent(overlay_id, None, false, resolved_inherited);
+    }
+
     pub(super) fn detach_children(&mut self, children: &[WidgetId]) {
         for &child_id in children {
             self.update_child_parent(child_id, None, false, LayoutDirection::Ltr);

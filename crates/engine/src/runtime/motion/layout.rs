@@ -1,14 +1,16 @@
-//! High-level 120Hz layout transitions: FLIP list reordering, Coverflow carousel poses,
-//! morphing pagination pills, and elastic bottom sheet transitions.
+//! High-level adaptive-refresh layout transitions: FLIP list reordering, Coverflow carousel poses,
+//! morphing pagination pills, and elastic bottom sheet transitions (ADR-0036).
 
 use std::collections::HashMap;
 
+use super::clock::NS_PER_MS;
 use super::spring::{SpringConfig, SpringState};
 
 /// Tracks smooth FLIP spring Y-positions for reordered list items keyed by stable `ItemKey`.
 #[derive(Debug, Default, Clone)]
 pub struct AnimatedReorderState {
     springs: HashMap<String, SpringState>,
+    reduced_motion: bool,
 }
 
 impl AnimatedReorderState {
@@ -16,15 +18,32 @@ impl AnimatedReorderState {
         Self::default()
     }
 
-    /// Reconciles each item's target Y coordinate, starting or retargeting springs smoothly while
-    /// preserving velocity when order changes mid-flight.
-    pub fn reconcile(&mut self, targets: &[(&str, f32)], now_ms: u64) {
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.reduced_motion = enabled;
+        if enabled {
+            for spring in self.springs.values_mut() {
+                spring.snap_ns(spring.target, 0);
+            }
+        }
+    }
+
+    pub const fn reduced_motion(&self) -> bool {
+        self.reduced_motion
+    }
+
+    /// Reconciles each item's target Y coordinate at monotonic `now_ns`, starting or retargeting
+    /// springs smoothly while preserving velocity (or snapping when `reduced_motion` is enabled).
+    pub fn reconcile_ns(&mut self, targets: &[(&str, f32)], now_ns: u64) {
         let mut active_keys = Vec::with_capacity(targets.len());
         for &(key, target_y) in targets {
             active_keys.push(key);
             if let Some(spring) = self.springs.get_mut(key) {
                 if (spring.target - target_y).abs() > 0.25 {
-                    spring.set_target(target_y, now_ms);
+                    spring.set_target_respecting_reduced_motion_ns(
+                        target_y,
+                        now_ns,
+                        self.reduced_motion,
+                    );
                 }
             } else {
                 self.springs.insert(
@@ -37,15 +56,25 @@ impl AnimatedReorderState {
             .retain(|k, _| active_keys.contains(&k.as_str()));
     }
 
-    /// Advances all active row springs to `now_ms`. Returns `true` if any row moved.
-    pub fn step(&mut self, now_ms: u64) -> bool {
+    /// Millisecond compatibility wrapper for [`Self::reconcile_ns`].
+    pub fn reconcile(&mut self, targets: &[(&str, f32)], now_ms: u64) {
+        self.reconcile_ns(targets, now_ms.saturating_mul(NS_PER_MS));
+    }
+
+    /// Advances all active row springs to `now_ns`. Returns `true` if any row moved.
+    pub fn step_ns(&mut self, now_ns: u64) -> bool {
         let mut any = false;
         for spring in self.springs.values_mut() {
-            if spring.step(now_ms) {
+            if spring.step_ns(now_ns) {
                 any = true;
             }
         }
         any
+    }
+
+    /// Advances all active row springs to `now_ms`. Returns `true` if any row moved.
+    pub fn step(&mut self, now_ms: u64) -> bool {
+        self.step_ns(now_ms.saturating_mul(NS_PER_MS))
     }
 
     pub fn visual_y(&self, key: &str) -> Option<f32> {
@@ -54,6 +83,13 @@ impl AnimatedReorderState {
 
     pub fn is_animating(&self) -> bool {
         self.springs.values().any(|s| !s.is_settled())
+    }
+
+    pub fn next_deadline_ns(&self, now_ns: u64, frame_interval_ns: u64) -> Option<u64> {
+        self.springs
+            .values()
+            .filter_map(|s| s.next_deadline_ns(now_ns, Some(frame_interval_ns)))
+            .min()
     }
 
     pub fn next_deadline_ms(&self, now_ms: u64) -> Option<u64> {
@@ -81,6 +117,7 @@ pub struct CoverflowCarouselState {
     item_count: usize,
     active_index: usize,
     position: SpringState,
+    reduced_motion: bool,
 }
 
 impl CoverflowCarouselState {
@@ -89,7 +126,19 @@ impl CoverflowCarouselState {
             item_count,
             active_index: 0,
             position: SpringState::settled(0.0, SpringConfig::bouncy()),
+            reduced_motion: false,
         }
+    }
+
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.reduced_motion = enabled;
+        if enabled {
+            self.position.snap_ns(self.active_index as f32, 0);
+        }
+    }
+
+    pub const fn reduced_motion(&self) -> bool {
+        self.reduced_motion
     }
 
     pub fn item_count(&self) -> usize {
@@ -104,8 +153,8 @@ impl CoverflowCarouselState {
         self.position.value
     }
 
-    /// Updates the continuous carousel position directly during finger drag.
-    pub fn drag_by(&mut self, delta_px: f32, card_stride_px: f32, now_ms: u64) {
+    /// Updates the continuous carousel position directly during finger drag at `now_ns`.
+    pub fn drag_by_ns(&mut self, delta_px: f32, card_stride_px: f32, now_ns: u64) {
         if self.item_count == 0 || card_stride_px <= 1.0 {
             return;
         }
@@ -119,11 +168,22 @@ impl CoverflowCarouselState {
         } else {
             raw
         };
-        self.position.snap(clamped, now_ms);
+        self.position.snap_ns(clamped, now_ns);
     }
 
-    /// Releases finger drag and snaps with velocity-aware spring physics to the predicted card.
-    pub fn release(&mut self, velocity_px_per_sec: f32, card_stride_px: f32, now_ms: u64) -> usize {
+    /// Updates the continuous carousel position directly during finger drag (millisecond API).
+    pub fn drag_by(&mut self, delta_px: f32, card_stride_px: f32, now_ms: u64) {
+        self.drag_by_ns(delta_px, card_stride_px, now_ms.saturating_mul(NS_PER_MS));
+    }
+
+    /// Releases finger drag at `now_ns` and snaps with velocity-aware spring physics (or instant
+    /// completion under reduced motion).
+    pub fn release_ns(
+        &mut self,
+        velocity_px_per_sec: f32,
+        card_stride_px: f32,
+        now_ns: u64,
+    ) -> usize {
         if self.item_count == 0 || card_stride_px <= 1.0 {
             return 0;
         }
@@ -132,23 +192,57 @@ impl CoverflowCarouselState {
         let projected = (self.position.value + idx_velocity * 0.14).clamp(0.0, max_idx);
         let target_idx = projected.round() as usize;
         self.active_index = target_idx.min(self.item_count - 1);
-        self.position
-            .set_target_with_velocity(self.active_index as f32, idx_velocity, now_ms);
+        if self.reduced_motion {
+            self.position.snap_ns(self.active_index as f32, now_ns);
+        } else {
+            self.position.set_target_with_velocity_ns(
+                self.active_index as f32,
+                idx_velocity,
+                now_ns,
+            );
+        }
         self.active_index
     }
 
-    /// Programmatically animates to `index` (e.g. via pagination arrow buttons).
-    pub fn select(&mut self, index: usize, now_ms: u64) {
+    /// Releases finger drag and snaps with velocity-aware spring physics (millisecond API).
+    pub fn release(&mut self, velocity_px_per_sec: f32, card_stride_px: f32, now_ms: u64) -> usize {
+        self.release_ns(
+            velocity_px_per_sec,
+            card_stride_px,
+            now_ms.saturating_mul(NS_PER_MS),
+        )
+    }
+
+    /// Programmatically animates to `index` at `now_ns`.
+    pub fn select_ns(&mut self, index: usize, now_ns: u64) {
         if self.item_count == 0 {
             return;
         }
         let clamped = index.min(self.item_count - 1);
         self.active_index = clamped;
-        self.position.set_target(clamped as f32, now_ms);
+        self.position.set_target_respecting_reduced_motion_ns(
+            clamped as f32,
+            now_ns,
+            self.reduced_motion,
+        );
+    }
+
+    /// Programmatically animates to `index` (millisecond API).
+    pub fn select(&mut self, index: usize, now_ms: u64) {
+        self.select_ns(index, now_ms.saturating_mul(NS_PER_MS));
+    }
+
+    pub fn step_ns(&mut self, now_ns: u64) -> bool {
+        self.position.step_ns(now_ns)
     }
 
     pub fn step(&mut self, now_ms: u64) -> bool {
         self.position.step(now_ms)
+    }
+
+    pub fn next_deadline_ns(&self, now_ns: u64, frame_interval_ns: u64) -> Option<u64> {
+        self.position
+            .next_deadline_ns(now_ns, Some(frame_interval_ns))
     }
 
     pub fn next_deadline_ms(&self, now_ms: u64) -> Option<u64> {
@@ -184,6 +278,7 @@ impl CoverflowCarouselState {
 pub struct SheetTransitionState {
     progress: SpringState,
     open: bool,
+    reduced_motion: bool,
 }
 
 impl Default for SheetTransitionState {
@@ -197,7 +292,20 @@ impl SheetTransitionState {
         Self {
             progress: SpringState::settled(0.0, SpringConfig::gentle()),
             open: false,
+            reduced_motion: false,
         }
+    }
+
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.reduced_motion = enabled;
+        if enabled {
+            let target = if self.open { 1.0 } else { 0.0 };
+            self.progress.snap_ns(target, 0);
+        }
+    }
+
+    pub const fn reduced_motion(&self) -> bool {
+        self.reduced_motion
     }
 
     pub fn is_open(&self) -> bool {
@@ -208,18 +316,37 @@ impl SheetTransitionState {
         self.progress.value.clamp(0.0, 1.05)
     }
 
-    pub fn open(&mut self, now_ms: u64) {
+    pub fn open_ns(&mut self, now_ns: u64) {
         self.open = true;
-        self.progress.set_target(1.0, now_ms);
+        self.progress
+            .set_target_respecting_reduced_motion_ns(1.0, now_ns, self.reduced_motion);
+    }
+
+    pub fn open(&mut self, now_ms: u64) {
+        self.open_ns(now_ms.saturating_mul(NS_PER_MS));
+    }
+
+    pub fn dismiss_ns(&mut self, now_ns: u64) {
+        self.open = false;
+        self.progress
+            .set_target_respecting_reduced_motion_ns(0.0, now_ns, self.reduced_motion);
     }
 
     pub fn dismiss(&mut self, now_ms: u64) {
-        self.open = false;
-        self.progress.set_target(0.0, now_ms);
+        self.dismiss_ns(now_ms.saturating_mul(NS_PER_MS));
+    }
+
+    pub fn step_ns(&mut self, now_ns: u64) -> bool {
+        self.progress.step_ns(now_ns)
     }
 
     pub fn step(&mut self, now_ms: u64) -> bool {
         self.progress.step(now_ms)
+    }
+
+    pub fn next_deadline_ns(&self, now_ns: u64, frame_interval_ns: u64) -> Option<u64> {
+        self.progress
+            .next_deadline_ns(now_ns, Some(frame_interval_ns))
     }
 
     pub fn next_deadline_ms(&self, now_ms: u64) -> Option<u64> {

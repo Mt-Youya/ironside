@@ -32,10 +32,11 @@ pub(crate) fn to_taffy_style_with_direction(
 
     let direction = style
         .and_then(|s| s.direction)
-        .unwrap_or(inherited_direction);
+        .unwrap_or(LayoutDirection::Inherit)
+        .resolve(inherited_direction);
     taffy_style.direction = match direction {
-        LayoutDirection::Ltr => taffy::Direction::Ltr,
         LayoutDirection::Rtl => taffy::Direction::Rtl,
+        LayoutDirection::Ltr | LayoutDirection::Inherit => taffy::Direction::Ltr,
     };
 
     let mode = style
@@ -57,9 +58,13 @@ pub(crate) fn to_taffy_style_with_direction(
             height: opt_length_or_percent_auto(s.max_height, s.max_height_percent),
         };
         taffy_style.aspect_ratio = s.aspect_ratio.filter(|v| v.is_finite() && *v > 0.0);
-        taffy_style.padding = map_padding(s.padding, s.padding_percent);
-        taffy_style.margin = map_margin(s.margin, s.margin_percent, s.margin_auto);
-        taffy_style.border = map_border(s.border, s.border_sides);
+        taffy_style.padding = map_padding(s.resolved_padding(direction), s.padding_percent);
+        taffy_style.margin = map_margin(
+            s.resolved_margin(direction),
+            s.margin_percent,
+            s.margin_auto,
+        );
+        taffy_style.border = map_border(s.border, s.resolved_border_sides(direction));
         if let Some(wrap) = s.flex_wrap {
             taffy_style.flex_wrap = match wrap {
                 FlexWrap::NoWrap => taffy::FlexWrap::NoWrap,
@@ -82,7 +87,7 @@ pub(crate) fn to_taffy_style_with_direction(
                 Position::Absolute => taffy::Position::Absolute,
             };
         }
-        if let Some(inset) = s.inset {
+        if let Some(inset) = s.resolved_inset(direction) {
             taffy_style.inset = taffy::Rect {
                 top: opt_length_or_percent_auto(inset.top, None),
                 right: opt_length_or_percent_auto(inset.right, None),

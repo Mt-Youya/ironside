@@ -1,7 +1,9 @@
 use ironside_core::geometry::{Point, Rect, Transform};
 use ironside_core::rich_text::TextSpan;
 use ironside_core::scene::{DrawCall, RenderScene, SceneCursor, SceneTextStyle};
-use ironside_core::style::{Border, Color, Style, TextModifiers};
+use ironside_core::style::{
+    Border, Color, LayoutDirection, LogicalTextAlign, Style, TextModifiers,
+};
 use ironside_core::text::TextAlign;
 
 use super::super::text::{DEFAULT_FONT_SIZE, TextMeasurer};
@@ -10,12 +12,16 @@ pub(super) fn text_align_offset_x(
     text: &str,
     inner_w: f32,
     style: Option<&Style>,
+    direction: LayoutDirection,
     measurer: &dyn TextMeasurer,
 ) -> f32 {
     if text.contains('\n') {
         return 0.0;
     }
-    let align = style.and_then(|s| s.text_align).unwrap_or(TextAlign::Left);
+    let align = style.map_or_else(
+        || LogicalTextAlign::Start.resolve(direction),
+        |s| s.resolved_text_align(direction),
+    );
     match align {
         TextAlign::Left | TextAlign::Justify => 0.0,
         TextAlign::Center | TextAlign::Right => {
@@ -93,16 +99,21 @@ pub(super) fn resolve_text_modifiers(style: Option<&Style>) -> TextModifiers {
 pub(super) fn resolve_scene_text_style(
     style: Option<&Style>,
     box_width: Option<f32>,
+    direction: LayoutDirection,
 ) -> SceneTextStyle {
     let Some(style) = style else {
-        return SceneTextStyle::default();
+        return SceneTextStyle {
+            text_align: direction.is_rtl().then_some(TextAlign::Right),
+            box_width: box_width.filter(|w| w.is_finite() && *w > 0.0),
+            ..SceneTextStyle::default()
+        };
     };
     SceneTextStyle {
         font_family: style.font_family.clone(),
         font_weight: style.font_weight,
         line_height: style.line_height.filter(|v| v.is_finite() && *v > 0.0),
         letter_spacing: style.letter_spacing.filter(|v| v.is_finite()),
-        text_align: style.text_align,
+        text_align: style.explicit_resolved_text_align(direction),
         box_width: box_width.filter(|w| w.is_finite() && *w > 0.0),
     }
 }
@@ -169,6 +180,7 @@ pub(super) fn emit_rect_if_visible(
     scene: &mut RenderScene,
     rect: Rect<f32>,
     style: Option<&Style>,
+    direction: LayoutDirection,
     opacity: f32,
     transform: Transform,
 ) {
@@ -221,7 +233,7 @@ pub(super) fn emit_rect_if_visible(
         attach_common_metadata(scene, idx, opacity, transform, style);
     }
 
-    if let Some(sides) = style.border_sides {
+    if let Some(sides) = style.resolved_border_sides(direction) {
         let side_rects = [
             sides
                 .top
@@ -277,6 +289,7 @@ pub(super) fn emit_rich_text_wrapped(
     spans: &[TextSpan],
     rect: Rect<f32>,
     style: Option<&Style>,
+    direction: LayoutDirection,
     measurer: &dyn TextMeasurer,
     is_cell_grid: bool,
     opacity: f32,
@@ -288,8 +301,8 @@ pub(super) fn emit_rich_text_wrapped(
     let base_color = style.and_then(|s| s.color).unwrap_or(Color::black());
     let base_font_size = sanitize_font_size(style);
     let base_modifiers = resolve_text_modifiers(style);
-    let base_text_style = resolve_scene_text_style(style, None);
-    let padding = style.and_then(|s| s.padding);
+    let base_text_style = resolve_scene_text_style(style, None, direction);
+    let padding = style.and_then(|s| s.resolved_padding(direction));
     let left_x = rect.x + padding.map_or(0.0, |p| p.left);
     let inner_w = (rect.width - padding.map_or(0.0, |p| p.left + p.right)).max(0.0);
     let max_x = if inner_w > 0.0 {

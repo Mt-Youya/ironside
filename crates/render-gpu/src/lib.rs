@@ -23,8 +23,9 @@ pub use renderer::pipeline::cache::{
 };
 pub use surface::{SurfaceLifecycle, SurfaceState};
 pub use text::{
-    CosmicTextMeasurer, SharedFontRegistry, discover_android_system_font_paths,
-    discover_harmonyos_system_font_paths,
+    AtlasPageRef, CosmicTextLayoutEngine, CosmicTextMeasurer, GlyphChannel, SharedFontRegistry,
+    discover_android_system_font_paths, discover_harmonyos_system_font_paths,
+    quantize_horizontal_subpixel_quarter,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use thread::RenderThreadHost;

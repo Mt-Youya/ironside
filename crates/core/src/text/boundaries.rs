@@ -45,7 +45,7 @@ pub(super) fn next_char_boundary(s: &str, pos: usize) -> usize {
 
 /// Steps backward by one extended grapheme cluster (combining marks, variation selectors,
 /// Fitzpatrick skin-tone modifiers, ZWJ emoji sequences, CRLF, and regional indicator pairs).
-pub(super) fn prev_grapheme_boundary(s: &str, pos: usize) -> usize {
+pub fn prev_grapheme_boundary(s: &str, pos: usize) -> usize {
     let mut cur = pos.min(s.len());
     while cur > 0 && !s.is_char_boundary(cur) {
         cur -= 1;
@@ -103,7 +103,7 @@ pub(super) fn prev_grapheme_boundary(s: &str, pos: usize) -> usize {
 }
 
 /// Steps forward by one extended grapheme cluster.
-pub(super) fn next_grapheme_boundary(s: &str, pos: usize) -> usize {
+pub fn next_grapheme_boundary(s: &str, pos: usize) -> usize {
     let mut cur = pos.min(s.len());
     while cur > 0 && !s.is_char_boundary(cur) {
         cur -= 1;

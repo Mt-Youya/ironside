@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use cosmic_text::{Attrs, CacheKey, Family, Style as FontStyle, Weight};
+use cosmic_text::{CacheKey, Family, Weight};
 use ironside_core::style::{FontWeight, TextModifiers};
 use ironside_core::text::TextAlign;
 
@@ -30,8 +30,8 @@ pub(super) struct ShapingCacheKey {
 #[derive(Debug, Clone)]
 pub(super) struct CachedGlyph {
     pub(super) cache_key: CacheKey,
-    pub(super) rel_x: i32,
-    pub(super) rel_y: i32,
+    pub(super) rel_x_px: f32,
+    pub(super) rel_y_px: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -183,29 +183,6 @@ pub(super) fn resolve_font_family_chain<'a>(
         }
     }
     first_generic.unwrap_or(Family::SansSerif)
-}
-
-pub(super) fn build_cosmic_attrs<'a>(
-    font_family: Option<&'a str>,
-    modifiers: TextModifiers,
-) -> Attrs<'a> {
-    let family = match font_family
-        .and_then(|s| s.split(',').next())
-        .map(|s| s.trim().trim_matches(|c| c == '"' || c == '\''))
-    {
-        Some(f) if f.eq_ignore_ascii_case("monospace") => Family::Monospace,
-        Some(f) if f.eq_ignore_ascii_case("serif") => Family::Serif,
-        Some(f) if f.eq_ignore_ascii_case("sans-serif") || f.is_empty() => Family::SansSerif,
-        Some(custom) => Family::Name(custom),
-        None => Family::SansSerif,
-    };
-    let weight = resolve_cosmic_weight(None, modifiers);
-    let style = if modifiers.italic {
-        FontStyle::Italic
-    } else {
-        FontStyle::Normal
-    };
-    Attrs::new().family(family).weight(weight).style(style)
 }
 
 pub(super) fn sanitize_font_size(font_size: Option<f32>) -> f32 {

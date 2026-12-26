@@ -1,5 +1,13 @@
+use std::sync::Arc;
+
 use ironside_core::geometry::Size;
 use ironside_core::style::Style;
+pub use ironside_core::text::{
+    FallbackTextLayoutEngine, FixedCellTextLayoutEngine, ParagraphLayout, ParagraphSpec,
+    RichSpanSpec, ShapedParagraph, TextLayoutAffinity, TextLayoutEngine, TextLayoutProvider,
+    WrapMode, active_text_layout_engine, reset_active_text_layout_engine,
+    set_active_text_layout_engine, with_scoped_text_layout_engine,
+};
 
 /// Measures text in logical coordinates, decoupling layout from concrete font or terminal backends.
 pub trait TextMeasurer {
@@ -9,6 +17,92 @@ pub trait TextMeasurer {
     /// measurements across computes. Defaults to `None` (remeasure every pass).
     fn metrics_fingerprint(&self) -> Option<u64> {
         None
+    }
+
+    /// Optionally exposes an underlying glyph-accurate [`TextLayoutEngine`] sharing the same
+    /// font or terminal cell metrics.
+    fn as_text_layout_engine(&self) -> Option<&dyn TextLayoutEngine> {
+        None
+    }
+}
+
+/// Shapes `spec` using the currently active [`TextLayoutEngine`] (thread-local scoped override,
+/// then process-wide registered backend such as GPU or Terminal, else [`FallbackTextLayoutEngine`]).
+pub fn shape_paragraph(spec: &ParagraphSpec) -> Arc<ShapedParagraph> {
+    active_text_layout_engine().layout_paragraph(spec)
+}
+
+/// Shapes `spec` preferring any registered/scoped [`TextLayoutEngine`], then an explicit
+/// `measurer`'s [`TextMeasurer::as_text_layout_engine`], and finally [`FallbackTextLayoutEngine`].
+pub fn shape_paragraph_for_measurer(
+    spec: &ParagraphSpec,
+    measurer: Option<&dyn TextMeasurer>,
+) -> Arc<ShapedParagraph> {
+    let active = active_text_layout_engine();
+    let fallback_fp = TextLayoutEngine::metrics_fingerprint(&FallbackTextLayoutEngine::new());
+    if TextLayoutEngine::metrics_fingerprint(active.as_ref()) != fallback_fp {
+        return active.layout_paragraph(spec);
+    }
+    if let Some(engine) = measurer.and_then(TextMeasurer::as_text_layout_engine) {
+        return engine.layout_paragraph(spec);
+    }
+    active.layout_paragraph(spec)
+}
+
+/// Adapts any [`TextLayoutEngine`] (or the dynamically active global/scoped engine) to
+/// [`TextMeasurer`] so `LayoutTree`, `SceneBuilder`, and interactive widgets share identical
+/// glyph geometry.
+#[derive(Clone, Default)]
+pub struct TextLayoutMeasurer {
+    engine: Option<Arc<dyn TextLayoutEngine>>,
+}
+
+impl TextLayoutMeasurer {
+    /// Creates a measurer backed by an explicit [`TextLayoutEngine`].
+    pub fn new(engine: Arc<dyn TextLayoutEngine>) -> Self {
+        Self {
+            engine: Some(engine),
+        }
+    }
+
+    /// Creates a measurer that dynamically resolves [`active_text_layout_engine`] on each call.
+    pub fn active() -> Self {
+        Self { engine: None }
+    }
+
+    fn resolve_engine(&self) -> Arc<dyn TextLayoutEngine> {
+        self.engine
+            .as_ref()
+            .map(Arc::clone)
+            .unwrap_or_else(active_text_layout_engine)
+    }
+}
+
+impl TextLayoutEngine for TextLayoutMeasurer {
+    fn metrics_fingerprint(&self) -> Option<u64> {
+        TextLayoutEngine::metrics_fingerprint(self.resolve_engine().as_ref())
+    }
+
+    fn layout_paragraph(&self, spec: &ParagraphSpec) -> Arc<ParagraphLayout> {
+        self.resolve_engine().layout_paragraph(spec)
+    }
+}
+
+impl TextMeasurer for TextLayoutMeasurer {
+    fn metrics_fingerprint(&self) -> Option<u64> {
+        TextLayoutEngine::metrics_fingerprint(self.resolve_engine().as_ref())
+    }
+
+    fn measure(&self, text: &str, style: Option<&Style>, max_width: Option<f32>) -> Size<f32> {
+        if text.is_empty() {
+            return Size::zero();
+        }
+        let spec = ParagraphSpec::from_style(text, style, max_width);
+        self.resolve_engine().layout_paragraph(&spec).size()
+    }
+
+    fn as_text_layout_engine(&self) -> Option<&dyn TextLayoutEngine> {
+        self.engine.as_deref()
     }
 }
 
@@ -85,6 +179,54 @@ enum MetricsMode {
     Fixed { char_width: f32, line_height: f32 },
 }
 
+/// Decorator scaling measured text font sizes by an [`AccessibilityPreferences`] `font_scale`
+/// (`0.8x..=2.0x`) so elastic layouts grow cleanly under Dynamic Type without clipping (ADR-0040).
+pub struct ScaledTextMeasurer<'a> {
+    inner: &'a dyn TextMeasurer,
+    font_scale: f32,
+}
+
+impl<'a> ScaledTextMeasurer<'a> {
+    pub fn new(inner: &'a dyn TextMeasurer, font_scale: f32) -> Self {
+        let clamped = if font_scale.is_finite() {
+            font_scale.clamp(
+                ironside_core::a11y::FONT_SCALE_MIN,
+                ironside_core::a11y::FONT_SCALE_MAX,
+            )
+        } else {
+            1.0
+        };
+        Self {
+            inner,
+            font_scale: clamped,
+        }
+    }
+
+    pub const fn font_scale(&self) -> f32 {
+        self.font_scale
+    }
+}
+
+impl TextMeasurer for ScaledTextMeasurer<'_> {
+    fn measure(&self, text: &str, style: Option<&Style>, max_width: Option<f32>) -> Size<f32> {
+        if (self.font_scale - 1.0).abs() <= 1e-4 {
+            return self.inner.measure(text, style, max_width);
+        }
+        let mut scaled = style.cloned().unwrap_or_else(Style::empty);
+        let base = scaled
+            .font_size
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(14.0);
+        scaled.font_size = Some(base * self.font_scale);
+        self.inner.measure(text, Some(&scaled), max_width)
+    }
+
+    fn metrics_fingerprint(&self) -> Option<u64> {
+        let base = self.inner.metrics_fingerprint()?;
+        Some(base ^ u64::from(self.font_scale.to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    }
+}
+
 /// Deterministic monospace `TextMeasurer` for offline tests and benchmarks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MonospaceTextMeasurer {
@@ -135,6 +277,24 @@ impl Default for MonospaceTextMeasurer {
     }
 }
 
+impl TextLayoutEngine for MonospaceTextMeasurer {
+    fn metrics_fingerprint(&self) -> Option<u64> {
+        TextMeasurer::metrics_fingerprint(self)
+    }
+
+    fn layout_paragraph(&self, spec: &ParagraphSpec) -> Arc<ParagraphLayout> {
+        match self.mode {
+            MetricsMode::Proportional => FallbackTextLayoutEngine::new().layout_paragraph(spec),
+            MetricsMode::Fixed {
+                char_width,
+                line_height,
+            } => {
+                FixedCellTextLayoutEngine::new(char_width, Some(line_height)).layout_paragraph(spec)
+            }
+        }
+    }
+}
+
 impl TextMeasurer for MonospaceTextMeasurer {
     fn metrics_fingerprint(&self) -> Option<u64> {
         Some(match self.mode {
@@ -148,6 +308,10 @@ impl TextMeasurer for MonospaceTextMeasurer {
                 (hi | lo) ^ 0xA5A5_5A5A_u64
             }
         })
+    }
+
+    fn as_text_layout_engine(&self) -> Option<&dyn TextLayoutEngine> {
+        Some(self)
     }
 
     fn measure(&self, text: &str, style: Option<&Style>, max_width: Option<f32>) -> Size<f32> {

@@ -18,6 +18,7 @@ pub(super) fn emit_scrollbars_if_needed(
     overflow_y: Overflow,
     scroll: (f32, f32),
     is_cell_grid: bool,
+    is_rtl: bool,
 ) {
     let Some((content_w, content_h)) = crate::runtime::scroll::content_extent(tree, layout, id)
     else {
@@ -38,7 +39,12 @@ pub(super) fn emit_scrollbars_if_needed(
         && rect.width >= min_span
         && (v_overflows || overflow_y == Overflow::Scroll)
     {
-        let track_x = rect.x + rect.width - bar_size - if is_cell_grid { 0.0 } else { 2.0 };
+        let inset = if is_cell_grid { 0.0 } else { 2.0 };
+        let track_x = if is_rtl {
+            rect.x + inset
+        } else {
+            rect.x + rect.width - bar_size - inset
+        };
         if is_cell_grid {
             scene.add_draw_call(DrawCall::Rectangle {
                 rect: Rect::new(track_x, rect.y, bar_size, rect.height),
@@ -74,9 +80,14 @@ pub(super) fn emit_scrollbars_if_needed(
         } else {
             rect.width
         };
+        let track_x = if v_overflows && is_rtl {
+            rect.x + bar_size
+        } else {
+            rect.x
+        };
         if track_w > 0.0 {
             scene.add_draw_call(DrawCall::Rectangle {
-                rect: Rect::new(rect.x, track_y, track_w, bar_size),
+                rect: Rect::new(track_x, track_y, track_w, bar_size),
                 color: Color::rgba(120, 130, 145, 50),
                 corner_radius: radius,
                 border: None,
@@ -84,7 +95,7 @@ pub(super) fn emit_scrollbars_if_needed(
             let ratio = (rect.width / content_w).clamp(0.1, 1.0);
             let thumb_w = (track_w * ratio).max(min_thumb).min(track_w);
             let max_scroll = (content_w - rect.width).max(1.0);
-            let thumb_x = rect.x + (scroll.0 / max_scroll).clamp(0.0, 1.0) * (track_w - thumb_w);
+            let thumb_x = track_x + (scroll.0 / max_scroll).clamp(0.0, 1.0) * (track_w - thumb_w);
             scene.add_draw_call(DrawCall::Rectangle {
                 rect: Rect::new(thumb_x, track_y, thumb_w, bar_size),
                 color: Color::rgba(160, 170, 185, 160),

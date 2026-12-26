@@ -1,250 +1,40 @@
-//! Sans-I/O style transitions driven by [`Runtime`]'s host-supplied clock (Ticket 32).
+//! `Runtime` entry points for adaptive style transitions, analytical springs, keyframes,
+//! staggered choreography, and declarative compositor-layer sync (ADR-0036 §3).
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
 use std::time::Duration;
 
+use ironside_core::geometry::Transform;
 use ironside_core::style::Color;
 use ironside_core::types::WidgetId;
 
 use super::super::Runtime;
-use super::super::dirty::DeferredTimerQueue;
-use super::easing::{Easing, lerp_color, lerp_f32};
-
-const FRAME_STEP: Duration = Duration::from_millis(16);
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TransitionSpec {
-    pub duration: Duration,
-    pub easing: Easing,
-}
-
-impl TransitionSpec {
-    pub const fn new(duration: Duration, easing: Easing) -> Self {
-        Self { duration, easing }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-enum TransitionValue {
-    Scalar { from: f32, to: f32 },
-    Color { from: Color, to: Color },
-}
-
-#[derive(Debug, Clone, Copy)]
-struct ActiveTransition {
-    started_at: Duration,
-    spec: TransitionSpec,
-    value: TransitionValue,
-}
-
-impl ActiveTransition {
-    fn ends_at(&self) -> Duration {
-        self.started_at.saturating_add(self.spec.duration)
-    }
-
-    fn progress(&self, now: Duration) -> f32 {
-        let total = self.spec.duration.as_secs_f32();
-        if total <= 0.0 {
-            return 1.0;
-        }
-        let elapsed = now.saturating_sub(self.started_at).as_secs_f32();
-        self.spec.easing.sample((elapsed / total).clamp(0.0, 1.0))
-    }
-
-    fn is_finished(&self, now: Duration) -> bool {
-        now >= self.ends_at()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct LastObservedStyle {
-    opacity: f32,
-    background_color: Option<Color>,
-}
-
-#[derive(Default)]
-pub(crate) struct TransitionManager {
-    tracks: HashMap<(WidgetId, String), ActiveTransition>,
-    observed: HashMap<WidgetId, LastObservedStyle>,
-    dirty: bool,
-    last_tick_at: Option<Duration>,
-    deferred_timers: Rc<RefCell<DeferredTimerQueue>>,
-}
-
-impl TransitionManager {
-    pub(crate) fn with_deferred_timers(deferred_timers: Rc<RefCell<DeferredTimerQueue>>) -> Self {
-        Self {
-            tracks: HashMap::new(),
-            observed: HashMap::new(),
-            dirty: false,
-            last_tick_at: None,
-            deferred_timers,
-        }
-    }
-
-    pub(crate) fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    pub(crate) fn take_dirty(&mut self) -> bool {
-        std::mem::replace(&mut self.dirty, false)
-    }
-
-    pub(crate) fn clear(&mut self) {
-        if !self.tracks.is_empty() {
-            self.dirty = true;
-        }
-        self.tracks.clear();
-        self.observed.clear();
-        self.last_tick_at = None;
-    }
-
-    pub(crate) fn remove_widget(&mut self, id: WidgetId) {
-        let before = self.tracks.len();
-        self.tracks.retain(|(w, _), _| *w != id);
-        if self.tracks.len() != before {
-            self.dirty = true;
-        }
-        self.observed.remove(&id);
-    }
-
-    pub(crate) fn start_scalar(
-        &mut self,
-        now: Duration,
-        id: WidgetId,
-        property: String,
-        from: f32,
-        to: f32,
-        spec: TransitionSpec,
-    ) {
-        self.tracks.insert(
-            (id, property),
-            ActiveTransition {
-                started_at: now,
-                spec,
-                value: TransitionValue::Scalar { from, to },
-            },
-        );
-        self.dirty = true;
-        self.last_tick_at = Some(now);
-    }
-
-    pub(crate) fn start_color(
-        &mut self,
-        now: Duration,
-        id: WidgetId,
-        property: String,
-        from: Color,
-        to: Color,
-        spec: TransitionSpec,
-    ) {
-        self.tracks.insert(
-            (id, property),
-            ActiveTransition {
-                started_at: now,
-                spec,
-                value: TransitionValue::Color { from, to },
-            },
-        );
-        self.dirty = true;
-        self.last_tick_at = Some(now);
-    }
-
-    pub(crate) fn observe_declarative(
-        &mut self,
-        now: Duration,
-        id: WidgetId,
-        opacity: f32,
-        background_color: Option<Color>,
-        spec: TransitionSpec,
-    ) {
-        let current = LastObservedStyle {
-            opacity,
-            background_color,
-        };
-        if let Some(prev) = self.observed.insert(id, current) {
-            if (prev.opacity - opacity).abs() > 1e-3 {
-                let start = self
-                    .sample_scalar(now, id, "opacity")
-                    .unwrap_or(prev.opacity);
-                self.start_scalar(now, id, "opacity".to_string(), start, opacity, spec);
-            }
-            if let (Some(prev_bg), Some(next_bg)) = (prev.background_color, background_color)
-                && prev_bg != next_bg
-            {
-                let start = self
-                    .sample_color(now, id, "background_color")
-                    .unwrap_or(prev_bg);
-                self.start_color(
-                    now,
-                    id,
-                    "background_color".to_string(),
-                    start,
-                    next_bg,
-                    spec,
-                );
-            }
-        }
-    }
-
-    pub(crate) fn sample_scalar(&self, now: Duration, id: WidgetId, property: &str) -> Option<f32> {
-        let track = self.tracks.get(&(id, property.to_string()))?;
-        match track.value {
-            TransitionValue::Scalar { from, to } => Some(lerp_f32(from, to, track.progress(now))),
-            TransitionValue::Color { .. } => None,
-        }
-    }
-
-    pub(crate) fn sample_color(
-        &self,
-        now: Duration,
-        id: WidgetId,
-        property: &str,
-    ) -> Option<Color> {
-        let track = self.tracks.get(&(id, property.to_string()))?;
-        match track.value {
-            TransitionValue::Color { from, to } => Some(lerp_color(from, to, track.progress(now))),
-            TransitionValue::Scalar { .. } => None,
-        }
-    }
-
-    pub(crate) fn has_active(&self, now: Duration) -> bool {
-        self.tracks.values().any(|t| !t.is_finished(now))
-    }
-
-    pub(crate) fn next_deadline(&self, now: Duration) -> Option<Duration> {
-        let mut earliest_end: Option<Duration> = None;
-        for track in self.tracks.values() {
-            if !track.is_finished(now) {
-                let end = track.ends_at();
-                earliest_end = Some(earliest_end.map_or(end, |prev| prev.min(end)));
-            }
-        }
-        let transition_step = earliest_end.map(|end| now.saturating_add(FRAME_STEP).min(end));
-        let deferred = self.deferred_timers.borrow().earliest_pending_deadline();
-        [transition_step, deferred].into_iter().flatten().min()
-    }
-
-    pub(crate) fn advance_to(&mut self, now: Duration) -> usize {
-        let expired = self.deferred_timers.borrow_mut().take_expired_pending(now);
-        let deferred_fired = expired.len();
-        for entry in expired {
-            (entry.callback)();
-        }
-        let active_count = self.tracks.len();
-        self.tracks.retain(|_, track| !track.is_finished(now));
-        if active_count > 0 && (self.last_tick_at != Some(now) || self.tracks.len() != active_count)
-        {
-            self.dirty = true;
-            self.last_tick_at = Some(now);
-        }
-        active_count + deferred_fired
-    }
-}
+use super::choreography::{KeyframeTrack, StaggerSequence};
+use super::easing::Easing;
+use super::policy::TransitionSpec;
+use super::spring::SpringConfig;
 
 impl Runtime {
+    pub fn set_display_refresh_rate_hz(&mut self, hz: Option<f32>) {
+        match hz.filter(|v| v.is_finite() && *v > 0.0) {
+            Some(valid) => {
+                self.set_display_refresh_rate(super::DisplayRefreshRate::from_hz(valid));
+            }
+            None => self.set_adaptive_refresh_rate(),
+        }
+    }
+
+    pub fn display_refresh_rate_hz(&self) -> Option<f32> {
+        self.transitions.refresh_rate_hz()
+    }
+
+    pub fn motion_dirty_state(&self) -> super::MotionDirtyState {
+        self.transitions.dirty_state()
+    }
+
+    pub fn take_motion_dirty_state(&mut self) -> super::MotionDirtyState {
+        self.transitions.take_dirty_state()
+    }
+
     pub fn start_scalar_transition(
         &mut self,
         id: WidgetId,
@@ -253,9 +43,9 @@ impl Runtime {
         to: f32,
         spec: TransitionSpec,
     ) {
-        let now = self.clock.now();
+        let now_ns = self.clock.now_ns();
         self.transitions
-            .start_scalar(now, id, property.into(), from, to, spec);
+            .start_scalar_ns(now_ns, id, property.into(), from, to, spec, 0);
     }
 
     pub fn start_color_transition(
@@ -266,32 +56,135 @@ impl Runtime {
         to: Color,
         spec: TransitionSpec,
     ) {
-        let now = self.clock.now();
+        let now_ns = self.clock.now_ns();
         self.transitions
-            .start_color(now, id, property.into(), from, to, spec);
+            .start_color_ns(now_ns, id, property.into(), from, to, spec, 0);
+    }
+
+    pub fn start_transform_transition(
+        &mut self,
+        id: WidgetId,
+        property: impl Into<String>,
+        from: Transform,
+        to: Transform,
+        spec: TransitionSpec,
+    ) {
+        let now_ns = self.clock.now_ns();
+        self.transitions
+            .start_transform_ns(now_ns, id, property.into(), from, to, spec, 0);
+    }
+
+    /// Starts or retargets an interruptible velocity-inheriting analytical spring transition.
+    pub fn start_spring_transition(
+        &mut self,
+        id: WidgetId,
+        property: impl Into<String>,
+        from: f32,
+        to: f32,
+        config: SpringConfig,
+    ) {
+        let now_ns = self.clock.now_ns();
+        self.transitions
+            .start_spring_ns(now_ns, id, property.into(), from, to, config, None);
+    }
+
+    /// Starts or retargets an analytical spring transition with an explicit gesture velocity.
+    pub fn start_spring_transition_with_velocity(
+        &mut self,
+        id: WidgetId,
+        property: impl Into<String>,
+        from: f32,
+        to: f32,
+        velocity: f32,
+        config: SpringConfig,
+    ) {
+        let now_ns = self.clock.now_ns();
+        self.transitions.start_spring_ns(
+            now_ns,
+            id,
+            property.into(),
+            from,
+            to,
+            config,
+            Some(velocity),
+        );
+    }
+
+    pub fn start_keyframe_scalar(
+        &mut self,
+        id: WidgetId,
+        property: impl Into<String>,
+        track: KeyframeTrack<f32>,
+    ) {
+        let now_ns = self.clock.now_ns();
+        self.transitions
+            .start_keyframe_scalar_ns(now_ns, id, property.into(), track);
+    }
+
+    pub fn start_keyframe_color(
+        &mut self,
+        id: WidgetId,
+        property: impl Into<String>,
+        track: KeyframeTrack<Color>,
+    ) {
+        let now_ns = self.clock.now_ns();
+        self.transitions
+            .start_keyframe_color_ns(now_ns, id, property.into(), track);
+    }
+
+    pub fn start_keyframe_transform(
+        &mut self,
+        id: WidgetId,
+        property: impl Into<String>,
+        track: KeyframeTrack<Transform>,
+    ) {
+        let now_ns = self.clock.now_ns();
+        self.transitions
+            .start_keyframe_transform_ns(now_ns, id, property.into(), track);
+    }
+
+    pub fn start_stagger_scalar(
+        &mut self,
+        items: &[(WidgetId, f32, f32)],
+        property: &str,
+        sequence: StaggerSequence,
+    ) {
+        let now_ns = self.clock.now_ns();
+        self.transitions
+            .start_stagger_scalar_ns(now_ns, items, property, sequence);
     }
 
     pub fn sample_scalar_transition(&self, id: WidgetId, property: &str) -> Option<f32> {
         self.transitions
-            .sample_scalar(self.clock.now(), id, property)
+            .sample_scalar_ns(self.clock.now_ns(), id, property)
+    }
+
+    pub fn sample_spring_velocity(&self, id: WidgetId, property: &str) -> Option<f32> {
+        self.transitions
+            .sample_velocity_ns(self.clock.now_ns(), id, property)
     }
 
     pub fn sample_color_transition(&self, id: WidgetId, property: &str) -> Option<Color> {
         self.transitions
-            .sample_color(self.clock.now(), id, property)
+            .sample_color_ns(self.clock.now_ns(), id, property)
+    }
+
+    pub fn sample_transform_transition(&self, id: WidgetId, property: &str) -> Option<Transform> {
+        self.transitions
+            .sample_transform_ns(self.clock.now_ns(), id, property)
     }
 
     pub fn has_active_transitions(&self) -> bool {
-        self.transitions.has_active(self.clock.now())
+        self.transitions.has_active_ns(self.clock.now_ns())
     }
 
     /// Scans the mounted widget tree for widgets with declarative [`ironside_core::style::StyleTransition`]
-    /// and starts/updates animations whenever their resolved `opacity` or `background_color` changes.
+    /// and starts/updates compositor transitions whenever `opacity`, `background_color`, or `transform` changes.
     pub fn sync_declarative_transitions(&mut self) {
         let Some(tree) = self.widget_tree() else {
             return;
         };
-        let now = self.clock.now();
+        let now_ns = self.clock.now_ns();
         let mut stack = vec![tree.root_id()];
         let mut updates = Vec::new();
         while let Some(id) = stack.pop() {
@@ -318,13 +211,14 @@ impl Runtime {
                     id,
                     resolved.opacity.unwrap_or(1.0),
                     resolved.background_color,
+                    resolved.transform.unwrap_or_else(Transform::identity),
                     spec,
                 ));
             }
         }
-        for (id, opacity, bg, spec) in updates {
+        for (id, opacity, bg, transform, spec) in updates {
             self.transitions
-                .observe_declarative(now, id, opacity, bg, spec);
+                .observe_declarative(now_ns, id, opacity, bg, transform, spec);
         }
     }
 }

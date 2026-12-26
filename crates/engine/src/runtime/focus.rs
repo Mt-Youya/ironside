@@ -1,6 +1,7 @@
-//! Focus changes and the caret-blink restarts they drive.
+//! Focus changes, RTL-aware horizontal arrow navigation, and the caret-blink restarts they drive.
 
 use ironside_core::component::{Event, FocusEvent, Key, KeyboardEvent, Modifiers};
+use ironside_core::style::LayoutDirection;
 use ironside_core::types::{Error, WidgetId};
 use ironside_core::widget::WidgetTree;
 
@@ -53,6 +54,79 @@ impl super::Runtime {
     /// Moves focus to the previous focusable widget in pre-order traversal and scrolls it into view.
     pub fn focus_prev_with_layout(&mut self, layout: &LayoutTree) -> Option<WidgetId> {
         let next = self.cycle_focus(false);
+        if let Some(id) = next {
+            self.scroll_into_view(layout, id);
+        }
+        next
+    }
+
+    /// Resolves the effective [`LayoutDirection`] (`Ltr` or `Rtl`) for `id` by walking up the
+    /// widget tree to the nearest ancestor with an explicit `Ltr`/`Rtl` direction (defaulting
+    /// to `Ltr`).
+    pub fn resolved_direction(&self, id: WidgetId) -> LayoutDirection {
+        let Some(tree) = self.widget_tree() else {
+            return LayoutDirection::Ltr;
+        };
+        let mut current = Some(id);
+        let mut steps = tree.len().saturating_add(1);
+        while let Some(cur) = current {
+            if steps == 0 {
+                break;
+            }
+            steps -= 1;
+            let Some(widget) = tree.get(cur) else {
+                break;
+            };
+            if let Some(dir) = widget.style().and_then(|s| s.direction) {
+                match dir {
+                    LayoutDirection::Ltr => return LayoutDirection::Ltr,
+                    LayoutDirection::Rtl => return LayoutDirection::Rtl,
+                    LayoutDirection::Inherit => {}
+                }
+            }
+            current = widget.parent();
+        }
+        LayoutDirection::Ltr
+    }
+
+    /// Returns the resolved [`LayoutDirection`] for the currently focused widget (or the root
+    /// widget when nothing is focused).
+    pub fn focused_direction(&self) -> LayoutDirection {
+        if let Some(id) = self.focused_widget {
+            self.resolved_direction(id)
+        } else if let Some(tree) = self.widget_tree() {
+            self.resolved_direction(tree.root_id())
+        } else {
+            LayoutDirection::Ltr
+        }
+    }
+
+    /// Maps a horizontal arrow key (`ArrowLeft` / `ArrowRight`) to a logical step (`+1` forward,
+    /// `-1` backward) under `direction`: LTR maps `ArrowRight -> +1`, `ArrowLeft -> -1`;
+    /// RTL mirrors them (`ArrowLeft -> +1`, `ArrowRight -> -1`).
+    pub const fn horizontal_arrow_step(key: &Key, direction: LayoutDirection) -> Option<i8> {
+        let rtl = direction.is_rtl();
+        match key {
+            Key::ArrowRight => Some(if rtl { -1 } else { 1 }),
+            Key::ArrowLeft => Some(if rtl { 1 } else { -1 }),
+            _ => None,
+        }
+    }
+
+    /// Moves focus forward or backward along the inline axis according to `key` (`ArrowLeft` /
+    /// `ArrowRight`) and the focused widget's resolved [`LayoutDirection`].
+    pub fn focus_horizontal(&mut self, key: Key) -> Option<WidgetId> {
+        let step = Self::horizontal_arrow_step(&key, self.focused_direction())?;
+        self.cycle_focus(step > 0)
+    }
+
+    /// Layout-aware [`Self::focus_horizontal`] that scrolls the newly focused widget into view.
+    pub fn focus_horizontal_with_layout(
+        &mut self,
+        layout: &LayoutTree,
+        key: Key,
+    ) -> Option<WidgetId> {
+        let next = self.focus_horizontal(key);
         if let Some(id) = next {
             self.scroll_into_view(layout, id);
         }
@@ -191,6 +265,23 @@ impl super::Runtime {
             return Ok(true);
         }
 
+        if matches!(key, Key::ArrowLeft | Key::ArrowRight)
+            && !modifiers.ctrl
+            && !modifiers.alt
+            && !modifiers.meta
+            && let Some(widget_id) = self.focused_widget
+        {
+            if self.dispatch_event_with_handled(Event::Keyboard(KeyboardEvent {
+                widget_id,
+                key: key.clone(),
+                modifiers,
+            }))? {
+                return Ok(true);
+            }
+            self.focus_horizontal(key);
+            return Ok(true);
+        }
+
         if let Some(widget_id) = self.focused_widget {
             self.dispatch_event(Event::Keyboard(KeyboardEvent {
                 widget_id,
@@ -243,6 +334,21 @@ impl super::Runtime {
             }
             self.cycle_focus(!modifiers.shift);
             return Ok(true);
+        }
+        if matches!(key, Key::ArrowLeft | Key::ArrowRight)
+            && !modifiers.ctrl
+            && !modifiers.alt
+            && !modifiers.meta
+            && let Some(widget_id) = self.focused_widget
+        {
+            if self.dispatch_event_with_handled(Event::Keyboard(KeyboardEvent {
+                widget_id,
+                key: key.clone(),
+                modifiers,
+            }))? {
+                return Ok(true);
+            }
+            return Ok(self.focus_horizontal(key).is_some());
         }
 
         if let Some(widget_id) = self.focused_widget {

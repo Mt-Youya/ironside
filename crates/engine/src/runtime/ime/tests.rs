@@ -1,13 +1,20 @@
+use std::sync::Arc;
+
 use ironside_core::component::{BuildContext, Component, WidgetNode};
-use ironside_core::geometry::Size;
+use ironside_core::geometry::{Rect, Size};
 use ironside_core::rich_text::{TextSpan, TextSpanStyle};
 use ironside_core::style::{
     CaretShape, Color, FlexDirection, FlexLayout, LayoutMode, Overflow, Style, TextModifiers,
 };
+use ironside_core::text::{
+    FixedCellTextLayoutEngine, TextLayoutAffinity, TextLayoutEngine, with_scoped_text_layout_engine,
+};
 use ironside_core::theme::ThemeTokens;
 
-use crate::layout::{LayoutTree, MonospaceTextMeasurer};
+use crate::layout::{LayoutTree, MonospaceTextMeasurer, TextLayoutMeasurer};
 use crate::runtime::{Runtime, ScrollOffset};
+
+use super::extract::{caret_rect_in_rich_text, selection_rects_in_rich_text};
 
 struct MultiLineCaretWidget;
 
@@ -232,4 +239,129 @@ fn caret_at_index_zero_with_accent_caret_preserves_normal_text_and_skips_muted_p
         .expect("focused snapshot with dim placeholder");
     assert_eq!(snap_dim.text_before, "");
     assert_eq!(snap_dim.text_after, "");
+}
+
+struct BidiSelectionWidget;
+
+impl Component for BidiSelectionWidget {
+    fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+        ctx.set_focusable(true);
+        let sel_bg = Color::rgba(59, 130, 246, 110);
+        let caret = WidgetNode::container(vec![]).with_style(Style {
+            width: Some(1.0),
+            height: Some(20.0),
+            caret_shape: Some(CaretShape::Bar),
+            background_color: Some(Color::white()),
+            ..Style::default()
+        });
+        let rich = WidgetNode::rich_text(vec![
+            TextSpan {
+                text: "He".into(),
+                style: TextSpanStyle::default(),
+            },
+            TextSpan {
+                text: "llo مرح".into(),
+                style: TextSpanStyle {
+                    background_color: Some(sel_bg),
+                    ..TextSpanStyle::default()
+                },
+            },
+            TextSpan {
+                text: "با 123".into(),
+                style: TextSpanStyle::default(),
+            },
+        ])
+        .with_style(Style {
+            font_size: Some(16.0),
+            ..Style::default()
+        });
+
+        WidgetNode::container(vec![rich, caret]).with_style(Style {
+            width: Some(320.0),
+            height: Some(48.0),
+            layout: Some(LayoutMode::Flex(FlexLayout {
+                direction: FlexDirection::Row,
+                ..FlexLayout::default()
+            })),
+            ..Style::default()
+        })
+    }
+}
+
+#[test]
+fn ime_collector_uses_shaped_paragraph_for_bidi_selection_and_caret_geometry() {
+    let custom_engine: Arc<dyn TextLayoutEngine> =
+        Arc::new(FixedCellTextLayoutEngine::new(10.0, Some(22.0)));
+    let measurer = TextLayoutMeasurer::new(Arc::clone(&custom_engine));
+
+    with_scoped_text_layout_engine(Arc::clone(&custom_engine), || {
+        let mut rt = Runtime::new();
+        rt.mount(BidiSelectionWidget);
+        let mut layout = LayoutTree::new();
+        layout.sync_widget_tree(rt.widget_tree().unwrap());
+        layout.compute(Size::new(360.0, 120.0), &measurer);
+        assert!(rt.focus_next().is_some());
+
+        let snap = rt
+            .ime_snapshot(&layout, &measurer)
+            .expect("focused BiDi snapshot");
+        assert_eq!(snap.selected_text(), Some("llo مرح"));
+        // Partial selection spanning LTR ("llo ") and RTL ("مرح") must produce >= 2 visual rects.
+        assert!(
+            snap.selection_rects.len() >= 2,
+            "expected BiDi split selection rects from ShapedParagraph, got {:?}",
+            snap.selection_rects
+        );
+        for r in &snap.selection_rects {
+            assert!((r.height - 22.0).abs() <= 0.5);
+            assert!(r.width > 0.0);
+        }
+
+        // Direct ShapedParagraph caret_rect & selection_rects queries agree within <= 1.0 logical px.
+        let spans = vec![TextSpan::plain("Hi世界"), TextSpan::plain("👨‍👩‍👧‍👦!")];
+        let box_rect = Rect::new(10.0, 20.0, 300.0, 40.0);
+        let style = Style {
+            font_size: Some(16.0),
+            ..Style::default()
+        };
+        let emoji_start = "Hi世界".len();
+        let emoji_end = emoji_start + "👨‍👩‍👧‍👦".len();
+        let caret_before = caret_rect_in_rich_text(
+            &spans,
+            box_rect,
+            Some(&style),
+            emoji_start,
+            TextLayoutAffinity::Downstream,
+            &measurer,
+        );
+        let caret_after = caret_rect_in_rich_text(
+            &spans,
+            box_rect,
+            Some(&style),
+            emoji_end,
+            TextLayoutAffinity::Downstream,
+            &measurer,
+        );
+        // 'H'(10) + 'i'(10) + '世'(20) + '界'(20) = 60px from left_x=10 -> x=70.0; emoji adds 20px -> 90.0.
+        assert!((caret_before.x - 70.0).abs() <= 1.0);
+        assert!((caret_after.x - 90.0).abs() <= 1.0);
+        assert!((caret_before.y - 20.0).abs() <= 1.0);
+
+        let sel_rects = selection_rects_in_rich_text(
+            &spans,
+            box_rect,
+            Some(&style),
+            emoji_start..emoji_end,
+            &measurer,
+        );
+        assert_eq!(sel_rects.len(), 1);
+        assert!((sel_rects[0].x - caret_before.x).abs() <= 1.0);
+        assert!((sel_rects[0].width - (caret_after.x - caret_before.x)).abs() <= 1.0);
+
+        // Runtime's layout-engine IME caret API also respects viewport offsets.
+        let caret_via_rt = rt
+            .ime_caret_rect_with_layout(&layout, custom_engine.as_ref())
+            .expect("ime caret rect via TextLayoutEngine");
+        assert!(caret_via_rt.height >= 21.0);
+    });
 }

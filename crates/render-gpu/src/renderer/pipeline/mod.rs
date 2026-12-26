@@ -122,7 +122,7 @@ pub(super) enum DrawBatch {
     Glyphs {
         scissor: ScissorRect,
         clip_slot: u32,
-        page: usize,
+        page: crate::text::AtlasPageRef,
         start: u32,
         count: u32,
     },
