@@ -113,7 +113,7 @@
 `batch` 2026-12-20 · `severity` 高 · `status` 未修 · `source` `agy/c85eca0c`（export:125-136,3213-3246；Original line 6, 40）
 
 - **怎么出现**：仅改版本号的 `v0.5.0` 提交 `fdd0ae3` 触发 GitHub Actions `CI`（run `50021900425` / job `154197227351`），在 `Run test suite` 执行 `cargo test --workspace --locked` 时崩溃：`error: test failed, to rerun pass '-p ironside-render-gpu --test headless_primitives'`，进程以 `signal: 11, SIGSEGV: invalid memory reference` 异常退出。
-- **怎么定位**：核查 `crates/render-gpu` 确认全库零 `unsafe` 代码，且同一提交 `fdd0ae3` 在同样运行于 `ubuntu-latest` + Mesa `lavapipe` 的另外两个任务（`CI` 的 `Rust Code Coverage` 与 `Release` 的 `Verify Release Gates`）均顺利通过。对照 `crates/render-gpu/tests/headless_primitives.rs` 与 `renderer/mod.rs` 锁定原因：Cargo 默认多线程并行运行 3 个测试，每个测试同时调用 `GpuRenderer::new_headless_async()` 创建并销毁独立 `wgpu::Instance` / `Device` 与 WGSL→LLVM JIT 上下文，触发软件驱动 `lavapipe` / `llvmpipe` 的多线程对象销毁竞态。
+- **怎么定位**：核查 `crates/render/gpu` 确认全库零 `unsafe` 代码，且同一提交 `fdd0ae3` 在同样运行于 `ubuntu-latest` + Mesa `lavapipe` 的另外两个任务（`CI` 的 `Rust Code Coverage` 与 `Release` 的 `Verify Release Gates`）均顺利通过。对照 `crates/render/gpu/tests/headless_primitives.rs` 与 `renderer/mod.rs` 锁定原因：Cargo 默认多线程并行运行 3 个测试，每个测试同时调用 `GpuRenderer::new_headless_async()` 创建并销毁独立 `wgpu::Instance` / `Device` 与 WGSL→LLVM JIT 上下文，触发软件驱动 `lavapipe` / `llvmpipe` 的多线程对象销毁竞态。
 - **方案与取舍**：短期可通过 `gh run rerun --failed` 绕过偶发崩溃；根治方案是在 CI 中对 `ironside-render-gpu` 集成测试传 `-- --test-threads=1`（或在测试进程内复用只读无头设备 / 以互斥锁串行化创建与销毁）。
 - **怎么修与验证到哪一步**：该会话止步于根因分析与手工重跑建议，CI 工作流与 `headless_primitives.rs` 均未落地串行化防护，在 `ubuntu-latest` + `lavapipe` 环境下仍有偶发 `SIGSEGV` 风险。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → DEPLOY-08

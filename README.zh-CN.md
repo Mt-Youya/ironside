@@ -22,7 +22,7 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生六端 Rust-fi
 - **Renderer Independent**：组件模型、语义默认渲染映射面与 `RenderScene` 同具体 Renderer 解耦
 - **GPU First + Native Island**：默认采用 GPU 自绘（`wgpu` + `cosmic-text`），按需通过 Native View Island 混合原生控件
 - **Terminal Is First-class**：独立的 Terminal Cell Renderer 后端（`crossterm` + `CellBuffer`），支持外部异步唤醒同步
-- **清晰分层模块化**：17 包扁平 Cargo Workspace（v0.6.0），严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端）
+- **清晰分层模块化**：20 包 Cargo Workspace（v0.6.0），渲染后端统一收敛于 `crates/render/`，严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端）
 - **Plugin System**：正式的运行期插件协议、清单模型与统一的默认拒绝 `Capability` 治理
 
 ## 目标平台
@@ -44,7 +44,7 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生六端 Rust-fi
 
 ## 项目结构
 
-按功能域组织的 17 包扁平 Cargo Workspace（五层单向依赖，详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
+按功能域组织的 20 包 Cargo Workspace，渲染后端统一收敛于 `crates/render/`（ADR-0045），严格五层单向依赖（详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
 
 ```text
 crates/
@@ -54,9 +54,12 @@ crates/
 ├── kernel/           # 第 3 层 · ironside-kernel：Sans-I/O 无头 Agent Kernel、Semantic Tree、Action/Revision/EditLease/Capability/Approval/Action Log
 ├── engine/           # 第 3 层 · ironside-engine：核心引擎（runtime、组件持久状态、Taffy layout、Hit Test、SceneBuilder、dirty_diff、memory_renderer）
 ├── platform/         # 第 4 层 · ironside-platform：平台宿主（可选 winit-host、Window、Surface、Native View Island、桌面系统服务与 AppUpdater）
-├── render-gpu/       # 第 4 层 · ironside-render-gpu：wgpu（WGSL）+ cosmic-text GPU 自绘后端、独立渲染线程、PipelineCache 与零拷贝 YUV 媒体
-├── render-software/  # 第 4 层 · ironside-render-software：纯 Rust CPU tiny-skia + cosmic-text 软件兜底后端（局部脏区增量重绘）
-├── render-terminal/  # 第 4 层 · ironside-render-terminal：crossterm 独立终端 Cell 渲染后端
+├── render/           # 第 4 层 · 渲染后端家族统一分组（`crates/render/*`，ADR-0045）
+│   ├── gpu/          # 第 4 层 · ironside-render-gpu：wgpu（WGSL）+ cosmic-text GPU 自绘后端、独立渲染线程、PipelineCache 与零拷贝 YUV 媒体
+│   ├── pdf/          # 第 4 层 · ironside-render-pdf：可选纯 Rust 可检索矢量 PDF 1.4 导出与原生打印桥接
+│   ├── embedded/     # 第 4 层 · ironside-render-embedded：`#![no_std]` 嵌入式渲染器、像素编码、COBS+CRC-32 BinaryV1 协议与可选 scene 光栅器
+│   ├── software/     # 第 4 层 · ironside-render-software：纯 Rust CPU tiny-skia + cosmic-text 软件兜底后端（局部脏区增量重绘）
+│   └── terminal/     # 第 4 层 · ironside-render-terminal：crossterm 独立终端 Cell 渲染后端
 ├── widget/           # 第 4 层 · ironside-widget：标准 UI 控件库与 Semantic Tree 默认渲染映射（semantic_surface）
 ├── widget-macros/    # 第 4 层 · ironside-widget-macros：声明式界面过程宏（仅编译期依赖）
 ├── plugins/          # 第 4 层 · ironside-plugins：插件协议、清单模型与统一 Capability 运行时

@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 ironside-core = { path = "../../../../crates/core" }
-ironside-render-embedded = { path = "../../../../crates/render-embedded", features = ["scene"] }
+ironside-render-embedded = { path = "../../../../crates/render/embedded", features = ["scene"] }
 # Uncomment when building with the ESP-IDF toolchain (`xtensa-esp32s3-espidf` / `riscv32imc-esp-espidf`):
 # esp-idf-svc = { version = "0.54", default-features = false, features = ["std"] }
 # embedded-hal = "1.0"

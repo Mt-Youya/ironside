@@ -73,7 +73,7 @@ pub fn probe_embedded_doctor(target: DevTarget, workspace_root: &Path) -> Target
         fix_hint: None,
     });
 
-    let embedded_crate = workspace_root.join("crates/render-embedded/Cargo.toml");
+    let embedded_crate = workspace_root.join("crates/render/embedded/Cargo.toml");
     let has_embedded_crate = embedded_crate.is_file();
     checks.push(DoctorCheck {
         name: "render_embedded_no_std_crate".into(),

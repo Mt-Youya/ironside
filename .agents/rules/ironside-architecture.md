@@ -1,13 +1,13 @@
 ---
 name: ironside-architecture
-description: Ironside 十六包扁平 Cargo Workspace 的五层单向依赖架构、功能模块划分、文件行数红线与测试门禁规范。在修改或新增 crates/ 下任何 Rust 代码时遵守。
+description: Ironside 二十包 Cargo Workspace（render/* 分组）的五层单向依赖架构、功能模块划分、文件行数红线与测试门禁规范。在修改或新增 crates/ 下任何 Rust 代码时遵守。
 ---
 
 # Ironside Rust 架构与编码规范（`crates/`）
 
-## 1. 十七包扁平 Workspace 与五层单向依赖
+## 1. 二十包 Workspace（`render/*` 分组）与五层单向依赖
 
-`crates/` 采用按功能域划分的扁平 Cargo Workspace（`members = ["crates/*"]`），无冗余中间分类目录。所有 Crate 严格遵守自上而下的五层单向依赖（详见 ADR-0013、ADR-0014、ADR-0015、ADR-0019、ADR-0020 与 ADR-0029），严禁下层反向依赖上层，第 4 层各后端、平台、控件库、插件与协议层之间严禁横向依赖：
+`crates/` 采用按功能域组织的 Cargo Workspace：通用 crate 位于 `crates/<crate>` 顶层，渲染后端家族统一收敛在 `crates/render/{gpu,pdf,embedded,software,terminal}`（ADR-0045）。根 `Cargo.toml` 显式列出顶层成员并包含 `members = ["crates/render/*"]`。所有 Crate 严格遵守自上而下的五层单向依赖（详见 ADR-0013、ADR-0014、ADR-0015、ADR-0019、ADR-0020、ADR-0029 与 ADR-0045），严禁下层反向依赖上层，第 4 层各后端、平台、控件库、插件与协议层之间严禁横向依赖：
 
 1. **第 1 层 — 独立响应式内核与零依赖调试原语**：
    - `crates/reactivity`（`ironside-reactivity`）：默认零外部依赖、零内部依赖（仅开启 `debug` 时依赖 `ironside-debug`），按 ADR-002 可独立分发使用；提供 `Signal`、`ReadSignal`、`WriteSignal`、`Observer` 与订阅管理。
@@ -20,11 +20,11 @@ description: Ironside 十六包扁平 Cargo Workspace 的五层单向依赖架�
    - `crates/engine`（`ironside-engine`）：单向依赖 `ironside-core`、`ironside-reactivity`、`ironside-kernel` 与 `taffy`，负责 `runtime/`（组件挂载、差分重建、焦点与事件冒泡）、`layout/`（Taffy 样式映射、增量同步、半开区间 `Hit Test` 与共享 `SceneBuilder`）以及 `memory_renderer.rs`。
 4. **第 4 层 — 平台、渲染后端、控件库、插件与外部规范协议层（彼此零横向依赖）**：
    - `crates/platform`（`ironside-platform`）：仅依赖 `ironside-core`、`winit` 与平台绑定（macOS `objc2-app-kit`），提供窗口事件、Surface 与 Native View Island 宿主。
-   - `crates/render-gpu`（`ironside-render-gpu`）：仅依赖 `ironside-core`、`ironside-engine`、`wgpu` 与 `cosmic-text`（含独立渲染线程、磁盘 `PipelineCache`、`ExternalTextureHandle`、`NV12`/`P010` 着色器与移动 CJK 字体发现）。
-   - `crates/render-software`（`ironside-render-software`）：仅依赖 `ironside-core`、`ironside-engine`、`tiny-skia` 与 `cosmic-text`，提供纯 Rust CPU 软件光栅化兜底与帧间局部脏区增量重绘（ADR-0029）。
-   - `crates/render-pdf`（`ironside-render-pdf`）：仅依赖 `ironside-core`，提供可选纯 Rust 分页矢量 PDF 1.4 渲染与原生打印接缝（ADR-0039）。
-   - `crates/render-embedded`（`ironside-render-embedded`）：默认 `#![no_std]` 零外部依赖（可选 `scene` 仅单向依赖 `ironside-core`），承载嵌入式 MCU 第七生产目标像素编码、O(1) RLE、COBS+CRC-32 `BinaryV1` 硬件预览帧协议、`EmbeddedDisplaySink` 与轻量本地光栅器（ADR-0044）。
-   - `crates/render-terminal`（`ironside-render-terminal`）：仅依赖 `ironside-core`、`ironside-engine`、`crossterm` 与 `unicode-width`。
+   - `crates/render/gpu`（`ironside-render-gpu`）：仅依赖 `ironside-core`、`ironside-engine`、`wgpu` 与 `cosmic-text`（含独立渲染线程、磁盘 `PipelineCache`、`ExternalTextureHandle`、`NV12`/`P010` 着色器与移动 CJK 字体发现）。
+   - `crates/render/software`（`ironside-render-software`）：仅依赖 `ironside-core`、`ironside-engine`、`tiny-skia` 与 `cosmic-text`，提供纯 Rust CPU 软件光栅化兜底与帧间局部脏区增量重绘（ADR-0029）。
+   - `crates/render/pdf`（`ironside-render-pdf`）：仅依赖 `ironside-core`，提供可选纯 Rust 分页矢量 PDF 1.4 渲染与原生打印接缝（ADR-0039）。
+   - `crates/render/embedded`（`ironside-render-embedded`）：默认 `#![no_std]` 零外部依赖（可选 `scene` 仅单向依赖 `ironside-core`），承载嵌入式 MCU 第七生产目标像素编码、O(1) RLE、COBS+CRC-32 `BinaryV1` 硬件预览帧协议、`EmbeddedDisplaySink` 与轻量本地光栅器（ADR-0044）。
+   - `crates/render/terminal`（`ironside-render-terminal`）：仅依赖 `ironside-core`、`ironside-engine`、`crossterm` 与 `unicode-width`。
    - `crates/widget`（`ironside-widget`）：仅依赖 `ironside-core`、`ironside-reactivity`、`ironside-kernel`、`ironside-engine`、`serde_json` 与其伴生编译期过程宏包 `ironside-widget-macros`（按 ADR-0015 决策 6 豁免第 4 层横向依赖规则），承载标准控件库（`controls/`）与 `Semantic Tree` 默认渲染映射（`semantic_surface/`）。
    - `crates/widget-macros`（`ironside-widget-macros`）：声明式界面过程宏（`proc-macro = true`），仅依赖编译期 `proc-macro2`/`quote`/`syn`，零 Ironside 运行时依赖。
    - `crates/plugins`（`ironside-plugins`）：插件宿主协议（`api`）、清单解析（`manifest`）与运行时（`runtime`），复用 `ironside-core` 统一 `Capability` 契约。
@@ -37,10 +37,10 @@ description: Ironside 十六包扁平 Cargo Workspace 的五层单向依赖架�
 
 ## 2. 文件组织、命名与模块化硬规范
 
-文件夹名称已经确立了模块与领域的命名空间，所有 `crates/*/src/**/*.rs` 必须遵守以下硬性规则（与 `web-architecture.md` 保持一致）：
+文件夹名称已经确立了模块与领域的命名空间，所有 `crates/**/src/**/*.rs` 必须遵守以下硬性规则（与 `web-architecture.md` 保持一致）：
 
 1. **生产源文件行数硬红线（严格 ≤ 500 行）**：
-   - `crates/*/src/**/*.rs` 中任何手写生产源文件严禁超过 500 行；超过时必须按「高内聚、低耦合」原则拆分为同功能子目录模块（例如 `renderer/{mod,pipeline,encode,present}.rs`、`text/{mod,measurer,shaping_cache,atlas}.rs`、`cell/{mod,tests}.rs`、`todo_app/{mod,state,widgets}.rs`）。
+   - `crates/**/src/**/*.rs` 中任何手写生产源文件严禁超过 500 行；超过时必须按「高内聚、低耦合」原则拆分为同功能子目录模块（例如 `renderer/{mod,pipeline,encode,present}.rs`、`text/{mod,measurer,shaping_cache,atlas}.rs`、`cell/{mod,tests}.rs`、`todo_app/{mod,state,widgets}.rs`）。
 2. **禁止 `A/A.rs` 模块套娃（零 `clippy::module_inception`）**：
    - 子目录内的文件严禁与父目录同名或使用 `#[allow(clippy::module_inception)]`（同时避免 crate 根目录下再套同名子目录，如 `crates/kernel/src/pipeline/` 而非 `crates/kernel/src/kernel/`）。
    - 核心实现直接置于 `<module>/mod.rs`，或按职责命名为具象角色名（如 `component/traits.rs`、`scene/types.rs`、`style/properties.rs`、`widget/model.rs`、`runtime/state.rs`）。
@@ -67,8 +67,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --locked --target x86_64-unknown-linux-gnu -- -D warnings
 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
 # 结构与红线自检（≤ 500 行、零 module_inception、零 #[path]）
-python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in sorted(pathlib.Path("crates").glob("*/src/**/*.rs"))]; assert not [x for x in bad if x[0]>500], bad'
-! grep -rn "module_inception\|#\[path" crates/*/src/
+python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in sorted(pathlib.Path("crates").glob("**/src/**/*.rs"))]; assert not [x for x in bad if x[0]>500], bad'
+! grep -rn "module_inception\|#\[path" crates/*/src/ crates/render/*/src/
 # 纯原生六端零 Web DOM/WebView 与无头 WASI 门禁（ADR-0024 / ADR-0026；浏览器调试宿主仅在显式 `--features wasm-debug-host` 下编译）：
 cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
 cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings

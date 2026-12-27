@@ -6,8 +6,8 @@ Run these gates before committing or releasing. All `clippy` commands enforce `-
 
 ```bash
 cargo fmt --all -- --check
-python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in sorted(pathlib.Path("crates").glob("*/src/**/*.rs"))]; assert not [x for x in bad if x[0]>500], bad'
-! grep -rn "module_inception\|#\[path" crates/*/src/
+python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in sorted(pathlib.Path("crates").glob("**/src/**/*.rs"))]; assert not [x for x in bad if x[0]>500], bad'
+! grep -rn "module_inception\|#\[path" crates/*/src/ crates/render/*/src/
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 

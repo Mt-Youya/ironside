@@ -22,7 +22,7 @@ Ironside is a **Rust-first, zero-Web-runtime, pure-native six-platform applicati
 - **Renderer Independent**: The component/widget model, `Semantic Tree` default surface mapping, and `RenderScene` are decoupled from concrete rendering backends.
 - **GPU First with Native Islands**: Defaults to custom GPU rendering (`wgpu` + `cosmic-text`) with opt-in Native View Islands for platform controls.
 - **Terminal as a First-Class Citizen**: Dedicated `TerminalRenderer` backend (`crossterm` + `CellBuffer`) with external wakeup sync.
-- **Clean Layered Modularity**: Flat 17-crate Cargo workspace (v0.6.0) with strict 5-layer unidirectional dependencies (including pure-Rust CPU `ironside-render-software` automatic fallback).
+- **Clean Layered Modularity**: 20-crate Cargo workspace (v0.6.0) with all render backends grouped under `crates/render/` and strict 5-layer unidirectional dependencies (including pure-Rust CPU `ironside-render-software` automatic fallback).
 - **Plugin System**: Formal runtime plugin API, manifest model, and unified Default-Deny `Capability` governance.
 
 ## Target Platforms
@@ -44,7 +44,7 @@ See [FEATURE_MATRIX.md](FEATURE_MATRIX.md) for the full evidence-backed capabili
 
 ## Project Structure
 
-A flat 17-crate Cargo workspace organized by functional domain with strict 5-layer unidirectional dependencies (see [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)):
+A 20-crate Cargo workspace organized by functional domain—with all five render backends grouped under `crates/render/` (ADR-0045)—and strict 5-layer unidirectional dependencies (see [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)):
 
 ```text
 crates/
@@ -54,9 +54,12 @@ crates/
 ├── kernel/           # Layer 3 · ironside-kernel: Sans-I/O headless Agent Kernel, Semantic Tree, Action/Revision/EditLease/Capability/Approval/Action Log
 ├── engine/           # Layer 3 · ironside-engine: reactive runtime, retained component state, Taffy layout, Hit Test, SceneBuilder, dirty_diff, memory_renderer
 ├── platform/         # Layer 4 · ironside-platform: platform host (optional winit-host, Window, Surface, Native View Island, desktop services & AppUpdater)
-├── render-gpu/       # Layer 4 · ironside-render-gpu: wgpu (WGSL) + cosmic-text GPU renderer, render thread, PipelineCache & zero-copy YUV media
-├── render-software/  # Layer 4 · ironside-render-software: pure-Rust CPU tiny-skia + cosmic-text fallback renderer with dirty-rect partial redraws
-├── render-terminal/  # Layer 4 · ironside-render-terminal: standalone crossterm Terminal Cell rendering backend
+├── render/           # Layer 4 · grouped render backends (`crates/render/*`, ADR-0045)
+│   ├── gpu/          # Layer 4 · ironside-render-gpu: wgpu (WGSL) + cosmic-text GPU renderer, render thread, PipelineCache & zero-copy YUV media
+│   ├── pdf/          # Layer 4 · ironside-render-pdf: optional pure-Rust searchable vector PDF 1.4 renderer & native print bridge
+│   ├── embedded/     # Layer 4 · ironside-render-embedded: `#![no_std]` Embedded Renderer, pixel codecs, COBS+CRC-32 BinaryV1 wire protocol & optional scene rasterizer
+│   ├── software/     # Layer 4 · ironside-render-software: pure-Rust CPU tiny-skia + cosmic-text fallback renderer with dirty-rect partial redraws
+│   └── terminal/     # Layer 4 · ironside-render-terminal: standalone crossterm Terminal Cell rendering backend
 ├── widget/           # Layer 4 · ironside-widget: standard UI component library & Semantic Tree surface projection
 ├── widget-macros/    # Layer 4 · ironside-widget-macros: declarative UI procedural macros (compile-time only)
 ├── plugins/          # Layer 4 · ironside-plugins: plugin API, manifest model, and unified Capability runtime

@@ -10,7 +10,7 @@
 
 ## 🔴 文件组织、命名与模块化硬规范（最高优先级红线）
 
-**所有 `crates/*/src/**/*.rs` 的新建、拆分与重构必须严格遵守以下硬性红线（完整细则见 `.agents/rules/ironside-architecture.md` 第 2 节与 `.agents/rules/web-architecture.md`）：**
+**所有 `crates/**/src/**/*.rs` 的新建、拆分与重构必须严格遵守以下硬性红线（完整细则见 `.agents/rules/ironside-architecture.md` 第 2 节与 `.agents/rules/web-architecture.md`）：**
 
 1. **严格 ≤ 500 行**：任何手写生产源文件严禁超过 500 行；逼近或超过时必须按「高内聚、低耦合」拆为同功能子目录模块。
 2. **零 `A/A.rs` 模块套娃**：严禁子文件与父目录同名或使用 `#[allow(clippy::module_inception)]`（同时避免 crate 根目录下再套同名子目录）。
@@ -109,3 +109,25 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
 
 > ⚠️ Reminder: Always respond in Simplified Chinese.
+
+## 🔴 核心红线（防呆备忘）
+
+- **必须用简体中文回答所有问题。**
+
+## Agent skills
+
+### Issue tracker
+
+Issue 与 spec 以 markdown 文件存放在本仓库 `.scratch/<feature>/` 下。See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+使用 5 个默认角色标签（needs-triage / needs-info / ready-for-agent / ready-for-human / wontfix），记录在 issue 文件的 `Status:` 行。See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context：根目录 `GLOSSARY.md` + `docs/adr/`。See `docs/agents/domain.md`.
+
+### Xcode tooling
+
+Apple 平台（iOS / macOS）Xcode Skills 分档适配、Xcode CLI 与 `xcrun mcpbridge` 接入规范。See `docs/agents/xcode-tooling.md`.

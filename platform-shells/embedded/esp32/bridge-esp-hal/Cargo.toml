@@ -25,7 +25,7 @@ ssd1306-mono1 = []
 wifi-tcp = []
 
 [dependencies]
-ironside-render-embedded = { path = "../../../../crates/render-embedded", default-features = false }
+ironside-render-embedded = { path = "../../../../crates/render/embedded", default-features = false }
 # Uncomment the matching Espressif & display drivers when compiling for physical ESP32 hardware:
 # esp-hal = { version = "1.3", features = ["esp32s3"] }
 # embedded-hal = "1.0"

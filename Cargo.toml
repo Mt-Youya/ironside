@@ -1,6 +1,23 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = [
+    "crates/cli",
+    "crates/core",
+    "crates/debug",
+    "crates/devtools",
+    "crates/engine",
+    "crates/kernel",
+    "crates/platform",
+    "crates/plugins",
+    "crates/protocol",
+    "crates/reactivity",
+    "crates/render/*",
+    "crates/testing",
+    "crates/ui",
+    "crates/widget",
+    "crates/widget-macros",
+    "crates/xtask",
+]
 exclude = ["crates-publish/*"]
 
 [workspace.package]
@@ -27,10 +44,10 @@ ironside-engine = { path = "crates/engine", version = "0.6.0" }
 
 # Layer 4: Platform host, rendering backends, widget library, plugins & external protocol adapters (zero lateral dependencies; ADR-0015 exempts widget -> widget-macros)
 ironside-platform = { path = "crates/platform", version = "0.6.0" }
-ironside-render-gpu = { path = "crates/render-gpu", version = "0.6.0" }
-ironside-render-embedded = { path = "crates/render-embedded", version = "0.6.0" }
-ironside-render-software = { path = "crates/render-software", version = "0.6.0" }
-ironside-render-terminal = { path = "crates/render-terminal", version = "0.6.0" }
+ironside-render-gpu = { path = "crates/render/gpu", version = "0.6.0" }
+ironside-render-embedded = { path = "crates/render/embedded", version = "0.6.0" }
+ironside-render-software = { path = "crates/render/software", version = "0.6.0" }
+ironside-render-terminal = { path = "crates/render/terminal", version = "0.6.0" }
 ironside-widget = { path = "crates/widget", version = "0.6.0" }
 ironside-widget-macros = { path = "crates/widget-macros", version = "0.6.0" }
 ironside-plugins = { path = "crates/plugins", version = "0.6.0" }
