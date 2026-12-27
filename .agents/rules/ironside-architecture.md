@@ -22,6 +22,8 @@ description: Ironside 十六包扁平 Cargo Workspace 的五层单向依赖架�
    - `crates/platform`（`ironside-platform`）：仅依赖 `ironside-core`、`winit` 与平台绑定（macOS `objc2-app-kit`），提供窗口事件、Surface 与 Native View Island 宿主。
    - `crates/render-gpu`（`ironside-render-gpu`）：仅依赖 `ironside-core`、`ironside-engine`、`wgpu` 与 `cosmic-text`（含独立渲染线程、磁盘 `PipelineCache`、`ExternalTextureHandle`、`NV12`/`P010` 着色器与移动 CJK 字体发现）。
    - `crates/render-software`（`ironside-render-software`）：仅依赖 `ironside-core`、`ironside-engine`、`tiny-skia` 与 `cosmic-text`，提供纯 Rust CPU 软件光栅化兜底与帧间局部脏区增量重绘（ADR-0029）。
+   - `crates/render-pdf`（`ironside-render-pdf`）：仅依赖 `ironside-core`，提供可选纯 Rust 分页矢量 PDF 1.4 渲染与原生打印接缝（ADR-0039）。
+   - `crates/render-embedded`（`ironside-render-embedded`）：默认 `#![no_std]` 零外部依赖（可选 `scene` 仅单向依赖 `ironside-core`），承载嵌入式 MCU 第七生产目标像素编码、O(1) RLE、COBS+CRC-32 `BinaryV1` 硬件预览帧协议、`EmbeddedDisplaySink` 与轻量本地光栅器（ADR-0044）。
    - `crates/render-terminal`（`ironside-render-terminal`）：仅依赖 `ironside-core`、`ironside-engine`、`crossterm` 与 `unicode-width`。
    - `crates/widget`（`ironside-widget`）：仅依赖 `ironside-core`、`ironside-reactivity`、`ironside-kernel`、`ironside-engine`、`serde_json` 与其伴生编译期过程宏包 `ironside-widget-macros`（按 ADR-0015 决策 6 豁免第 4 层横向依赖规则），承载标准控件库（`controls/`）与 `Semantic Tree` 默认渲染映射（`semantic_surface/`）。
    - `crates/widget-macros`（`ironside-widget-macros`）：声明式界面过程宏（`proc-macro = true`），仅依赖编译期 `proc-macro2`/`quote`/`syn`，零 Ironside 运行时依赖。

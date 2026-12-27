@@ -131,26 +131,27 @@ done
 
 cd "$ROOT_DIR"
 
-echo "==> Auditing zero-winit and zero-Web-DOM/WebView dependency tree for ironside-ui..."
-FORBIDDEN_RE='\b(winit|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry)\b'
-TREE_OUTPUT="$(cargo tree -p ironside-ui --no-default-features --features bitmap --edges normal --locked)"
+echo "==> Auditing zero-winit, zero-Web-DOM, and six-platform slice purity for ironside-ui..."
+FORBIDDEN_RE='\b(winit|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry|ironside-render-software|ironside-render-terminal|ironside-plugins|ironside-protocol|ironside-devtools|ironside-debug)\b'
+ANDROID_FEATURES="${IRONSIDE_ANDROID_FEATURES:-bitmap,mobile-bridge,flagship}"
+TREE_OUTPUT="$(cargo tree -p ironside-ui --no-default-features --features "$ANDROID_FEATURES" --edges normal --locked)"
 if grep -Eiq "$FORBIDDEN_RE" <<< "$TREE_OUTPUT"; then
-  echo "[ERROR] Forbidden desktop/Web DOM/WebView dependency detected in Android feature set!" >&2
+  echo "[ERROR] Forbidden desktop/Web DOM/cross-platform dependency detected in Android feature set ($ANDROID_FEATURES)!" >&2
   grep -Ei "$FORBIDDEN_RE" <<< "$TREE_OUTPUT" >&2
   exit 1
 fi
 
 mkdir -p "$JNILIBS_DIR"
 for abi in "${ABIS[@]}"; do
-  echo "==> Building ironside-ui ($PROFILE) for Android ABI $abi (no-default-features + bitmap, zero winit)..."
+  echo "==> Building ironside-ui ($PROFILE) for Android ABI $abi (no-default-features + $ANDROID_FEATURES, zero winit)..."
   if [[ -n "$CARGO_PROFILE_FLAG" ]]; then
     cargo ndk -t "$abi" -o "$JNILIBS_DIR" \
       build -p ironside-ui "$CARGO_PROFILE_FLAG" \
-      --no-default-features --features bitmap --locked
+      --no-default-features --features "$ANDROID_FEATURES" --locked
   else
     cargo ndk -t "$abi" -o "$JNILIBS_DIR" \
       build -p ironside-ui \
-      --no-default-features --features bitmap --locked
+      --no-default-features --features "$ANDROID_FEATURES" --locked
   fi
   SO_PATH="$JNILIBS_DIR/$abi/libironside_ui.so"
   if [[ ! -f "$SO_PATH" ]]; then

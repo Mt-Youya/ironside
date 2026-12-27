@@ -3,6 +3,7 @@ mod apple_raster;
 mod atlas;
 mod layout;
 mod measurer;
+#[cfg(any(target_os = "android", target_env = "ohos", test))]
 mod mobile_fonts;
 mod registry;
 mod shaping_cache;
@@ -10,7 +11,10 @@ mod shaping_cache;
 pub use atlas::{AtlasPageRef, GlyphChannel};
 pub use layout::CosmicTextLayoutEngine;
 pub use measurer::CosmicTextMeasurer;
-pub use mobile_fonts::{discover_android_system_font_paths, discover_harmonyos_system_font_paths};
+#[cfg(any(target_os = "android", test))]
+pub use mobile_fonts::discover_android_system_font_paths;
+#[cfg(any(target_env = "ohos", test))]
+pub use mobile_fonts::discover_harmonyos_system_font_paths;
 pub use registry::SharedFontRegistry;
 
 use bytemuck::{Pod, Zeroable};

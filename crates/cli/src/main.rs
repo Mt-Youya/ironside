@@ -1,4 +1,6 @@
 //! Unified CLI (`is`) and MCP `2026-07-28` server for Ironside (ADR-0020).
+//!
+//! **Stability Tier:** Tier 2 (0.x convergence toward 1.0 freeze — see `docs/STABILITY.md`).
 
 mod cli;
 mod commands;
@@ -52,6 +54,11 @@ fn main() -> ExitCode {
         .or_else(|| std::env::var_os("IRONSIDE_DISCOVERY_DIR").map(std::path::PathBuf::from));
 
     let code = match parsed.command {
+        CliCommand::New {
+            name,
+            template,
+            dir,
+        } => commands::scaffold::run_new(&mut ctx, &name, template, dir),
         CliCommand::Doctor { target } => match target {
             Some(t) => commands::dev::run_target_doctor(&mut ctx, t),
             None => commands::doctor::run(&mut ctx, discovery_dir),
@@ -71,6 +78,15 @@ fn main() -> ExitCode {
             host,
             port,
             usb,
+            hotpatch,
+            package,
+            bin,
+            example,
+            allow_wildcard_bind,
+            transport,
+            baud,
+            display,
+            watch,
         } => commands::dev::dev_app(
             &mut ctx,
             commands::dev::DevCommandOptions {
@@ -82,8 +98,18 @@ fn main() -> ExitCode {
                 host,
                 port,
                 usb,
+                hotpatch,
+                package,
+                bin,
+                example,
+                allow_wildcard_bind,
+                transport,
+                baud,
+                display,
+                watch,
             },
         ),
+        CliCommand::Hardware { action } => commands::hardware::run(&mut ctx, action),
         CliCommand::Package { target, dry_run } => {
             commands::dev::package_app(&mut ctx, target, dry_run)
         }

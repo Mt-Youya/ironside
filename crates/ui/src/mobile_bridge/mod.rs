@@ -8,6 +8,8 @@ mod kernel;
 mod lifecycle;
 mod native_controls;
 mod os_a11y;
+#[cfg(feature = "preview-client")]
+pub mod preview_client;
 #[cfg(test)]
 mod tests;
 
@@ -94,6 +96,7 @@ pub fn decode_touch_phase(code: i32) -> Option<TouchPhase> {
 
 /// Maps an Android `MotionEvent` masked action
 /// (`ACTION_DOWN=0, ACTION_UP=1, ACTION_MOVE=2, ACTION_CANCEL=3`) to [`TouchPhase`].
+#[cfg(any(target_os = "android", test))]
 pub fn map_android_motion_action(action: i32) -> Option<TouchPhase> {
     match action & 0xff {
         0 => Some(TouchPhase::Down),
@@ -105,6 +108,7 @@ pub fn map_android_motion_action(action: i32) -> Option<TouchPhase> {
 }
 
 /// Maps a HarmonyOS ArkUI `TouchType` (`Down=0, Up=1, Move=2, Cancel=3`) to [`TouchPhase`].
+#[cfg(any(target_env = "ohos", test))]
 pub fn map_harmony_touch_type(touch_type: i32) -> Option<TouchPhase> {
     match touch_type {
         0 => Some(TouchPhase::Down),

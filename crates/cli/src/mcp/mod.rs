@@ -1,6 +1,7 @@
 //! Unified Ironside developer MCP `2026-07-28` server (`is mcp`).
 
 pub mod catalog;
+pub mod hardware_tools;
 #[cfg(feature = "http")]
 pub mod http;
 #[cfg(all(test, feature = "http"))]

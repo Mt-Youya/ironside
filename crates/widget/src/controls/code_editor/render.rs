@@ -17,7 +17,8 @@ use ironside_reactivity::Signal;
 
 use crate::theme::ThemeTokens;
 
-use super::super::rich_content::{CodeLanguage, highlight_code_line};
+use super::super::rich_content::CodeLanguage;
+use super::highlighter::{SyntaxHighlighter, render_highlighted_line};
 use super::{BORDER_WIDTH, LINE_GAP, PADDING, ROW_GAP};
 
 const CARET_WIDTH: f32 = 1.5;
@@ -91,6 +92,7 @@ pub(super) fn build_code_rows(
     is_focused: bool,
     caret_visible: bool,
     language: CodeLanguage,
+    highlighter: Option<&dyn SyntaxHighlighter>,
     show_line_numbers: bool,
     font_size: f32,
     tokens: ThemeTokens,
@@ -124,7 +126,7 @@ pub(super) fn build_code_rows(
             let mut parts = Vec::with_capacity(3);
             if col > 0 {
                 let left = apply_selection(
-                    highlight_code_line(&line[..col], language, tokens),
+                    render_highlighted_line(highlighter, language, idx, &line[..col], tokens),
                     0,
                     line_sel,
                     sel_bg,
@@ -134,7 +136,7 @@ pub(super) fn build_code_rows(
             parts.push(caret_bar(caret_visible, caret_height, tokens.text_primary));
             if col < line.len() {
                 let right = apply_selection(
-                    highlight_code_line(&line[col..], language, tokens),
+                    render_highlighted_line(highlighter, language, idx, &line[col..], tokens),
                     col,
                     line_sel,
                     sel_bg,
@@ -151,7 +153,7 @@ pub(super) fn build_code_rows(
             })
         } else {
             let spans = apply_selection(
-                highlight_code_line(line, language, tokens),
+                render_highlighted_line(highlighter, language, idx, line, tokens),
                 0,
                 line_sel,
                 sel_bg,

@@ -391,4 +391,18 @@ impl TestHarness {
             frame.height
         );
     }
+
+    /// Runs the offline WCAG 2.2 AA compliance auditor against the mounted harness UI tree.
+    pub fn audit_wcag(&self, touch_modality: bool) -> crate::WcagReport {
+        match self.runtime.widget_tree() {
+            Some(tree) => {
+                crate::WcagAuditor::audit(tree, &self.runtime, &self.layout, touch_modality)
+            }
+            None => crate::WcagReport {
+                checked_widgets: 0,
+                touch_modality,
+                violations: Vec::new(),
+            },
+        }
+    }
 }

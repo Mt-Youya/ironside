@@ -27,14 +27,51 @@ impl Drop for ActiveClientGuard<'_> {
     }
 }
 
+/// Optional callback forwarding non-inspector Agent Kernel MCP / JSON-RPC requests
+/// (e.g. `observe`, `actions`, `invoke`, or `tools/call`) to the active child app process.
+pub type KernelRpcForwarder = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// Shared read-only inspection state passed to Unix Socket and Win32 Named Pipe attach servers.
 #[derive(Clone)]
 pub(crate) struct AttachServerContext {
     pub(crate) live_buffer: Arc<Mutex<VecDeque<TraceRecord>>>,
     pub(crate) snapshot_slot: Arc<Mutex<Option<UiDebugSnapshot>>>,
     pub(crate) highlight_slot: Arc<Mutex<Option<u64>>>,
+    pub(crate) kernel_forwarder: Option<KernelRpcForwarder>,
     pub(crate) stop_flag: Arc<AtomicBool>,
     pub(crate) active_clients: Arc<AtomicUsize>,
+}
+
+fn should_forward_to_kernel(request_line: &str) -> bool {
+    let Ok(val) = serde_json::from_str::<Value>(request_line) else {
+        return false;
+    };
+    let Some(method) = val.get("method").and_then(Value::as_str) else {
+        return false;
+    };
+    if matches!(
+        method,
+        "observe" | "actions" | "invoke" | "kernel/observe" | "kernel/actions" | "kernel/invoke"
+    ) {
+        return true;
+    }
+    if method == "tools/call" {
+        let tool_name = val
+            .get("params")
+            .and_then(|p| p.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        return !tool_name.starts_with("ironside_");
+    }
+    if method == "resources/read" {
+        let uri = val
+            .get("params")
+            .and_then(|p| p.get("uri"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        return !uri.starts_with("ironside://debug/");
+    }
+    false
 }
 
 /// Serves multiple newline-delimited JSON-RPC / MCP requests over a single persistent stream.
@@ -54,6 +91,15 @@ pub(crate) fn serve_persistent_stream<R: BufRead, W: Write>(
             Ok(0) => break,
             Ok(_) => {
                 if line.trim().is_empty() {
+                    continue;
+                }
+                if let Some(forwarder) = &ctx.kernel_forwarder
+                    && should_forward_to_kernel(&line)
+                    && let Some(forwarded) = forwarder(line.trim())
+                {
+                    if writeln!(writer, "{forwarded}").is_err() || writer.flush().is_err() {
+                        break;
+                    }
                     continue;
                 }
                 let records: Vec<TraceRecord> = ctx

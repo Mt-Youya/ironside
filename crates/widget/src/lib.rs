@@ -1,4 +1,6 @@
 //! Standard UI component library and `SemanticTree` surface projection for Ironside (ADR-0015).
+//!
+//! **Stability Tier:** Tier 2 (0.x convergence toward 1.0 freeze — see `docs/STABILITY.md`).
 
 pub mod controls;
 pub mod ergonomics;
@@ -8,21 +10,29 @@ pub mod test_seam;
 pub mod theme;
 
 pub use controls::{
-    Accordion, AccordionSection, Badge, BarChart, BentoGrid, BentoItem, Breadcrumb, BreadcrumbItem,
-    Button, Card, CardStack, Carousel, ChartSeries, CheckState, Checkbox, CircularProgress,
-    CodeEditor, CodeLanguage, CodeView, ColorPicker, ComboBox, CommandItem, CommandPalette,
-    ContextMenuItem, DEFAULT_COLOR_PALETTE, DataPoint, DataTable, DatePicker, Dialog, Divider,
-    Drawer, DrawerSide, DropdownMenu, FlatTreeRow, Form, FormField, FormFieldState, FormRow,
-    FormSection, FormState, LazyGrid, LineChart, MarkdownBlock, MarkdownView, MenuItem,
-    NavigationStack, NumberInput, Pagination, PagingAxis, PagingFeed, Popover, ProgressBar,
-    ProgressSegment, RadioGroup, RadioOption, RouteEntry, RouterView, SegmentedProgressBar, Select,
-    SelectOption, SelectableText, Sheet, SheetDetent, SimpleDate, Slider, SortDirection, Sparkline,
-    Spinner, SplitDirection, SplitPane, StatusBar, StickyHeaderList, StickySection, StretchyHeader,
-    SwipeDirection, Switch, TabItem, TableColumn, TableRowData, TableState, Tabs, TextInput,
-    TextInputMode, TextSelectionState, ToastHost, ToastItem, ToastQueue, Tone, Toolbar, Tooltip,
-    TreeNode, TreeState, TreeView, ValidationRule, VirtualList, VirtualListSource,
-    card_stack_transform, format_hex, highlight_code_line, max_scroll_offset, next_page_after_drag,
-    parse_inline_spans, parse_markdown_blocks, visible_row_range,
+    Accordion, AccordionSection, AdaptiveDestination, AdaptiveNavForm, AdaptiveScaffold,
+    AdaptiveSheet, AdaptiveSheetMode, Badge, BarChart, BentoGrid, BentoItem, Breadcrumb,
+    BreadcrumbItem, BuiltinSyntaxHighlighter, Button, Card, CardStack, Carousel, ChartSeries,
+    CheckState, Checkbox, CircularProgress, CodeEditor, CodeLanguage, CodeView, ColorPicker,
+    ColumnPin, ComboBox, CommandItem, CommandPalette, ContextMenuItem, DEFAULT_COLOR_PALETTE,
+    DataPoint, DataTable, DatePicker, Dialog, Divider, DockDropZone, DockLayoutState, DockNode,
+    DockPanelSpec, DockSplitAxis, DockWorkspace, DockWorkspaceApp, Drawer, DrawerSide,
+    DropdownMenu, DualAxisTableWindow, FlatTreeRow, Form, FormField, FormFieldState, FormRow,
+    FormSection, FormState, HighlightSpan, HighlightTokenKind, LazyGrid, LazyRoute, LineChart, MarkdownBlock,
+    MarkdownView, MenuItem, NavigationStack, NumberInput, Pagination, PagingAxis, PagingFeed,
+    PinnedColumnDef, PinnedVirtualTable, Popover, ProgressBar, ProgressSegment, RadioGroup,
+    RadioOption, RouteEntry, RouterView, SegmentedProgressBar, Select, SelectOption, UnmountPolicy,
+    SelectableText, SelectionMode, SelectionModel, Sheet, SheetDetent, SimpleDate, Slider,
+    SortDirection, Sparkline, Spinner, SplitDirection, SplitPane, StatusBar, StickyHeaderList,
+    StickySection, StreamingBlock, StreamingMarkdownState, StreamingMarkdownView, StretchyHeader,
+    SwipeDirection, Switch, SyntaxHighlighter, TabItem, TableColumn, TableRowData, TableState,
+    Tabs, TextInput, TextInputMode, TextSelectionState, ToastHost, ToastItem, ToastQueue, Tone,
+    Toolbar, Tooltip, TreeNode, TreeState, TreeView, ValidationRule, VirtualList,
+    VirtualListSource, card_stack_transform, compute_dual_axis_window,
+    current_viewport_environment, format_hex, highlight_code_line, max_scroll_offset,
+    next_page_after_drag, parse_inline_spans, parse_markdown_blocks, render_highlighted_line,
+    set_viewport_environment, set_viewport_size_and_modality, viewport_environment_signal,
+    visible_row_range,
 };
 pub use ergonomics::{
     Interactive, StyledNode, col, interactive, on_click, on_event, primary_button, row, spacer,
@@ -67,7 +77,8 @@ pub use surface_app::{
 };
 pub use test_seam::UiTestHarness;
 pub use theme::{
-    SystemColorScheme, ThemeMode, ThemePalette, ThemeState, ThemeTokens,
-    clear_custom_theme_palette, current_theme_tokens, set_custom_theme, set_custom_theme_palette,
-    set_system_color_scheme, set_theme_mode, theme_signal,
+    AccessibilityPreferences, ForcedColorPalette, SystemColorScheme, ThemeMode, ThemePalette,
+    ThemeState, ThemeTokens, clear_custom_theme_palette, current_accessibility_preferences,
+    current_theme_tokens, set_accessibility_preferences, set_custom_theme,
+    set_custom_theme_palette, set_system_color_scheme, set_theme_mode, theme_signal,
 };

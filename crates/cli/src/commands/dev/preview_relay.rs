@@ -4,10 +4,13 @@
 use std::fs;
 use std::net::{IpAddr, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use ironside_core::scene::RenderScene;
+use ironside_core::scene::{ImageId, RenderScene};
+use ironside_devtools::attach::{DebugModeConfig, DebugModeGuard};
 use ironside_devtools::preview::{
-    PreviewNativeControlItem, PreviewServer, PreviewServerConfig, PreviewUri,
+    AppToRelayMsg, PreviewClientEvent, PreviewIpcHost, PreviewNativeControlItem, PreviewServer,
+    PreviewServerConfig, PreviewUri, RelayToAppMsg,
 };
 use serde::Serialize;
 
@@ -36,13 +39,20 @@ pub struct PreviewRelayConfig {
     pub host: Option<String>,
     pub port: u16,
     pub usb: bool,
+    pub allow_wildcard_bind: bool,
     pub token: Option<String>,
+    /// Optional discovery directory enabling the stable aggregated `DebugModeGuard` + MCP endpoint.
+    pub discovery_dir: Option<PathBuf>,
+    /// Optional application name advertised in `DiscoveryRegistry`.
+    pub app_name: Option<String>,
 }
 
-/// Long-lived preview relay wrapping [`PreviewServer`] so mobile shells stay connected
-/// across `is dev` incremental rebuilds.
+/// Long-lived preview relay wrapping [`PreviewServer`], loopback [`PreviewIpcHost`], and a
+/// stable [`DebugModeGuard`] so mobile shells and Inspector/MCP stay connected across rebuilds.
 pub struct PreviewRelayHandle {
     server: PreviewServer,
+    ipc: PreviewIpcHost,
+    debug_guard: Option<DebugModeGuard>,
     uri: PreviewUri,
     qr: QrCode,
     qr_terminal: String,
@@ -50,31 +60,64 @@ pub struct PreviewRelayHandle {
 }
 
 impl PreviewRelayHandle {
-    /// Starts the preview relay server, generates the `ironside-dev://` URI, and encodes its QR.
+    /// Starts the preview relay server, loopback IPC host, optional stable Discovery endpoint,
+    /// generates the `ironside-dev://` URI, and encodes its QR.
     pub fn start(config: PreviewRelayConfig) -> Result<Self, String> {
-        let advertise_host = config
-            .host
-            .filter(|h| !h.trim().is_empty())
-            .unwrap_or_else(detect_lan_ip);
-
-        let bind_host = if matches!(advertise_host.as_str(), "127.0.0.1" | "localhost") {
-            "127.0.0.1"
+        let advertise_host = if config.usb {
+            "127.0.0.1".to_string()
         } else {
-            "0.0.0.0"
+            config
+                .host
+                .filter(|h| !h.trim().is_empty())
+                .unwrap_or_else(detect_lan_ip)
+        };
+
+        let bind_host = if config.usb {
+            "127.0.0.1".to_string()
+        } else if config.allow_wildcard_bind {
+            "0.0.0.0".to_string()
+        } else if advertise_host == "localhost" {
+            "127.0.0.1".to_string()
+        } else {
+            advertise_host.clone()
         };
         let bind_addr = format!("{bind_host}:{}", config.port);
 
-        let server = PreviewServer::start(PreviewServerConfig {
+        let ipc = PreviewIpcHost::start()?;
+        let mut debug_guard = None;
+        let server_cfg = PreviewServerConfig {
             bind_addr,
             advertise_host,
             token: config.token,
-        })?;
+            usb_only: config.usb,
+            allow_wildcard_bind: config.allow_wildcard_bind,
+            ..PreviewServerConfig::default()
+        };
+        let server = if config.discovery_dir.is_some() || config.app_name.is_some() {
+            let mut dbg_cfg = DebugModeConfig::new(
+                config
+                    .app_name
+                    .unwrap_or_else(|| "ironside-live-preview".to_string()),
+            );
+            dbg_cfg.discovery_dir = config.discovery_dir;
+            dbg_cfg.pretty_stderr = false;
+            dbg_cfg.kernel_forwarder = Some(ipc.kernel_rpc_forwarder(Duration::from_secs(3)));
+            let guard = DebugModeGuard::start(dbg_cfg)?;
+            let srv = PreviewServer::start_with_trace_sink(server_cfg, guard.live_buffer())?;
+            debug_guard = Some(guard);
+            srv
+        } else {
+            PreviewServer::start(server_cfg)?
+        };
+
         let uri = server.connection_uri();
         let qr = QrCode::encode(uri.to_uri_string().as_bytes())?;
         let qr_terminal = qr.render_terminal();
 
         Ok(Self {
             server,
+            ipc,
+            debug_guard,
             uri,
             qr,
             qr_terminal,
@@ -88,6 +131,96 @@ impl PreviewRelayHandle {
 
     pub fn local_port(&self) -> u16 {
         self.server.local_addr().port()
+    }
+
+    /// Environment variables injecting the loopback IPC address and secret into the child app.
+    pub fn child_ipc_env(&self) -> Vec<(String, String)> {
+        self.ipc.child_env()
+    }
+
+    /// Stable local `DiscoveryRegistry` endpoint aggregating Inspector + Agent Kernel MCP.
+    pub fn discovery_endpoint(&self) -> Option<&str> {
+        self.debug_guard.as_ref().map(DebugModeGuard::endpoint)
+    }
+
+    /// Sends a Level 1 asset/theme-token hot-reload notification to the attached child process.
+    pub fn notify_asset_reload(&self, paths: Vec<String>) -> bool {
+        self.ipc
+            .send_to_app(&RelayToAppMsg::ReloadAssets { paths })
+            .is_ok()
+    }
+
+    /// Pumps one relay cycle: forwards mobile client events to the active child app via loopback
+    /// TCP IPC and streams child-produced frames & bitmap registrations back to mobile clients.
+    pub fn pump_once(&self) -> usize {
+        let mut forwarded = 0usize;
+        for ev in self.server.drain_events() {
+            let ipc_msg = match ev {
+                PreviewClientEvent::Connected {
+                    session_id,
+                    viewport,
+                } => RelayToAppMsg::SessionConnected {
+                    session_id,
+                    viewport,
+                },
+                PreviewClientEvent::ViewportChanged {
+                    session_id,
+                    viewport,
+                } => RelayToAppMsg::ViewportChanged {
+                    session_id,
+                    viewport,
+                },
+                PreviewClientEvent::InputBatch { session_id, events } => {
+                    RelayToAppMsg::InputBatch { session_id, events }
+                }
+                PreviewClientEvent::ResetRequested { .. } => RelayToAppMsg::ResetState,
+                PreviewClientEvent::Disconnected { session_id } => {
+                    RelayToAppMsg::SessionDisconnected { session_id }
+                }
+            };
+            if self.ipc.send_to_app(&ipc_msg).is_ok() {
+                forwarded += 1;
+            }
+        }
+        for msg in self.ipc.drain_inbound() {
+            match msg {
+                AppToRelayMsg::RegisterImage {
+                    id,
+                    width,
+                    height,
+                    rgba_base64,
+                } => {
+                    if let Ok(rgba) = decode_base64_simple(&rgba_base64) {
+                        self.server
+                            .register_image(ImageId::new(id), width, height, &rgba);
+                    }
+                    forwarded += 1;
+                }
+                AppToRelayMsg::SessionFrame {
+                    session_id,
+                    kernel_revision,
+                    scene,
+                    native_controls,
+                } => {
+                    let _ = self.server.send_frame_to_session(
+                        session_id,
+                        kernel_revision,
+                        &scene,
+                        &native_controls,
+                    );
+                    forwarded += 1;
+                }
+                AppToRelayMsg::Auth { .. } | AppToRelayMsg::KernelRpcResponse { .. } => {}
+            }
+        }
+        forwarded
+    }
+
+    /// Stops the preview relay server, IPC host, and discovery guard.
+    pub fn stop(&mut self) {
+        self.server.stop();
+        self.ipc.stop();
+        self.debug_guard = None;
     }
 
     #[cfg(test)]
@@ -128,10 +261,48 @@ impl PreviewRelayHandle {
         }
         out
     }
+}
 
-    /// Stops the preview relay server.
-    pub fn stop(&mut self) {
-        self.server.stop();
+fn decode_base64_simple(input: &str) -> Result<Vec<u8>, String> {
+    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if bytes.len() % 4 != 0 {
+        return Err("invalid base64 length".into());
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks_exact(4) {
+        let vals: [u8; 4] = [
+            b64_val(chunk[0])?,
+            b64_val(chunk[1])?,
+            if chunk[2] == b'=' {
+                0
+            } else {
+                b64_val(chunk[2])?
+            },
+            if chunk[3] == b'=' {
+                0
+            } else {
+                b64_val(chunk[3])?
+            },
+        ];
+        out.push((vals[0] << 2) | (vals[1] >> 4));
+        if chunk[2] != b'=' {
+            out.push((vals[1] << 4) | (vals[2] >> 2));
+        }
+        if chunk[3] != b'=' {
+            out.push((vals[2] << 6) | vals[3]);
+        }
+    }
+    Ok(out)
+}
+
+fn b64_val(b: u8) -> Result<u8, String> {
+    match b {
+        b'A'..=b'Z' => Ok(b - b'A'),
+        b'a'..=b'z' => Ok(b - b'a' + 26),
+        b'0'..=b'9' => Ok(b - b'0' + 52),
+        b'+' => Ok(62),
+        b'/' => Ok(63),
+        _ => Err(format!("invalid base64 byte: {b}")),
     }
 }
 

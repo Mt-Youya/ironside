@@ -1,12 +1,30 @@
 //! Platform abstraction layer for OS windows, surfaces, and input events.
 //!
 //! Window and surface ownership stay inside the platform host (ADR-0010).
+//!
+//! **Stability Tier:** Tier 3 (evolving backend/platform layer — experimental items marked in rustdoc; see `docs/STABILITY.md`).
 
 pub mod a11y;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod desktop_services;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod drop;
 pub mod native_island;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod os_capabilities;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod updater;
 #[cfg(all(
     feature = "wasm-debug-host",
@@ -14,6 +32,10 @@ pub mod updater;
     target_os = "unknown"
 ))]
 pub mod web;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod window_control;
 
 use std::path::PathBuf;
@@ -30,6 +52,10 @@ pub use a11y::{from_accesskit_action, to_accesskit_update};
     any(target_os = "macos", target_os = "windows")
 ))]
 pub use desktop_services::build_muda_menu;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub use desktop_services::{
     AppMenuSpec, DeepLinkUri, GlobalHotkeyManager, GlobalHotkeySpec, LinuxMenuItem, LinuxMenuModel,
     LinuxTrayItem, MenuEntrySpec, NotificationAction, NotificationActivationEvent,
@@ -42,6 +68,10 @@ pub use desktop_services::{
     any(target_os = "macos", target_os = "windows")
 ))]
 pub use desktop_services::{build_tray_icon, build_tray_icon_builder};
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub use drop::{
     DragSourceOutcome, DragSourcePayload, EncodedDragSource, FallbackNativeDragSource,
     NativeDragSource, NativeDropBackend, classify_dropped_text, decode_uri_list,
@@ -50,8 +80,18 @@ pub use drop::{
 pub use raw_window_handle;
 #[cfg(feature = "wasm-debug-host")]
 pub use window_control::WebWindowController;
-#[cfg(feature = "winit-host")]
+#[cfg(all(
+    feature = "winit-host",
+    any(
+        not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+        test
+    )
+))]
 pub use window_control::apply_taskbar_progress;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub use window_control::{
     TaskbarProgressState, WindowControlError, WindowController, WinitWindowController,
 };
@@ -63,6 +103,10 @@ pub use native_island::{
     NativeIslandManager, NativeIslandUnsupportedReason, NativeTextInputState, NativeViewHost,
     NativeViewKind,
 };
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub use os_capabilities::DesktopOsCapabilityHost;
 
 pub type Result<T> = std::result::Result<T, Error>;

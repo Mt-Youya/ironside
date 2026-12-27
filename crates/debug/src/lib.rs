@@ -1,5 +1,7 @@
 //! Zero-dependency Layer 1 debug event model, thread-local ring buffer, and zero-residue
 //! instrumentation macros for Ironside (ADR-0019).
+//!
+//! **Stability Tier:** Tier 1 (1.0 stabilization priority — strict SemVer & >=1-minor deprecation window; see `docs/STABILITY.md`).
 
 mod event;
 mod macros;

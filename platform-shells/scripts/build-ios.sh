@@ -11,20 +11,22 @@ MODE="all"
 PROFILE="release"
 CARGO_PROFILE_FLAG="--release"
 TARGET_PROFILE_DIR="release"
+PREVIEW_CLIENT=0
 
 usage() {
   cat <<'EOF'
-Usage: bash platform-shells/scripts/build-ios.sh [--device | --sim | --all] [--debug | --release]
+Usage: bash platform-shells/scripts/build-ios.sh [--device | --sim | --all] [--debug | --release] [--preview-client]
 
 Builds Ironside native iOS static library (zero winit, zero Web DOM) and packages
 platform-shells/ios/build/IronsideCore.xcframework for Xcode deployment (e.g. iPhone 17 Pro).
 
 Options:
-  --device   Build only aarch64-apple-ios (physical iPhone / iPad)
-  --sim      Build only aarch64-apple-ios-sim (Apple Silicon Simulator)
-  --all      Build both device and simulator targets (default)
-  --debug    Build with Cargo debug profile for faster iteration
-  --release  Build with Cargo release profile (default, recommended for 120Hz ProMotion)
+  --device          Build only aarch64-apple-ios (physical iPhone / iPad)
+  --sim             Build only aarch64-apple-ios-sim (Apple Silicon Simulator)
+  --all             Build both device and simulator targets (default)
+  --debug           Build with Cargo debug profile for faster iteration
+  --release         Build with Cargo release profile (default, recommended for 120Hz ProMotion)
+  --preview-client  Build lightweight generic Preview Client (bitmap,preview-client; zero bundled demo)
 EOF
 }
 
@@ -33,6 +35,7 @@ for arg in "$@"; do
     --device) MODE="device" ;;
     --sim) MODE="sim" ;;
     --all) MODE="all" ;;
+    --preview-client) PREVIEW_CLIENT=1 ;;
     --debug)
       PROFILE="debug"
       CARGO_PROFILE_FLAG=""
@@ -86,21 +89,26 @@ done
 
 cd "$ROOT_DIR"
 
-echo "==> Auditing zero-winit and zero-Web-DOM/WebView dependency tree for ironside-ui..."
-FORBIDDEN_RE='\b(winit|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry)\b'
-TREE_OUTPUT="$(cargo tree -p ironside-ui --no-default-features --features bitmap --edges normal --locked)"
+echo "==> Auditing zero-winit, zero-Web-DOM, and six-platform slice purity for ironside-ui..."
+FORBIDDEN_RE='\b(winit|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry|ironside-render-software|ironside-render-terminal|ironside-plugins|ironside-protocol|ironside-devtools|ironside-debug)\b'
+if [[ "$PREVIEW_CLIENT" -eq 1 ]]; then
+  IOS_FEATURES="${IRONSIDE_IOS_FEATURES:-bitmap,preview-client}"
+else
+  IOS_FEATURES="${IRONSIDE_IOS_FEATURES:-bitmap,mobile-bridge,flagship}"
+fi
+TREE_OUTPUT="$(cargo tree -p ironside-ui --no-default-features --features "$IOS_FEATURES" --edges normal --locked)"
 if grep -Eiq "$FORBIDDEN_RE" <<< "$TREE_OUTPUT"; then
-  echo "[ERROR] Forbidden desktop/Web DOM/WebView dependency detected in iOS feature set!" >&2
+  echo "[ERROR] Forbidden desktop/Web DOM/cross-platform dependency detected in iOS feature set ($IOS_FEATURES)!" >&2
   grep -Ei "$FORBIDDEN_RE" <<< "$TREE_OUTPUT" >&2
   exit 1
 fi
 
 for t in "${TARGETS[@]}"; do
-  echo "==> Building ironside-ui ($PROFILE) for $t (no-default-features + bitmap, zero winit)..."
+  echo "==> Building ironside-ui ($PROFILE) for $t (no-default-features + $IOS_FEATURES, zero winit)..."
   if [[ -n "$CARGO_PROFILE_FLAG" ]]; then
-    cargo build -p ironside-ui "$CARGO_PROFILE_FLAG" --target "$t" --no-default-features --features bitmap --locked
+    cargo build -p ironside-ui "$CARGO_PROFILE_FLAG" --target "$t" --no-default-features --features "$IOS_FEATURES" --locked
   else
-    cargo build -p ironside-ui --target "$t" --no-default-features --features bitmap --locked
+    cargo build -p ironside-ui --target "$t" --no-default-features --features "$IOS_FEATURES" --locked
   fi
 done
 

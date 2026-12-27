@@ -19,6 +19,7 @@ impl Point<f32> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Size<T = f32> {
     pub width: T,
     pub height: T,

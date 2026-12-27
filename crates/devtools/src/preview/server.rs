@@ -6,19 +6,26 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ironside_core::scene::{ImageId, RenderScene};
-use ironside_debug::{DebugEventKind, DebugLayer};
+use ironside_debug::{DebugEventKind, DebugLayer, debug_counter, debug_span};
 
 use super::asset_cache::PreviewAssetRegistry;
-use super::generate_session_token;
 use super::protocol::{
     PreviewEncoding, PreviewHostMsg, PreviewInputEvent, PreviewNativeControlItem, PreviewUri,
     ViewportMetrics, write_frame,
 };
 use super::session::{SharedServerState, handle_client_connection};
+use super::{generate_session_token, validate_session_token};
 use crate::trace::TraceRecord;
+
+/// Default handshake timeout before rejecting an unauthenticated socket.
+pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Default periodic heartbeat ping interval.
+pub const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+/// Default idle read timeout before evicting a half-open connection.
+pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Configuration for [`PreviewServer`].
 #[derive(Debug, Clone)]
@@ -26,6 +33,13 @@ pub struct PreviewServerConfig {
     pub bind_addr: String,
     pub advertise_host: String,
     pub token: Option<String>,
+    /// When true, enforces loopback-only binding (`127.0.0.1` / `::1`) for USB forwarding.
+    pub usb_only: bool,
+    /// Explicitly permits wildcard binding (`0.0.0.0` / `::`). Disabled by default.
+    pub allow_wildcard_bind: bool,
+    pub hello_timeout: Duration,
+    pub heartbeat_interval: Duration,
+    pub idle_timeout: Duration,
 }
 
 impl Default for PreviewServerConfig {
@@ -34,6 +48,11 @@ impl Default for PreviewServerConfig {
             bind_addr: "127.0.0.1:0".to_string(),
             advertise_host: "127.0.0.1".to_string(),
             token: None,
+            usb_only: false,
+            allow_wildcard_bind: false,
+            hello_timeout: DEFAULT_HELLO_TIMEOUT,
+            heartbeat_interval: DEFAULT_HEARTBEAT_INTERVAL,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
         }
     }
 }
@@ -52,6 +71,9 @@ pub enum PreviewClientEvent {
     InputBatch {
         session_id: u64,
         events: Vec<PreviewInputEvent>,
+    },
+    ResetRequested {
+        session_id: u64,
     },
     Disconnected {
         session_id: u64,
@@ -78,8 +100,28 @@ impl PreviewServer {
         config: PreviewServerConfig,
         inspector_trace: Arc<Mutex<VecDeque<TraceRecord>>>,
     ) -> Result<Self, String> {
-        let listener = TcpListener::bind(&config.bind_addr)
-            .map_err(|e| format!("failed to bind preview server on {}: {e}", config.bind_addr))?;
+        let parsed_bind: SocketAddr = config
+            .bind_addr
+            .parse()
+            .map_err(|e| format!("invalid preview bind address {}: {e}", config.bind_addr))?;
+        if config.usb_only && !parsed_bind.ip().is_loopback() {
+            return Err(format!(
+                "--usb mode requires loopback bind address, got {}",
+                parsed_bind.ip()
+            ));
+        }
+        if parsed_bind.ip().is_unspecified() && !config.allow_wildcard_bind {
+            return Err(format!(
+                "wildcard bind address {} is disabled by default; bind a specific LAN interface IP or enable allow_wildcard_bind",
+                parsed_bind.ip()
+            ));
+        }
+
+        let token = config.token.unwrap_or_else(generate_session_token);
+        validate_session_token(&token)?;
+
+        let listener = TcpListener::bind(parsed_bind)
+            .map_err(|e| format!("failed to bind preview server on {parsed_bind}: {e}"))?;
         let local_addr = listener
             .local_addr()
             .map_err(|e| format!("failed to read preview server addr: {e}"))?;
@@ -87,7 +129,6 @@ impl PreviewServer {
             .set_nonblocking(true)
             .map_err(|e| format!("failed to configure nonblocking listener: {e}"))?;
 
-        let token = config.token.unwrap_or_else(generate_session_token);
         let state = Arc::new(SharedServerState {
             token,
             next_session_id: AtomicU64::new(1),
@@ -96,6 +137,10 @@ impl PreviewServer {
             events: Mutex::new(VecDeque::new()),
             assets: Mutex::new(PreviewAssetRegistry::new()),
             inspector_trace,
+            hello_timeout: config.hello_timeout,
+            heartbeat_interval: config.heartbeat_interval,
+            idle_timeout: config.idle_timeout,
+            last_tx_instant: Mutex::new(None),
             stop: AtomicBool::new(false),
         });
 
@@ -160,6 +205,7 @@ impl PreviewServer {
     }
 
     /// Broadcasts a rendered scene frame and `.native()` control snapshot to all connected clients.
+    /// Inline `VectorGraphic` primitives are stripped to content-hash references before encoding.
     /// Returns `(frame_seq, delivered_client_count)`.
     pub fn broadcast_frame(
         &self,
@@ -167,31 +213,99 @@ impl PreviewServer {
         scene: &RenderScene,
         native_controls: &[PreviewNativeControlItem],
     ) -> (u64, usize) {
-        let _span = ironside_debug::enter_span(
+        let _span = debug_span!(
             DebugLayer::Platform,
             DebugEventKind::Span,
             "preview.broadcast_frame",
-            "broadcasting preview RenderScene",
-            Vec::new(),
+            "broadcasting preview RenderScene"
         );
+        let started = Instant::now();
+        let (frame_seq, msg) = self.build_stripped_frame(kernel_revision, scene, native_controls);
+        let (delivered, bytes) = self.broadcast_msg(&msg);
+        self.record_tx_telemetry(started, bytes);
+        (frame_seq, delivered)
+    }
+
+    /// Sends a tailored scene frame to a single connected preview client session (for multi-viewport
+    /// heterogeneous sessions sharing one `AgentKernel`). Returns `Some((frame_seq, bytes))` on delivery.
+    pub fn send_frame_to_session(
+        &self,
+        session_id: u64,
+        kernel_revision: u64,
+        scene: &RenderScene,
+        native_controls: &[PreviewNativeControlItem],
+    ) -> Option<(u64, usize)> {
+        let _span = debug_span!(
+            DebugLayer::Platform,
+            DebugEventKind::Span,
+            "preview.send_frame",
+            "sending per-session preview RenderScene"
+        );
+        let started = Instant::now();
+        let target = self.state.clients.lock().ok().and_then(|clients| {
+            clients
+                .get(&session_id)
+                .map(|h| (Arc::clone(&h.writer), h.encoding))
+        })?;
+        let (frame_seq, msg) = self.build_stripped_frame(kernel_revision, scene, native_controls);
+        let written = target
+            .0
+            .lock()
+            .ok()
+            .and_then(|mut stream| write_frame(&mut *stream, &msg, target.1).ok());
+        match written {
+            Some(bytes) => {
+                self.record_tx_telemetry(started, bytes);
+                Some((frame_seq, bytes))
+            }
+            None => {
+                if let Ok(mut clients) = self.state.clients.lock() {
+                    clients.remove(&session_id);
+                }
+                None
+            }
+        }
+    }
+
+    fn build_stripped_frame(
+        &self,
+        kernel_revision: u64,
+        scene: &RenderScene,
+        native_controls: &[PreviewNativeControlItem],
+    ) -> (u64, PreviewHostMsg) {
         let frame_seq = self.state.next_frame_seq.fetch_add(1, Ordering::SeqCst);
-        let required_assets = self
+        let (stripped_scene, required_assets, vector_refs) = self
             .state
             .assets
             .lock()
-            .map(|mut reg| reg.collect_scene_assets(scene))
-            .unwrap_or_default();
+            .map(|mut reg| reg.strip_scene_assets(scene))
+            .unwrap_or_else(|_| (scene.clone(), Vec::new(), Vec::new()));
 
         let msg = PreviewHostMsg::Frame {
             frame_seq,
             kernel_revision,
-            scene: Box::new(scene.clone()),
+            scene: Box::new(stripped_scene),
             native_controls: native_controls.to_vec(),
             required_assets,
+            vector_refs,
         };
-        let (delivered, bytes) = self.broadcast_msg(&msg);
-        ironside_debug::push_counter(DebugLayer::Platform, "preview.frame_bytes", bytes as f64);
-        (frame_seq, delivered)
+        (frame_seq, msg)
+    }
+
+    fn record_tx_telemetry(&self, started: Instant, bytes: usize) {
+        let elapsed_us = started.elapsed().as_micros() as f64;
+        debug_counter!(DebugLayer::Platform, "preview.serialize_us", elapsed_us);
+        debug_counter!(DebugLayer::Platform, "preview.frame_bytes", bytes as f64);
+        if let Ok(mut last) = self.state.last_tx_instant.lock() {
+            let now = Instant::now();
+            if let Some(prev) = *last {
+                let dt = now.saturating_duration_since(prev).as_secs_f64();
+                if dt > 1e-6 {
+                    debug_counter!(DebugLayer::Platform, "preview.tx_fps", 1.0 / dt);
+                }
+            }
+            *last = Some(now);
+        }
     }
 
     /// Notifies all connected clients that the host app is rebuilding while keeping TCP alive.

@@ -1,4 +1,6 @@
 //! Sans-I/O headless deterministic `AgentKernel` for Ironside.
+//!
+//! **Stability Tier:** Tier 1 (1.0 stabilization priority — strict SemVer & >=1-minor deprecation window; see `docs/STABILITY.md`).
 
 mod app;
 mod approval;

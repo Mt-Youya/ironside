@@ -5,6 +5,8 @@
 //! synchronized double-buffered diff flushes, hardware cursor placement, [`TerminalTextMeasurer`],
 //! [`TerminalRenderer`], the offline [`TerminalApp`] coordinator, and the `crossterm`-backed
 //! [`TerminalHost`] (supporting both alternate-screen and inline viewport modes).
+//!
+//! **Stability Tier:** Tier 2 (0.x convergence toward 1.0 freeze — see `docs/STABILITY.md`).
 
 mod cell;
 mod color;

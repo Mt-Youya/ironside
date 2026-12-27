@@ -1,7 +1,14 @@
-//! Navigation and tabbed view controls: [`NavigationStack`], [`RouterView`], and [`Tabs`].
+//! Navigation and tabbed view controls: [`AdaptiveScaffold`], [`AdaptiveSheet`],
+//! [`NavigationStack`], [`RouterView`], and [`Tabs`].
 
+pub mod adaptive;
 pub mod router;
 pub mod tabs;
 
-pub use router::{NavigationStack, RouteEntry, RouterView};
+pub use adaptive::{
+    AdaptiveDestination, AdaptiveNavForm, AdaptiveScaffold, AdaptiveSheet, AdaptiveSheetMode,
+    current_viewport_environment, set_viewport_environment, set_viewport_size_and_modality,
+    viewport_environment_signal,
+};
+pub use router::{LazyRoute, NavigationStack, RouteEntry, RouterView, UnmountPolicy};
 pub use tabs::{TabItem, Tabs};

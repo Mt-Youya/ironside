@@ -67,6 +67,10 @@ pub fn call_tool(server: &DevMcpServer, id: Value, params: &Value) -> JsonRpcRes
         .cloned()
         .unwrap_or_else(|| json!({}));
 
+    if let Some(resp) = super::hardware_tools::try_call_hardware_tool(name, id.clone(), &args) {
+        return resp;
+    }
+
     match name {
         "ironside_doctor" => {
             let reg = registry_for(server.discovery_dir.clone());

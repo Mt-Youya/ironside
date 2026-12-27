@@ -44,18 +44,64 @@ impl std::error::Error for WindowRegistryError {}
 
 type ClosePolicyFn = Box<dyn Fn(WindowHandle) -> CloseAction>;
 
+/// Semantic OS window role for multi-window desktop coordination (ADR-0039 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowRole {
+    #[default]
+    Main,
+    Document,
+    UtilityPanel,
+    ModalChild,
+    Popup,
+}
+
+/// Cross-window panel tear-off transport mode documenting Wayland global-coordinate constraints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TearOffTransport {
+    /// macOS / Windows / X11 where client-requested global screen coordinates are honored.
+    GlobalScreenCoords,
+    /// Linux Wayland where global screen coordinates are restricted by compositor security;
+    /// tear-off spawns an independent `xdg_toplevel` utility window positioned by the compositor.
+    WaylandXdgToplevelFallback,
+}
+
+impl TearOffTransport {
+    pub const fn for_display_server(is_wayland: bool) -> Self {
+        if is_wayland {
+            Self::WaylandXdgToplevelFallback
+        } else {
+            Self::GlobalScreenCoords
+        }
+    }
+}
+
+/// Metadata tracking a panel torn off from a parent window's `DockLayoutState`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetachedPanelEntry {
+    pub window: WindowHandle,
+    pub source_window: WindowHandle,
+    pub panel: ironside_widget::DockPanelSpec,
+    pub transport: TearOffTransport,
+}
+
 pub struct WindowEntry {
     pub handle: WindowHandle,
+    pub role: WindowRole,
+    pub parent: Option<WindowHandle>,
+    pub a11y_root_id: ironside_core::a11y::A11yNodeId,
     pub config: WindowConfig,
     pub visible: bool,
     pub app: DesktopApp,
 }
 
-/// Manages multiple independent [`DesktopApp`] roots keyed by [`WindowHandle`].
+/// Manages multiple independent [`DesktopApp`] roots keyed by [`WindowHandle`] with explicit
+/// [`WindowRole`]s, independent focus & accessibility roots, shared theme/locale propagation,
+/// and `DockLayout` panel tear-off / re-docking.
 pub struct WindowRegistry {
     allow_multi_window: bool,
     next_id: u64,
     windows: BTreeMap<u64, WindowEntry>,
+    detached_panels: BTreeMap<u64, DetachedPanelEntry>,
     close_policy: Option<ClosePolicyFn>,
 }
 
@@ -65,6 +111,7 @@ impl WindowRegistry {
             allow_multi_window,
             next_id: 1,
             windows: BTreeMap::new(),
+            detached_panels: BTreeMap::new(),
             close_policy: None,
         }
     }
@@ -79,8 +126,29 @@ impl WindowRegistry {
         root: C,
         scale_factor: f32,
     ) -> Result<WindowHandle, WindowRegistryError> {
+        let role = if self.windows.is_empty() {
+            WindowRole::Main
+        } else {
+            WindowRole::Document
+        };
+        self.create_window_with_role(config, role, None, root, scale_factor)
+    }
+
+    pub fn create_window_with_role<C: Component>(
+        &mut self,
+        config: WindowConfig,
+        role: WindowRole,
+        parent: Option<WindowHandle>,
+        root: C,
+        scale_factor: f32,
+    ) -> Result<WindowHandle, WindowRegistryError> {
         if !self.allow_multi_window && !self.windows.is_empty() {
             return Err(WindowRegistryError::MultiWindowUnsupported);
+        }
+        if let Some(p) = parent
+            && !self.windows.contains_key(&p.0)
+        {
+            return Err(WindowRegistryError::UnknownWindow(p));
         }
         let handle = WindowHandle(self.next_id);
         self.next_id += 1;
@@ -88,16 +156,91 @@ impl WindowRegistry {
         let logical = Size::new(config.width as f32, config.height as f32);
         let mut app = DesktopApp::new(root, logical, scale);
         app.focus_next();
+        let a11y_root_id =
+            ironside_core::a11y::A11yNodeId::from_key_str(&format!("window/{}", handle.0));
         self.windows.insert(
             handle.0,
             WindowEntry {
                 handle,
+                role,
+                parent,
+                a11y_root_id,
                 config,
                 visible: true,
                 app,
             },
         );
         Ok(handle)
+    }
+
+    /// Synchronizes global reactive theme mode and accessibility preferences across every live
+    /// window and marks all windows dirty for incremental redraw.
+    pub fn broadcast_theme_and_preferences(
+        &mut self,
+        mode: ironside_widget::ThemeMode,
+        prefs: ironside_core::a11y::AccessibilityPreferences,
+    ) {
+        ironside_widget::set_theme_mode(mode);
+        ironside_widget::set_accessibility_preferences(prefs);
+        for entry in self.windows.values_mut() {
+            entry.app.runtime_mut().set_accessibility_preferences(prefs);
+            entry.app.request_redraw();
+        }
+    }
+
+    /// Tears a docked panel out of `dock_state` into a standalone `WindowRole::UtilityPanel` window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tear_off_panel<C: Component>(
+        &mut self,
+        source_window: WindowHandle,
+        dock_state: &mut ironside_widget::DockLayoutState,
+        panel_id: &str,
+        config: WindowConfig,
+        transport: TearOffTransport,
+        panel_root: C,
+        scale_factor: f32,
+    ) -> Result<DetachedPanelEntry, WindowRegistryError> {
+        if !self.windows.contains_key(&source_window.0) {
+            return Err(WindowRegistryError::UnknownWindow(source_window));
+        }
+        let Some(panel) = dock_state.detach_panel(panel_id) else {
+            return Err(WindowRegistryError::UnknownWindow(source_window));
+        };
+        let handle = self.create_window_with_role(
+            config,
+            WindowRole::UtilityPanel,
+            Some(source_window),
+            panel_root,
+            scale_factor,
+        )?;
+        let record = DetachedPanelEntry {
+            window: handle,
+            source_window,
+            panel,
+            transport,
+        };
+        self.detached_panels.insert(handle.0, record.clone());
+        Ok(record)
+    }
+
+    /// Re-docks a previously torn-off panel window back into `target_dock` and closes the utility window.
+    pub fn redock_detached_window(
+        &mut self,
+        detached_window: WindowHandle,
+        target_dock: &mut ironside_widget::DockLayoutState,
+        target_group_id: &str,
+        zone: ironside_widget::DockDropZone,
+    ) -> Result<bool, WindowRegistryError> {
+        let Some(record) = self.detached_panels.remove(&detached_window.0) else {
+            return Err(WindowRegistryError::UnknownWindow(detached_window));
+        };
+        let ok = target_dock.redock_panel(record.panel, target_group_id, zone);
+        self.windows.remove(&detached_window.0);
+        Ok(ok)
+    }
+
+    pub fn detached_panel(&self, handle: WindowHandle) -> Option<&DetachedPanelEntry> {
+        self.detached_panels.get(&handle.0)
     }
 
     pub fn len(&self) -> usize {

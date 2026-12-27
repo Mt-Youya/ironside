@@ -3,7 +3,6 @@ use ironside_core::agent::{
     ApprovalDecision, CapabilityPolicy, CapabilityRule, DispatchOutcome,
 };
 use ironside_core::component::{BuildContext, Component, WidgetNode};
-use ironside_core::geometry::Size;
 use ironside_core::semantic::{
     ActionBinding, SemanticKey, SemanticNodeDraft, SemanticRole, SemanticTree, SemanticTreeBuilder,
     SemanticTreeError,
@@ -94,17 +93,19 @@ proptest! {
             t += 600; // separate undo transactions cleanly
             let s = samples[i % samples.len()];
             match op {
-                0 | 1 => model.insert_text(s, t),
-                2 => model.set_preedit("组字", 0, "组字".len()),
-                3 => model.commit_preedit(s, t),
-                4 => model.backspace(t),
-                5 => model.move_left(false),
-                6 => model.move_right(false),
+                0 | 1 => model.insert_at_ms(s, t),
+                2 => model.set_preedit("组字", Some((0, "组字".len()))),
+                3 => model.commit_preedit(Some(s), t),
+                4 => model.delete_backward_at_ms(t),
+                5 => model.editor_mut().move_left(false),
+                6 => model.editor_mut().move_right(false),
                 _ => { let _ = model.undo(); }
             }
             let text = model.text();
-            prop_assert!(text.is_char_boundary(model.cursor()));
-            prop_assert!(text.is_char_boundary(model.selection_anchor()));
+            prop_assert!(text.is_char_boundary(model.cursor_byte()));
+            let (sel_start, sel_end) = model.selection_range();
+            prop_assert!(text.is_char_boundary(sel_start));
+            prop_assert!(text.is_char_boundary(sel_end));
         }
     }
 
@@ -282,7 +283,14 @@ proptest! {
 
         // Rejecting all wipes means final projected state matches exact count of applied `inc` actions.
         let tree = kernel.semantic_tree();
-        let root_val: i64 = tree.root().value.as_deref().unwrap().parse().unwrap();
+        let root_val: i64 = tree
+            .get(tree.root_id())
+            .unwrap()
+            .value
+            .as_deref()
+            .unwrap()
+            .parse()
+            .unwrap();
         prop_assert_eq!(root_val, applied_inc);
     }
 }

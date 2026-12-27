@@ -4,10 +4,14 @@
 //! paths for `fontdb::Database::load_font_file`, honoring Android `fonts.xml` `zh-Hans`/`und-Hans`
 //! fallback chains and HarmonyOS `HarmonyOS_Sans_SC` priority order.
 
+#[cfg(any(target_os = "android", target_env = "ohos", test))]
 use std::collections::BTreeSet;
+#[cfg(any(target_os = "android", target_env = "ohos", test))]
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(any(target_os = "android", test))]
 const ANDROID_PRIMARY_LATIN: &str = "Roboto-Regular.ttf";
+#[cfg(any(target_os = "android", test))]
 const ANDROID_FALLBACK_PROBES: &[&str] = &[
     "Roboto-Regular.ttf",
     "NotoSansCJK-Regular.ttc",
@@ -15,6 +19,7 @@ const ANDROID_FALLBACK_PROBES: &[&str] = &[
     "DroidSansFallback.ttf",
 ];
 
+#[cfg(any(target_env = "ohos", test))]
 const HARMONYOS_PROBES: &[&str] = &[
     "HarmonyOS_Sans_SC.ttf",
     "HarmonyOS_Sans.ttf",
@@ -31,6 +36,7 @@ const HARMONYOS_PROBES: &[&str] = &[
 /// 3. Standard Android fallback probes (`NotoSansCJK-Regular.ttc`, `NotoColorEmoji.ttf`,
 ///    `DroidSansFallback.ttf`).
 /// 4. Lexicographically sorted extra CJK / Emoji / Roboto / DroidSans font files in `fonts_dir`.
+#[cfg(any(target_os = "android", test))]
 pub fn discover_android_system_font_paths(
     fonts_dir: &Path,
     fonts_xml_path: Option<&Path>,
@@ -75,6 +81,7 @@ pub fn discover_android_system_font_paths(
 /// 3. `NotoSansCJK-Regular.ttc`
 /// 4. `HMOSColorEmojiCompat.ttf`
 /// 5. Lexicographically sorted extra HarmonyOS / CJK / Emoji / Mono font files in `fonts_dir`.
+#[cfg(any(target_env = "ohos", test))]
 pub fn discover_harmonyos_system_font_paths(fonts_dir: &Path, limit: usize) -> Vec<PathBuf> {
     if limit == 0 || !fonts_dir.is_dir() {
         return Vec::new();
@@ -129,6 +136,7 @@ fn has_font_extension(name: &str) -> bool {
     lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc")
 }
 
+#[cfg(any(target_os = "android", test))]
 fn is_android_extra_font_name(name: &str) -> bool {
     has_font_extension(name)
         && (name.contains("CJK")
@@ -138,6 +146,7 @@ fn is_android_extra_font_name(name: &str) -> bool {
             || name.contains("Roboto"))
 }
 
+#[cfg(any(target_env = "ohos", test))]
 fn is_harmonyos_extra_font_name(name: &str) -> bool {
     has_font_extension(name)
         && (name.contains("HarmonyOS")
@@ -177,6 +186,7 @@ fn scan_extra_font_files(
 /// Extracts Simplified Chinese (`zh-Hans`, `und-Hans`, `zh-CN`) font filenames from Android
 /// `fonts.xml` content in priority order, ignoring XML comments and non-Simplified-Chinese
 /// language blocks (such as `ja`, `ko`, or `zh-Hant`).
+#[cfg(any(target_os = "android", test))]
 fn parse_android_zh_hans_fonts(xml: &str) -> Vec<String> {
     let stripped = strip_xml_comments(xml);
     let mut buckets: [Vec<String>; 6] = Default::default();

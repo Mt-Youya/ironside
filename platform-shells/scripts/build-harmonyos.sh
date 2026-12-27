@@ -68,11 +68,12 @@ done
 
 cd "$ROOT_DIR"
 
-echo "==> Auditing zero-winit and zero-Web-DOM/WebView dependency tree for ironside-ui..."
-FORBIDDEN_RE='\b(winit|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry)\b'
-TREE_OUTPUT="$(cargo tree -p ironside-ui --no-default-features --features bitmap --edges normal --locked)"
+echo "==> Auditing zero-winit, zero-Web-DOM, and six-platform slice purity for ironside-ui..."
+FORBIDDEN_RE='\b(winit|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry|ironside-render-software|ironside-render-terminal|ironside-plugins|ironside-protocol|ironside-devtools|ironside-debug)\b'
+OHOS_FEATURES="${IRONSIDE_OHOS_FEATURES:-bitmap,mobile-bridge,flagship}"
+TREE_OUTPUT="$(cargo tree -p ironside-ui --no-default-features --features "$OHOS_FEATURES" --edges normal --locked)"
 if grep -Eiq "$FORBIDDEN_RE" <<< "$TREE_OUTPUT"; then
-  echo "[ERROR] Forbidden desktop/Web DOM/WebView dependency detected in HarmonyOS feature set!" >&2
+  echo "[ERROR] Forbidden desktop/Web DOM/cross-platform dependency detected in HarmonyOS feature set ($OHOS_FEATURES)!" >&2
   grep -Ei "$FORBIDDEN_RE" <<< "$TREE_OUTPUT" >&2
   exit 1
 fi
@@ -94,11 +95,11 @@ if ! rustup target list --installed | grep -qx "$RUST_TARGET"; then
   rustup target add "$RUST_TARGET"
 fi
 
-echo "==> Building ironside-ui ($PROFILE) for HarmonyOS ($RUST_TARGET, zero winit / zero Web DOM)..."
+echo "==> Building ironside-ui ($PROFILE) for HarmonyOS ($RUST_TARGET, zero winit / zero Web DOM, features=$OHOS_FEATURES)..."
 if [[ -n "$CARGO_PROFILE_FLAG" ]]; then
-  cargo build -p ironside-ui "$CARGO_PROFILE_FLAG" --target "$RUST_TARGET" --no-default-features --features bitmap --locked
+  cargo build -p ironside-ui "$CARGO_PROFILE_FLAG" --target "$RUST_TARGET" --no-default-features --features "$OHOS_FEATURES" --locked
 else
-  cargo build -p ironside-ui --target "$RUST_TARGET" --no-default-features --features bitmap --locked
+  cargo build -p ironside-ui --target "$RUST_TARGET" --no-default-features --features "$OHOS_FEATURES" --locked
 fi
 
 mkdir -p "$LIBS_DIR/$TARGET_ARCH"

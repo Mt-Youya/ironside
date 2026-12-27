@@ -339,4 +339,37 @@ impl TreeDoctor {
 
         findings
     }
+
+    /// Runs standard [`Self::diagnose`] checks together with the offline WCAG 2.2 AA compliance
+    /// auditor ([`super::wcag::WcagAuditor`]), surfacing contrast, naming, touch-target, and modal
+    /// focus-trap violations directly as structured [`DoctorFinding`] records.
+    pub fn diagnose_with_wcag(
+        tree: &WidgetTree,
+        runtime: &Runtime,
+        layout: &LayoutTree,
+        viewport: Size<f32>,
+        touch_modality: bool,
+    ) -> Vec<DoctorFinding> {
+        let snapshot = capture_ui_snapshot(runtime, layout, viewport);
+        let mut findings = Self::diagnose(&snapshot);
+        let wcag = super::wcag::WcagAuditor::audit(tree, runtime, layout, touch_modality);
+        for v in wcag.violations {
+            let code = match v.rule {
+                super::wcag::WcagRule::TextContrast => "WCAG_TEXT_CONTRAST",
+                super::wcag::WcagRule::NonTextContrast => "WCAG_NON_TEXT_CONTRAST",
+                super::wcag::WcagRule::FocusableMissingName => "WCAG_FOCUSABLE_MISSING_NAME",
+                super::wcag::WcagRule::TouchTargetTooSmall => "WCAG_TOUCH_TARGET_TOO_SMALL",
+                super::wcag::WcagRule::ModalFocusTrapViolation => "WCAG_MODAL_FOCUS_TRAP",
+            };
+            findings.push(finding(
+                code,
+                DoctorSeverity::Error,
+                Some(v.widget_id),
+                v.semantic_key,
+                v.detail,
+                "Resolve WCAG 2.2 AA compliance violation before shipping.",
+            ));
+        }
+        findings
+    }
 }

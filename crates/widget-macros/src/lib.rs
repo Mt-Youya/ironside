@@ -1,4 +1,6 @@
 //! Procedural macros for declarative UI construction in `ironside-widget` (ADR-0015 §6).
+//!
+//! **Stability Tier:** Tier 2 (0.x convergence toward 1.0 freeze — see `docs/STABILITY.md`).
 
 mod codegen;
 mod parse;

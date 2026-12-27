@@ -24,6 +24,7 @@ ironside-core.workspace = true
 ironside-devtools.workspace = true
 ironside-kernel.workspace = true
 ironside-protocol.workspace = true
+ironside-render-embedded = { workspace = true, features = ["scene"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "net", "macros"], optional = true }

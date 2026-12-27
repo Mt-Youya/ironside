@@ -3,6 +3,8 @@
 mod input;
 mod kernel;
 mod mobile;
+pub mod reload_state;
+mod remote;
 #[cfg(test)]
 mod tests;
 
@@ -14,7 +16,9 @@ use std::sync::{
 use ironside_core::component::Component;
 use ironside_core::geometry::Size;
 use ironside_core::types::Error;
+use ironside_core::viewport::TargetPlatform;
 use ironside_render_gpu::{GpuRenderer, HeadlessFrame, SurfaceTarget, SurfaceTargetUnsafe};
+#[cfg(feature = "software-renderer")]
 use ironside_render_software::SoftwareRenderer;
 
 use crate::desktop_host::DesktopApp;
@@ -25,6 +29,10 @@ pub use mobile::{
     OVERSCROLL_MAX_LOGICAL_PX, OVERSCROLL_RESISTANCE, OVERSCROLL_SETTLE_THRESHOLD_PX,
     OVERSCROLL_SPRING_DECAY_PER_SEC, OrientationCallback, SafeAreaInsets, ScreenOrientation,
     SoftKeyboardCallback,
+};
+pub use reload_state::{ActionReplayEntry, DevReloadState, ReplayOutcome};
+pub use remote::{
+    MultiViewportPreviewRunner, RemoteSessionFrame, RemoteViewportSpec, UploadedBitmapAsset,
 };
 
 use kernel::KernelAttachment;
@@ -58,12 +66,15 @@ pub enum RenderBackendKind {
     HeadlessGpu,
     LiveSurfaceGpu,
     SoftwareCpu,
+    RemoteScene,
 }
 
 enum RenderBackend {
     Headless(GpuRenderer),
     LiveSurface(GpuRenderer),
+    #[cfg(feature = "software-renderer")]
     Software(SoftwareRenderer),
+    RemoteScene,
 }
 
 /// Controlled lifecycle boundary for external mobile and HarmonyOS native hosts.
@@ -77,6 +88,8 @@ pub struct AppController {
     is_paused: Arc<AtomicBool>,
     wake_pending: Arc<AtomicBool>,
     mobile: MobileInputState,
+    target_platform: TargetPlatform,
+    dark_mode: Option<bool>,
     screen_reader_active: bool,
     last_os_capability_result: Option<String>,
     os_capabilities_kernel: ironside_kernel::AgentKernel<
@@ -134,6 +147,8 @@ impl AppController {
             is_paused: Arc::new(AtomicBool::new(false)),
             wake_pending: Arc::new(AtomicBool::new(false)),
             mobile: MobileInputState::default(),
+            target_platform: TargetPlatform::current(),
+            dark_mode: None,
             screen_reader_active: false,
             last_os_capability_result: None,
             os_capabilities_kernel: os_kernel,
@@ -151,7 +166,9 @@ impl AppController {
             None => RenderBackendKind::None,
             Some(RenderBackend::Headless(_)) => RenderBackendKind::HeadlessGpu,
             Some(RenderBackend::LiveSurface(_)) => RenderBackendKind::LiveSurfaceGpu,
+            #[cfg(feature = "software-renderer")]
             Some(RenderBackend::Software(_)) => RenderBackendKind::SoftwareCpu,
+            Some(RenderBackend::RemoteScene) => RenderBackendKind::RemoteScene,
         }
     }
 
@@ -173,6 +190,7 @@ impl AppController {
     }
 
     /// Attaches an offscreen pure-Rust CPU [`SoftwareRenderer`] directly (ADR-0029 §3).
+    #[cfg(feature = "software-renderer")]
     pub fn attach_software_surface(
         &mut self,
         physical_width: u32,
@@ -192,6 +210,7 @@ impl AppController {
 
     /// Attaches a headless GPU renderer and automatically falls back to CPU [`SoftwareRenderer`]
     /// when no GPU adapter is available (or when `force_gpu_failure` simulates GPU unavailability).
+    #[cfg(feature = "software-renderer")]
     pub fn attach_headless_or_software_fallback(
         &mut self,
         physical_width: u32,
@@ -212,6 +231,7 @@ impl AppController {
 
     /// Transitions an active controller to CPU [`SoftwareRenderer`] after an unrecoverable GPU
     /// `DeviceLost` event, preserving widget/kernel state and requesting an immediate redraw.
+    #[cfg(feature = "software-renderer")]
     pub fn fallback_to_software_on_device_lost(&mut self) -> Result<(), Error> {
         if self.app.is_none() {
             return Err(Error::PlatformError(
@@ -354,6 +374,7 @@ impl AppController {
                 gpu.render_to_surface(&scene)?;
                 Ok(None)
             }
+            #[cfg(feature = "software-renderer")]
             RenderBackend::Software(sw) => {
                 let (frame, _) =
                     sw.render_to_rgba_incremental(&scene, app.logical_size(), app.scale_factor())?;
@@ -363,6 +384,7 @@ impl AppController {
                     pixels: frame.pixels,
                 }))
             }
+            RenderBackend::RemoteScene => Ok(None),
         }
     }
 

@@ -19,11 +19,15 @@ pub use app_chrome::{
     StatusBar, Toolbar,
 };
 pub use charts::{BarChart, ChartSeries, DataPoint, LineChart, Sparkline};
-pub use code_editor::CodeEditor;
+pub use code_editor::{
+    BuiltinSyntaxHighlighter, CodeEditor, HighlightSpan, HighlightTokenKind, SyntaxHighlighter,
+    render_highlighted_line,
+};
 pub use data::{
-    CheckState, FlatTreeRow, ScrollAnchor, TreeNode, TreeState, TreeView, VariableHeightIndex,
-    VirtualGridMetrics, VirtualKeyedStatePool, VirtualList, VirtualListSource, VirtualScrollAction,
-    WindowedSemanticsSnapshot, max_scroll_offset, visible_row_range,
+    CheckState, FlatTreeRow, ScrollAnchor, SelectionMode, SelectionModel, TreeNode, TreeState,
+    TreeView, VariableHeightIndex, VirtualGridMetrics, VirtualKeyedStatePool, VirtualList,
+    VirtualListSource, VirtualScrollAction, WindowedSemanticsSnapshot, max_scroll_offset,
+    visible_row_range,
 };
 pub use feedback::{
     Badge, Card, CircularProgress, Divider, ProgressBar, ProgressSegment, SegmentedProgressBar,
@@ -34,17 +38,27 @@ pub use forms::{
     RadioOption, Select, SelectOption, Slider, Switch, ValidationRule,
 };
 pub use layout::{
-    Accordion, AccordionSection, BentoGrid, BentoItem, CardStack, Carousel, Form, FormRow,
-    FormSection, LazyGrid, PagingAxis, PagingFeed, SelectableText, Sheet, SheetDetent,
+    Accordion, AccordionSection, BentoGrid, BentoItem, CardStack, Carousel, DockDropZone,
+    DockLayoutState, DockNode, DockPanelSpec, DockSplitAxis, DockWorkspace, DockWorkspaceApp, Form,
+    FormRow, FormSection, LazyGrid, PagingAxis, PagingFeed, SelectableText, Sheet, SheetDetent,
     SplitDirection, SplitPane, StickyHeaderList, StickySection, StretchyHeader, SwipeDirection,
     TextSelectionState, card_stack_transform, next_page_after_drag,
 };
-pub use navigation::{NavigationStack, RouteEntry, RouterView, TabItem, Tabs};
+pub use navigation::{
+    AdaptiveDestination, AdaptiveNavForm, AdaptiveScaffold, AdaptiveSheet, AdaptiveSheetMode,
+    LazyRoute, NavigationStack, RouteEntry, RouterView, TabItem, Tabs, UnmountPolicy,
+    current_viewport_environment,
+    set_viewport_environment, set_viewport_size_and_modality, viewport_environment_signal,
+};
 pub use overlay::{Dialog, DropdownMenu, MenuItem, Popover, Tooltip};
 pub use pickers::{ColorPicker, DEFAULT_COLOR_PALETTE, DatePicker, SimpleDate, format_hex};
 pub use rich_content::{
-    CodeLanguage, CodeView, MarkdownBlock, MarkdownView, highlight_code_line, parse_inline_spans,
-    parse_markdown_blocks,
+    CodeLanguage, CodeView, MarkdownBlock, MarkdownView, StreamingBlock, StreamingMarkdownState,
+    StreamingMarkdownView, highlight_code_line, parse_inline_spans, parse_markdown_blocks,
 };
-pub use table::{ContextMenuItem, DataTable, SortDirection, TableColumn, TableRowData, TableState};
+pub use table::{
+    ColumnPin, ContextMenuItem, DataTable, DualAxisTableWindow, PinnedColumnDef,
+    PinnedVirtualTable, SortDirection, TableColumn, TableRowData, TableState,
+    compute_dual_axis_window,
+};
 pub use text_input::{TextInput, TextInputMode};

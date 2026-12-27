@@ -81,7 +81,12 @@ fn public_agent_skills_satisfy_agentskills_io_specification() {
         }
     }
 
-    let expected = ["ironside", "ironside-cli", "ironside-protocol"];
+    let expected = [
+        "ironside",
+        "ironside-cli",
+        "ironside-hardware",
+        "ironside-protocol",
+    ];
     for skill_name in expected {
         let dir = skills_root.join(skill_name);
         assert!(dir.is_dir(), "missing skill directory {}", dir.display());

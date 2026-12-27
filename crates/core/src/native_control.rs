@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::geometry::Rect;
 use crate::style::Color;
 use crate::types::WidgetId;
 
@@ -179,6 +180,67 @@ impl NativeControlDescriptor {
     pub fn with_sync_revision(mut self, revision: u64) -> Self {
         self.sync_revision = revision;
         self
+    }
+}
+
+/// Unified serializable snapshot of a live `.native()` control shared by local
+/// mobile/desktop `Platform Embedder`s and remote `Live Preview` (ADR-0041 / ADR-0042).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NativeControlSnapshot {
+    pub id: u64,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub clip_x: f32,
+    pub clip_y: f32,
+    pub clip_width: f32,
+    pub clip_height: f32,
+    pub visible: bool,
+    #[serde(default)]
+    pub occluded: bool,
+    pub descriptor: NativeControlDescriptor,
+}
+
+impl NativeControlSnapshot {
+    /// Creates a snapshot whose clip rectangle matches its layout rectangle.
+    pub fn from_rect(id: u64, rect: Rect<f32>, descriptor: NativeControlDescriptor) -> Self {
+        Self {
+            id,
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            clip_x: rect.x,
+            clip_y: rect.y,
+            clip_width: rect.width,
+            clip_height: rect.height,
+            visible: true,
+            occluded: false,
+            descriptor,
+        }
+    }
+
+    pub const fn rect(&self) -> Rect<f32> {
+        Rect {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    pub const fn clip_rect(&self) -> Rect<f32> {
+        Rect {
+            x: self.clip_x,
+            y: self.clip_y,
+            width: self.clip_width,
+            height: self.clip_height,
+        }
+    }
+
+    pub const fn sync_revision(&self) -> u64 {
+        self.descriptor.sync_revision
     }
 }
 

@@ -5,6 +5,27 @@ use ironside_core::geometry::{Insets, Point, Size};
 use super::DesktopApp;
 
 impl DesktopApp {
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.runtime.set_reduced_motion(enabled);
+        self.needs_redraw |= self.runtime.has_visual_dirty();
+    }
+
+    pub fn reduced_motion(&self) -> bool {
+        self.runtime.reduced_motion()
+    }
+
+    pub fn set_display_refresh_rate(&mut self, rate: ironside_engine::runtime::DisplayRefreshRate) {
+        self.runtime.set_display_refresh_rate(rate);
+    }
+
+    pub fn set_adaptive_refresh_rate(&mut self) {
+        self.runtime.set_adaptive_refresh_rate();
+    }
+
+    pub fn cursor_shape(&self) -> ironside_core::style::CursorShape {
+        self.runtime.hovered_cursor()
+    }
+
     /// Updates four-sided safe-area insets applied as root layout bounds padding.
     pub fn set_safe_area_insets(&mut self, insets: Insets<f32>) {
         let sanitized = Insets::new(

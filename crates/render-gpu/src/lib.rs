@@ -1,4 +1,6 @@
 //! GPU rendering backend powered by `wgpu`, decoupled from window and surface ownership (provided by the platform host).
+//!
+//! **Stability Tier:** Tier 3 (evolving backend/platform layer — experimental items marked in rustdoc; see `docs/STABILITY.md`).
 
 mod frame;
 mod image;
@@ -22,9 +24,12 @@ pub use renderer::pipeline::cache::{
     default_pipeline_cache_dir,
 };
 pub use surface::{SurfaceLifecycle, SurfaceState};
+#[cfg(any(target_os = "android", test))]
+pub use text::discover_android_system_font_paths;
+#[cfg(any(target_env = "ohos", test))]
+pub use text::discover_harmonyos_system_font_paths;
 pub use text::{
     AtlasPageRef, CosmicTextLayoutEngine, CosmicTextMeasurer, GlyphChannel, SharedFontRegistry,
-    discover_android_system_font_paths, discover_harmonyos_system_font_paths,
     quantize_horizontal_subpixel_quarter,
 };
 #[cfg(not(target_arch = "wasm32"))]

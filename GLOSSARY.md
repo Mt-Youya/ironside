@@ -76,6 +76,10 @@ _Avoid_: 组件实例（Component Instance）
 **Runtime** 管理的全部 **Widget** 实例的层级结构。对应开发者视角的组件树，但持有运行时状态。
 _Avoid_: 组件树（Component Tree）
 
+**Lazy Route**：
+仅在导航首次命中目标路径时才实例化 **Component**、创建 **Scope** 与构建 **Widget Tree**，并按卸载策略回收资源的惰性路由单元。
+_Avoid_: 动态分包、代码分割（暗示运行期下发可执行代码）
+
 **Pointer Capture**：
 **Widget** 在指针按下后向 **Runtime** 申请独占后续 `Move`/`Up`/`Cancel` 事件的机制，用于实现列宽拖拽、滑块拖动和组件内排序，无需单独定义组件内拖放事件。
 _Avoid_: Drag Capture、Mouse Grab
@@ -129,8 +133,12 @@ _Avoid_: Render Tree、Draw List
 _Avoid_: Paint Pipeline、Draw Builder
 
 **Renderer**：
-消费 **RenderScene**（或原生视图节点）并输出像素、终端 Cell 或平台控件的后端实现。四种官方类型：**GPU Renderer**、**Software Renderer**、**Native Renderer**、**Terminal Renderer**。
+消费 **RenderScene**（或原生视图节点）并输出像素、终端 Cell、嵌入式显示条带或平台控件的后端实现。五种官方类型：**GPU Renderer**、**Software Renderer**、**Native Renderer**、**Terminal Renderer**、**Embedded Renderer**。
 _Avoid_: 后端（歧义）
+
+**Embedded Renderer**：
+归属第 4 层的纯 Rust `#![no_std]` 嵌入式渲染与显示输出后端（`ironside-render-embedded`），面向受限内存 MCU 与物理显示屏，按 **Display Target** 契约执行像素格式编码、条带脏区刷新与轻量本地光栅化（ADR-0044）。
+_Avoid_: 单片机驱动、MCU Backend
 
 **GPU Renderer**：
 使用 GPU（`wgpu` 路径）将 **RenderScene** 转换为帧缓冲像素的 **Renderer**，支持独立渲染提交线程、持久化 `PipelineCache` 与零拷贝外部硬件纹理（`ExternalTextureHandle` + `NV12`/`P010` YUV 着色器，ADR-0029 / ADR-0031）。
@@ -157,7 +165,7 @@ _Avoid_: Screen Buffer、TTY Buffer
 _Avoid_: 原生视图、Native View（指单个视图对象，Island 特指混合区域）
 
 **Native Atom**：
-六大原生生产平台（Windows / macOS / Linux / Android / iOS / HarmonyOS）上的最细粒度原生渲染与交互原语，包含两类形态：(1) **GPU Renderer** 提交至 Metal / DX12 / Vulkan 硬件管线的不可分割绘制图元，(2) 经由 **Native Renderer** 或受控 **Native View Island** 创建的操作系统原生原子视图。若未来提供类 Web DOM 声明式编译前端，也仅允许在编译期 AOT 降低为 **Native Atom** 原生程序，运行期零 WebView 与零浏览器 DOM（ADR-0026）。
+七大原生生产目标（Windows / macOS / Linux / Android / iOS / HarmonyOS / Embedded MCU）上的最细粒度原生渲染与交互原语，包含三类形态：(1) **GPU Renderer** 提交至 Metal / DX12 / Vulkan 硬件管线的不可分割绘制图元，(2) 经由 **Native Renderer** 或受控 **Native View Island** 创建的操作系统原生原子视图，(3) 经由 **Embedded Renderer** 按 **Display Target** 输出至嵌入式硬件显示总线的原生像素/条带图元。若未来提供类 Web DOM 声明式编译前端，也仅允许在编译期 AOT 降低为 **Native Atom** 原生程序，运行期零 WebView 与零浏览器 DOM（ADR-0026 / ADR-0044）。
 _Avoid_: WebView Element、DOM Node
 
 **Native Control Binding**：
@@ -171,7 +179,7 @@ _Avoid_: 原生替换、Native Wrapper
 _Avoid_: 薄壳、原生胶水层
 
 **Platform Host**：
-提供窗口、Surface、系统事件循环、输入设备、IME、剪贴板、原生 View 宿主等宿主系统能力的抽象层，生产交付严格面向六大原生操作系统（桌面 winit / 原生桌面宿主、Android / iOS / HarmonyOS 原生壳）与终端/无头环境；浏览器端 `<canvas>` 宿主 `WebHost` 仅作为默认关闭的开发期调试特性（`wasm-debug-host`），不属于生产交付平台（ADR-0024 / ADR-0026）。不决定 UI 如何布局或绘制。
+提供窗口、Surface、硬件显示屏、系统事件循环、输入设备、IME、剪贴板、原生 View 宿主等宿主系统能力的抽象层，生产交付面向七大原生目标（桌面 winit / 原生桌面宿主、Android / iOS / HarmonyOS 原生壳、嵌入式 MCU 固件宿主）与终端/无头环境；浏览器端 `<canvas>` 宿主 `WebHost` 仅作为默认关闭的开发期调试特性（`wasm-debug-host`），不属于生产交付平台（ADR-0024 / ADR-0026 / ADR-0044）。不决定 UI 如何布局或绘制。
 _Avoid_: 平台、Host（无前缀时歧义）
 
 **Surface**：
@@ -181,6 +189,10 @@ _Avoid_: 窗口画布
 **AppController**：
 面向移动端与鸿蒙等外部原生应用壳暴露的统一生命周期与事件转发控制器，将宿主回调收口为对内部 **Runtime** 与 **Renderer** 的受控调用。
 _Avoid_: App Bridge、Engine Handle
+
+**Platform Slice**：
+在多端框架或业务工程中按单一目标操作系统在编译期完全隔离的代码、依赖与资源切片，确保单端构建零其他平台代码与依赖残留。
+_Avoid_: 平台分支、平台插件（与运行期 **Plugin** 混淆）
 
 ### 响应式层
 
@@ -231,3 +243,27 @@ _Avoid_: Logger、Observer（已用于内核 Trace 观测钩子）
 **Inspector**：
 作为只读 **Actor** 通过 **Protocol Adapter** 附着到运行中应用的外部调试工具，用于查看 **Widget Tree**、**Semantic Tree**、**Debug Event** 流、帧性能与 **Action Log**。
 _Avoid_: DevTools（可作产品口语名，但不是概念名）、调试器（Debugger，暗示断点单步）
+
+**Live Preview**：
+在 **Debug Mode** 下将开发机上运行中的应用画面（**RenderScene** 或按 **Display Target** 光栅化的脏区像素块）与交互状态实时流式同步至移动设备或硬件开发板的真机预览模式。
+_Avoid_: 热预览、远程投屏、Preview Host（边界歧义）
+
+**Preview Relay**：
+运行在开发机上的长驻本地预览代理，负责维护会话配对、设备连接与资产/帧缓存，并在开发进程重编重启期间保持预览连接不中断。
+_Avoid_: Preview Host、Dev Server
+
+**Preview Client**：
+安装在移动设备上的开发态通用原生预览终端，依托目标平台 **Platform Embedder** 与本地 **GPU Renderer** 渲染远端 **RenderScene** 并将原生交互事件回传开发机。
+_Avoid_: Preview Host（与 **Platform Host** 碰撞）、预览壳（口语简称）
+
+**Display Target**：
+描述物理显示屏尺寸、像素格式、颜色位深、旋转方向与缓冲约束的目标规格契约，用于驱动跨端光栅化输出与 **Live Preview** 传输协商。
+_Avoid_: Screen Config、Framebuffer Spec
+
+**Hardware Preview Bridge**：
+一次性烧录至嵌入式 MCU 的开发态轻量常驻固件，接收来自 **Preview Relay** 的增量画面数据直接驱动本地显示屏，并将 **Hardware Input Event** 实时回传开发机。
+_Avoid_: 热重载固件、MCU Shell、Remote Screen
+
+**Hardware Input Event**：
+来自物理硬件面板的输入与外设信号原语（触摸、实体按键、旋转编码器及自定义 GPIO/传感器事件），在开发期经 **Hardware Preview Bridge** 回传并由 **Runtime** 统一路由。
+_Avoid_: Raw Pin Event、Serial Input

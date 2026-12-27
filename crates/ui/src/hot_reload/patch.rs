@@ -7,7 +7,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use ironside_core::component::{BuildContext, Component, WidgetNode};
+use ironside_core::component::{BuildContext, WidgetNode};
 
 use super::fnv1a64;
 

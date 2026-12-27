@@ -34,11 +34,14 @@ cargo test -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironsid
 cargo test -p ironside-kernel --features async-handle --target wasm32-wasip2 --locked
 ```
 
-## 4. Minimal Features, Full Tests & Cross-Platform Example Builds
+## 4. Minimal Features, `#![no_std]` Embedded, Audit & Example Builds
 
 ```bash
+cargo check -p ironside-render-embedded --no-default-features --locked
+cargo check -p ironside-render-embedded --no-default-features --target wasm32-unknown-unknown --locked
 cargo check -p ironside-platform --no-default-features --locked
 cargo check -p ironside-ui --no-default-features --features bitmap --locked
+cargo run -p ironside-xtask --locked -- audit
 cargo test --workspace --locked
 cargo test -p ironside-ui --features debug --locked
 cargo build -p ironside-ui --examples --locked

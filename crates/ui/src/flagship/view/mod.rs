@@ -172,7 +172,7 @@ impl Component for DaypulseApp {
                 self.state.clone(),
             );
             root_layers.push(sheet_node);
-        } else if cfg!(target_os = "ios") {
+        } else if ironside_core::viewport::current_target_platform().is_ios() {
             // iOS hosts the native Liquid Glass / UIVisualEffectView TabBar (`IronsideGlassTabBar`);
             // keep a zero-height Position::Absolute sentinel so edge-to-edge bottom bleed stays active.
             root_layers.push(WidgetNode::container(Vec::new()).with_style(Style {

@@ -1,6 +1,8 @@
 //! Publishable debugging sinks, Perfetto/Chrome trace exporters, automated UI/frame doctor,
 //! MCP `2026-07-28` + JSON-RPC 2.0 read-only inspector protocol, time-travel replay,
 //! local discovery registry, and TUI inspector for Ironside (ADR-0019).
+//!
+//! **Stability Tier:** Tier 3 (evolving backend/platform layer — experimental items marked in rustdoc; see `docs/STABILITY.md`).
 
 pub mod attach;
 pub mod doctor;

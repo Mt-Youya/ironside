@@ -70,6 +70,61 @@ class IronsideAccessibilityProvider(
         }
     }
 
+    /**
+     * Applies an incremental `A11yTreeUpdateDto` JSON delta (ADR-0040 §4) and triggers native
+     * `LiveRegion` speech announcements via `View.announceForAccessibility`.
+     */
+    @Suppress("DEPRECATION")
+    fun applyIncrementalUpdateJson(updateJson: String) {
+        val rootObj = try {
+            JSONObject(updateJson)
+        } catch (_: Exception) {
+            return
+        }
+        val isFull = rootObj.optBoolean("is_full_tree", false)
+        if (isFull) {
+            rawIdToNode.clear()
+            virtualIdToNode.clear()
+            parentVirtualIdByChild.clear()
+        }
+        lastRevision = rootObj.optLong("revision", lastRevision)
+        scaleFactor = rootObj.optDouble("scale_factor", scaleFactor.toDouble()).toFloat()
+        rootRawId = rootObj.opt("root_id")?.takeIf { it != JSONObject.NULL }?.toString()
+        focusRawId = rootObj.opt("focus_id")?.takeIf { it != JSONObject.NULL }?.toString()
+
+        val removed = rootObj.optJSONArray("removed_nodes")
+        if (removed != null) {
+            for (i in 0 until removed.length()) {
+                val idKey = removed.opt(i)?.toString() ?: continue
+                rawIdToNode.remove(idKey)?.let { old -> virtualIdToNode.remove(old.virtualId) }
+            }
+        }
+        val updated = rootObj.optJSONArray("updated_nodes")
+        if (updated != null && updated.length() > 0) {
+            parseSnapshot(
+                JSONObject()
+                    .put("revision", lastRevision)
+                    .put("scale_factor", scaleFactor)
+                    .put("root_id", rootRawId)
+                    .put("focus_id", focusRawId)
+                    .put("nodes", updated)
+                    .toString(),
+            )
+        }
+
+        val announcements = rootObj.optJSONArray("live_announcements")
+        if (announcements != null) {
+            for (i in 0 until announcements.length()) {
+                val ann = announcements.optJSONObject(i) ?: continue
+                val msg = ann.optString("message", "")
+                if (msg.isNotEmpty()) {
+                    hostView.announceForAccessibility(msg)
+                }
+            }
+        }
+        sendHostAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+    }
+
     override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
         if (rawIdToNode.isEmpty()) {
             refreshSnapshot(notifyChange = false)
@@ -172,6 +227,9 @@ class IronsideAccessibilityProvider(
         info.packageName = hostView.context.packageName
         info.className = mapRoleToClassName(node.role)
         info.setSource(hostView, node.virtualId)
+        if (node.semanticKey != null) {
+            info.viewIdResourceName = "${hostView.context.packageName}:id/${node.semanticKey}"
+        }
 
         val parentId = parentVirtualIdByChild[node.virtualId] ?: HOST_VIEW_ID
         if (parentId == HOST_VIEW_ID) {

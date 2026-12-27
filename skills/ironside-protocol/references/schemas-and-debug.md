@@ -7,12 +7,19 @@ Reference for `ironside-protocol` (`crates/protocol/src/schema.rs`) and `ironsid
 - **Dialect URI**: `https://json-schema.org/draft/2020-12/schema` (`SCHEMA_DRAFT_2020_12`).
 - **Offline Determinism**: Built on `schemars` + `jsonschema` with remote `$ref` fetching disabled so validation is 100% deterministic offline.
 - **Compiled Validator Cache**: Thread-local cache (up to 256 compiled validators keyed by schema structure hash) avoids recompilation on hot paths.
-- **18 Exported Core Schemas (`CoreSchemaName`)**:
+- **22 Exported Core Schemas (`CoreSchemaName`)**:
   - Semantic Tree & observation: `SemanticTree`, `SemanticNode`, `SemanticSummary`, `SemanticSubtree`
   - Incremental sync & audit: `RevisionPatch`, `CatchUpResponse`, `ActionLogEntry`
   - Actions & governance: `ActionDescriptor`, `ActionRequest`, `ActionOutcome`, `DispatchOutcome`, `ApprovalRecord`, `CapabilityPolicy`, `ActionError`
   - Plugins & accessibility: `PluginManifest`, `A11ySnapshotDto`, `A11yTreeUpdateDto`, `A11yActionRequestDto`
+  - Embedded hardware & Live Preview (ADR-0044): `DisplayTarget`, `HardwareInputEvent`, `HardwareDeviceDescriptor`, `HardwareBridgeStatus`
 - **Boundary Validators**: `validate_meta_schema`, `validate_action_input_params`, `validate_action_output`, and `validate_custom_node_payload`.
+
+## 1.5 Hardware `BinaryV1` Preview Framing (`ironside-render-embedded` + `ironside-devtools::preview`)
+
+- **`PreviewEncoding` negotiation**: `Json = 1` (mobile `RenderScene`), `BinaryV1 = 2` (hardware dirty-tile stream), `SceneBinaryV1 = 3` (reserved forward-compatible binary command stream).
+- **Framing & integrity**: COBS (`0x00` delimiter, IEEE/ACM 1999) + `"IH"` versioned Big-Endian header (IETF STD 5 / RFC 791) + IEEE Std 802.3-2022 / ISO/IEC 13239 / ITU-T V.42 CRC-32 (`0xEDB88320`, `"123456789" -> 0xCBF43926`) + O(1)-memory pixel RLE + `FrameAck` 1-slot backpressure.
+- See `skills/ironside-hardware/references/standards-and-protocol.md` for full opcode layouts and OS serial contracts.
 
 ## 2. `.ironside-trace` NDJSON & Perfetto Export
 

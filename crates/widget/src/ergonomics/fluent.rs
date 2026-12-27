@@ -200,7 +200,7 @@ pub trait StyledNode: Sized {
 
 impl StyledNode for WidgetNode {
     fn style_with(self, patch: Style) -> Self {
-        self.with_style(patch)
+        self.merge_style(patch)
     }
 
     fn on_click(self, handler: impl Fn() + 'static) -> Self {

@@ -1,5 +1,7 @@
 //! Ironside core engine: reactive runtime, Taffy layout and hit testing, shared scene builder,
 //! semantic surface projection, and memory renderer.
+//!
+//! **Stability Tier:** Tier 2 (0.x convergence toward 1.0 freeze — see `docs/STABILITY.md`).
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};

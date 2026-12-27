@@ -154,6 +154,8 @@ fn seam3_mock_host_and_app_controller_replay_todo_e2e_with_action_log_audit() {
         CoreSchemaName::A11ySnapshotDto,
         &serde_json::to_value(&snap).unwrap(),
     );
+    assert!(ctrl.take_a11y_update().is_none());
+    ctrl.set_screen_reader_active(true);
     assert!(ctrl.take_a11y_update().unwrap().is_full_tree && ctrl.take_a11y_update().is_none());
 
     ctrl.dispatch_a11y_action(A11yActionRequestDto::by_key(

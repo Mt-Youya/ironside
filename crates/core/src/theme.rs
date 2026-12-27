@@ -42,7 +42,7 @@ pub struct ThemeTokens {
 }
 
 impl ThemeTokens {
-    /// Built-in dark design token palette.
+    /// Built-in dark design token palette (WCAG 2.2 AA compliant contrast across text and controls).
     pub const fn dark() -> Self {
         Self {
             surface_canvas: Color::rgb(15, 23, 42),
@@ -55,17 +55,17 @@ impl ThemeTokens {
             text_on_accent: Color::rgb(255, 255, 255),
             border_normal: Color::rgb(100, 116, 139),
             border_focus: Color::rgb(96, 165, 250),
-            accent_primary: Color::rgb(59, 130, 246),
-            accent_hover: Color::rgb(37, 99, 235),
-            accent_active: Color::rgb(29, 78, 216),
-            status_success: Color::rgb(34, 197, 94),
-            status_warning: Color::rgb(245, 158, 11),
-            status_danger: Color::rgb(239, 68, 68),
+            accent_primary: Color::rgb(37, 99, 235),
+            accent_hover: Color::rgb(29, 78, 216),
+            accent_active: Color::rgb(30, 64, 175),
+            status_success: Color::rgb(21, 128, 61),
+            status_warning: Color::rgb(180, 83, 9),
+            status_danger: Color::rgb(185, 28, 28),
             disabled_bg: Color::rgb(71, 85, 105),
         }
     }
 
-    /// Built-in light design token palette.
+    /// Built-in light design token palette (WCAG 2.2 AA compliant contrast across text and controls).
     pub const fn light() -> Self {
         Self {
             surface_canvas: Color::rgb(248, 250, 252),
@@ -73,17 +73,17 @@ impl ThemeTokens {
             surface_control: Color::rgb(226, 232, 240),
             surface_popup: Color::rgb(255, 255, 255),
             text_primary: Color::rgb(15, 23, 42),
-            text_muted: Color::rgb(100, 116, 139),
+            text_muted: Color::rgb(71, 85, 105),
             text_title: Color::rgb(2, 6, 23),
             text_on_accent: Color::rgb(255, 255, 255),
-            border_normal: Color::rgb(148, 163, 184),
+            border_normal: Color::rgb(100, 116, 139),
             border_focus: Color::rgb(37, 99, 235),
             accent_primary: Color::rgb(37, 99, 235),
             accent_hover: Color::rgb(29, 78, 216),
             accent_active: Color::rgb(30, 64, 175),
-            status_success: Color::rgb(22, 163, 74),
-            status_warning: Color::rgb(217, 119, 6),
-            status_danger: Color::rgb(220, 38, 38),
+            status_success: Color::rgb(21, 128, 61),
+            status_warning: Color::rgb(180, 83, 9),
+            status_danger: Color::rgb(185, 28, 28),
             disabled_bg: Color::rgb(203, 213, 225),
         }
     }

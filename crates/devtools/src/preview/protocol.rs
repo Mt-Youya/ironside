@@ -2,8 +2,9 @@
 
 use std::io::{Read, Write};
 
-use ironside_core::geometry::{Point, Rect};
-use ironside_core::native_control::{NativeControlEvent, NativeControlKind};
+use ironside_core::geometry::Point;
+use ironside_core::hardware::HardwareInputEvent;
+use ironside_core::native_control::{NativeControlEvent, NativeControlSnapshot};
 use ironside_core::scene::RenderScene;
 use serde::{Deserialize, Serialize};
 
@@ -24,18 +25,26 @@ pub const MAX_FRAME_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
 pub enum PreviewEncoding {
     #[default]
     Json = 1,
+    /// Compact binary dirty-tile pixel stream (`ironside-render-embedded` COBS + CRC-32, ADR-0044).
+    BinaryV1 = 2,
+    /// Reserved forward-compatible compact binary `RenderScene` command stream (ADR-0044).
+    SceneBinaryV1 = 3,
 }
 
 impl PreviewEncoding {
     pub const fn to_byte(self) -> u8 {
         match self {
             Self::Json => 1,
+            Self::BinaryV1 => 2,
+            Self::SceneBinaryV1 => 3,
         }
     }
 
     pub const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             1 => Some(Self::Json),
+            2 => Some(Self::BinaryV1),
+            3 => Some(Self::SceneBinaryV1),
             _ => None,
         }
     }
@@ -81,16 +90,9 @@ impl Default for ViewportMetrics {
     }
 }
 
-/// Synchronized `.native()` control descriptor attached to a preview frame.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PreviewNativeControlItem {
-    pub widget_id: u64,
-    pub rect: Rect<f32>,
-    pub corner_radius: f32,
-    pub sync_revision: u64,
-    pub occluded: bool,
-    pub spec: NativeControlKind,
-}
+/// Unified synchronized `.native()` control snapshot shared by local mobile hosts and
+/// remote `Live Preview` frames (ADR-0041 / ADR-0042).
+pub type PreviewNativeControlItem = NativeControlSnapshot;
 
 /// Pointer phase for remote touch/mouse interaction events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,6 +131,10 @@ pub enum PreviewInputEvent {
     NativeControl {
         event: NativeControlEvent,
     },
+    /// Physical hardware panel or peripheral event from a **Hardware Preview Bridge** (ADR-0044).
+    Hardware {
+        event: HardwareInputEvent,
+    },
 }
 
 /// Client-side GPU/frame diagnostics forwarded to the host Inspector & MCP surface.
@@ -161,6 +167,10 @@ pub enum PreviewHostMsg {
         scene: Box<RenderScene>,
         native_controls: Vec<PreviewNativeControlItem>,
         required_assets: Vec<PreviewAssetKey>,
+        /// `(draw_call_index, content_hash)` references for stripped `DrawCall::VectorGraphic`
+        /// entries that the client hydrates from its local LRU asset cache before rendering.
+        #[serde(default)]
+        vector_refs: Vec<(usize, u64)>,
     },
     AssetData {
         key: PreviewAssetKey,
@@ -168,6 +178,9 @@ pub enum PreviewHostMsg {
     },
     Rebuilding {
         reason: String,
+    },
+    Ping {
+        nonce: u64,
     },
     Pong {
         nonce: u64,
@@ -199,6 +212,11 @@ pub enum PreviewClientMsg {
     Ping {
         nonce: u64,
     },
+    Pong {
+        nonce: u64,
+    },
+    /// Requests a cold state reset (clearing Action Log replay state) from the client overlay menu.
+    ResetState,
 }
 
 /// Parsed `ironside-dev://<host>:<port>?token=<token>&v=<version>` QR connection URI.
@@ -275,6 +293,11 @@ pub fn encode_frame<T: Serialize>(msg: &T, encoding: PreviewEncoding) -> Result<
     let payload = match encoding {
         PreviewEncoding::Json => serde_json::to_vec(msg)
             .map_err(|e| format!("failed to serialize preview frame: {e}"))?,
+        PreviewEncoding::BinaryV1 | PreviewEncoding::SceneBinaryV1 => {
+            return Err(format!(
+                "encoding `{encoding:?}` uses the dedicated `ironside-render-embedded` binary wire codec"
+            ));
+        }
     };
     if payload.len() > MAX_FRAME_PAYLOAD_BYTES {
         return Err(format!(
@@ -317,6 +340,11 @@ pub fn decode_frame<T: for<'de> Deserialize<'de>>(
     let msg = match encoding {
         PreviewEncoding::Json => serde_json::from_slice(&bytes[8..8 + len])
             .map_err(|e| format!("invalid preview JSON payload: {e}"))?,
+        PreviewEncoding::BinaryV1 | PreviewEncoding::SceneBinaryV1 => {
+            return Err(format!(
+                "encoding `{encoding:?}` must be decoded via `ironside-render-embedded::wire`"
+            ));
+        }
     };
     Ok((msg, encoding))
 }
@@ -377,6 +405,14 @@ pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(
                 format!("invalid preview JSON payload: {e}"),
             )
         })?,
+        PreviewEncoding::BinaryV1 | PreviewEncoding::SceneBinaryV1 => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                format!(
+                    "encoding `{encoding:?}` must be read via `ironside-render-embedded::wire`"
+                ),
+            ));
+        }
     };
     Ok((msg, encoding))
 }

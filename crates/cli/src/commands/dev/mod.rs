@@ -6,6 +6,8 @@ pub mod qr;
 pub mod reload;
 #[cfg(test)]
 mod tests;
+pub mod usb_forward;
+pub mod watch;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,7 +15,7 @@ use std::path::{Path, PathBuf};
 use ironside_protocol::cli::EXIT_OK;
 use serde_json::json;
 
-use crate::cli::args::DevTarget;
+use crate::cli::args::{DevTarget, HardwareTransportArg};
 use crate::cli::output::IoContext;
 
 use adapter::{RunPlanOptions, SystemToolchainAdapter, TargetToolchainAdapter};
@@ -34,6 +36,15 @@ pub struct DevCommandOptions {
     pub host: Option<String>,
     pub port: u16,
     pub usb: bool,
+    pub hotpatch: bool,
+    pub package: Option<String>,
+    pub bin: Option<String>,
+    pub example: Option<String>,
+    pub allow_wildcard_bind: bool,
+    pub transport: Option<HardwareTransportArg>,
+    pub baud: Option<u32>,
+    pub display: Option<String>,
+    pub watch: Option<PathBuf>,
 }
 
 const EXIT_DEV_FAILURE: u8 = 1;
@@ -108,6 +119,9 @@ pub fn run_app<O: Write, E: Write>(
         release,
         dev_reload_state: None,
         swift_only_fast_path: false,
+        package: None,
+        bin: None,
+        example: None,
     };
     execute_plan_with(
         ctx,
@@ -133,6 +147,11 @@ pub fn dev_app_with<O: Write, E: Write>(
     adapter: &dyn TargetToolchainAdapter,
     root: &Path,
 ) -> u8 {
+    if matches!(dev_opts.target, DevTarget::Esp32 | DevTarget::Embedded) {
+        return crate::commands::hardware::toolchain::run_hardware_dev_session(
+            ctx, &dev_opts, root,
+        );
+    }
     let state_path = dev_opts
         .state_file
         .unwrap_or_else(|| root.join(".scratch/dev-reload-state.json"));
@@ -153,7 +172,17 @@ pub fn dev_app_with<O: Write, E: Write>(
             host: dev_opts.host.clone(),
             port: dev_opts.port,
             usb: dev_opts.usb,
+            allow_wildcard_bind: dev_opts.allow_wildcard_bind,
             token: None,
+            discovery_dir: None,
+            app_name: Some(
+                dev_opts
+                    .example
+                    .clone()
+                    .or_else(|| dev_opts.bin.clone())
+                    .or_else(|| dev_opts.package.clone())
+                    .unwrap_or_else(|| "daypulse".to_string()),
+            ),
         }) {
             Ok(handle) => Some(handle),
             Err(err) => {
@@ -167,6 +196,23 @@ pub fn dev_app_with<O: Write, E: Write>(
                 );
             }
         }
+    } else {
+        None
+    };
+
+    let _usb_guard = if dev_opts.qr && dev_opts.usb && !dev_opts.once {
+        relay.as_ref().map(|h| {
+            let guard = usb_forward::UsbForwardGuard::start(
+                h.local_port(),
+                &usb_forward::SystemUsbForwardBackend,
+            );
+            if !ctx.as_json {
+                for line in &guard.status().messages {
+                    let _ = writeln!(ctx.stdout, "  {line}");
+                }
+            }
+            guard
+        })
     } else {
         None
     };
@@ -198,14 +244,39 @@ pub fn dev_app_with<O: Write, E: Write>(
         release: false,
         dev_reload_state: Some(state_path.clone()),
         swift_only_fast_path: false,
+        package: dev_opts.package,
+        bin: dev_opts.bin,
+        example: dev_opts.example,
     };
 
-    let steps = match adapter.plan_run(&opts, root) {
+    let mut steps = match adapter.plan_run(&opts, root) {
         Ok(s) => s,
         Err(err) => {
             return ctx.fail("dev", EXIT_DEV_FAILURE, "plan_failed", err, None, None);
         }
     };
+
+    if let Some(handle) = &relay {
+        let ipc_env = handle.child_ipc_env();
+        for step in &mut steps {
+            step.env.extend(ipc_env.iter().cloned());
+        }
+    }
+
+    if dev_opts.hotpatch {
+        for step in &mut steps {
+            if step.program == "cargo"
+                && !step.args.iter().any(|a| a == "hot-reload")
+                && step
+                    .args
+                    .first()
+                    .is_some_and(|a| a == "run" || a == "build")
+            {
+                step.args.push("--features".to_string());
+                step.args.push("hot-reload".to_string());
+            }
+        }
+    }
 
     if dev_opts.once {
         let mut human = String::new();
@@ -219,14 +290,21 @@ pub fn dev_app_with<O: Write, E: Write>(
                 step.args.join(" ")
             ));
         }
+        let hotpatch_mode = if dev_opts.hotpatch {
+            "level2-hotpatch (<500ms jump-table + ABI fallback)"
+        } else {
+            "level1-assets+state-preserving-restart"
+        };
         human.push_str(&format!(
-            "State-preserving dev reload ready (route=`{}`, revision={}, state={})\n",
+            "State-preserving dev reload ready (mode={hotpatch_mode}, route=`{}`, revision={}, state={})\n",
             restored.active_route,
             restored.kernel_revision,
             state_path.display()
         ));
         let mut payload = json!({
             "dry_run": true,
+            "hotpatch": dev_opts.hotpatch,
+            "hot_reload_mode": hotpatch_mode,
             "steps": steps,
             "reload_route": restored.active_route,
             "reload_revision": restored.kernel_revision,
@@ -237,14 +315,39 @@ pub fn dev_app_with<O: Write, E: Write>(
                 "port": handle.local_port(),
                 "usb": dev_opts.usb,
                 "qr_version": handle.qr_code().version(),
+                "discovery_endpoint": handle.discovery_endpoint(),
                 "custom_native_bridges": bridge_report,
             });
         }
         return ctx.succeed("dev", payload, &human);
     }
 
+    let mut watcher = dev_opts.qr.then(|| {
+        watch::WorkspaceWatcher::new(
+            root.to_path_buf(),
+            watch::DEFAULT_DEBOUNCE,
+            dev_opts.hotpatch,
+        )
+    });
     let code = run_steps(ctx, "dev", &steps, false, adapter, root);
     if let Some(handle) = &mut relay {
+        let _ = handle.pump_once();
+        if let Some(w) = watcher.as_mut()
+            && let Some(reload_kind) = w.poll(std::time::Instant::now())
+        {
+            match reload_kind {
+                watch::ReloadKind::Level1AssetHotReload(paths) => {
+                    let rels = paths.into_iter().map(|p| p.display().to_string()).collect();
+                    let _ = handle.notify_asset_reload(rels);
+                }
+                watch::ReloadKind::Level2HotPatch(_) => {
+                    let _ = handle.notify_rebuilding("applying level-2 view hotpatch");
+                }
+                watch::ReloadKind::IncrementalRebuild(_) => {
+                    let _ = handle.notify_rebuilding("rebuilding workspace after source edit");
+                }
+            }
+        }
         if code == EXIT_OK {
             let _ = handle.publish_frame(
                 restored.kernel_revision,

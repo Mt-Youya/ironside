@@ -7,6 +7,7 @@
 
 mod card_stack;
 mod carousel;
+pub mod dock;
 mod form_section;
 mod grid_bento;
 mod paging_feed;
@@ -18,6 +19,10 @@ mod stretchy_header;
 
 pub use card_stack::{CardStack, SwipeDirection, card_stack_transform};
 pub use carousel::Carousel;
+pub use dock::{
+    DockDropZone, DockLayoutState, DockNode, DockPanelSpec, DockSplitAxis, DockWorkspace,
+    DockWorkspaceApp,
+};
 pub use form_section::{Form, FormRow, FormSection};
 pub use grid_bento::{BentoGrid, BentoItem, LazyGrid};
 pub use paging_feed::{PagingAxis, PagingFeed, next_page_after_drag};

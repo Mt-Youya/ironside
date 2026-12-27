@@ -26,11 +26,15 @@ pub(crate) const FORBIDDEN_PREVIEW_MANIFEST_MARKERS: &[&str] = &[
     "ironside-devtools",
     "ironside_devtools",
     "IronsidePreviewHost",
+    "IronsidePreviewClient",
+    "ironside_preview_",
     "IRONSIDE_PREVIEW",
     "NSLocalNetworkUsageDescription",
     "NSBonjourServices",
     "_ironside-preview._tcp",
     "ironside-preview-server",
+    "android.permission.CAMERA",
+    "ohos.permission.CAMERA",
 ];
 
 /// Workspace shell release manifests checked during workspace-wide preview zero-residue audits.
@@ -41,6 +45,7 @@ const WORKSPACE_RELEASE_MANIFESTS: &[&str] = &[
     "platform-shells/harmonyos/build-profile.json5",
     "platform-shells/harmonyos/entry/oh-package.json5",
     "platform-shells/harmonyos/entry/build-profile.json5",
+    "platform-shells/embedded/esp32/standalone-esp-idf/Cargo.toml",
 ];
 
 const AUDITED_MANIFEST_EXTENSIONS: &[&str] = &[

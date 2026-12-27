@@ -2,6 +2,11 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
+pub use super::hardware_args::{
+    HardwareBoardArg, HardwareBridgeTransportArg, HardwareCommand, HardwareDisplayPresetArg,
+    HardwareFrameOpArg, HardwareInputKindArg, HardwareTransportArg, HardwareTransportFilterArg,
+};
+
 /// Unified human- and AI-Agent-first CLI for Ironside (clig.dev + MCP 2026-07-28).
 #[derive(Debug, Clone, Parser)]
 #[command(
@@ -25,6 +30,17 @@ pub struct CliArgs {
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum CliCommand {
+    /// Scaffold a new pure-native Ironside project (`minimal`, `desktop-agent`, or `six-platform`).
+    New {
+        /// Project directory and crate name (valid Rust identifier / kebab-case).
+        name: String,
+        /// Starter template kind.
+        #[arg(long, value_enum, default_value_t = ProjectTemplate::Minimal)]
+        template: ProjectTemplate,
+        /// Parent directory where `<name>` will be created (defaults to current working directory).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
     /// Check toolchain, protocol versions, core schemas, and local discovery status (works offline).
     Doctor {
         /// Optional native platform target diagnostics (`desktop`, `macos`, `linux`, `windows`, `ios`).
@@ -72,6 +88,38 @@ pub enum CliCommand {
         /// Print wired USB forwarding hints (`iproxy` for iOS / `adb reverse` for Android).
         #[arg(long)]
         usb: bool,
+        /// Enable Level 2 desktop development view hot-patching (`--features hot-reload`, <500ms swap with ABI fallback).
+        #[arg(long)]
+        hotpatch: bool,
+        /// Cargo package to run in dev mode (defaults to `ironside-ui` when omitted).
+        #[arg(long)]
+        package: Option<String>,
+        /// Cargo binary target to run in dev mode.
+        #[arg(long)]
+        bin: Option<String>,
+        /// Cargo example target to run in dev mode (defaults to `daypulse` when no `--bin` is set).
+        #[arg(long)]
+        example: Option<String>,
+        /// Explicitly allow wildcard `0.0.0.0` binding for the LAN preview relay (disabled by default).
+        #[arg(long)]
+        allow_wildcard_bind: bool,
+        /// Hardware live preview transport (`serial`, `tcp`, or `sim`) when `--target esp32|embedded`.
+        #[arg(long, value_enum)]
+        transport: Option<HardwareTransportArg>,
+        /// Serial baud rate override for hardware live preview (default: 921600).
+        #[arg(long)]
+        baud: Option<u32>,
+        /// Display target preset or `<W>x<H>:<format>` override (e.g. `st7789`, `ssd1306`, `240x320:rgb565`).
+        #[arg(long)]
+        display: Option<String>,
+        /// Directory to watch for source/asset hot-reload changes.
+        #[arg(long)]
+        watch: Option<PathBuf>,
+    },
+    /// Discover, inspect, initialize, flash, and interact with embedded MCU hardware preview targets (ADR-0044).
+    Hardware {
+        #[command(subcommand)]
+        action: HardwareCommand,
     },
     /// Package a distributable native bundle via `ironside-xtask` with zero Web DOM & Debug audit.
     Package {
@@ -188,12 +236,25 @@ pub enum CliCommand {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum ProjectTemplate {
+    Minimal,
+    #[value(name = "desktop-agent")]
+    DesktopAgent,
+    #[value(name = "six-platform")]
+    SixPlatform,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum DevTarget {
     Desktop,
     Macos,
     Linux,
     Windows,
     Ios,
+    Android,
+    Harmonyos,
+    Esp32,
+    Embedded,
 }
 
 impl DevTarget {
@@ -204,6 +265,10 @@ impl DevTarget {
             Self::Linux => "linux",
             Self::Windows => "windows",
             Self::Ios => "ios",
+            Self::Android => "android",
+            Self::Harmonyos => "harmonyos",
+            Self::Esp32 => "esp32",
+            Self::Embedded => "embedded",
         }
     }
 }

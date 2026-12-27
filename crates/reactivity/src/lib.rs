@@ -1,4 +1,6 @@
 //! Standalone glitch-free reactive graph kernel for Ironside.
+//!
+//! **Stability Tier:** Tier 1 (1.0 stabilization priority — strict SemVer & >=1-minor deprecation window; see `docs/STABILITY.md`).
 
 mod graph;
 mod observer;

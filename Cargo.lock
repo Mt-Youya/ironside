@@ -2459,6 +2459,7 @@ dependencies = [
  "ironside-devtools",
  "ironside-kernel",
  "ironside-protocol",
+ "ironside-render-embedded",
  "serde",
  "serde_json",
  "tokio",
@@ -2493,8 +2494,10 @@ dependencies = [
  "ironside-kernel",
  "ironside-protocol",
  "ironside-reactivity",
+ "ironside-render-embedded",
  "ironside-render-terminal",
  "ironside-widget",
+ "libc",
  "serde",
  "serde_json",
 ]
@@ -2603,6 +2606,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironside-render-embedded"
+version = "0.6.0"
+dependencies = [
+ "ironside-core",
+]
+
+[[package]]
 name = "ironside-render-gpu"
 version = "0.6.0"
 dependencies = [
@@ -2615,6 +2625,13 @@ dependencies = [
  "svgtypes",
  "tiny-skia",
  "wgpu",
+]
+
+[[package]]
+name = "ironside-render-pdf"
+version = "0.6.0"
+dependencies = [
+ "ironside-core",
 ]
 
 [[package]]
@@ -2676,6 +2693,7 @@ dependencies = [
  "ironside-render-gpu",
  "ironside-render-software",
  "ironside-render-terminal",
+ "ironside-testing",
  "ironside-widget",
  "muda",
  "rfd",

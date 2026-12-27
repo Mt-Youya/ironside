@@ -88,6 +88,9 @@ fn ios_run_plan_includes_zero_web_dom_build_sign_install_and_launch() {
         release: false,
         dev_reload_state: None,
         swift_only_fast_path: false,
+        package: None,
+        bin: None,
+        example: None,
     };
     let mut out = Vec::new();
     let mut err = Vec::new();
@@ -276,7 +279,10 @@ fn preview_relay_keeps_client_tcp_alive_across_rebuild_and_delivers_new_frame() 
         host: Some("127.0.0.1".into()),
         port: 0,
         usb: true,
+        allow_wildcard_bind: false,
         token: Some("relay-test-token-1234567890abcdef".into()),
+        discovery_dir: None,
+        app_name: None,
     })
     .expect("start preview relay");
 
@@ -418,6 +424,15 @@ fn custom_native_bridge_detection_and_fallback_notice() {
             host: Some("127.0.0.1".into()),
             port: 0,
             usb: true,
+            hotpatch: false,
+            package: None,
+            bin: None,
+            example: Some("daypulse".into()),
+            allow_wildcard_bind: false,
+            transport: None,
+            baud: None,
+            display: None,
+            watch: None,
         },
         &MockToolchainAdapter { ready: true },
         &root,

@@ -2,15 +2,15 @@
 
 # Ironside 框架开发与架构指南
 
-Ironside 是面向人类与 AI Agent 双主体的 Rust-first 跨平台应用与混合渲染框架。官方核心与渲染器不依赖 HTML、CSS、DOM 或 WebView，由无头确定性 **Agent Kernel** 与 **Semantic Tree** 驱动多端 **Renderer**（GPU、Native、Terminal）及外部协议接入。
+Ironside 是面向人类与 AI Agent 双主体的 Rust-first 跨平台应用与混合渲染框架。官方核心与渲染器不依赖 HTML、CSS、DOM 或 WebView，由无头确定性 **Agent Kernel** 与 **Semantic Tree** 驱动多端 **Renderer**（GPU、Software、Native、Terminal、Embedded）及外部协议接入，覆盖七大原生生产目标（桌面三端、移动双端、鸿蒙与嵌入式 MCU）。
 
 ## 核心设计原则
 
 1. **语义优先（Semantic-First）**：通过零界面依赖的 `KernelApp` 定义应用状态、带 JSON Schema Draft 2020-12 契约的 `Action` 处理器以及 `Semantic Tree` 投影；人类在渲染面的交互与 AI Agent 调用统一汇聚为 `Action`。
-2. **五层单向依赖**：16 个 Workspace Crate 严格按 5 层自上而下单向依赖，禁止循环依赖，第 4 层各后端、平台、控件、插件与协议包之间零横向依赖（仅 `ironside-widget` 依 ADR-0015 豁免依赖编译期宏包 `ironside-widget-macros`）。
+2. **五层单向依赖**：20 个 Workspace Crate 严格按 5 层自上而下单向依赖，禁止循环依赖，第 4 层各后端、平台、控件、插件与协议包之间零横向依赖（仅 `ironside-widget` 依 ADR-0015 豁免依赖编译期宏包 `ironside-widget-macros`）。
 3. **文件规模与目录组织红线**：`crates/*/src/**/*.rs` 中任意生产源文件严格 `≤ 500` 行；多文件职责按领域收敛进独立子目录（`<module>/mod.rs` + 角色命名子文件），禁止 `A/A.rs` 模块套娃、禁止重复父目录前缀/后缀、禁止同前缀平铺，子目录单元测试归位至 `<module>/tests.rs`，严禁使用 `#[path = "..."]`。
-4. **发布边界清晰**：任何可发布（publishable）Crate 严禁依赖第 5 层门面 `ironside-ui`；第 1 层 `ironside-reactivity`（默认）与 `ironside-debug` 保持零外部依赖。
-5. **术语一致性**：严格使用 `GLOSSARY.md` 定义的标准领域词（`Agent Kernel`、`Semantic Tree`、`SemanticKey`、`Action`、`Revision`、`EditLease`、`Capability`、`Approval`、`KernelApp`、`Action Log`、`Debug Mode`、`Inspector`）。
+4. **发布边界清晰**：任何可发布（publishable）Crate 严禁依赖第 5 层门面 `ironside-ui`；第 1 层 `ironside-reactivity`（默认）与 `ironside-debug` 保持零外部依赖，`ironside-render-embedded` 支持纯 `#![no_std]` 零外部依赖构建。
+5. **术语一致性**：严格使用 `GLOSSARY.md` 定义的标准领域词（`Agent Kernel`、`Semantic Tree`、`SemanticKey`、`Action`、`Revision`、`EditLease`、`Capability`、`Approval`、`KernelApp`、`Action Log`、`Embedded Renderer`、`Display Target`、`Hardware Preview Bridge`、`Debug Mode`、`Inspector`）。
 
 ## 开发工作流
 
@@ -21,11 +21,12 @@ Ironside 是面向人类与 AI Agent 双主体的 Rust-first 跨平台应用与�
 
 ## 相关技能
 
-- 使用 `is` 命令行工具诊断、观测、调用或启动开发者 MCP 服务端：参阅 `ironside-cli` 技能。
-- 对接 MCP `2026-07-28` 无状态协议、JSON Schema Draft 2020-12 契约、Trace 与只读时间旅行回放：参阅 `ironside-protocol` 技能。
+- 使用 `is` 命令行工具诊断、观测、硬件实时预览、调用或启动开发者 MCP 服务端：参阅 `ironside-cli` 技能。
+- 进行 ESP32/MCU 免烧录硬件实时预览、`#![no_std]` `ironside-render-embedded` 与独立固件开发：参阅 `ironside-hardware` 技能。
+- 对接 MCP `2026-07-28` 无状态协议、JSON Schema Draft 2020-12 契约、`BinaryV1` 硬件帧协议、Trace 与只读时间旅行回放：参阅 `ironside-protocol` 技能。
 
 ## 渐进披露参考资料
 
-- [五层单向依赖与 16 包架构规范](references/architecture-and-layers.md)
+- [五层单向依赖与 20 包架构规范](references/architecture-and-layers.md)
 - [8 大标准语义族与 Agent Kernel 核心原语](references/semantic-families.md)
 - [CI 全量质量门禁命令清单](references/quality-gates.md)

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 #[cfg(any(unix, windows))]
 use crate::attach::transport::AttachServerContext;
+pub use crate::attach::transport::KernelRpcForwarder;
 use crate::attach::transport::LocalAttachSession;
 #[cfg(unix)]
 use crate::attach::transport::spawn_unix_server;
@@ -86,7 +87,7 @@ pub fn set_highlighted_widget(widget_id: Option<u64>) {
 }
 
 /// Configuration for [`DebugModeGuard::start`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DebugModeConfig {
     pub app_name: String,
     pub filter: Option<String>,
@@ -94,6 +95,22 @@ pub struct DebugModeConfig {
     pub discovery_dir: Option<PathBuf>,
     pub pretty_stderr: bool,
     pub enable_local_socket: bool,
+    /// Optional forwarder routing Agent Kernel semantic MCP/JSON-RPC calls to a live child app.
+    pub kernel_forwarder: Option<KernelRpcForwarder>,
+}
+
+impl std::fmt::Debug for DebugModeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DebugModeConfig")
+            .field("app_name", &self.app_name)
+            .field("filter", &self.filter)
+            .field("trace_output", &self.trace_output)
+            .field("discovery_dir", &self.discovery_dir)
+            .field("pretty_stderr", &self.pretty_stderr)
+            .field("enable_local_socket", &self.enable_local_socket)
+            .field("has_kernel_forwarder", &self.kernel_forwarder.is_some())
+            .finish()
+    }
 }
 
 impl DebugModeConfig {
@@ -105,6 +122,7 @@ impl DebugModeConfig {
             discovery_dir: None,
             pretty_stderr: true,
             enable_local_socket: true,
+            kernel_forwarder: None,
         }
     }
 }
@@ -219,6 +237,7 @@ impl DebugModeGuard {
             live_buffer: Arc::clone(&live_buffer),
             snapshot_slot: shared_snapshot_slot(),
             highlight_slot: shared_highlight_slot(),
+            kernel_forwarder: config.kernel_forwarder.clone(),
             stop_flag: Arc::clone(&stop_flag),
             active_clients: shared_active_clients(),
         };
@@ -253,6 +272,13 @@ impl DebugModeGuard {
 
     pub fn endpoint(&self) -> &str {
         &self.endpoint
+    }
+
+    /// Returns a shared handle to the live event ring buffer so external debug producers
+    /// (such as `PreviewServer` ingesting mobile client diagnostics) can feed live `Inspector`
+    /// queries without extra copies.
+    pub fn live_buffer(&self) -> Arc<Mutex<VecDeque<TraceRecord>>> {
+        Arc::clone(&self.live_buffer)
     }
 
     /// Snapshots all events currently retained in the live ring buffer.

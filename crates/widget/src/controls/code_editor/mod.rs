@@ -1,7 +1,13 @@
 //! Editable multi-line [`CodeEditor`] backed by `Signal<TextEditor>` with line-number gutter,
 //! Tab 2/4-space indent, auto-indent on Enter, undo/redo, mouse selection, and syntax highlighting.
 
+pub mod highlighter;
 mod render;
+
+pub use highlighter::{
+    BuiltinSyntaxHighlighter, HighlightSpan, HighlightTokenKind, SyntaxHighlighter,
+    render_highlighted_line,
+};
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -43,6 +49,7 @@ pub struct CodeEditor {
     dragging: Signal<bool>,
     preferred_x: Signal<Option<f32>>,
     language: CodeLanguage,
+    highlighter: Option<Arc<dyn SyntaxHighlighter>>,
     tab_size: usize,
     show_line_numbers: bool,
     width: Option<f32>,
@@ -63,6 +70,7 @@ impl CodeEditor {
             dragging: signal(false),
             preferred_x: signal(None),
             language: CodeLanguage::Plain,
+            highlighter: None,
             tab_size: 4,
             show_line_numbers: true,
             width: None,
@@ -116,6 +124,13 @@ impl CodeEditor {
 
     pub fn language(mut self, language: CodeLanguage) -> Self {
         self.language = language;
+        self
+    }
+
+    /// Injects a custom pluggable [`SyntaxHighlighter`] (e.g. `tree-sitter` or `syntect` adapter)
+    /// overriding the built-in lightweight language highlighter without bloating core dependencies.
+    pub fn highlighter(mut self, highlighter: Arc<dyn SyntaxHighlighter>) -> Self {
+        self.highlighter = Some(highlighter);
         self
     }
 
@@ -313,6 +328,7 @@ impl Component for CodeEditor {
                 is_focused,
                 caret_visible,
                 self.language,
+                self.highlighter.as_deref(),
                 self.show_line_numbers,
                 self.font_size,
                 tokens,

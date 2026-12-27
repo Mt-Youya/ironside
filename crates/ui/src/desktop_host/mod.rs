@@ -52,7 +52,10 @@ pub use key_map::map_winit_key_event;
     target_os = "unknown"
 ))]
 pub use web_host::{WebHost, WebWakeEvent};
-pub use window_registry::{CloseAction, WindowEntry, WindowRegistry, WindowRegistryError};
+pub use window_registry::{
+    CloseAction, DetachedPanelEntry, TearOffTransport, WindowEntry, WindowRegistry,
+    WindowRegistryError, WindowRole,
+};
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 pub use winit_host::{MultiWindowContext, WinitHost};
 
@@ -333,19 +336,6 @@ impl DesktopApp {
 
     pub fn next_deadline(&self) -> Option<Duration> {
         self.runtime.next_deadline()
-    }
-
-    pub fn set_reduced_motion(&mut self, enabled: bool) {
-        self.runtime.set_reduced_motion(enabled);
-        self.needs_redraw |= self.runtime.has_visual_dirty();
-    }
-
-    pub fn reduced_motion(&self) -> bool {
-        self.runtime.reduced_motion()
-    }
-
-    pub fn cursor_shape(&self) -> ironside_core::style::CursorShape {
-        self.runtime.hovered_cursor()
     }
 
     pub fn has_modal_overlay(&self) -> bool {

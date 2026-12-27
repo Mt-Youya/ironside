@@ -122,6 +122,9 @@ final class IronsideAccessibilityBridge {
     private weak var hostView: UIView?
     private var appHandle: OpaquePointer?
     private var lastRevision: UInt64?
+    private var rootId: UInt64?
+    private var focusId: UInt64?
+    private var nodesById: [UInt64: A11yNodeDto] = [:]
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
@@ -135,11 +138,41 @@ final class IronsideAccessibilityBridge {
     func attach(handle: OpaquePointer?) {
         self.appHandle = handle
         self.lastRevision = nil
+        self.rootId = nil
+        self.focusId = nil
+        self.nodesById.removeAll()
+        if let handle {
+            _ = ironside_app_set_screen_reader_active(handle, UIAccessibility.isVoiceOverRunning ? 1 : 0)
+        }
     }
 
     func refresh(handle: OpaquePointer?) {
         self.appHandle = handle
         guard let handle, let hostView else { return }
+        let active = UIAccessibility.isVoiceOverRunning
+        _ = ironside_app_set_screen_reader_active(handle, active ? 1 : 0)
+        if !active {
+            nodesById.removeAll()
+            hostView.accessibilityElements = []
+            return
+        }
+
+        // Prefer minimal incremental A11yTreeUpdateDto patches (ADR-0040 §4); bootstrap from full
+        // snapshot only when incremental cache is empty and no delta arrived.
+        if let rawPatch = ironside_app_export_a11y_update_json(handle) {
+            defer { ironside_string_free(rawPatch) }
+            let jsonStr = String(cString: rawPatch)
+            if let data = jsonStr.data(using: .utf8),
+               let update = try? decoder.decode(A11yTreeUpdateDto.self, from: data)
+            {
+                applyIncrementalUpdate(update, in: hostView)
+                return
+            }
+        }
+        if !nodesById.isEmpty {
+            return
+        }
+
         guard let rawJson = ironside_app_export_a11y_snapshot_json(handle) else { return }
         defer { ironside_string_free(rawJson) }
 
@@ -148,16 +181,44 @@ final class IronsideAccessibilityBridge {
               let snapshot = try? decoder.decode(A11ySnapshotDto.self, from: data)
         else { return }
 
-        let orderedNodes = collectAccessibleNodes(from: snapshot)
+        nodesById.removeAll(keepingCapacity: true)
+        for node in snapshot.nodes {
+            nodesById[node.id] = node
+        }
+        rootId = snapshot.rootId
+        focusId = snapshot.focusId
+        rebuildElements(revision: snapshot.revision, in: hostView)
+    }
+
+    private func applyIncrementalUpdate(_ update: A11yTreeUpdateDto, in hostView: UIView) {
+        if update.isFullTree {
+            nodesById.removeAll(keepingCapacity: true)
+        }
+        for removed in update.removedNodes {
+            nodesById.removeValue(forKey: removed)
+        }
+        for updated in update.updatedNodes {
+            nodesById[updated.id] = updated
+        }
+        rootId = update.rootId
+        focusId = update.focusId
+        rebuildElements(revision: update.revision, in: hostView)
+        for ann in update.liveAnnouncements where !ann.message.isEmpty {
+            UIAccessibility.post(notification: .announcement, argument: ann.message)
+        }
+    }
+
+    private func rebuildElements(revision: UInt64, in hostView: UIView) {
+        let orderedNodes = collectAccessibleNodes(from: nodesById, rootId: rootId)
         let elements = orderedNodes.map { node in
             IronsideAccessibilityElement(accessibilityContainer: hostView, node: node, bridge: self)
         }
         hostView.accessibilityElements = elements
 
-        if lastRevision != snapshot.revision {
-            lastRevision = snapshot.revision
-            let focusedElement = snapshot.focusId.flatMap { focusId in
-                elements.first(where: { $0.node.id == focusId })
+        if lastRevision != revision {
+            lastRevision = revision
+            let focusedElement = focusId.flatMap { fid in
+                elements.first(where: { $0.node.id == fid })
             }
             UIAccessibility.post(notification: .layoutChanged, argument: focusedElement)
         }
@@ -190,13 +251,10 @@ final class IronsideAccessibilityBridge {
         return false
     }
 
-    private func collectAccessibleNodes(from snapshot: A11ySnapshotDto) -> [A11yNodeDto] {
-        var byId: [UInt64: A11yNodeDto] = [:]
-        byId.reserveCapacity(snapshot.nodes.count)
-        for node in snapshot.nodes {
-            byId[node.id] = node
-        }
-
+    private func collectAccessibleNodes(
+        from byId: [UInt64: A11yNodeDto],
+        rootId: UInt64?
+    ) -> [A11yNodeDto] {
         var ordered: [A11yNodeDto] = []
         var visited = Set<UInt64>()
 
@@ -210,11 +268,11 @@ final class IronsideAccessibilityBridge {
             }
         }
 
-        if let rootId = snapshot.rootId {
+        if let rootId {
             visit(rootId)
         }
-        for node in snapshot.nodes where !visited.contains(node.id) {
-            if shouldExposeElement(node) {
+        for id in byId.keys.sorted() where !visited.contains(id) {
+            if let node = byId[id], shouldExposeElement(node) {
                 ordered.append(node)
             }
         }

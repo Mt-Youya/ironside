@@ -14,7 +14,6 @@ ironside-devtools.workspace = true
 ironside-engine.workspace = true
 ironside-kernel = { workspace = true, features = ["async-handle"] }
 ironside-reactivity.workspace = true
-ironside-render-gpu.workspace = true
 ironside-render-software.workspace = true
 ironside-render-terminal.workspace = true
 ironside-widget.workspace = true
@@ -22,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+ironside-render-gpu.workspace = true
 proptest.workspace = true
 
 [lints]

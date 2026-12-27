@@ -11,11 +11,13 @@ Ironside 通过第 4 层的 `ironside-protocol`（外部规范 `Protocol Adapter
    - 从 `params._meta["io.modelcontextprotocol/protocolVersion"]`（或 HTTP `MCP-Protocol-Version` 头）校验单请求版本；版本不匹配时返回标准 JSON-RPC 错误码 `-32022`（`ERR_UNSUPPORTED_PROTOCOL_VERSION`）及 `supportedVersions`。
    - 成功响应统一附带 `resultType: "complete"` 与 `_meta["io.modelcontextprotocol/serverInfo"]`。
    - 支持 `stdio`、Unix socket 与无状态 Streamable HTTP `/mcp`（校验 `MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name` 请求头，对发现与列表响应输出可缓存头），同时保留对 `2025-03-26` `initialize` 握手的向后兼容。
-   - 开发者服务端 `is mcp` 统一暴露 11 个 `ironside_*` 工具（6 个离线只读 + 5 个在线附着/回放）。
+   - 开发者服务端 `is mcp` 统一暴露 14 个 `ironside_*` 工具（6 个离线只读 + 5 个在线附着/回放 + 3 个硬件开发板工具）。
 2. **JSON Schema Draft 2020-12 契约校验**：
-   - 18 个核心领域类型均导出离线确定性 Draft 2020-12 Schema（无远端 `$ref` 拉取），支持元模式校验与线程局部编译缓存。
-   - `Action` 的 `input_schema`/`output_schema` 与 `CustomNodeData` 负载在边界自动校验。
-3. **Trace、时间旅行与本地发现**：
+   - 22 个核心领域类型均导出离线确定性 Draft 2020-12 Schema（无远端 `$ref` 拉取，新增 `DisplayTarget`、`HardwareInputEvent`、`HardwareDeviceDescriptor`、`HardwareBridgeStatus`），支持元模式校验与线程局部编译缓存。
+   - `Action` 的 `input_schema`/`output_schema`、`HardwareInputEvent` 注入与 `CustomNodeData` 负载在边界自动校验。
+3. **Live Preview 与硬件 `BinaryV1` 二进制帧协议（ADR-0042 / ADR-0044）**：
+   - 移动端采用 `PreviewEncoding::Json` 推送 `RenderScene`；硬件板端采用 `PreviewEncoding::BinaryV1`（COBS + IEEE Std 802.3-2022 / ISO/IEC 13239 CRC-32 + O(1) 像素 RLE + `FrameAck` 背压，并预留 `SceneBinaryV1` 能力位）贯通 POSIX/Win32 串口、Wi-Fi TCP 与虚拟硬件模拟器。
+4. **Trace、时间旅行与本地发现**：
    - `.ironside-trace` NDJSON 记录各层 `Debug Event`，支持按层统计摘要及导出 Chrome / Perfetto Trace Event JSON。
    - `TimeTravelReplayer` 将 `Action Log` 前缀重放到全新无头 `AgentKernel` 副本，实现绝对只读的 `Revision` 时间旅行，绝不修改运行中应用、`EditLease` 或挂起的 `Approval`。
    - 本地 `DiscoveryRegistry` 通过 per-PID JSON 注册表自动通告 Unix Domain Socket 或 Windows 命名管道端点。
@@ -28,5 +30,5 @@ Ironside 通过第 4 层的 `ironside-protocol`（外部规范 `Protocol Adapter
 
 ## 渐进披露参考资料
 
-- [MCP `2026-07-28` 协议规范与 `is mcp` 11 个工具清单](references/mcp-2026-07-28.md)
-- [JSON Schema Draft 2020-12、Trace、时间旅行与本地发现](references/schemas-and-debug.md)
+- [MCP `2026-07-28` 协议规范与 `is mcp` 14 个工具清单](references/mcp-2026-07-28.md)
+- [JSON Schema Draft 2020-12（22 个核心 Schema）、BinaryV1 帧协议、Trace、时间旅行与本地发现](references/schemas-and-debug.md)

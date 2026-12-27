@@ -8,7 +8,9 @@ use std::path::Path;
 
 const LAYER_4_CRATES: &[(&str, &str)] = &[
     ("platform", "ironside-platform"),
+    ("render-embedded", "ironside-render-embedded"),
     ("render-gpu", "ironside-render-gpu"),
+    ("render-pdf", "ironside-render-pdf"),
     ("render-software", "ironside-render-software"),
     ("render-terminal", "ironside-render-terminal"),
     ("widget", "ironside-widget"),
@@ -21,6 +23,7 @@ const LAYER_5_CRATES: &[&str] = &[
     "ironside-ui",
     "ironside-devtools",
     "ironside-cli",
+    "ironside-testing",
     "ironside-xtask",
 ];
 

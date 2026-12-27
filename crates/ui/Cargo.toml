@@ -13,8 +13,22 @@ publish = false
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [features]
-default = ["bitmap", "desktop-clipboard", "desktop-winit"]
+default = [
+  "app-controller",
+  "bitmap",
+  "desktop-clipboard",
+  "desktop-updater",
+  "desktop-winit",
+  "flagship",
+  "gallery",
+  "plugins",
+  "protocol",
+  "software-renderer",
+  "terminal-renderer",
+  "todo-app",
+]
 a11y-accesskit = ["ironside-platform/a11y-accesskit"]
+app-controller = []
 bitmap = ["ironside-engine/bitmap"]
 debug = [
   "dep:ironside-debug",
@@ -25,15 +39,25 @@ debug = [
   "ironside-engine/debug",
   "ironside-widget/debug",
   "ironside-render-gpu/debug",
-  "ironside-render-software/debug",
-  "ironside-render-terminal/debug",
+  "ironside-render-software?/debug",
+  "ironside-render-terminal?/debug",
 ]
 desktop-clipboard = ["ironside-platform/desktop-clipboard"]
 desktop-dialogs = ["ironside-platform/desktop-dialogs"]
 desktop-menus = ["ironside-platform/desktop-menus"]
 desktop-tray = ["ironside-platform/desktop-tray"]
 desktop-services = ["ironside-platform/desktop-services"]
+desktop-updater = []
 desktop-winit = ["dep:winit", "ironside-platform/winit-host"]
+flagship = []
+gallery = []
+mobile-bridge = ["app-controller"]
+plugins = ["dep:ironside-plugins"]
+preview-client = ["mobile-bridge"]
+protocol = ["dep:ironside-protocol"]
+software-renderer = ["dep:ironside-render-software"]
+terminal-renderer = ["dep:ironside-render-terminal"]
+todo-app = []
 wasm-debug-host = [
   "desktop-winit",
   "ironside-platform/wasm-debug-host",
@@ -42,8 +66,8 @@ wasm-debug-host = [
   "dep:web-sys",
 ]
 hot-reload = []
-http = ["ironside-protocol/http"]
-wasm-sandbox = ["ironside-plugins/wasm-sandbox"]
+http = ["protocol", "ironside-protocol?/http"]
+wasm-sandbox = ["plugins", "ironside-plugins?/wasm-sandbox"]
 
 [dependencies]
 ironside-reactivity.workspace = true
@@ -54,11 +78,11 @@ ironside-kernel = { workspace = true, features = ["async-handle"] }
 ironside-engine.workspace = true
 ironside-platform = { workspace = true, default-features = false }
 ironside-render-gpu.workspace = true
-ironside-render-software.workspace = true
-ironside-render-terminal.workspace = true
+ironside-render-software = { workspace = true, optional = true }
+ironside-render-terminal = { workspace = true, optional = true }
 ironside-widget.workspace = true
-ironside-plugins.workspace = true
-ironside-protocol.workspace = true
+ironside-plugins = { workspace = true, optional = true }
+ironside-protocol = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 winit = { workspace = true, optional = true }
@@ -82,6 +106,7 @@ wit-parser = "0.233"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 arboard = "3"
+ironside-testing = { path = "../testing" }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time", "sync"] }
 
@@ -107,3 +132,35 @@ path = "examples/task-runner/main.rs"
 [[example]]
 name = "log-studio"
 path = "examples/log-studio/main.rs"
+
+[[test]]
+name = "mobile_input_gaps"
+required-features = ["mobile-bridge"]
+
+[[test]]
+name = "app_controller_mobile"
+required-features = ["mobile-bridge"]
+
+[[test]]
+name = "mobile_safe_area_and_ffi"
+required-features = ["mobile-bridge"]
+
+[[test]]
+name = "mobile_os_and_a11y_bridge"
+required-features = ["mobile-bridge"]
+
+[[test]]
+name = "incremental_a11y_and_wcag"
+required-features = ["mobile-bridge"]
+
+[[test]]
+name = "mobile_os_capabilities_e2e"
+required-features = ["mobile-bridge"]
+
+[[test]]
+name = "native_controls_adr0041"
+required-features = ["mobile-bridge"]
+
+[[test]]
+name = "preview_client_ffi"
+required-features = ["preview-client"]

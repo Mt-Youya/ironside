@@ -44,6 +44,9 @@ pub struct RunPlanOptions {
     pub release: bool,
     pub dev_reload_state: Option<PathBuf>,
     pub swift_only_fast_path: bool,
+    pub package: Option<String>,
+    pub bin: Option<String>,
+    pub example: Option<String>,
 }
 
 /// Pluggable toolchain boundary allowing full offline unit testing without physical devices.
@@ -99,6 +102,12 @@ impl SystemToolchainAdapter {
 
 impl TargetToolchainAdapter for SystemToolchainAdapter {
     fn probe_doctor(&self, target: DevTarget, workspace_root: &Path) -> TargetDoctorReport {
+        if matches!(target, DevTarget::Esp32 | DevTarget::Embedded) {
+            return crate::commands::hardware::toolchain::probe_embedded_doctor(
+                target,
+                workspace_root,
+            );
+        }
         let mut checks = Vec::new();
         let cargo_ok = Command::new("cargo")
             .arg("--version")
@@ -188,13 +197,15 @@ impl TargetToolchainAdapter for SystemToolchainAdapter {
         let mut steps = Vec::new();
         match opts.target {
             DevTarget::Desktop | DevTarget::Macos | DevTarget::Linux | DevTarget::Windows => {
-                let mut args = vec![
-                    "run".into(),
-                    "-p".into(),
-                    "ironside-ui".into(),
-                    "--example".into(),
-                    "desktop_todo".into(),
-                ];
+                let mut args = vec!["run".into()];
+                let pkg = opts.package.as_deref().unwrap_or("ironside-ui");
+                args.extend(["-p".into(), pkg.into()]);
+                if let Some(bin) = &opts.bin {
+                    args.extend(["--bin".into(), bin.clone()]);
+                } else {
+                    let example = opts.example.as_deref().unwrap_or("daypulse");
+                    args.extend(["--example".into(), example.into()]);
+                }
                 if opts.release {
                     args.push("--release".into());
                 } else {
@@ -302,6 +313,38 @@ impl TargetToolchainAdapter for SystemToolchainAdapter {
                 }
                 let _ = workspace_root;
             }
+            DevTarget::Android => {
+                let mut build_args = vec![
+                    "platform-shells/scripts/build-android.sh".into(),
+                    "--sim".into(),
+                ];
+                if opts.release {
+                    build_args.push("--release".into());
+                }
+                steps.push(CommandStep {
+                    label: "Cross-compile pure-native Android Slice & AAR".into(),
+                    program: "bash".into(),
+                    args: build_args,
+                    env: Vec::new(),
+                });
+            }
+            DevTarget::Harmonyos => {
+                let mut build_args = vec!["platform-shells/scripts/build-harmonyos.sh".into()];
+                if opts.release {
+                    build_args.push("--release".into());
+                }
+                steps.push(CommandStep {
+                    label: "Cross-compile pure-native HarmonyOS Slice & HAR".into(),
+                    program: "bash".into(),
+                    args: build_args,
+                    env: Vec::new(),
+                });
+            }
+            DevTarget::Esp32 | DevTarget::Embedded => {
+                steps.extend(crate::commands::hardware::toolchain::plan_embedded_run(
+                    opts,
+                ));
+            }
         }
         Ok(steps)
     }
@@ -311,25 +354,49 @@ impl TargetToolchainAdapter for SystemToolchainAdapter {
         target: DevTarget,
         _workspace_root: &Path,
     ) -> Result<Vec<CommandStep>, String> {
+        if matches!(target, DevTarget::Esp32 | DevTarget::Embedded) {
+            return Ok(crate::commands::hardware::toolchain::plan_embedded_package(
+                target,
+            ));
+        }
         let pkg_target = match target {
             DevTarget::Desktop | DevTarget::Macos => "macos-app",
             DevTarget::Linux => "linux-appdir",
             DevTarget::Windows => "windows-wix",
-            DevTarget::Ios => "ios",
+            DevTarget::Ios => "ios-xcframework",
+            DevTarget::Android => "android-aar",
+            DevTarget::Harmonyos => "harmonyos-har",
+            DevTarget::Esp32 | DevTarget::Embedded => unreachable!(),
         };
-        Ok(vec![CommandStep {
-            label: format!("Package {pkg_target} with zero-Web-DOM & zero-Debug release audit"),
-            program: "cargo".into(),
-            args: vec![
-                "run".into(),
-                "-p".into(),
-                "ironside-xtask".into(),
-                "--".into(),
-                "package".into(),
-                pkg_target.into(),
-            ],
-            env: Vec::new(),
-        }])
+        Ok(vec![
+            CommandStep {
+                label: format!("Package {pkg_target} (target-exclusive native bundle)"),
+                program: "cargo".into(),
+                args: vec![
+                    "run".into(),
+                    "-p".into(),
+                    "ironside-xtask".into(),
+                    "--".into(),
+                    "package".into(),
+                    pkg_target.into(),
+                ],
+                env: Vec::new(),
+            },
+            CommandStep {
+                label: format!(
+                    "Audit {pkg_target} for six-platform slice & zero-Web/Preview residue"
+                ),
+                program: "cargo".into(),
+                args: vec![
+                    "run".into(),
+                    "-p".into(),
+                    "ironside-xtask".into(),
+                    "--".into(),
+                    "audit".into(),
+                ],
+                env: Vec::new(),
+            },
+        ])
     }
 
     fn execute_step(&self, step: &CommandStep, workspace_root: &Path) -> Result<i32, String> {

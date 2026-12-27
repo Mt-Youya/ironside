@@ -43,6 +43,7 @@ pub struct Runtime {
     pub(super) dirty_flags: RuntimeDirtyFlags,
     pub(super) deferred_timers: Rc<RefCell<DeferredTimerQueue>>,
     pub(super) accessibility_prefs: ironside_core::a11y::AccessibilityPreferences,
+    pub(super) viewport_env: ironside_core::viewport::ViewportEnvironment,
 }
 
 impl Runtime {
@@ -69,7 +70,27 @@ impl Runtime {
             dirty_flags: RuntimeDirtyFlags::NONE,
             deferred_timers,
             accessibility_prefs: ironside_core::a11y::AccessibilityPreferences::default(),
+            viewport_env: ironside_core::viewport::ViewportEnvironment::default(),
         }
+    }
+
+    /// Updates the read-only responsive viewport environment (`ViewportClass` + `InputModality`).
+    pub fn set_viewport_environment(&mut self, env: ironside_core::viewport::ViewportEnvironment) {
+        if self.viewport_env != env {
+            self.viewport_env = env;
+            self.mark_dirty(RuntimeDirtyFlags::WIDGET_TREE);
+        }
+    }
+
+    /// Updates only the primary [`ironside_core::viewport::InputModality`] while preserving size.
+    pub fn set_input_modality(&mut self, modality: ironside_core::viewport::InputModality) {
+        let mut env = self.viewport_env;
+        env.input_modality = modality;
+        self.set_viewport_environment(env);
+    }
+
+    pub const fn viewport_environment(&self) -> ironside_core::viewport::ViewportEnvironment {
+        self.viewport_env
     }
 
     /// Updates six-platform accessibility preferences (`font_scale`, `high_contrast`,

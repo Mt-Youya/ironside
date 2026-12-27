@@ -121,7 +121,8 @@ jobs:
         run: |
           cargo test -p ironside-platform --features "a11y-accesskit,desktop-services,desktop-menus,desktop-tray" --locked
           cargo test -p ironside-render-gpu -p ironside-render-software --locked
-          cargo test -p ironside-engine -p ironside-widget -p ironside-render-terminal -p ironside-protocol -p ironside-devtools -p ironside-xtask --locked
+          cargo test -p ironside-engine -p ironside-widget -p ironside-render-terminal -p ironside-protocol -p ironside-devtools -p ironside-testing -p ironside-xtask --locked
+          cargo run -p ironside-xtask --locked -- budget --json
           cargo test -p ironside-ui --lib --locked
           cargo test -p ironside-ui --features debug --test debug_mode_e2e --locked
 

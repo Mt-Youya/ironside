@@ -77,7 +77,7 @@ fn srgb_to_lab(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     let (rl, gl, bl) = (lin(r), lin(g), lin(b));
     let x = (rl * 0.4124564 + gl * 0.3575761 + bl * 0.1804375) / 0.95047;
     let y = rl * 0.2126729 + gl * 0.7151522 + bl * 0.0721750;
-    let z = (rl * 0.0193339 + gl * 0.1191920 + bl * 0.9503041) / 1.08883;
+    let z = (rl * 0.0193339 + gl * 0.119_192 + bl * 0.9503041) / 1.08883;
     let f = |t: f32| -> f32 {
         if t > 0.008856 {
             t.cbrt()
@@ -270,4 +270,65 @@ pub fn fnv1a_hash(bytes: &[u8]) -> u64 {
 pub fn update_goldens_enabled() -> bool {
     std::env::var("IRONSIDE_UPDATE_GOLDENS")
         .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "TRUE"))
+}
+
+/// Configuration for persisted visual golden baseline comparison & refresh.
+#[derive(Debug, Clone, Copy)]
+pub struct GoldenStore<'a> {
+    pub baseline_dir: &'a Path,
+    pub failure_dir: &'a Path,
+    pub policy: GoldenPolicy,
+    pub update_baseline: bool,
+}
+
+/// Compares `actual` RGBA8 pixels against a persisted baseline file under `store.baseline_dir`,
+/// writing or refreshing the baseline when `store.update_baseline` is true and emitting diff triad
+/// artifacts into `store.failure_dir` on regression.
+pub fn verify_or_update_golden(
+    store: GoldenStore<'_>,
+    case_name: &str,
+    width: u32,
+    height: u32,
+    actual: &[u8],
+) -> Result<GoldenDiffReport, String> {
+    let baseline_path = store.baseline_dir.join(format!("{case_name}.rgba"));
+    if store.update_baseline {
+        fs::create_dir_all(store.baseline_dir)
+            .map_err(|e| format!("create baseline dir failed: {e}"))?;
+        let mut payload = Vec::with_capacity(8 + actual.len());
+        payload.extend_from_slice(&width.to_le_bytes());
+        payload.extend_from_slice(&height.to_le_bytes());
+        payload.extend_from_slice(actual);
+        fs::write(&baseline_path, payload).map_err(|e| format!("write baseline failed: {e}"))?;
+        return Ok(compare_rgba(width, height, actual, actual, store.policy));
+    }
+
+    let raw = fs::read(&baseline_path)
+        .map_err(|e| format!("missing golden baseline `{}`: {e}", baseline_path.display()))?;
+    if raw.len() < 8 {
+        return Err(format!(
+            "corrupt golden baseline `{}`",
+            baseline_path.display()
+        ));
+    }
+    let exp_w = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+    let exp_h = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+    let expected = &raw[8..];
+    if exp_w != width || exp_h != height {
+        return Err(format!(
+            "golden `{case_name}` dimension mismatch: expected {exp_w}x{exp_h}, got {width}x{height}"
+        ));
+    }
+    let report = compare_rgba(width, height, expected, actual, store.policy);
+    if !report.passed {
+        let _ = write_diff_triad(
+            store.failure_dir,
+            case_name,
+            width,
+            height,
+            expected,
+            actual,
+        );
+    }
+    Ok(report)
 }

@@ -157,7 +157,10 @@ public final class IronsideViewController: UIViewController {
 
     private func handleDisplayLinkTick() {
         #if DEBUG
-        previewHost?.flushInputBatchIfNeeded()
+        if let previewHost, previewHost.isConnected {
+            previewHost.flushInputBatchIfNeeded()
+            return
+        }
         #endif
         guard let handle = appHandle, ironside_app_state(handle) == 2 else { return }
         let nowMs = UInt64(max(0.0, (CACurrentMediaTime() - clockStart) * 1000.0))
@@ -209,11 +212,11 @@ public final class IronsideViewController: UIViewController {
 
     #if DEBUG
     private func installDebugPreviewHostIfNeeded() {
-        let host = IronsidePreviewHost(hostViewController: self)
-        host.installDebugLauncherButton(in: view)
-        previewHost = host
+        let client = IronsidePreviewClient(hostViewController: self)
+        client.installDebugLauncherButton(in: view)
+        previewHost = client
         if let envUri = ProcessInfo.processInfo.environment["IRONSIDE_PREVIEW_URI"], !envUri.isEmpty {
-            host.connect(uriString: envUri)
+            client.connect(uriString: envUri)
         }
     }
     #endif

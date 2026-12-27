@@ -2,6 +2,7 @@
 //! `ImageId` bitmaps and `VectorGraphicData` content hashes (ADR-0042).
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use ironside_core::scene::{DrawCall, ImageId, RenderScene};
 use ironside_core::semantic::VectorGraphicData;
@@ -86,11 +87,23 @@ impl PreviewAssetRegistry {
         key
     }
 
-    /// Scans a `RenderScene`, registers any inline `VectorGraphic` entries, and returns the
-    /// deduplicated list of asset keys referenced by this frame.
-    pub fn collect_scene_assets(&mut self, scene: &RenderScene) -> Vec<PreviewAssetKey> {
+    /// Scans a `RenderScene`, registers any inline `VectorGraphic` entries, strips inline
+    /// vector primitives from the wire scene, and returns `(stripped_scene, required_assets, vector_refs)`.
+    pub fn strip_scene_assets(
+        &mut self,
+        scene: &RenderScene,
+    ) -> (RenderScene, Vec<PreviewAssetKey>, Vec<(usize, u64)>) {
+        let mut stripped = scene.clone();
         let mut keys = Vec::new();
-        for call in &scene.draw_calls {
+        let mut vector_refs = Vec::new();
+        let placeholder = Arc::new(VectorGraphicData {
+            title: String::new(),
+            description: None,
+            view_box: [0.0, 0.0, 0.0, 0.0],
+            primitives: Vec::new(),
+        });
+
+        for (idx, call) in stripped.draw_calls.iter_mut().enumerate() {
             match call {
                 DrawCall::Image { image_id, .. } => {
                     if let Some(&hash) = self.image_hashes.get(&image_id.0) {
@@ -105,14 +118,24 @@ impl PreviewAssetRegistry {
                 }
                 DrawCall::VectorGraphic { data, .. } => {
                     let key = self.register_vector_graphic(data.as_ref());
+                    if let PreviewAssetKey::VectorGraphic { content_hash } = key {
+                        vector_refs.push((idx, content_hash));
+                    }
                     if !keys.contains(&key) {
                         keys.push(key);
                     }
+                    *data = Arc::clone(&placeholder);
                 }
                 _ => {}
             }
         }
-        keys
+        (stripped, keys, vector_refs)
+    }
+
+    /// Scans a `RenderScene`, registers any inline `VectorGraphic` entries, and returns the
+    /// deduplicated list of asset keys referenced by this frame.
+    pub fn collect_scene_assets(&mut self, scene: &RenderScene) -> Vec<PreviewAssetKey> {
+        self.strip_scene_assets(scene).1
     }
 
     /// Looks up a previously registered asset payload for on-demand serving.
@@ -178,6 +201,30 @@ impl PreviewAssetLru {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Hydrates stripped `DrawCall::VectorGraphic` entries in `scene` from cached payloads.
+    /// Returns `true` when all referenced vectors were found and restored.
+    pub fn hydrate_scene_vectors(
+        &mut self,
+        scene: &mut RenderScene,
+        vector_refs: &[(usize, u64)],
+    ) -> bool {
+        let mut all_hydrated = true;
+        for &(idx, content_hash) in vector_refs {
+            let key = PreviewAssetKey::VectorGraphic { content_hash };
+            if let Some(AssetPayload::VectorGraphic { data }) = self.get(&key) {
+                if let Some(DrawCall::VectorGraphic {
+                    data: slot_data, ..
+                }) = scene.draw_calls.get_mut(idx)
+                {
+                    *slot_data = Arc::new(data.clone());
+                }
+            } else {
+                all_hydrated = false;
+            }
+        }
+        all_hydrated
     }
 
     fn touch(&mut self, key: PreviewAssetKey) {

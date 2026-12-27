@@ -1,8 +1,12 @@
 //! Virtualized [`DataTable`] built on [`super::VirtualList`] and [`OverlaySpec`] (issue 24).
 
 mod parts;
+pub mod pinned;
 mod state;
 
+pub use pinned::{
+    ColumnPin, DualAxisTableWindow, PinnedColumnDef, PinnedVirtualTable, compute_dual_axis_window,
+};
 pub use state::{
     ColumnSortMode, ContextMenuItem, SortDirection, TableColumn, TableRowData, TableState,
 };

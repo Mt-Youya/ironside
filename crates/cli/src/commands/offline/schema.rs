@@ -32,6 +32,10 @@ pub fn parse_schema_name(raw: &str) -> Option<CoreSchemaName> {
         "a11ysnapshotdto" => Some(CoreSchemaName::A11ySnapshotDto),
         "a11ytreeupdatedto" => Some(CoreSchemaName::A11yTreeUpdateDto),
         "a11yactionrequestdto" => Some(CoreSchemaName::A11yActionRequestDto),
+        "displaytarget" => Some(CoreSchemaName::DisplayTarget),
+        "hardwareinputevent" => Some(CoreSchemaName::HardwareInputEvent),
+        "hardwaredevicedescriptor" => Some(CoreSchemaName::HardwareDeviceDescriptor),
+        "hardwarebridgestatus" => Some(CoreSchemaName::HardwareBridgeStatus),
         _ => None,
     }
 }
@@ -56,6 +60,10 @@ pub fn canonical_schema_name(name: CoreSchemaName) -> &'static str {
         CoreSchemaName::A11ySnapshotDto => "A11ySnapshotDto",
         CoreSchemaName::A11yTreeUpdateDto => "A11yTreeUpdateDto",
         CoreSchemaName::A11yActionRequestDto => "A11yActionRequestDto",
+        CoreSchemaName::DisplayTarget => "DisplayTarget",
+        CoreSchemaName::HardwareInputEvent => "HardwareInputEvent",
+        CoreSchemaName::HardwareDeviceDescriptor => "HardwareDeviceDescriptor",
+        CoreSchemaName::HardwareBridgeStatus => "HardwareBridgeStatus",
     }
 }
 

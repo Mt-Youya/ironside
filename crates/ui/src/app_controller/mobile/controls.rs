@@ -4,28 +4,15 @@
 
 use ironside_core::component::Event;
 use ironside_core::geometry::Rect;
-use ironside_core::native_control::{NativeControlDescriptor, NativeControlEvent};
+use ironside_core::native_control::{NativeControlEvent, NativeControlSnapshot};
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{Widget, WidgetKind};
-use serde::Serialize;
 
 use super::super::AppController;
 
-/// JSON snapshot of a live `.native()` control exported to mobile Platform Embedders.
-#[derive(Debug, Clone, Serialize)]
-pub struct NativeControlSnapshotDto {
-    pub id: u64,
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-    pub clip_x: f32,
-    pub clip_y: f32,
-    pub clip_width: f32,
-    pub clip_height: f32,
-    pub visible: bool,
-    pub descriptor: NativeControlDescriptor,
-}
+/// Unified JSON snapshot of a live `.native()` control exported to mobile Platform Embedders
+/// and remote `Live Preview` (ADR-0041 / ADR-0042).
+pub type NativeControlSnapshotDto = NativeControlSnapshot;
 
 impl AppController {
     /// Collects all live `.native()` control widgets in logical viewport coordinates, applying
@@ -120,6 +107,7 @@ impl AppController {
                 clip_width: effective_clip.width,
                 clip_height: effective_clip.height,
                 visible: !occluded && visible_box.is_some_and(|b| b.height >= 4.0),
+                occluded,
                 descriptor: desc.clone(),
             });
         }
@@ -173,6 +161,10 @@ impl AppController {
         }
         self.mobile.dynamic_type_scale = clamped;
         if let Some(app) = self.app.as_mut() {
+            let mut prefs = app.runtime().accessibility_preferences();
+            prefs.font_scale = clamped;
+            app.runtime_mut().set_accessibility_preferences(prefs);
+            ironside_widget::set_accessibility_preferences(prefs);
             app.request_redraw();
         }
         true
@@ -193,6 +185,10 @@ impl AppController {
         }
         self.mobile.reduce_motion = enabled;
         if let Some(app) = self.app.as_mut() {
+            let mut prefs = app.runtime().accessibility_preferences();
+            prefs.reduced_motion = enabled;
+            app.runtime_mut().set_accessibility_preferences(prefs);
+            ironside_widget::set_accessibility_preferences(prefs);
             app.request_redraw();
         }
         true

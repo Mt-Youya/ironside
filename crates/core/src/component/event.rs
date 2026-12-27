@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::hardware::HardwareInputEvent;
 use crate::native_control::NativeControlEvent;
 use crate::types::WidgetId;
 
@@ -29,10 +30,13 @@ pub enum Event {
     Window(WindowEvent),
     /// Inbound event emitted by a `.native()` OS control back to its owning Rust widget (ADR-0041).
     NativeControl(NativeControlEvent),
+    /// Physical panel or peripheral event from an embedded MCU or Hardware Preview Bridge (ADR-0044).
+    HardwareInput(HardwareInputEvent),
 }
 
 impl Event {
-    /// Returns the target `WidgetId` for widget-scoped events, or `None` for `Event::Window`.
+    /// Returns the target `WidgetId` for widget-scoped events, or `None` for `Event::Window`
+    /// and board-level `Event::HardwareInput`.
     pub fn target_widget_id(&self) -> Option<WidgetId> {
         match self {
             Event::Pointer(e) => Some(e.widget_id),
@@ -46,6 +50,7 @@ impl Event {
             Event::Dismiss(e) => Some(e.widget_id),
             Event::Window(_) => None,
             Event::NativeControl(e) => Some(e.widget_id()),
+            Event::HardwareInput(_) => None,
         }
     }
 }

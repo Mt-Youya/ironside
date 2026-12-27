@@ -187,6 +187,28 @@ impl WidgetNode {
         self
     }
 
+    /// Merges `patch` on top of any existing inline [`Style`] attached to this node (used by fluent
+    /// chainable modifiers such as `.surface().p(16.0).gap(12.0)` so earlier fields are preserved).
+    pub fn merge_style(mut self, patch: Style) -> Self {
+        match &mut self {
+            Self::Empty => {}
+            Self::Text { style: slot, .. }
+            | Self::RichText { style: slot, .. }
+            | Self::Container { style: slot, .. }
+            | Self::Placeholder { style: slot, .. }
+            | Self::Image { style: slot, .. }
+            | Self::VectorGraphic { style: slot, .. }
+            | Self::Component { style: slot, .. }
+            | Self::Overlay { style: slot, .. } => {
+                *slot = Some(match slot.take() {
+                    Some(existing) => existing.merge(&patch),
+                    None => patch,
+                });
+            }
+        }
+        self
+    }
+
     /// Attaches semantic metadata for `SemanticTree` projection (no-op for `WidgetNode::Empty`).
     pub fn semantics(mut self, semantics: WidgetSemantics) -> Self {
         match &mut self {

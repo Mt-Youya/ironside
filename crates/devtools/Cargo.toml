@@ -20,10 +20,14 @@ ironside-engine.workspace = true
 ironside-kernel.workspace = true
 ironside-protocol.workspace = true
 ironside-reactivity.workspace = true
+ironside-render-embedded = { workspace = true, features = ["scene"] }
 ironside-render-terminal.workspace = true
 ironside-widget.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [lints]
 workspace = true

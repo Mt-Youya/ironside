@@ -5,12 +5,19 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Arc, OnceLock, RwLock};
 
+#[cfg(feature = "todo-app")]
 use ironside_core::agent::Actor;
+#[cfg(not(all(feature = "flagship", feature = "todo-app")))]
+use ironside_core::component::VoidComponent;
+#[cfg(feature = "todo-app")]
 use ironside_kernel::{AgentKernel, KernelHandle};
+#[cfg(feature = "todo-app")]
 use ironside_widget::semantic_surface::SemanticRenderMetrics;
 
 use crate::app_controller::{AppController, AppLifecycleState};
+#[cfg(feature = "flagship")]
 use crate::flagship::DaypulseApp;
+#[cfg(feature = "todo-app")]
 use crate::todo_app::{
     TodoApp, TodoKernelApp, TodoMetrics, todo_default_kernel_config, todo_view_overrides,
 };
@@ -90,6 +97,7 @@ pub unsafe extern "C" fn ironside_app_create_registered(
         .and_then(|guard| guard.get(name).cloned());
     match factory {
         Some(f) => IronsideAppHandle::from_controller(f()),
+        #[cfg(feature = "flagship")]
         None if name == "daypulse" => {
             let mut controller = AppController::new();
             controller.start(DaypulseApp::new());
@@ -99,35 +107,49 @@ pub unsafe extern "C" fn ironside_app_create_registered(
     }
 }
 
-/// Creates and starts a handle mounting the standalone `TodoApp`. Free with [`ironside_app_destroy`].
+/// Creates and starts a handle mounting the standalone `TodoApp` (or an empty shell when
+/// `todo-app` feature is pruned for slim production builds). Free with [`ironside_app_destroy`].
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn ironside_app_create_todo() -> *mut IronsideAppHandle {
     let mut controller = AppController::new();
+    #[cfg(feature = "todo-app")]
     controller.start(TodoApp::with_sample_items().with_metrics(TodoMetrics::desktop()));
+    #[cfg(not(feature = "todo-app"))]
+    controller.start(VoidComponent);
     IronsideAppHandle::from_controller(controller)
 }
 
 /// Creates and starts a handle attached to an in-process `AgentKernel<TodoKernelApp>` using
-/// mobile touch metrics (`SemanticRenderMetrics::mobile()`). Free with [`ironside_app_destroy`].
+/// mobile touch metrics (`SemanticRenderMetrics::mobile()`). Falls back to an empty shell when
+/// `todo-app` feature is pruned. Free with [`ironside_app_destroy`].
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn ironside_app_create_todo_kernel() -> *mut IronsideAppHandle {
-    let Ok(kernel) = AgentKernel::mount_with_config(
-        TodoKernelApp::with_sample_items(),
-        todo_default_kernel_config(),
-    ) else {
-        return ptr::null_mut();
-    };
-    let handle = KernelHandle::spawn(kernel);
-    let mut controller = AppController::new();
-    controller.start_with_kernel(
-        handle,
-        Actor::human("mobile-user").with_session("mobile"),
-        SemanticRenderMetrics::mobile(),
-        todo_view_overrides(),
-    );
-    IronsideAppHandle::from_controller(controller)
+    #[cfg(feature = "todo-app")]
+    {
+        let Ok(kernel) = AgentKernel::mount_with_config(
+            TodoKernelApp::with_sample_items(),
+            todo_default_kernel_config(),
+        ) else {
+            return ptr::null_mut();
+        };
+        let handle = KernelHandle::spawn(kernel);
+        let mut controller = AppController::new();
+        controller.start_with_kernel(
+            handle,
+            Actor::human("mobile-user").with_session("mobile"),
+            SemanticRenderMetrics::mobile(),
+            todo_view_overrides(),
+        );
+        IronsideAppHandle::from_controller(controller)
+    }
+    #[cfg(not(feature = "todo-app"))]
+    {
+        let mut controller = AppController::new();
+        controller.start(VoidComponent);
+        IronsideAppHandle::from_controller(controller)
+    }
 }
 
 /// Returns the lifecycle state code

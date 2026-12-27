@@ -5,7 +5,7 @@
   </qa_pair>
   <qa_pair>
     <question>How many core JSON Schema Draft 2020-12 contracts are exported by Ironside according to ironside_list_schemas?</question>
-    <answer>18</answer>
+    <answer>22</answer>
   </qa_pair>
   <qa_pair>
     <question>How many standard Semantic Tree families are defined in ironside_list_semantic_families?</question>

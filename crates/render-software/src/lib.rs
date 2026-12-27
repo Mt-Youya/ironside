@@ -5,6 +5,8 @@
 //! maintains Layer 4 zero-lateral-dependency isolation, supports frame-to-frame dirty-region partial
 //! redraws, and serves as an automatic fallback when GPU adapters are unavailable or suffer
 //! unrecoverable `DeviceLost`.
+//!
+//! **Stability Tier:** Tier 3 (evolving backend/platform layer — experimental items marked in rustdoc; see `docs/STABILITY.md`).
 
 mod clip_layer;
 mod dispatch;

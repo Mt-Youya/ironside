@@ -8,7 +8,8 @@ use std::process::Command;
 
 use super::web_guard::line_references_crate;
 
-/// Forbidden debug-runtime and preview-host symbols/markers that must not leak into release builds.
+/// Forbidden debug-runtime, preview-host, and dev hot-reload symbols/markers that must not leak
+/// into production release builds (ADR-0019 §2 / ADR-0038 §2).
 pub(crate) const FORBIDDEN_DEBUG_MARKERS: &[&str] = &[
     "ironside_debug::",
     "ironside-debug",
@@ -18,6 +19,11 @@ pub(crate) const FORBIDDEN_DEBUG_MARKERS: &[&str] = &[
     "ironside_devtools::",
     "IronsidePreviewHost",
     "IRONSIDE_PREVIEW",
+    "HotPatchTable",
+    "HotPatchableComponent",
+    "AssetHotReloader",
+    "IRONSIDE_HOT_RELOAD",
+    "hot_reload::",
 ];
 
 /// Result of checking a package's release dependency graph for `ironside-debug` linkage.
@@ -33,13 +39,46 @@ impl ResidueCheckReport {
     }
 }
 
-/// Scans `cargo tree` output lines and returns every line referencing `ironside-debug`.
+/// Scans `cargo tree` output lines and returns every line referencing forbidden dev-only crates
+/// (`ironside-debug`, `ironside-devtools`, `ironside-testing`).
 pub(crate) fn find_debug_in_cargo_tree(tree_output: &str) -> Vec<String> {
     tree_output
         .lines()
-        .filter(|line| line_references_crate(line, "ironside-debug"))
+        .filter(|line| {
+            line_references_crate(line, "ironside-debug")
+                || line_references_crate(line, "ironside-devtools")
+                || line_references_crate(line, "ironside-testing")
+        })
         .map(|line| line.trim().to_string())
         .collect()
+}
+
+/// Verifies `crates/ui/Cargo.toml` keeps `hot-reload` and `debug` strictly opt-in (excluded from
+/// default features) and that default production dependency trees remain completely clean.
+pub(crate) fn verify_hot_reload_opt_in_only(root: &Path) -> Result<(), String> {
+    let manifest_path = root.join("crates/ui/Cargo.toml");
+    let content = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("读取 `{}` 失败: {e}", manifest_path.display()))?;
+    for line in content.lines() {
+        let trimmed = line.split('#').next().unwrap_or("").trim();
+        if trimmed.starts_with("default") && trimmed.contains('=') {
+            for forbidden in ["hot-reload", "debug", "wasm-debug-host"] {
+                if trimmed.contains(forbidden) {
+                    return Err(format!(
+                        "`crates/ui/Cargo.toml` default features 不允许启用 `{forbidden}`: {trimmed}"
+                    ));
+                }
+            }
+        }
+    }
+    let report = verify_package_no_debug_dep(root, "ironside-ui")?;
+    if !report.is_clean() {
+        return Err(format!(
+            "默认生产依赖树检测到开发态残留:\n  - {}",
+            report.offending_tree_lines.join("\n  - ")
+        ));
+    }
+    Ok(())
 }
 
 /// Scans raw binary or symbol-dump bytes for forbidden `ironside-debug` markers using zero deps.
@@ -147,6 +186,7 @@ pub(crate) fn verify_workspace_release_residue(root: &Path) -> Result<(), String
         "ironside-core",
         "ironside-kernel",
         "ironside-engine",
+        "ironside-render-embedded",
         "ironside-render-software",
         "ironside-widget",
         "ironside-protocol",

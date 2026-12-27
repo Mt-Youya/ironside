@@ -18,7 +18,7 @@ use ironside_core::style::{
 };
 use ironside_reactivity::Signal;
 
-use crate::theme::current_theme_tokens;
+use crate::theme::{current_accessibility_preferences, current_theme_tokens};
 
 type ClickCallback = Rc<dyn Fn()>;
 type BoolCallback = Rc<dyn Fn(bool)>;
@@ -114,13 +114,27 @@ impl Component for Button {
         });
 
         let tokens = current_theme_tokens();
+        let a11y = current_accessibility_preferences();
+        let font_size = a11y.scale_font_size(14.0, Some(28.0));
+        let pad_v = (6.0 * a11y.clamped_font_scale()).clamp(6.0, 14.0);
+        let pad_h = (12.0 * a11y.clamped_font_scale()).clamp(10.0, 24.0);
+        let hc_border = (a11y.high_contrast || a11y.forced_colors.is_some()).then_some(Border {
+            width: a11y.focus_ring_width(),
+            color: tokens.border_focus,
+            style: BorderStyle::Solid,
+        });
+        let explicit_height = self.style.as_ref().is_some_and(|s| s.height.is_some());
+        let elastic_min_h = (!explicit_height && a11y.clamped_font_scale() > 1.01)
+            .then_some((font_size * 1.4 + pad_v * 2.0).ceil());
         let mut base = Style {
             padding_logical: Some(ironside_core::geometry::LogicalInsets::new(
-                Some(6.0),
-                Some(12.0),
-                Some(6.0),
-                Some(12.0),
+                Some(pad_v),
+                Some(pad_h),
+                Some(pad_v),
+                Some(pad_h),
             )),
+            min_height: elastic_min_h,
+            border: hc_border,
             background_color: Some(if self.disabled {
                 tokens.disabled_bg
             } else {
@@ -142,6 +156,14 @@ impl Component for Button {
                     background_color: Some(tokens.accent_active),
                     ..Style::empty()
                 },
+                focused: Style {
+                    border: Some(Border {
+                        width: a11y.focus_ring_width(),
+                        color: tokens.border_focus,
+                        style: BorderStyle::Solid,
+                    }),
+                    ..Style::empty()
+                },
                 ..StateStyle::default()
             })),
             ..Style::default()
@@ -151,10 +173,12 @@ impl Component for Button {
         }
 
         let label_color = base.color.unwrap_or(tokens.text_on_accent);
+        let label_font = base.font_size.unwrap_or(font_size);
         let mut node =
             WidgetNode::container(vec![WidgetNode::text(self.label.clone()).with_style(
                 Style {
                     color: Some(label_color),
+                    font_size: Some(label_font),
                     ..Style::empty()
                 },
             )])

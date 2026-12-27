@@ -85,13 +85,38 @@ struct PreviewClientDebugEvent {
 
 struct PreviewCoalescedFrame {
     let frameSeq: UInt64; let kernelRevision: UInt64
-    let sceneJson: [String: Any]; let nativeControls: [[String: Any]]; let requiredAssets: [[String: Any]]
+    let sceneJson: [String: Any]; let nativeControls: [[String: Any]]
+    let requiredAssets: [[String: Any]]; let vectorRefs: [[UInt64]]
 }
 
-/// Debug-only modular iOS Preview Host (ADR-0041 / ADR-0042):
+/// Echo-suppression guard preventing RTT-induced cursor jumps during local `.native()` edits.
+final class PreviewNativeControlSyncGuard {
+    private var localEditRevisions: [UInt64: UInt64] = [:]
+    private var appliedRevisions: [UInt64: UInt64] = [:]
+
+    func recordLocalEdit(widgetId: UInt64, baseRevision: UInt64) {
+        if baseRevision >= (localEditRevisions[widgetId] ?? 0) {
+            localEditRevisions[widgetId] = baseRevision
+        }
+    }
+
+    func shouldApply(widgetId: UInt64, syncRevision: UInt64) -> Bool {
+        if let localRev = localEditRevisions[widgetId], syncRevision <= localRev { return false }
+        if let applied = appliedRevisions[widgetId], syncRevision < applied { return false }
+        appliedRevisions[widgetId] = syncRevision
+        return true
+    }
+
+    func clearLocalEdit(widgetId: UInt64) { localEditRevisions.removeValue(forKey: widgetId) }
+}
+
+typealias IronsidePreviewHost = IronsidePreviewClient
+
+/// Debug-only modular iOS Preview Client (ADR-0041 / ADR-0042):
 /// TCP length-prefixed frame client, token handshake, 1-slot frame coalescing,
-/// high-frequency input coalescing, asset cache, Rebuilding capsule, and QR scanner entry.
-final class IronsidePreviewHost {
+/// high-frequency input coalescing, `.native()` sync_revision guard, asset cache,
+/// Rebuilding capsule, cold state reset, and QR scanner entry.
+final class IronsidePreviewClient {
     private static let magic: [UInt8] = [0x49, 0x50] // "IP"
     private static let protocolVersion: UInt8 = 1, encodingJson: UInt8 = 1
     private static let maxPayloadBytes = 16 * 1024 * 1024, maxCachedAssets = 128
@@ -104,7 +129,10 @@ final class IronsidePreviewHost {
     private var pendingInputs: [PreviewInputEvent] = [], assetCache: [String: [String: Any]] = [:], assetCacheOrder: [String] = []
     private var inflightAssets = Set<String>(), pingNonce: UInt64 = 0, pendingPingSentAtUs: [UInt64: UInt64] = [:], lastRttUs: UInt64 = 0
     private var rebuildingCapsule: UILabel?, launcherButton: UIButton?
-    var onFrameReady: ((PreviewCoalescedFrame) -> Void)?, onConnectionStateChanged: ((Bool, String?) -> Void)?
+    let nativeSyncGuard = PreviewNativeControlSyncGuard()
+    var onFrameReady: ((PreviewCoalescedFrame) -> Void)?
+    var onAssetReceived: (([String: Any], [String: Any]) -> Void)?
+    var onConnectionStateChanged: ((Bool, String?) -> Void)?
 
     init(hostViewController: UIViewController) { self.hostViewController = hostViewController }
 
@@ -130,7 +158,10 @@ final class IronsidePreviewHost {
         let sheet = UIAlertController(title: "Ironside Preview (Debug)", message: msg, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "扫描二维码", style: .default) { [weak self] _ in self?.presentQRScanner() })
         sheet.addAction(UIAlertAction(title: "手动输入 URI", style: .default) { [weak self] _ in self?.presentManualUriPrompt() })
-        if isConnected { sheet.addAction(UIAlertAction(title: "断开预览连接", style: .destructive) { [weak self] _ in self?.disconnect() }) }
+        if isConnected {
+            sheet.addAction(UIAlertAction(title: "冷重置状态 (Reset State)", style: .default) { [weak self] _ in self?.sendResetState() })
+            sheet.addAction(UIAlertAction(title: "断开预览连接", style: .destructive) { [weak self] _ in self?.disconnect() })
+        }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let pop = sheet.popoverPresentationController { pop.sourceView = launcherButton ?? vc.view; pop.sourceRect = (launcherButton ?? vc.view).bounds }
         vc.present(sheet, animated: true)
@@ -187,6 +218,11 @@ final class IronsidePreviewHost {
     func sendViewportChanged() {
         guard isConnected, let m = captureCurrentViewport() else { return }
         sendJsonObject(["kind": "viewport_changed", "viewport": m.toJson()])
+    }
+
+    func sendResetState() {
+        guard isConnected else { return }
+        sendJsonObject(["kind": "reset_state"])
     }
 
     func enqueueInputEvent(_ event: PreviewInputEvent) {
@@ -279,7 +315,8 @@ final class IronsidePreviewHost {
             let controls = msg["native_controls"] as? [[String: Any]] ?? [], assets = msg["required_assets"] as? [[String: Any]] ?? []
             requestMissingAssets(assets)
             let wasEmpty = (pendingFrameSlot == nil)
-            pendingFrameSlot = PreviewCoalescedFrame(frameSeq: seq, kernelRevision: rev, sceneJson: scene, nativeControls: controls, requiredAssets: assets)
+            let vecRefs = (msg["vector_refs"] as? [[UInt64]]) ?? []
+            pendingFrameSlot = PreviewCoalescedFrame(frameSeq: seq, kernelRevision: rev, sceneJson: scene, nativeControls: controls, requiredAssets: assets, vectorRefs: vecRefs)
             if wasEmpty { DispatchQueue.main.async { [weak self] in self?.drainPendingFrame() } }
         case "rebuilding": showBanner("Rebuilding... \((msg["reason"] as? String) ?? "")", autoHide: false)
         case "asset_data":

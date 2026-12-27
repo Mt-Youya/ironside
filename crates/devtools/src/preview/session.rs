@@ -5,9 +5,11 @@ use std::collections::{HashMap, VecDeque};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ironside_debug::{DebugEvent, DebugEventKind, DebugLayer, DebugSeverity, DebugValue};
+use ironside_debug::{
+    DebugEvent, DebugEventKind, DebugLayer, DebugSeverity, DebugValue, debug_counter,
+};
 
 use super::asset_cache::PreviewAssetRegistry;
 use super::protocol::{
@@ -31,6 +33,10 @@ pub(crate) struct SharedServerState {
     pub(crate) events: Mutex<VecDeque<PreviewClientEvent>>,
     pub(crate) assets: Mutex<PreviewAssetRegistry>,
     pub(crate) inspector_trace: Arc<Mutex<VecDeque<TraceRecord>>>,
+    pub(crate) hello_timeout: Duration,
+    pub(crate) heartbeat_interval: Duration,
+    pub(crate) idle_timeout: Duration,
+    pub(crate) last_tx_instant: Mutex<Option<Instant>>,
     pub(crate) stop: AtomicBool,
 }
 
@@ -44,7 +50,7 @@ pub(crate) fn handle_client_connection(stream: TcpStream, state: Arc<SharedServe
     let mut reader = stream;
     let writer = Arc::new(Mutex::new(writer_stream));
 
-    let Some(hello) = read_hello_with_timeout(&mut reader, &state.stop) else {
+    let Some(hello) = read_hello_with_timeout(&mut reader, &state.stop, state.hello_timeout) else {
         return;
     };
 
@@ -126,15 +132,35 @@ pub(crate) fn handle_client_connection(stream: TcpStream, state: Arc<SharedServe
         },
     );
 
+    let mut last_activity = Instant::now();
+    let mut last_ping = Instant::now();
+    let mut ping_nonce: u64 = 1;
+
     while !state.stop.load(Ordering::SeqCst) {
         match read_frame::<_, PreviewClientMsg>(&mut reader) {
-            Ok((msg, _)) => dispatch_client_msg(session_id, msg, encoding, &writer, &state),
+            Ok((msg, _)) => {
+                last_activity = Instant::now();
+                dispatch_client_msg(session_id, msg, encoding, &writer, &state);
+            }
             Err(err)
                 if matches!(
                     err.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
+                if last_activity.elapsed() >= state.idle_timeout {
+                    break;
+                }
+                if last_ping.elapsed() >= state.heartbeat_interval {
+                    last_ping = Instant::now();
+                    let nonce = ping_nonce;
+                    ping_nonce = ping_nonce.wrapping_add(1);
+                    if let Ok(mut w) = writer.lock()
+                        && write_frame(&mut *w, &PreviewHostMsg::Ping { nonce }, encoding).is_err()
+                    {
+                        break;
+                    }
+                }
                 continue;
             }
             Err(_) => break,
@@ -147,8 +173,13 @@ pub(crate) fn handle_client_connection(stream: TcpStream, state: Arc<SharedServe
     push_event(&state, PreviewClientEvent::Disconnected { session_id });
 }
 
-fn read_hello_with_timeout(reader: &mut TcpStream, stop: &AtomicBool) -> Option<PreviewClientMsg> {
-    for _ in 0..25 {
+fn read_hello_with_timeout(
+    reader: &mut TcpStream,
+    stop: &AtomicBool,
+    timeout: Duration,
+) -> Option<PreviewClientMsg> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
         if stop.load(Ordering::SeqCst) {
             return None;
         }
@@ -218,7 +249,10 @@ fn dispatch_client_msg(
                 let _ = write_frame(&mut *w, &PreviewHostMsg::Pong { nonce }, encoding);
             }
         }
-        PreviewClientMsg::Hello { .. } => {}
+        PreviewClientMsg::Pong { .. } | PreviewClientMsg::Hello { .. } => {}
+        PreviewClientMsg::ResetState => {
+            push_event(state, PreviewClientEvent::ResetRequested { session_id });
+        }
     }
 }
 
@@ -231,6 +265,11 @@ fn ingest_client_debug_events(
         return;
     };
     for ev in events {
+        debug_counter!(
+            DebugLayer::Platform,
+            "preview.input_rtt_us",
+            ev.rtt_us as f64
+        );
         let mut debug_event = DebugEvent::new(
             ev.frame_seq,
             ev.timestamp_micros,

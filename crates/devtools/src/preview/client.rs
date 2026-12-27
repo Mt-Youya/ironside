@@ -31,6 +31,7 @@ pub struct CoalescedPreviewFrame {
     pub scene: RenderScene,
     pub native_controls: Vec<PreviewNativeControlItem>,
     pub required_assets: Vec<PreviewAssetKey>,
+    pub vector_refs: Vec<(usize, u64)>,
 }
 
 /// Echo-suppression guard preventing RTT-induced cursor jumps during local `.native()` edits.
@@ -56,18 +57,18 @@ impl NativeControlSyncGuard {
     /// Returns `true` if `item` should be applied to the OS native control, or `false` if it
     /// is a stale echo of an in-flight local edit.
     pub fn should_apply(&mut self, item: &PreviewNativeControlItem) -> bool {
-        if let Some(&local_rev) = self.local_edit_revisions.get(&item.widget_id)
-            && item.sync_revision <= local_rev
+        let rev = item.sync_revision();
+        if let Some(&local_rev) = self.local_edit_revisions.get(&item.id)
+            && rev <= local_rev
         {
             return false;
         }
-        if let Some(&applied) = self.applied_revisions.get(&item.widget_id)
-            && item.sync_revision < applied
+        if let Some(&applied) = self.applied_revisions.get(&item.id)
+            && rev < applied
         {
             return false;
         }
-        self.applied_revisions
-            .insert(item.widget_id, item.sync_revision);
+        self.applied_revisions.insert(item.id, rev);
         true
     }
 
@@ -234,6 +235,26 @@ impl PreviewClient {
         Ok(count)
     }
 
+    /// Sends a heartbeat ping to the host.
+    pub fn send_ping(&mut self, nonce: u64) -> Result<(), String> {
+        write_frame(
+            &mut self.stream,
+            &PreviewClientMsg::Ping { nonce },
+            self.encoding,
+        )?;
+        Ok(())
+    }
+
+    /// Requests a cold state reset on the host (clears Action Log replay snapshot).
+    pub fn send_reset_state(&mut self) -> Result<(), String> {
+        write_frame(
+            &mut self.stream,
+            &PreviewClientMsg::ResetState,
+            self.encoding,
+        )?;
+        Ok(())
+    }
+
     /// Sends client-side GPU/frame debug diagnostics to the host Inspector sink.
     pub fn send_debug_events(
         &mut self,
@@ -292,6 +313,7 @@ impl PreviewClient {
                 scene,
                 native_controls,
                 required_assets,
+                vector_refs,
             } => {
                 if *frame_seq <= self.last_frame_seq {
                     return Ok(());
@@ -316,19 +338,38 @@ impl PreviewClient {
                         self.encoding,
                     )?;
                 }
+                let mut hydrated_scene = (**scene).clone();
+                let _ = self
+                    .asset_cache
+                    .hydrate_scene_vectors(&mut hydrated_scene, vector_refs);
                 self.latest_frame = Some(CoalescedPreviewFrame {
                     frame_seq: *frame_seq,
                     kernel_revision: *kernel_revision,
-                    scene: (**scene).clone(),
+                    scene: hydrated_scene,
                     native_controls: filtered_controls,
                     required_assets: required_assets.clone(),
+                    vector_refs: vector_refs.clone(),
                 });
             }
             PreviewHostMsg::AssetData { key, payload } => {
                 self.asset_cache.insert(*key, payload.clone());
+                if let Some(frame) = self.latest_frame.as_mut()
+                    && !frame.vector_refs.is_empty()
+                {
+                    let _ = self
+                        .asset_cache
+                        .hydrate_scene_vectors(&mut frame.scene, &frame.vector_refs);
+                }
             }
             PreviewHostMsg::Rebuilding { reason } => {
                 self.rebuilding_reason = Some(reason.clone());
+            }
+            PreviewHostMsg::Ping { nonce } => {
+                write_frame(
+                    &mut self.stream,
+                    &PreviewClientMsg::Pong { nonce: *nonce },
+                    self.encoding,
+                )?;
             }
             PreviewHostMsg::Error {
                 code: PreviewErrorCode::AssetNotFound,

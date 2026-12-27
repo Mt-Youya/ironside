@@ -1,25 +1,38 @@
 //! Public facade crate re-exporting the Ironside UI runtime, layout, rendering, and agent kernel APIs.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "app-controller", not(target_arch = "wasm32")))]
 pub mod app_controller;
 pub mod application;
 pub mod desktop_host;
+#[cfg(feature = "flagship")]
 pub mod flagship;
+#[cfg(feature = "gallery")]
+pub mod gallery;
 #[cfg(feature = "hot-reload")]
 pub mod hot_reload;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "mobile-bridge", not(target_arch = "wasm32")))]
 pub mod mobile_bridge;
+#[cfg(feature = "plugins")]
 pub mod plugin_bridge;
+#[cfg(feature = "todo-app")]
 pub mod todo_app;
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos"))
+))]
 pub mod updater;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "app-controller", not(target_arch = "wasm32")))]
 pub use app_controller::{
-    AppController, AppLifecycleState, HapticFeedbackKind, RedrawCallback, SafeAreaInsets,
-    ScreenOrientation, TouchPhase,
+    AppController, AppLifecycleState, HapticFeedbackKind, MultiViewportPreviewRunner,
+    RedrawCallback, RemoteSessionFrame, RemoteViewportSpec, SafeAreaInsets, ScreenOrientation,
+    TouchPhase, UploadedBitmapAsset,
 };
 pub use application::{Application, ApplicationStep, is_headless_environment, run_window};
-pub use desktop_host::{CloseAction, DesktopApp, WindowEntry, WindowRegistry, WindowRegistryError};
+pub use desktop_host::{
+    CloseAction, DesktopApp, DetachedPanelEntry, TearOffTransport, WindowEntry, WindowRegistry,
+    WindowRegistryError, WindowRole,
+};
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 pub use desktop_host::{
     DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, MultiWindowContext, WindowHostCommand,
@@ -43,6 +56,7 @@ pub use ironside_widget::semantic_surface::{
 pub use ironside_widget::surface_app::{
     WidgetActionCommand, WidgetSurfaceApp, WidgetSurfaceBridge, WidgetSurfaceQueue,
 };
+#[cfg(feature = "plugins")]
 pub use plugin_bridge::KernelPluginBridge;
 
 pub use ironside_core::a11y::{
@@ -76,6 +90,10 @@ pub use ironside_core::style::{
 };
 pub use ironside_core::text::{TextAlign, TextEditor, TextMetrics, TextStyle};
 pub use ironside_core::types::{ComponentId, Error, IdGenerator, WidgetId};
+pub use ironside_core::viewport::{
+    InputModality, TargetPlatform, ViewportClass, ViewportEnvironment, current_target_platform,
+    set_target_platform, with_target_platform,
+};
 pub use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
 #[cfg(feature = "debug")]
 pub use ironside_debug;
@@ -112,19 +130,22 @@ pub use ironside_platform::{
     PlatformFileDrop, PlatformHost, PlatformImeEvent, PointerEvent as PlatformPointerEvent,
     WindowConfig, WindowEvent as PlatformWindowEvent, WindowHandle,
 };
+#[cfg(feature = "plugins")]
 pub use ironside_plugins::api::{ExtensionPointId, PluginId, PluginMetadata, PluginVersion};
+#[cfg(feature = "protocol")]
 pub use ironside_protocol as protocol;
 pub use ironside_reactivity::{
     Effect, Memo, ReadSignal, Scope, Signal, Subscription, WriteSignal, batch, on_cleanup, signal,
     split_signal, untrack, with_observer,
 };
+#[cfg(feature = "terminal-renderer")]
 pub use ironside_render_terminal::{
     ANSI_BSU, ANSI_CURSOR_STYLE_RESET, ANSI_ESU, ANSI_RESET, Cell, CellBuffer, CellPatch, CellRect,
     InputOutcome, TerminalApp, TerminalColorMode, TerminalCursor, TerminalExitPolicy,
     TerminalHostConfig, TerminalInput, TerminalRenderer, TerminalTextMeasurer,
     TerminalViewportMode, encode_cursor_shape, encode_modifiers,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "terminal-renderer", not(target_arch = "wasm32")))]
 pub use ironside_render_terminal::{TerminalHost, map_crossterm_event};
 pub use ironside_widget as widget;
 pub use ironside_widget::{

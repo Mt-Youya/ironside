@@ -196,5 +196,7 @@ pub fn list_tools(id: Value) -> JsonRpcResponse {
             "annotations": ro_annotations()
         }),
     ];
-    JsonRpcResponse::ok(id, json!({ "tools": tools }))
+    let mut all_tools = tools;
+    all_tools.extend(super::hardware_tools::hardware_tool_descriptors());
+    JsonRpcResponse::ok(id, json!({ "tools": all_tools }))
 }

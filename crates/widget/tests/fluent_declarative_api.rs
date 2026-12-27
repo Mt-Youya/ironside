@@ -76,6 +76,20 @@ fn zero_macro_fluent_builders_and_signal_updater_drive_interactive_counter() {
         &MonospaceTextMeasurer::default(),
     );
 
+    // Verify fluent chained calls merge styles cumulatively rather than overwriting earlier props.
+    let root_style = rt
+        .widget_tree()
+        .unwrap()
+        .get(root)
+        .unwrap()
+        .style()
+        .unwrap();
+    assert!(root_style.background_color.is_some());
+    assert!(root_style.padding.is_some());
+    assert!(
+        matches!(root_style.layout, Some(LayoutMode::Flex(ref f)) if (f.gap - 10.0).abs() < 1e-4)
+    );
+
     // Find the clickable Button inside the row and dispatch a left click.
     let tree = rt.widget_tree().unwrap();
     let row_id = tree.get(root).unwrap().children()[0];

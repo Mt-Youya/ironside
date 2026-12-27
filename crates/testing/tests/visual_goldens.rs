@@ -1,11 +1,11 @@
 use ironside_core::component::{BuildContext, Component, WidgetNode};
-use ironside_core::geometry::Size;
+use ironside_core::geometry::{Insets, Size};
 use ironside_core::style::{Color, LayoutDirection, Style};
 use ironside_render_gpu::{GpuRenderer, SharedFontRegistry};
 use ironside_render_software::SoftwareRenderer;
 use ironside_testing::{
-    EMBEDDED_TEST_FONT_TTF, GoldenPolicy, HarnessConfig, TestHarness, compare_rgba, fnv1a_hash,
-    write_diff_triad,
+    EMBEDDED_TEST_FONT_TTF, GoldenPolicy, GoldenStore, HarnessConfig, TestHarness, compare_rgba,
+    fnv1a_hash, verify_or_update_golden, write_diff_triad,
 };
 use ironside_widget::{
     Badge, Button, ProgressBar, StyledNode, ThemeMode, Tone, col, row, set_theme_mode, text,
@@ -34,13 +34,12 @@ impl Component for StandardControlMatrixFixture {
             })
             .disabled(self.disabled_btn),
         );
-        let prog = WidgetNode::component(ProgressBar::new(Some(0.65)).width(200.0));
+        let prog = WidgetNode::component(ProgressBar::determinate(0.65).width(200.0));
 
         col([header, btn, prog]).surface().style_with(
             Style::empty()
                 .direction(self.direction)
-                .padding_all(14.0)
-                .padding_top(14.0 + self.safe_area_top)
+                .padding(Insets::new(14.0 + self.safe_area_top, 14.0, 14.0, 14.0))
                 .gap(10.0),
         )
     }
@@ -163,6 +162,72 @@ fn cross_backend_visual_golden_matrix_is_deterministic_across_themes_dpi_rtl_and
             "terminal case `{name}` must be byte-exact"
         );
     }
+
+    // 4. Focused interactive state differs visually from unfocused baseline & round-trips through
+    //    baseline persistence (`verify_or_update_golden`).
+    set_theme_mode(ThemeMode::Dark);
+    let cfg = HarnessConfig::desktop(320.0, 180.0);
+    let unfocused = TestHarness::mount_with_config(
+        StandardControlMatrixFixture {
+            direction: LayoutDirection::Ltr,
+            disabled_btn: false,
+            safe_area_top: 0.0,
+        },
+        cfg.clone(),
+    );
+    let mut focused = TestHarness::mount_with_config(
+        StandardControlMatrixFixture {
+            direction: LayoutDirection::Ltr,
+            disabled_btn: false,
+            safe_area_top: 0.0,
+        },
+        cfg,
+    );
+    let _ = focused.press_key(
+        ironside_core::component::Key::Tab,
+        ironside_core::component::Modifiers::default(),
+    );
+    let unf_frame = sw
+        .render_to_rgba(&unfocused.scene(), Size::new(320.0, 180.0), 1.0)
+        .expect("unfocused software frame");
+    let foc_frame = sw
+        .render_to_rgba(&focused.scene(), Size::new(320.0, 180.0), 1.0)
+        .expect("focused software frame");
+    let base_dir = std::env::temp_dir().join("ironside_golden_baseline_refresh");
+    let fail_dir = std::env::temp_dir().join("ironside_golden_baseline_fail");
+    let _ = std::fs::remove_dir_all(&base_dir);
+    let _ = std::fs::remove_dir_all(&fail_dir);
+    let updated = verify_or_update_golden(
+        GoldenStore {
+            baseline_dir: &base_dir,
+            failure_dir: &fail_dir,
+            policy: GoldenPolicy::Exact,
+            update_baseline: true,
+        },
+        "focused_button_dark",
+        foc_frame.width,
+        foc_frame.height,
+        &foc_frame.pixels,
+    )
+    .expect("write baseline");
+    assert!(updated.passed);
+    let verified = verify_or_update_golden(
+        GoldenStore {
+            baseline_dir: &base_dir,
+            failure_dir: &fail_dir,
+            policy: GoldenPolicy::Exact,
+            update_baseline: false,
+        },
+        "focused_button_dark",
+        foc_frame.width,
+        foc_frame.height,
+        &foc_frame.pixels,
+    )
+    .expect("verify baseline");
+    assert!(verified.passed);
+    assert!(unf_frame.pixels.iter().any(|&b| b != 0));
+    let _ = std::fs::remove_dir_all(&base_dir);
+    let _ = std::fs::remove_dir_all(&fail_dir);
     set_theme_mode(ThemeMode::Dark);
 }
 
@@ -170,7 +235,7 @@ fn cross_backend_visual_golden_matrix_is_deterministic_across_themes_dpi_rtl_and
 fn golden_comparator_catches_injected_regression_and_emits_diff_heatmap_triad() {
     let w = 32u32;
     let h = 32u32;
-    let expected = vec![20u8, 40, 80, 255].repeat((w * h) as usize);
+    let expected = [20u8, 40, 80, 255].repeat((w * h) as usize);
     let mut regressed = expected.clone();
     // Inject a visible red block regression (8x8 = 64 pixels -> 6.25% of frame).
     for y in 8..16 {

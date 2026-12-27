@@ -7,7 +7,8 @@ use std::time::Duration;
 use ironside_core::component::{BuildContext, Component, WidgetNode};
 use ironside_core::geometry::{Insets, Point, Rect};
 use ironside_core::native_control::{
-    KeyboardKind, NativeControlEvent, NativeControlKind, ReturnKeyKind,
+    KeyboardKind, NativeControlDescriptor, NativeControlEvent, NativeControlKind,
+    NativeControlSnapshot, ReturnKeyKind,
 };
 use ironside_core::scene::{Color, DrawCall, ImageId, RenderScene};
 use ironside_core::semantic::{VectorColor, VectorGraphicData, VectorPrimitive};
@@ -144,16 +145,34 @@ fn multi_client_broadcast_coalesces_1_slot_and_deduplicates_assets() {
         current_color: Color::rgb(255, 255, 255),
     });
 
-    // Push 1st frame: client 1 fetches missing image + vector graphic once.
+    // Push 1st frame: client 1 fetches missing image + vector graphic once, and wire frame
+    // strips inline vector primitives before hydration.
     let (_, delivered) = server.broadcast_frame(1, &scene, &[]);
     assert_eq!(delivered, 2);
 
-    let _ = c1.recv_next().expect("c1 frame 1");
-    let f1 = c1.take_latest_frame().expect("c1 has frame 1");
-    assert_eq!(f1.required_assets.len(), 2);
-    // Receive both AssetData replies from host.
+    let wire_msg = c1.recv_next().expect("c1 frame 1");
+    if let PreviewHostMsg::Frame {
+        scene: wire_scene,
+        vector_refs,
+        ..
+    } = &wire_msg
+    {
+        assert_eq!(vector_refs.len(), 1);
+        if let DrawCall::VectorGraphic { data, .. } = &wire_scene.draw_calls[1] {
+            assert!(
+                data.primitives.is_empty(),
+                "wire frame must strip inline VectorGraphic primitives"
+            );
+        } else {
+            panic!("expected stripped VectorGraphic draw call");
+        }
+    }
+    // Receive both AssetData replies from host so cached vector hydrates the pending frame.
     let _ = c1.recv_next().expect("c1 asset 1");
     let _ = c1.recv_next().expect("c1 asset 2");
+    let f1 = c1.take_latest_frame().expect("c1 has frame 1");
+    assert_eq!(f1.required_assets.len(), 2);
+    assert_eq!(f1.scene, scene, "hydrated scene must equal original scene");
     assert_eq!(c1.asset_fetch_count(), 2);
     assert_eq!(c1.asset_cache().len(), 2);
 
@@ -169,6 +188,7 @@ fn multi_client_broadcast_coalesces_1_slot_and_deduplicates_assets() {
         .expect("latest coalesced frame");
     assert_eq!(latest.frame_seq, 11);
     assert_eq!(latest.kernel_revision, 11);
+    assert_eq!(latest.scene, scene);
     assert_eq!(c1.asset_fetch_count(), 2);
 
     // Out-of-order older frame must be dropped.
@@ -178,6 +198,7 @@ fn multi_client_broadcast_coalesces_1_slot_and_deduplicates_assets() {
         scene: Box::new(scene.clone()),
         native_controls: vec![],
         required_assets: vec![],
+        vector_refs: vec![],
     })
     .expect("apply stale frame");
     assert!(c1.take_latest_frame().is_none());
@@ -302,20 +323,19 @@ fn viewport_input_coalescing_native_control_guard_and_rebuilding_continuity() {
         14.0,
         TextModifiers::NONE,
     );
-    let stale_control = PreviewNativeControlItem {
-        widget_id: 42,
-        rect: Rect::new(16.0, 64.0, 280.0, 44.0),
-        corner_radius: 10.0,
-        sync_revision: 5,
-        occluded: false,
-        spec: NativeControlKind::TextInput {
+    let stale_control = NativeControlSnapshot::from_rect(
+        42,
+        Rect::new(16.0, 64.0, 280.0, 44.0),
+        NativeControlDescriptor::new(NativeControlKind::TextInput {
             value: "stale".to_string(),
             placeholder: "title".to_string(),
             keyboard: KeyboardKind::Default,
             return_key: ReturnKeyKind::Done,
             disabled: false,
-        },
-    };
+        })
+        .with_corner_radius(10.0)
+        .with_sync_revision(5),
+    );
     server.broadcast_frame(5, &scene, &[stale_control]);
     let _ = client.recv_next().expect("recv frame with stale control");
     let f_stale = client.take_latest_frame().expect("stale frame");
@@ -324,20 +344,19 @@ fn viewport_input_coalescing_native_control_guard_and_rebuilding_continuity() {
         "stale echo should be suppressed during active local edit"
     );
 
-    let remote_control = PreviewNativeControlItem {
-        widget_id: 42,
-        rect: Rect::new(16.0, 64.0, 280.0, 44.0),
-        corner_radius: 10.0,
-        sync_revision: 6,
-        occluded: false,
-        spec: NativeControlKind::TextInput {
+    let remote_control = NativeControlSnapshot::from_rect(
+        42,
+        Rect::new(16.0, 64.0, 280.0, 44.0),
+        NativeControlDescriptor::new(NativeControlKind::TextInput {
             value: "agent-updated".to_string(),
             placeholder: "title".to_string(),
             keyboard: KeyboardKind::Default,
             return_key: ReturnKeyKind::Done,
             disabled: false,
-        },
-    };
+        })
+        .with_corner_radius(10.0)
+        .with_sync_revision(6),
+    );
     server.broadcast_frame(6, &scene, std::slice::from_ref(&remote_control));
     let _ = client.recv_next().expect("recv frame with remote control");
     let f_remote = client.take_latest_frame().expect("remote frame");

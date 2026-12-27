@@ -126,9 +126,9 @@ fn is_mcp_stdio_supports_2026_07_28_discover_tools_resources_pagination_and_vers
     assert_eq!(by_id(1)["result"]["resultType"].as_str(), Some("complete"));
     assert_eq!(by_id(1)["result"]["cacheScope"].as_str(), Some("public"));
 
-    // 2. tools/list has all 11 ironside_* tools with annotations
+    // 2. tools/list has all 14 ironside_* tools (11 core + 3 hardware) with annotations
     let tools = by_id(2)["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 14);
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
         assert!(name.starts_with("ironside_"));
@@ -188,4 +188,75 @@ fn is_mcp_stdio_supports_2026_07_28_discover_tools_resources_pagination_and_vers
         by_id(8)["result"]["protocolVersion"].as_str(),
         Some("2026-07-28")
     );
+}
+
+#[test]
+fn mcp_stdio_hardware_tools_discover_inspect_and_send_input() {
+    let mut child = is_bin()
+        .args(["mcp", "--transport", "stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn `is mcp`");
+
+    let frames = vec![
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "ironside_hardware_list",
+                "arguments": { "transport": "sim" },
+                "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "ironside_hardware_inspect",
+                "arguments": { "device": "sim-st7789" },
+                "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "ironside_hardware_send_input",
+                "arguments": {
+                    "device": "sim-ssd1306",
+                    "kind": "button",
+                    "params": { "code": 1, "state": "pressed" },
+                    "dry_run": false
+                },
+                "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
+            }
+        }),
+    ];
+
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        for f in &frames {
+            writeln!(stdin, "{}", serde_json::to_string(f).unwrap()).unwrap();
+        }
+    }
+
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let responses: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 3);
+    assert_eq!(responses[0]["result"]["structuredContent"]["count"], 2);
+    assert_eq!(
+        responses[1]["result"]["structuredContent"]["status"]["connected"],
+        true
+    );
+    assert_eq!(responses[2]["result"]["structuredContent"]["delivered"], 1);
 }

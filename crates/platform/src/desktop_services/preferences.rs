@@ -314,6 +314,10 @@ fn query_linux() -> SystemVisualPreferences {
 /// using zero-subprocess host OS APIs (ADR-0040 §2).
 pub fn query_accessibility_preferences() -> ironside_core::a11y::AccessibilityPreferences {
     let base = query_system_visual_preferences();
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+        allow(unused_mut)
+    )]
     let mut prefs = ironside_core::a11y::AccessibilityPreferences {
         font_scale: 1.0,
         high_contrast: base.high_contrast,

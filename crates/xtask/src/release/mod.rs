@@ -1,6 +1,7 @@
 pub(crate) mod layering;
 pub(crate) mod preview_guard;
 pub(crate) mod residue;
+pub(crate) mod slice_guard;
 pub(crate) mod version;
 pub(crate) mod web_guard;
 
@@ -62,14 +63,18 @@ pub(crate) fn print_audit_help() {
 pub(crate) fn run_audit() -> Result<(), String> {
     let root = workspace_root()?;
     println!("=== Ironside 生产零残留与架构门禁审计 ===");
-    println!("  [1/4] 五层单向依赖拓扑校验 (Layer 4)...");
+    println!("  [1/6] 五层单向依赖拓扑校验 (Layer 4)...");
     layering::verify_layer4_no_lateral_deps(&root)?;
-    println!("  [2/4] 生产构建零 Debug 残留校验...");
+    println!("  [2/6] 生产构建零 Debug 残留校验...");
     residue::verify_workspace_release_residue(&root)?;
-    println!("  [3/4] 生产构建零 Web DOM / 移动端零 winit 校验...");
+    println!("  [3/6] 生产构建零 Web DOM / 移动端零 winit 校验...");
     web_guard::verify_workspace_no_web_dom_deps(&root)?;
-    println!("  [4/4] 生产构建零 Preview / DevTools 残留校验...");
+    println!("  [4/6] 生产构建零 Preview / DevTools 残留校验...");
     preview_guard::audit_preview_zero_residue(&root)?;
+    println!("  [5/6] 生产构建零 Hot-Reload 残留校验...");
+    residue::verify_hot_reload_opt_in_only(&root)?;
+    println!("  [6/6] 六端编译期 Platform Slice 零串台审计...");
+    slice_guard::audit_six_platform_slices(&root)?;
     println!("=== 全部审计门禁通过 ===");
     Ok(())
 }
