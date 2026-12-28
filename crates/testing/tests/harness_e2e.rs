@@ -101,7 +101,7 @@ struct InteractiveForm {
 
 impl Component for InteractiveForm {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let clicks = self.clicks.clone();
+        let clicks = self.clicks;
         let n = self.clicks.get();
         let btn = WidgetNode::component(
             Button::new(format!("Clicks: {n}"))
@@ -109,7 +109,7 @@ impl Component for InteractiveForm {
                 .on_click(move || clicks.update(|v| *v += 1)),
         );
         let input = WidgetNode::component(
-            TextInput::new(self.editor.clone())
+            TextInput::new(self.editor)
                 .placeholder("Type note")
                 .semantic_key(SemanticKey::new("form/note_input").unwrap()),
         );
@@ -127,10 +127,7 @@ fn harness_drives_semantic_click_ime_virtual_clock_pixels_and_trace_replay() {
     let clicks = signal(0usize);
     let editor = signal(TextEditor::new());
     let mut h = TestHarness::mount_with_config(
-        InteractiveForm {
-            clicks: clicks.clone(),
-            editor: editor.clone(),
-        },
+        InteractiveForm { clicks, editor },
         HarnessConfig::desktop(420.0, 260.0).with_record_trace(true),
     );
 
@@ -167,8 +164,8 @@ fn harness_drives_semantic_click_ime_virtual_clock_pixels_and_trace_replay() {
     let editor2 = signal(TextEditor::new());
     let mut h2 = TestHarness::mount_with_config(
         InteractiveForm {
-            clicks: clicks2.clone(),
-            editor: editor2.clone(),
+            clicks: clicks2,
+            editor: editor2,
         },
         HarnessConfig::desktop(420.0, 260.0),
     );

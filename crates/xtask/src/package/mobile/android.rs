@@ -39,6 +39,18 @@ pub(crate) fn stage_android_aar(
         args.dry_run,
         &mut generated,
     )?;
+    copy_if_present(
+        &shells_android.join("ironside-shell/src/main/cpp/ironside_jni_internal.h"),
+        &stage.join("src/main/cpp/ironside_jni_internal.h"),
+        args.dry_run,
+        &mut generated,
+    )?;
+    copy_if_present(
+        &shells_android.join("ironside-shell/src/main/cpp/ironside_control_jni_gen.c"),
+        &stage.join("src/main/cpp/ironside_control_jni_gen.c"),
+        args.dry_run,
+        &mut generated,
+    )?;
     let cmake_lists = render_staged_android_cmake(&lib_so);
     write_text_file(
         &stage.join("src/main/cpp/CMakeLists.txt"),
@@ -211,7 +223,9 @@ pub(crate) fn stage_android_aar(
         expected_artifacts: &expected_artifacts,
         contract_files: &[
             "src/main/cpp/include/IronsideBridge.h",
+            "src/main/cpp/ironside_jni_internal.h",
             "src/main/cpp/ironside_jni.c",
+            "src/main/cpp/ironside_control_jni_gen.c",
             "src/main/cpp/CMakeLists.txt",
             "src/main/java/ai/yundu/ironside/IronsideActivity.kt",
             "AndroidManifest.xml",
@@ -284,10 +298,17 @@ fn render_staged_android_cmake(lib_so: &str) -> String {
          \x20   ironside_ui\n\
          \x20   PROPERTIES IMPORTED_LOCATION \"${{IRONSIDE_UI_LIB}}\"\n\
          )\n\n\
-         add_library(ironside_jni SHARED ironside_jni.c)\n\n\
+         add_library(\n\
+         \x20   ironside_jni\n\
+         \x20   SHARED\n\
+         \x20       ironside_jni.c\n\
+         \x20       ironside_control_jni_gen.c\n\
+         )\n\n\
          target_include_directories(\n\
          \x20   ironside_jni\n\
-         \x20   PRIVATE \"${{CMAKE_CURRENT_SOURCE_DIR}}/include\"\n\
+         \x20   PRIVATE\n\
+         \x20       \"${{CMAKE_CURRENT_SOURCE_DIR}}\"\n\
+         \x20       \"${{CMAKE_CURRENT_SOURCE_DIR}}/include\"\n\
          )\n\n\
          target_compile_options(\n\
          \x20   ironside_jni\n\

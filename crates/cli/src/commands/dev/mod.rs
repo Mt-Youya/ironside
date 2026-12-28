@@ -1,6 +1,7 @@
 //! Unified `is doctor --target`, `is run`, `is dev`, and `is package` orchestration (ADR-0034).
 
 pub mod adapter;
+mod loop_runner;
 pub mod preview_relay;
 pub mod qr;
 pub mod reload;
@@ -322,41 +323,16 @@ pub fn dev_app_with<O: Write, E: Write>(
         return ctx.succeed("dev", payload, &human);
     }
 
-    let mut watcher = dev_opts.qr.then(|| {
-        watch::WorkspaceWatcher::new(
-            root.to_path_buf(),
-            watch::DEFAULT_DEBOUNCE,
-            dev_opts.hotpatch,
-        )
-    });
-    let code = run_steps(ctx, "dev", &steps, false, adapter, root);
-    if let Some(handle) = &mut relay {
-        let _ = handle.pump_once();
-        if let Some(w) = watcher.as_mut()
-            && let Some(reload_kind) = w.poll(std::time::Instant::now())
-        {
-            match reload_kind {
-                watch::ReloadKind::Level1AssetHotReload(paths) => {
-                    let rels = paths.into_iter().map(|p| p.display().to_string()).collect();
-                    let _ = handle.notify_asset_reload(rels);
-                }
-                watch::ReloadKind::Level2HotPatch(_) => {
-                    let _ = handle.notify_rebuilding("applying level-2 view hotpatch");
-                }
-                watch::ReloadKind::IncrementalRebuild(_) => {
-                    let _ = handle.notify_rebuilding("rebuilding workspace after source edit");
-                }
-            }
-        }
-        if code == EXIT_OK {
-            let _ = handle.publish_frame(
-                restored.kernel_revision,
-                &ironside_core::scene::RenderScene::default(),
-                &[],
-            );
-        }
+    let code = if let Some(handle) = &mut relay {
+        let watch_root = dev_opts.watch.clone().unwrap_or_else(|| root.to_path_buf());
+        let mut watcher =
+            watch::WorkspaceWatcher::new(watch_root, watch::DEFAULT_DEBOUNCE, dev_opts.hotpatch);
+        let rc = loop_runner::run_qr_dev_loop(ctx, &steps, adapter, root, handle, &mut watcher);
         handle.stop();
-    }
+        rc
+    } else {
+        run_steps(ctx, "dev", &steps, false, adapter, root)
+    };
     if !ctx.as_json && code == EXIT_OK {
         let _ = writeln!(
             ctx.stdout,

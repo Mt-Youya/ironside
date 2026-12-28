@@ -49,6 +49,48 @@ pub struct RunPlanOptions {
     pub example: Option<String>,
 }
 
+/// Handle to a non-blocking spawned child process managed by the live dev loop.
+pub trait RunningChildProcess {
+    /// Returns `Ok(Some(exit_code))` once the process has exited, or `Ok(None)` while still running.
+    fn try_wait(&mut self) -> Result<Option<i32>, String>;
+    /// Terminates the running process cleanly and reaps its exit status.
+    fn kill_and_wait(&mut self) -> Result<(), String>;
+}
+
+struct SystemChildProcess {
+    program: String,
+    child: std::process::Child,
+}
+
+impl RunningChildProcess for SystemChildProcess {
+    fn try_wait(&mut self) -> Result<Option<i32>, String> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Ok(Some(status.code().unwrap_or(1))),
+            Ok(None) => Ok(None),
+            Err(err) => Err(format!("failed to poll `{}`: {err}", self.program)),
+        }
+    }
+
+    fn kill_and_wait(&mut self) -> Result<(), String> {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        Ok(())
+    }
+}
+
+struct ImmediateChildProcess(Option<i32>);
+
+impl RunningChildProcess for ImmediateChildProcess {
+    fn try_wait(&mut self) -> Result<Option<i32>, String> {
+        Ok(self.0.take().or(Some(0)))
+    }
+
+    fn kill_and_wait(&mut self) -> Result<(), String> {
+        self.0 = Some(0);
+        Ok(())
+    }
+}
+
 /// Pluggable toolchain boundary allowing full offline unit testing without physical devices.
 pub trait TargetToolchainAdapter {
     fn probe_doctor(&self, target: DevTarget, workspace_root: &Path) -> TargetDoctorReport;
@@ -63,6 +105,17 @@ pub trait TargetToolchainAdapter {
         workspace_root: &Path,
     ) -> Result<Vec<CommandStep>, String>;
     fn execute_step(&self, step: &CommandStep, workspace_root: &Path) -> Result<i32, String>;
+
+    /// Launches a step without blocking so `is dev --qr` can pump Live Preview IPC and file
+    /// watching concurrently while the child app process is alive.
+    fn spawn_step(
+        &self,
+        step: &CommandStep,
+        workspace_root: &Path,
+    ) -> Result<Box<dyn RunningChildProcess>, String> {
+        let code = self.execute_step(step, workspace_root)?;
+        Ok(Box::new(ImmediateChildProcess(Some(code))))
+    }
 }
 
 /// Production host adapter targeting local Cargo, Xcode/devicectl, and `ironside-xtask`.
@@ -409,5 +462,24 @@ impl TargetToolchainAdapter for SystemToolchainAdapter {
             .status()
             .map_err(|e| format!("failed to launch `{}`: {e}", step.program))?;
         Ok(status.code().unwrap_or(1))
+    }
+
+    fn spawn_step(
+        &self,
+        step: &CommandStep,
+        workspace_root: &Path,
+    ) -> Result<Box<dyn RunningChildProcess>, String> {
+        let mut cmd = Command::new(&step.program);
+        cmd.args(&step.args).current_dir(workspace_root);
+        for (k, v) in &step.env {
+            cmd.env(k, v);
+        }
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to spawn `{}`: {e}", step.program))?;
+        Ok(Box::new(SystemChildProcess {
+            program: step.program.clone(),
+            child,
+        }))
     }
 }

@@ -96,7 +96,9 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     let android_report = execute_package(&root, &android_args).expect("stage android");
     for rel in [
         "src/main/cpp/include/IronsideBridge.h",
+        "src/main/cpp/ironside_jni_internal.h",
         "src/main/cpp/ironside_jni.c",
+        "src/main/cpp/ironside_control_jni_gen.c",
         "src/main/cpp/CMakeLists.txt",
         "src/main/java/ai/yundu/ironside/IronsideActivity.kt",
         "src/main/java/ai/yundu/ironside/IronsideAccessibilityProvider.kt",
@@ -113,6 +115,9 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
             .join("src/main/cpp/CMakeLists.txt"),
     )
     .unwrap();
+    assert!(android_cmake.contains("ironside_jni.c"));
+    assert!(android_cmake.contains("ironside_control_jni_gen.c"));
+    assert!(android_cmake.contains("\"${CMAKE_CURRENT_SOURCE_DIR}\""));
     assert!(android_cmake.contains("${CMAKE_CURRENT_SOURCE_DIR}/include"));
     assert!(
         android_cmake
@@ -127,6 +132,8 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
         fs::read_to_string(android_report.output_path.join("artifact-manifest.json")).unwrap();
     for expected in [
         "platform-shells/scripts/build-android.sh",
+        "src/main/cpp/ironside_jni_internal.h",
+        "src/main/cpp/ironside_control_jni_gen.c",
         ".aar",
         ".apk",
         "arm64-v8a",
@@ -145,7 +152,9 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     .expect("stage harmonyos");
     for rel in [
         "src/main/cpp/include/IronsideBridge.h",
+        "src/main/cpp/ironside_napi_internal.h",
         "src/main/cpp/ironside_napi.c",
+        "src/main/cpp/ironside_control_napi_gen.c",
         "src/main/cpp/CMakeLists.txt",
         "oh-package.json5",
         "verify-and-build.sh",
@@ -154,6 +163,9 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     }
     let ohos_cmake =
         fs::read_to_string(ohos_report.output_path.join("src/main/cpp/CMakeLists.txt")).unwrap();
+    assert!(ohos_cmake.contains("ironside_napi.c"));
+    assert!(ohos_cmake.contains("ironside_control_napi_gen.c"));
+    assert!(ohos_cmake.contains("\"${CMAKE_CURRENT_SOURCE_DIR}\""));
     assert!(ohos_cmake.contains("${CMAKE_CURRENT_SOURCE_DIR}/include"));
     assert!(
         ohos_cmake
@@ -164,6 +176,8 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
         fs::read_to_string(ohos_report.output_path.join("artifact-manifest.json")).unwrap();
     for expected in [
         "hvigorw",
+        "src/main/cpp/ironside_napi_internal.h",
+        "src/main/cpp/ironside_control_napi_gen.c",
         ".har",
         ".hap",
         "build-profile.json5",

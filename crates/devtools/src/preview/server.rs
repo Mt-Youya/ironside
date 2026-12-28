@@ -9,7 +9,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use ironside_core::scene::{ImageId, RenderScene};
-use ironside_debug::{DebugEventKind, DebugLayer, debug_counter, debug_span};
+#[cfg(debug_assertions)]
+use ironside_debug::{DebugEventKind, DebugLayer};
+use ironside_debug::{debug_counter, debug_span};
 
 use super::asset_cache::PreviewAssetRegistry;
 use super::protocol::{
@@ -293,9 +295,13 @@ impl PreviewServer {
     }
 
     fn record_tx_telemetry(&self, started: Instant, bytes: usize) {
-        let elapsed_us = started.elapsed().as_micros() as f64;
-        debug_counter!(DebugLayer::Platform, "preview.serialize_us", elapsed_us);
-        debug_counter!(DebugLayer::Platform, "preview.frame_bytes", bytes as f64);
+        let _ = (started, bytes);
+        #[cfg(debug_assertions)]
+        {
+            let elapsed_us = started.elapsed().as_micros() as f64;
+            debug_counter!(DebugLayer::Platform, "preview.serialize_us", elapsed_us);
+            debug_counter!(DebugLayer::Platform, "preview.frame_bytes", bytes as f64);
+        }
         if let Ok(mut last) = self.state.last_tx_instant.lock() {
             let now = Instant::now();
             if let Some(prev) = *last {

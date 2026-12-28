@@ -18,8 +18,9 @@ pub use asserts::{MemoryFrame, TerminalFrame, project_semantic_tree_to_a11y};
 pub use config::{HarnessConfig, HarnessError, IdleReport};
 pub use golden::{
     DiffTriadArtifacts, EMBEDDED_TEST_FONT_TTF, GoldenDiffReport, GoldenPolicy, GoldenStore,
-    build_diff_heatmap, compare_rgba, compute_ssim, fnv1a_hash, rgb_delta_e_cie76,
-    update_goldens_enabled, verify_or_update_golden, write_diff_triad,
+    TextGoldenReport, build_diff_heatmap, compare_rgba, compute_ssim, fnv1a_hash,
+    rgb_delta_e_cie76, update_goldens_enabled, verify_or_update_golden,
+    verify_or_update_text_golden, write_diff_triad,
 };
 pub use harness::TestHarness;
 pub use ironside_render_software::{SoftwareFrame, SoftwareRenderer};

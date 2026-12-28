@@ -156,11 +156,11 @@ impl Component for PlaygroundApp {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let submitted_text = self.state.submitted.get();
         let checked_val = self.state.checked.get();
-        let editor_for_submit = self.state.editor.clone();
-        let submitted_for_btn = self.state.submitted.clone();
+        let editor_for_submit = self.state.editor;
+        let submitted_for_btn = self.state.submitted;
         let tel_for_btn = Rc::clone(&self.state.telemetry);
 
-        let input = TextInput::new(self.state.editor.clone())
+        let input = TextInput::new(self.state.editor)
             .semantic_key(SemanticKey::new("play/input").expect("valid key"))
             .label("Search Query")
             .placeholder("Type here...")
@@ -175,7 +175,7 @@ impl Component for PlaygroundApp {
                 submitted_for_btn.set(text);
             });
 
-        let agree_cb = Checkbox::new("Accept Terms", self.state.checked.clone());
+        let agree_cb = Checkbox::new("Accept Terms", self.state.checked);
 
         let scroll_items: Vec<WidgetNode> = (0..12)
             .map(|i| {
@@ -404,7 +404,7 @@ struct AnimatedBoxApp {
 impl Component for AnimatedBoxApp {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let expanded = self.expanded.get();
-        let expanded_sig = self.expanded.clone();
+        let expanded_sig = self.expanded;
         let toggle = Button::new("Toggle")
             .semantic_key(SemanticKey::new("anim/toggle").expect("valid key"))
             .on_click(move || {
@@ -439,7 +439,7 @@ impl Component for AnimatedBoxApp {
             .with_label("Animated Panel"),
         );
 
-        let input = TextInput::new(self.editor.clone())
+        let input = TextInput::new(self.editor)
             .semantic_key(SemanticKey::new("anim/input").expect("valid key"))
             .label("Input");
 
@@ -465,10 +465,7 @@ fn e2e_virtual_clock_transitions_reduced_motion_and_idle() {
     let expanded = signal(false);
     let editor = signal(TextEditor::new());
     let mut harness = TestHarness::mount_with_config(
-        AnimatedBoxApp {
-            expanded: expanded.clone(),
-            editor,
-        },
+        AnimatedBoxApp { expanded, editor },
         HarnessConfig::desktop(480.0, 320.0),
     );
     harness.set_display_refresh_rate(DisplayRefreshRate::Hz120);
@@ -563,7 +560,7 @@ impl Component for OsActionApp {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let status_text = self.status.get();
         let os_notify = Arc::clone(&self.os);
-        let status_notify = self.status.clone();
+        let status_notify = self.status;
         let notify_btn = Button::new("Send Alert")
             .semantic_key(SemanticKey::new("os/notify_btn").expect("valid key"))
             .on_click(move || {
@@ -589,7 +586,7 @@ impl Component for OsActionApp {
             });
 
         let os_share = Arc::clone(&self.os);
-        let status_share = self.status.clone();
+        let status_share = self.status;
         let share_btn = Button::new("Pick & Share")
             .semantic_key(SemanticKey::new("os/share_btn").expect("valid key"))
             .on_click(move || {
@@ -653,7 +650,7 @@ fn e2e_memory_os_capabilities_double_drives_real_component() {
     let mut harness = TestHarness::mount_with_config(
         OsActionApp {
             os: Arc::clone(&os),
-            status: status.clone(),
+            status,
         },
         HarnessConfig::desktop(480.0, 260.0).with_os_capabilities(Arc::clone(&os)),
     );
@@ -947,7 +944,7 @@ struct CounterComponent {
 impl Component for CounterComponent {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let current = self.count.get();
-        let count_sig = self.count.clone();
+        let count_sig = self.count;
         let inc = Button::new("Increment")
             .semantic_key(SemanticKey::new("counter/inc").expect("valid key"))
             .on_click(move || {
@@ -984,9 +981,7 @@ fn e2e_widget_surface_app_bidirectional_sync_with_agent_kernel() {
         ..KernelConfig::default()
     };
     let mut harness = TestHarness::mount_component_with_kernel(
-        CounterComponent {
-            count: count.clone(),
-        },
+        CounterComponent { count },
         kernel_cfg,
         HarnessConfig::desktop(420.0, 240.0).with_root_key(
             SemanticKey::new("counter/root").expect("valid key"),

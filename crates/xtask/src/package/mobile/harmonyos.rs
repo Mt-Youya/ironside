@@ -39,6 +39,18 @@ pub(crate) fn stage_harmonyos_har(
         args.dry_run,
         &mut generated,
     )?;
+    copy_if_present(
+        &shells_ohos.join("ironside/src/main/cpp/ironside_napi_internal.h"),
+        &stage.join("src/main/cpp/ironside_napi_internal.h"),
+        args.dry_run,
+        &mut generated,
+    )?;
+    copy_if_present(
+        &shells_ohos.join("ironside/src/main/cpp/ironside_control_napi_gen.c"),
+        &stage.join("src/main/cpp/ironside_control_napi_gen.c"),
+        args.dry_run,
+        &mut generated,
+    )?;
     let cmake_lists = render_staged_harmonyos_cmake(&lib_so);
     write_text_file(
         &stage.join("src/main/cpp/CMakeLists.txt"),
@@ -91,7 +103,13 @@ pub(crate) fn stage_harmonyos_har(
     let (has_hvigorw, hvigor_detail) = probe_command_exists("hvigorw", "--version");
     let contract_ok = shells_ohos.join("build-profile.json5").is_file()
         && shells_ohos.join("oh-package.json5").is_file()
-        && shells_ohos.join("napi/ironside_napi.c").is_file();
+        && shells_ohos.join("napi/ironside_napi.c").is_file()
+        && shells_ohos
+            .join("ironside/src/main/cpp/ironside_napi_internal.h")
+            .is_file()
+        && shells_ohos
+            .join("ironside/src/main/cpp/ironside_control_napi_gen.c")
+            .is_file();
     let sdk_checks = vec![
         ("OHOS_NDK_HOME".to_string(), has_ohos_ndk, ohos_ndk_detail),
         ("hvigorw".to_string(), has_hvigorw, hvigor_detail),
@@ -129,6 +147,8 @@ pub(crate) fn stage_harmonyos_har(
          test -f \"$STAGE_DIR/oh-package.json5\"\n\
          test -f \"$STAGE_DIR/build-profile.json5\"\n\
          test -f \"$STAGE_DIR/src/main/cpp/ironside_napi.c\"\n\
+         test -f \"$STAGE_DIR/src/main/cpp/ironside_napi_internal.h\"\n\
+         test -f \"$STAGE_DIR/src/main/cpp/ironside_control_napi_gen.c\"\n\
          cargo build -p {bin} --release --target aarch64-unknown-linux-ohos --no-default-features --features bitmap --locked\n\
          cp \"$ROOT_DIR/target/aarch64-unknown-linux-ohos/release/{lib_so}\" \"$STAGE_DIR/libs/arm64-v8a/\"\n\
          (cd \"$STAGE_DIR\" && hvigorw assembleHar --mode module && hvigorw assembleHap --mode module)\n",
@@ -170,7 +190,9 @@ pub(crate) fn stage_harmonyos_har(
             "oh-package.json5",
             "build-profile.json5",
             "src/main/cpp/include/IronsideBridge.h",
+            "src/main/cpp/ironside_napi_internal.h",
             "src/main/cpp/ironside_napi.c",
+            "src/main/cpp/ironside_control_napi_gen.c",
             "src/main/cpp/CMakeLists.txt",
             "src/main/ets/pages/IronsidePage.ets",
         ],
@@ -233,10 +255,17 @@ fn render_staged_harmonyos_cmake(lib_so: &str) -> String {
          \x20   ironside_ui\n\
          \x20   PROPERTIES IMPORTED_LOCATION \"${{IRONSIDE_UI_LIB}}\"\n\
          )\n\n\
-         add_library(ironside_napi SHARED ironside_napi.c)\n\n\
+         add_library(\n\
+         \x20   ironside_napi\n\
+         \x20   SHARED\n\
+         \x20       ironside_napi.c\n\
+         \x20       ironside_control_napi_gen.c\n\
+         )\n\n\
          target_include_directories(\n\
          \x20   ironside_napi\n\
-         \x20   PRIVATE \"${{CMAKE_CURRENT_SOURCE_DIR}}/include\"\n\
+         \x20   PRIVATE\n\
+         \x20       \"${{CMAKE_CURRENT_SOURCE_DIR}}\"\n\
+         \x20       \"${{CMAKE_CURRENT_SOURCE_DIR}}/include\"\n\
          )\n\n\
          target_compile_options(\n\
          \x20   ironside_napi\n\

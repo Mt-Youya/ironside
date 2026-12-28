@@ -39,6 +39,6 @@ fn scaffolds_all_three_templates_with_files_strictly_under_500_lines() {
     }
 
     assert!(tmp.join("app_six/ironside.platforms.json").exists());
-    assert!(tmp.join("app_six/assets/theme.tokens.json").exists());
+    assert!(tmp.join("app_six/assets/shared/theme.tokens.json").exists());
     let _ = fs::remove_dir_all(&tmp);
 }

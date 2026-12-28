@@ -1,3 +1,6 @@
+mod live_loop;
+mod session_replay;
+
 use std::path::Path;
 use std::time::Duration;
 

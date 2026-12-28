@@ -68,7 +68,7 @@ fn lazy_route_defers_instantiation_and_honors_destroy_on_pop_vs_keep_alive() {
                     td_inner.set(td_inner.get() + 1);
                 });
                 let sig = Signal::new(42);
-                *tslot.borrow_mut() = Some(sig.clone());
+                *tslot.borrow_mut() = Some(sig);
                 CounterRoute {
                     label: "KeepAliveTab".to_string(),
                     counter: sig,
@@ -87,26 +87,26 @@ fn lazy_route_defers_instantiation_and_honors_destroy_on_pop_vs_keep_alive() {
 
     // Navigate to `/details` (DestroyOnPop): factory runs once.
     stack.push(RouteEntry::new("/details", "Details"));
-    harness.pump();
+    harness.update();
     assert_eq!(details_created.get(), 1);
     assert_eq!(details_disposed.get(), 0);
 
     // Pop back to `/home`: `/details` Scope must be disposed immediately!
     let _ = stack.pop();
-    harness.pump();
+    harness.update();
     assert_eq!(details_disposed.get(), 1);
     assert_eq!(home_created.get(), 1, "KeepAlive /home must not rebuild");
 
     // Navigate to `/tab` (KeepAlive), mutate its Signal, switch away, and return:
     // state must be preserved with zero re-instantiation and zero disposal!
     stack.push(RouteEntry::new("/tab", "Tab"));
-    harness.pump();
+    harness.update();
     assert_eq!(tab_created.get(), 1);
     tab_counter_slot.borrow().as_ref().unwrap().set(99);
-    harness.pump();
+    harness.update();
 
     let _ = stack.pop();
-    harness.pump();
+    harness.update();
     assert_eq!(
         tab_disposed.get(),
         0,
@@ -114,7 +114,7 @@ fn lazy_route_defers_instantiation_and_honors_destroy_on_pop_vs_keep_alive() {
     );
 
     stack.push(RouteEntry::new("/tab", "Tab"));
-    harness.pump();
+    harness.update();
     assert_eq!(
         tab_created.get(),
         1,

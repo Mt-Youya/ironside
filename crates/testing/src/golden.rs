@@ -332,3 +332,63 @@ pub fn verify_or_update_golden(
     }
     Ok(report)
 }
+
+/// Quantitative outcome of comparing two UTF-8 terminal text snapshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextGoldenReport {
+    pub passed: bool,
+    pub expected_hash: u64,
+    pub actual_hash: u64,
+}
+
+/// Compares `actual` terminal text against a persisted `.txt` baseline under `baseline_dir`,
+/// refreshing it when `update_baseline` is true and emitting expected/actual `.txt` diagnostics
+/// into `failure_dir` on regression.
+pub fn verify_or_update_text_golden(
+    baseline_dir: &Path,
+    failure_dir: &Path,
+    case_name: &str,
+    actual: &str,
+    update_baseline: bool,
+) -> Result<TextGoldenReport, String> {
+    let baseline_path = baseline_dir.join(format!("{case_name}.txt"));
+    let normalized_actual = actual.replace("\r\n", "\n");
+    let actual_hash = fnv1a_hash(normalized_actual.as_bytes());
+    if update_baseline {
+        fs::create_dir_all(baseline_dir)
+            .map_err(|e| format!("create text baseline dir failed: {e}"))?;
+        fs::write(&baseline_path, &normalized_actual)
+            .map_err(|e| format!("write text baseline failed: {e}"))?;
+        return Ok(TextGoldenReport {
+            passed: true,
+            expected_hash: actual_hash,
+            actual_hash,
+        });
+    }
+
+    let raw = fs::read_to_string(&baseline_path).map_err(|e| {
+        format!(
+            "missing text golden baseline `{}`: {e}",
+            baseline_path.display()
+        )
+    })?;
+    let normalized_expected = raw.replace("\r\n", "\n");
+    let expected_hash = fnv1a_hash(normalized_expected.as_bytes());
+    let passed = normalized_expected == normalized_actual;
+    if !passed {
+        let _ = fs::create_dir_all(failure_dir);
+        let _ = fs::write(
+            failure_dir.join(format!("{case_name}_expected.txt")),
+            &normalized_expected,
+        );
+        let _ = fs::write(
+            failure_dir.join(format!("{case_name}_actual.txt")),
+            &normalized_actual,
+        );
+    }
+    Ok(TextGoldenReport {
+        passed,
+        expected_hash,
+        actual_hash,
+    })
+}

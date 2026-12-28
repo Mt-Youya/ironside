@@ -178,53 +178,50 @@ impl InspectorApp {
 impl Component for InspectorApp {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let elements_rows = self.build_elements_rows();
-        let elements_state = self.elements_table.clone();
+        let elements_state = self.elements_table;
 
         let console_rows = self.build_console_rows();
-        let console_state = self.console_table.clone();
+        let console_state = self.console_table;
 
         let perf_rows = self.build_perf_rows();
-        let perf_state = self.perf_table.clone();
+        let perf_state = self.perf_table;
 
         let actions_rows = self.build_actions_rows();
-        let actions_state = self.actions_table.clone();
+        let actions_state = self.actions_table;
 
         let tabs = Tabs::new(
             vec![
                 TabItem::new("elements", "Elements", move |_ctx| {
                     let mut table =
-                        DataTable::new(elements_rows.clone(), elements_state.clone(), 20.0, 40.0);
+                        DataTable::new(elements_rows.clone(), elements_state, 20.0, 40.0);
                     if let Ok(key) = SemanticKey::new("inspector/elements-table") {
                         table = table.semantic_key(key);
                     }
                     WidgetNode::component(table)
                 }),
                 TabItem::new("console", "Console", move |_ctx| {
-                    let mut table =
-                        DataTable::new(console_rows.clone(), console_state.clone(), 20.0, 40.0);
+                    let mut table = DataTable::new(console_rows.clone(), console_state, 20.0, 40.0);
                     if let Ok(key) = SemanticKey::new("inspector/console-table") {
                         table = table.semantic_key(key);
                     }
                     WidgetNode::component(table)
                 }),
                 TabItem::new("performance", "Performance", move |_ctx| {
-                    let mut table =
-                        DataTable::new(perf_rows.clone(), perf_state.clone(), 20.0, 40.0);
+                    let mut table = DataTable::new(perf_rows.clone(), perf_state, 20.0, 40.0);
                     if let Ok(key) = SemanticKey::new("inspector/perf-table") {
                         table = table.semantic_key(key);
                     }
                     WidgetNode::component(table)
                 }),
                 TabItem::new("actions", "Actions", move |_ctx| {
-                    let mut table =
-                        DataTable::new(actions_rows.clone(), actions_state.clone(), 20.0, 40.0);
+                    let mut table = DataTable::new(actions_rows.clone(), actions_state, 20.0, 40.0);
                     if let Ok(key) = SemanticKey::new("inspector/actions-table") {
                         table = table.semantic_key(key);
                     }
                     WidgetNode::component(table)
                 }),
             ],
-            self.active_tab.clone(),
+            self.active_tab,
         );
 
         let tabs = match SemanticKey::new("inspector/tabs") {

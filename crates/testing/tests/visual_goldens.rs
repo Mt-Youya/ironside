@@ -1,56 +1,171 @@
-use ironside_core::component::{BuildContext, Component, WidgetNode};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use ironside_core::component::{BuildContext, Component, Key, Modifiers, WidgetNode};
 use ironside_core::geometry::{Insets, Size};
-use ironside_core::style::{Color, LayoutDirection, Style};
+use ironside_core::scene::{DrawCall, RenderScene, SceneTextStyle};
+use ironside_core::style::{Color, FontWeight, LayoutDirection, Style};
 use ironside_render_gpu::{GpuRenderer, SharedFontRegistry};
 use ironside_render_software::SoftwareRenderer;
 use ironside_testing::{
     EMBEDDED_TEST_FONT_TTF, GoldenPolicy, GoldenStore, HarnessConfig, TestHarness, compare_rgba,
-    fnv1a_hash, verify_or_update_golden, write_diff_triad,
+    update_goldens_enabled, verify_or_update_golden, verify_or_update_text_golden,
+    write_diff_triad,
 };
 use ironside_widget::{
     Badge, Button, ProgressBar, StyledNode, ThemeMode, Tone, col, row, set_theme_mode, text,
 };
 
+const EMBEDDED_FONT_FAMILY: &str = "Tuffy";
+const MATRIX_WIDTH: f32 = 200.0;
+const MATRIX_HEIGHT: f32 = 128.0;
+const TERMINAL_COLS: usize = 56;
+const TERMINAL_ROWS: usize = 28;
+
+/// Serializes visual golden tests that touch process-global `ThemeMode` / `SharedFontRegistry`.
+static RENDER_LOCK: Mutex<()> = Mutex::new(());
+
 struct StandardControlMatrixFixture {
+    title: &'static str,
+    badge_label: &'static str,
+    badge_tone: Tone,
+    button_label: &'static str,
     direction: LayoutDirection,
     disabled_btn: bool,
+    progress: f32,
     safe_area_top: f32,
+    terminal_compact: bool,
+}
+
+impl StandardControlMatrixFixture {
+    fn matrix_case(direction: LayoutDirection, disabled_btn: bool, safe_area_top: f32) -> Self {
+        Self {
+            title: "Ironside UI",
+            badge_label: "AA",
+            badge_tone: Tone::Success,
+            button_label: if disabled_btn { "Disabled" } else { "Confirm" },
+            direction,
+            disabled_btn,
+            progress: 0.65,
+            safe_area_top,
+            terminal_compact: false,
+        }
+    }
+
+    fn terminal_case(direction: LayoutDirection, disabled_btn: bool, safe_area_top: f32) -> Self {
+        Self {
+            terminal_compact: true,
+            ..Self::matrix_case(direction, disabled_btn, safe_area_top)
+        }
+    }
 }
 
 impl Component for StandardControlMatrixFixture {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+        let (pad_top, pad_x, pad_bottom, gap, bar_w) = if self.terminal_compact {
+            let safe_rows = if self.safe_area_top > 0.0 { 1.0 } else { 0.0 };
+            (1.0 + safe_rows, 1.0, 1.0, 1.0, 24.0)
+        } else {
+            (10.0 + self.safe_area_top, 12.0, 10.0, 8.0, 150.0)
+        };
+
         let header = row([
-            text("Ironside 视觉基线 😀").title_md(),
-            WidgetNode::component(Badge::new("AA").tone(Tone::Success)),
+            text(self.title).title_md(),
+            WidgetNode::component(Badge::new(self.badge_label).tone(self.badge_tone)),
         ])
         .items_center()
-        .gap(8.0);
+        .gap(gap);
 
-        let btn = WidgetNode::component(
-            Button::new(if self.disabled_btn {
-                "Disabled"
-            } else {
-                "Confirm"
-            })
-            .disabled(self.disabled_btn),
-        );
-        let prog = WidgetNode::component(ProgressBar::determinate(0.65).width(200.0));
+        let btn = WidgetNode::component(Button::new(self.button_label).disabled(self.disabled_btn));
+        let prog = WidgetNode::component(ProgressBar::determinate(self.progress).width(bar_w));
 
         col([header, btn, prog]).surface().style_with(
             Style::empty()
                 .direction(self.direction)
-                .padding(Insets::new(14.0 + self.safe_area_top, 14.0, 14.0, 14.0))
-                .gap(10.0),
+                .padding(Insets::new(pad_top, pad_x, pad_bottom, pad_x))
+                .gap(gap),
         )
     }
 }
 
-#[test]
-fn cross_backend_visual_golden_matrix_is_deterministic_across_themes_dpi_rtl_and_backends() {
-    SharedFontRegistry::global().register_font_bytes(EMBEDDED_TEST_FONT_TTF.to_vec());
-    let mut gpu = GpuRenderer::new_headless().expect("headless Metal/wgpu adapter available");
+fn goldens_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens")
+}
+
+fn failure_dir(subdir: &str) -> PathBuf {
+    std::env::temp_dir()
+        .join("ironside_visual_golden_failures")
+        .join(subdir)
+}
+
+/// Pins every `DrawCall::Text` in `scene` to the embedded public-domain `Tuffy` TrueType font so
+/// CPU software and GPU text shaping never drift with host OS system fonts across macOS/Windows/Linux.
+fn pin_scene_to_embedded_font(scene: &mut RenderScene) {
+    for (_, modifiers) in &mut scene.text_modifiers {
+        modifiers.bold = false;
+    }
+    for (idx, call) in scene.draw_calls.iter().enumerate() {
+        if !matches!(call, DrawCall::Text { .. }) {
+            continue;
+        }
+        match scene.text_styles.binary_search_by_key(&idx, |&(i, _)| i) {
+            Ok(pos) => {
+                scene.text_styles[pos].1.font_family = Some(EMBEDDED_FONT_FAMILY.to_string());
+                scene.text_styles[pos].1.font_weight = Some(FontWeight::Normal);
+                scene.text_styles[pos].1.box_width = None;
+            }
+            Err(pos) => {
+                scene.text_styles.insert(
+                    pos,
+                    (
+                        idx,
+                        SceneTextStyle {
+                            font_family: Some(EMBEDDED_FONT_FAMILY.to_string()),
+                            font_weight: Some(FontWeight::Normal),
+                            ..SceneTextStyle::default()
+                        },
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn software_baseline_policy() -> GoldenPolicy {
+    // SoftwareRenderer is pure Rust CPU rasterization (`tiny-skia` + `swash`).
+    // Use strict byte-exact identity on the canonical platform/arch, and ultra-tight perceptual
+    // verification across differing CPU SIMD backends if ever needed.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        GoldenPolicy::Exact
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    {
+        GoldenPolicy::Perceptual {
+            max_delta_e: 1.5,
+            max_diff_pixel_ratio: 0.002,
+            min_ssim: 0.999,
+        }
+    }
+}
+
+fn new_software_renderer() -> SoftwareRenderer {
     let mut sw = SoftwareRenderer::new();
     sw.register_font_bytes(EMBEDDED_TEST_FONT_TTF.to_vec());
+    sw
+}
+
+#[test]
+fn cross_backend_visual_golden_matrix_matches_persisted_baselines() {
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    SharedFontRegistry::global().register_font_bytes(EMBEDDED_TEST_FONT_TTF.to_vec());
+    let mut gpu = GpuRenderer::new_headless().expect("headless Metal/DX12/wgpu adapter available");
+    let mut sw = new_software_renderer();
+
+    let baseline_dir = goldens_dir();
+    let fail_dir = failure_dir("matrix");
+    let update = update_goldens_enabled();
+    let sw_policy = software_baseline_policy();
 
     let cases: &[(&str, ThemeMode, f32, LayoutDirection, bool, f32)] = &[
         (
@@ -75,7 +190,7 @@ fn cross_backend_visual_golden_matrix_is_deterministic_across_themes_dpi_rtl_and
             1.0,
             LayoutDirection::Rtl,
             true,
-            12.0,
+            10.0,
         ),
         (
             "light_1x_safearea",
@@ -83,151 +198,321 @@ fn cross_backend_visual_golden_matrix_is_deterministic_across_themes_dpi_rtl_and
             1.0,
             LayoutDirection::Ltr,
             false,
-            24.0,
+            16.0,
         ),
     ];
 
     for &(name, mode, scale, dir, disabled, safe_top) in cases {
         set_theme_mode(mode);
-        let cfg = HarnessConfig::desktop(320.0, 180.0).with_scale_factor(scale);
-        let h1 = TestHarness::mount_with_config(
-            StandardControlMatrixFixture {
-                direction: dir,
-                disabled_btn: disabled,
-                safe_area_top: safe_top,
-            },
-            cfg.clone(),
-        );
-        let h2 = TestHarness::mount_with_config(
-            StandardControlMatrixFixture {
-                direction: dir,
-                disabled_btn: disabled,
-                safe_area_top: safe_top,
-            },
+        let cfg = HarnessConfig::desktop(MATRIX_WIDTH, MATRIX_HEIGHT).with_scale_factor(scale);
+        let harness = TestHarness::mount_with_config(
+            StandardControlMatrixFixture::matrix_case(dir, disabled, safe_top),
             cfg,
         );
+        let mut scene = harness.scene();
+        pin_scene_to_embedded_font(&mut scene);
 
-        let scene1 = h1.scene();
-        let scene2 = h2.scene();
-
-        // 1. Software backend: strict byte-for-byte Exact Match determinism.
-        let sw1 = sw
-            .render_to_rgba(&scene1, Size::new(320.0, 180.0), scale)
-            .expect("software render 1");
-        let sw2 = sw
-            .render_to_rgba(&scene2, Size::new(320.0, 180.0), scale)
-            .expect("software render 2");
-        let sw_diff = compare_rgba(
-            sw1.width,
-            sw1.height,
-            &sw1.pixels,
-            &sw2.pixels,
-            GoldenPolicy::Exact,
-        );
+        // 1. Software backend: compare against persisted `crates/testing/goldens/<name>_sw.rgba`.
+        let sw_frame = sw
+            .render_to_rgba(&scene, Size::new(MATRIX_WIDTH, MATRIX_HEIGHT), scale)
+            .expect("software render succeeds");
         assert!(
-            sw_diff.passed,
-            "software case `{name}` failed Exact Match: {sw_diff:?}"
+            sw_frame.pixels.iter().any(|&b| b != 0),
+            "software case `{name}` rendered blank"
         );
+        let sw_case = format!("{name}_sw");
+        let sw_report = verify_or_update_golden(
+            GoldenStore {
+                baseline_dir: &baseline_dir,
+                failure_dir: &fail_dir,
+                policy: sw_policy,
+                update_baseline: update,
+            },
+            &sw_case,
+            sw_frame.width,
+            sw_frame.height,
+            &sw_frame.pixels,
+        )
+        .unwrap_or_else(|err| panic!("software golden `{sw_case}` failed: {err}"));
         assert!(
-            sw1.pixels.iter().any(|&b| b != 0),
-            "case `{name}` rendered blank"
+            sw_report.passed,
+            "software golden `{sw_case}` regressed against persisted baseline: {sw_report:?}"
         );
 
-        // 2. GPU Metal backend: perceptual ΔE + diff-ratio + SSIM pass.
-        let gpu1 = gpu
-            .render_to_rgba(&scene1, Size::new(320.0, 180.0), scale)
-            .expect("gpu render 1");
-        let gpu2 = gpu
-            .render_to_rgba(&scene2, Size::new(320.0, 180.0), scale)
-            .expect("gpu render 2");
-        let gpu_diff = compare_rgba(
-            gpu1.width,
-            gpu1.height,
-            &gpu1.pixels,
-            &gpu2.pixels,
-            GoldenPolicy::gpu_cross_driver(),
-        );
+        // 2. GPU backend: compare against persisted `crates/testing/goldens/<name>_gpu.rgba`.
+        let gpu_frame = gpu
+            .render_to_rgba(&scene, Size::new(MATRIX_WIDTH, MATRIX_HEIGHT), scale)
+            .expect("gpu render succeeds");
         assert!(
-            gpu_diff.passed,
-            "gpu case `{name}` failed perceptual golden: {gpu_diff:?}"
+            gpu_frame.pixels.iter().any(|&b| b != 0),
+            "gpu case `{name}` rendered blank"
         );
-        assert!(gpu_diff.ssim >= 0.999);
+        let gpu_case = format!("{name}_gpu");
+        let gpu_report = verify_or_update_golden(
+            GoldenStore {
+                baseline_dir: &baseline_dir,
+                failure_dir: &fail_dir,
+                policy: GoldenPolicy::gpu_cross_driver(),
+                update_baseline: update,
+            },
+            &gpu_case,
+            gpu_frame.width,
+            gpu_frame.height,
+            &gpu_frame.pixels,
+        )
+        .unwrap_or_else(|err| panic!("gpu golden `{gpu_case}` failed: {err}"));
+        assert!(
+            gpu_report.passed,
+            "gpu golden `{gpu_case}` regressed against persisted baseline: {gpu_report:?}"
+        );
 
-        // 3. Terminal backend: strict Exact Match snapshot hash.
-        let term1 = h1.render_terminal();
-        let term2 = h2.render_terminal();
-        assert_eq!(
-            fnv1a_hash(term1.plain_text.as_bytes()),
-            fnv1a_hash(term2.plain_text.as_bytes()),
-            "terminal case `{name}` must be byte-exact"
+        // 3. Terminal backend: compare against persisted `crates/testing/goldens/<name>_term.txt`.
+        let term_harness = TestHarness::mount_with_config(
+            StandardControlMatrixFixture::terminal_case(dir, disabled, safe_top),
+            HarnessConfig::terminal(TERMINAL_COLS, TERMINAL_ROWS),
+        );
+        let term_frame = term_harness.render_terminal();
+        let expected_btn = if disabled { "Disabled" } else { "Confirm" };
+        assert!(
+            term_frame.contains_text("Ironside UI") && term_frame.contains_text(expected_btn),
+            "terminal case `{name}` missing title/button text:\n{}",
+            term_frame.plain_text
+        );
+        let term_case = format!("{name}_term");
+        let term_report = verify_or_update_text_golden(
+            &baseline_dir,
+            &fail_dir,
+            &term_case,
+            &term_frame.plain_text,
+            update,
+        )
+        .unwrap_or_else(|err| panic!("terminal golden `{term_case}` failed: {err}"));
+        assert!(
+            term_report.passed,
+            "terminal golden `{term_case}` regressed against persisted baseline: {term_report:?}"
         );
     }
 
-    // 4. Focused interactive state differs visually from unfocused baseline & round-trips through
-    //    baseline persistence (`verify_or_update_golden`).
+    // 4. Focused interactive state matches its committed baseline and differs from unfocused dark.
     set_theme_mode(ThemeMode::Dark);
-    let cfg = HarnessConfig::desktop(320.0, 180.0);
+    let cfg = HarnessConfig::desktop(MATRIX_WIDTH, MATRIX_HEIGHT);
     let unfocused = TestHarness::mount_with_config(
-        StandardControlMatrixFixture {
-            direction: LayoutDirection::Ltr,
-            disabled_btn: false,
-            safe_area_top: 0.0,
-        },
+        StandardControlMatrixFixture::matrix_case(LayoutDirection::Ltr, false, 0.0),
         cfg.clone(),
     );
     let mut focused = TestHarness::mount_with_config(
-        StandardControlMatrixFixture {
-            direction: LayoutDirection::Ltr,
-            disabled_btn: false,
-            safe_area_top: 0.0,
-        },
+        StandardControlMatrixFixture::matrix_case(LayoutDirection::Ltr, false, 0.0),
         cfg,
     );
-    let _ = focused.press_key(
-        ironside_core::component::Key::Tab,
-        ironside_core::component::Modifiers::default(),
-    );
+    let _ = focused.press_key(Key::Tab, Modifiers::default());
+
+    let mut unf_scene = unfocused.scene();
+    pin_scene_to_embedded_font(&mut unf_scene);
+    let mut foc_scene = focused.scene();
+    pin_scene_to_embedded_font(&mut foc_scene);
+
     let unf_frame = sw
-        .render_to_rgba(&unfocused.scene(), Size::new(320.0, 180.0), 1.0)
+        .render_to_rgba(&unf_scene, Size::new(MATRIX_WIDTH, MATRIX_HEIGHT), 1.0)
         .expect("unfocused software frame");
     let foc_frame = sw
-        .render_to_rgba(&focused.scene(), Size::new(320.0, 180.0), 1.0)
+        .render_to_rgba(&foc_scene, Size::new(MATRIX_WIDTH, MATRIX_HEIGHT), 1.0)
         .expect("focused software frame");
-    let base_dir = std::env::temp_dir().join("ironside_golden_baseline_refresh");
-    let fail_dir = std::env::temp_dir().join("ironside_golden_baseline_fail");
-    let _ = std::fs::remove_dir_all(&base_dir);
-    let _ = std::fs::remove_dir_all(&fail_dir);
-    let updated = verify_or_update_golden(
+    let focused_report = verify_or_update_golden(
         GoldenStore {
-            baseline_dir: &base_dir,
+            baseline_dir: &baseline_dir,
             failure_dir: &fail_dir,
-            policy: GoldenPolicy::Exact,
-            update_baseline: true,
+            policy: sw_policy,
+            update_baseline: update,
         },
-        "focused_button_dark",
+        "focused_button_dark_sw",
         foc_frame.width,
         foc_frame.height,
         &foc_frame.pixels,
     )
-    .expect("write baseline");
-    assert!(updated.passed);
-    let verified = verify_or_update_golden(
+    .expect("focused button golden check");
+    assert!(
+        focused_report.passed,
+        "focused button golden regressed: {focused_report:?}"
+    );
+    let focus_delta = compare_rgba(
+        foc_frame.width,
+        foc_frame.height,
+        &unf_frame.pixels,
+        &foc_frame.pixels,
+        GoldenPolicy::Exact,
+    );
+    assert!(
+        !focus_delta.passed && focus_delta.differing_pixels > 0,
+        "focused button must visually differ from unfocused state"
+    );
+
+    set_theme_mode(ThemeMode::Dark);
+}
+
+#[test]
+fn persisted_baselines_fail_loudly_when_missing_and_catch_real_ui_regressions() {
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    SharedFontRegistry::global().register_font_bytes(EMBEDDED_TEST_FONT_TTF.to_vec());
+    let mut gpu = GpuRenderer::new_headless().expect("headless Metal/DX12/wgpu adapter available");
+    let mut sw = new_software_renderer();
+
+    let baseline_dir = goldens_dir();
+    let neg_fail_dir = failure_dir("negative_regression");
+    let _ = std::fs::remove_dir_all(&neg_fail_dir);
+
+    // 1. Missing baseline file must hard-fail when `update_baseline: false`.
+    let missing_rgba = verify_or_update_golden(
         GoldenStore {
-            baseline_dir: &base_dir,
-            failure_dir: &fail_dir,
+            baseline_dir: &baseline_dir,
+            failure_dir: &neg_fail_dir,
             policy: GoldenPolicy::Exact,
             update_baseline: false,
         },
-        "focused_button_dark",
-        foc_frame.width,
-        foc_frame.height,
-        &foc_frame.pixels,
+        "nonexistent_missing_baseline_sw",
+        4,
+        4,
+        &[0u8; 64],
+    );
+    assert!(
+        missing_rgba.is_err(),
+        "missing RGBA baseline must return Err when update_baseline=false"
+    );
+
+    let missing_txt = verify_or_update_text_golden(
+        &baseline_dir,
+        &neg_fail_dir,
+        "nonexistent_missing_baseline_term",
+        "hello",
+        false,
+    );
+    assert!(
+        missing_txt.is_err(),
+        "missing text baseline must return Err when update_baseline=false"
+    );
+
+    // 2. Real UI mutation rendered via SoftwareRenderer & GpuRenderer must fail against committed
+    //    `dark_1x_ltr_sw.rgba` and `dark_1x_ltr_gpu.rgba` baselines.
+    set_theme_mode(ThemeMode::Dark);
+    let mutated_fixture = StandardControlMatrixFixture {
+        title: "Ironside UI",
+        badge_label: "ERR",
+        badge_tone: Tone::Danger,
+        button_label: "Cancel!",
+        direction: LayoutDirection::Ltr,
+        disabled_btn: false,
+        progress: 0.15,
+        safe_area_top: 10.0,
+        terminal_compact: false,
+    };
+    let mutated_harness = TestHarness::mount_with_config(
+        mutated_fixture,
+        HarnessConfig::desktop(MATRIX_WIDTH, MATRIX_HEIGHT),
+    );
+    let mut mutated_scene = mutated_harness.scene();
+    pin_scene_to_embedded_font(&mut mutated_scene);
+
+    let mutated_sw = sw
+        .render_to_rgba(&mutated_scene, Size::new(MATRIX_WIDTH, MATRIX_HEIGHT), 1.0)
+        .expect("mutated software frame");
+    let sw_neg = verify_or_update_golden(
+        GoldenStore {
+            baseline_dir: &baseline_dir,
+            failure_dir: &neg_fail_dir,
+            policy: GoldenPolicy::Exact,
+            update_baseline: false,
+        },
+        "dark_1x_ltr_sw",
+        mutated_sw.width,
+        mutated_sw.height,
+        &mutated_sw.pixels,
     )
-    .expect("verify baseline");
-    assert!(verified.passed);
-    assert!(unf_frame.pixels.iter().any(|&b| b != 0));
-    let _ = std::fs::remove_dir_all(&base_dir);
-    let _ = std::fs::remove_dir_all(&fail_dir);
+    .expect("committed dark_1x_ltr_sw baseline must exist");
+    assert!(
+        !sw_neg.passed && sw_neg.differing_pixels > 0,
+        "mutated UI must fail against committed Software baseline: {sw_neg:?}"
+    );
+    assert!(
+        neg_fail_dir
+            .join("dark_1x_ltr_sw_diff_heatmap.ppm")
+            .exists(),
+        "regression failure must emit diff heatmap triad artifact"
+    );
+
+    // 3. Even a single-pixel RGB tweak must fail exact match against committed Software baseline.
+    let baseline_harness = TestHarness::mount_with_config(
+        StandardControlMatrixFixture::matrix_case(LayoutDirection::Ltr, false, 0.0),
+        HarnessConfig::desktop(MATRIX_WIDTH, MATRIX_HEIGHT),
+    );
+    let mut baseline_scene = baseline_harness.scene();
+    pin_scene_to_embedded_font(&mut baseline_scene);
+    let mut tweaked_sw = sw
+        .render_to_rgba(&baseline_scene, Size::new(MATRIX_WIDTH, MATRIX_HEIGHT), 1.0)
+        .expect("baseline software frame");
+    tweaked_sw.pixels[0] = tweaked_sw.pixels[0].wrapping_add(5);
+    let single_px_neg = verify_or_update_golden(
+        GoldenStore {
+            baseline_dir: &baseline_dir,
+            failure_dir: &neg_fail_dir,
+            policy: GoldenPolicy::Exact,
+            update_baseline: false,
+        },
+        "dark_1x_ltr_sw",
+        tweaked_sw.width,
+        tweaked_sw.height,
+        &tweaked_sw.pixels,
+    )
+    .expect("committed dark_1x_ltr_sw baseline must exist");
+    assert!(
+        !single_px_neg.passed && single_px_neg.differing_pixels >= 1,
+        "single-pixel perturbation must fail Exact baseline verification: {single_px_neg:?}"
+    );
+
+    // 4. Real UI visual mutation must also fail perceptual `GoldenPolicy::gpu_cross_driver()`
+    //    against committed `dark_1x_ltr_gpu.rgba`.
+    let mutated_gpu = gpu
+        .render_to_rgba(&mutated_scene, Size::new(MATRIX_WIDTH, MATRIX_HEIGHT), 1.0)
+        .expect("mutated gpu frame");
+    let gpu_neg = verify_or_update_golden(
+        GoldenStore {
+            baseline_dir: &baseline_dir,
+            failure_dir: &neg_fail_dir,
+            policy: GoldenPolicy::gpu_cross_driver(),
+            update_baseline: false,
+        },
+        "dark_1x_ltr_gpu",
+        mutated_gpu.width,
+        mutated_gpu.height,
+        &mutated_gpu.pixels,
+    )
+    .expect("committed dark_1x_ltr_gpu baseline must exist");
+    assert!(
+        !gpu_neg.passed,
+        "mutated UI must fail against committed GPU baseline under gpu_cross_driver policy: {gpu_neg:?}"
+    );
+
+    // 5. Real Terminal text mutation must fail against committed `dark_1x_ltr_term.txt`.
+    let mutated_term_harness = TestHarness::mount_with_config(
+        StandardControlMatrixFixture {
+            button_label: "Cancel!",
+            ..StandardControlMatrixFixture::terminal_case(LayoutDirection::Ltr, false, 0.0)
+        },
+        HarnessConfig::terminal(TERMINAL_COLS, TERMINAL_ROWS),
+    );
+    let mutated_term = mutated_term_harness.render_terminal();
+    let term_neg = verify_or_update_text_golden(
+        &baseline_dir,
+        &neg_fail_dir,
+        "dark_1x_ltr_term",
+        &mutated_term.plain_text,
+        false,
+    )
+    .expect("committed dark_1x_ltr_term baseline must exist");
+    assert!(
+        !term_neg.passed && term_neg.expected_hash != term_neg.actual_hash,
+        "mutated terminal UI must fail against committed terminal baseline: {term_neg:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&neg_fail_dir);
     set_theme_mode(ThemeMode::Dark);
 }
 

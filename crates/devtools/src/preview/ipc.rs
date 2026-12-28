@@ -93,6 +93,7 @@ struct PendingRpc {
 struct SharedIpcState {
     secret: String,
     active_writer: Mutex<Option<Arc<Mutex<TcpStream>>>>,
+    attach_generation: AtomicU64,
     inbound: Mutex<VecDeque<AppToRelayMsg>>,
     pending_rpcs: Mutex<HashMap<u64, Arc<PendingRpc>>>,
     next_rpc_id: AtomicU64,
@@ -123,6 +124,7 @@ impl PreviewIpcHost {
         let state = Arc::new(SharedIpcState {
             secret: generate_session_token(),
             active_writer: Mutex::new(None),
+            attach_generation: AtomicU64::new(0),
             inbound: Mutex::new(VecDeque::new()),
             pending_rpcs: Mutex::new(HashMap::new()),
             next_rpc_id: AtomicU64::new(1),
@@ -176,11 +178,20 @@ impl PreviewIpcHost {
 
     /// Returns `true` when a child app process is currently authenticated and attached.
     pub fn has_active_app(&self) -> bool {
-        self.state
-            .active_writer
-            .lock()
-            .map(|w| w.is_some())
-            .unwrap_or(false)
+        self.active_attach_generation().is_some()
+    }
+
+    /// Returns the monotonic generation counter of the currently authenticated child app process,
+    /// or `None` when no child app is attached. Increments on every child attach/re-attach so
+    /// relays can replay active mobile sessions to newly started child processes.
+    pub fn active_attach_generation(&self) -> Option<u64> {
+        let active = self.state.active_writer.lock().ok()?;
+        if active.is_some() {
+            let attach_gen = self.state.attach_generation.load(Ordering::SeqCst);
+            (attach_gen > 0).then_some(attach_gen)
+        } else {
+            None
+        }
     }
 
     /// Sends a message to the currently attached child app process.
@@ -335,6 +346,7 @@ fn handle_app_connection(mut stream: TcpStream, state: Arc<SharedIpcState>) {
 
     if let Ok(mut active) = state.active_writer.lock() {
         *active = Some(Arc::clone(&writer));
+        state.attach_generation.fetch_add(1, Ordering::SeqCst);
     }
 
     while !state.stop.load(Ordering::SeqCst) {
