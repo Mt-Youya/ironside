@@ -1,18 +1,18 @@
 //! Today tab sections for [`super::DaypulseApp`]: hero summary card, daily ring strip, and
-//! session rows.
+//! session rows built with fluent [`StyledNode`] modifiers.
 
 use ironside_core::component::{
     BuildContext, Component, Event, EventPropagation, PointerButton, PointerEventKind, WidgetNode,
 };
-use ironside_core::geometry::Insets;
-use ironside_core::style::{
-    Border, BorderStyle, Color, FlexAlign, FlexDirection, FlexLayout, FontWeight, LayoutMode,
-    Overflow, Style,
-};
-use ironside_reactivity::Signal;
+use ironside_core::semantic::{SemanticKey, SemanticRole};
+use ironside_core::style::Color;
+use ironside_widget::ergonomics::{block, comp};
+use ironside_widget::{StyledNode, col, row, text};
+use serde_json::json;
 
-use super::super::chrome::tap_pill;
-use super::super::model::{DaypulseState, DaypulseTab};
+use super::super::bridge::DaypulseContext;
+use super::super::chrome::tap_pill_keyed;
+use super::super::model::DaypulseState;
 
 const DAYS: [(&str, &str); 7] = [
     ("Mon", "14"),
@@ -24,119 +24,74 @@ const DAYS: [(&str, &str); 7] = [
     ("Sun", "20"),
 ];
 
-pub(super) fn build_hero_summary_card(
-    state: &DaypulseState,
-    sig: Signal<DaypulseState>,
-) -> WidgetNode {
+pub(super) fn build_hero_summary_card(state: &DaypulseState, ctx: DaypulseContext) -> WidgetNode {
     let total = DaypulseState::format_duration(state.total_week_minutes());
     let pct = state.weekly_goal_percent();
     let awards = state.awards_unlocked();
     let fill_w = (state.goal_progress.value.clamp(0.0, 100.0) * 2.8).max(24.0);
+    let dark_ink = Color::rgb(17, 17, 17);
 
-    let recap_btn = tap_pill(
+    let recap_btn = tap_pill_keyed(
         "Recap ↗",
+        "daypulse/today/recap",
         Color::rgb(255, 255, 255),
-        Color::rgb(17, 17, 17),
+        dark_ink,
         move || {
-            sig.update(|s| s.switch_tab(DaypulseTab::WeeklyRecap));
+            ctx.dispatch_human("daypulse.switch_tab", json!({ "tab": "weekly_recap" }));
+            ctx.pump_animations();
         },
     );
 
-    let top_row = WidgetNode::container(vec![
-        WidgetNode::text("● daypulse").with_style(Style {
-            color: Some(Color::rgb(17, 17, 17)),
-            font_size: Some(20.0),
-            font_weight: Some(FontWeight::Bold),
-            ..Style::empty()
-        }),
+    let top_row = row([
+        text("● daypulse").color(dark_ink).text_size(20.0).bold(),
         recap_btn,
     ])
-    .with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Row,
-            main_align: FlexAlign::SpaceBetween,
-            cross_align: FlexAlign::Center,
-            ..FlexLayout::default()
-        })),
-        width_percent: Some(100.0),
-        ..Style::empty()
-    });
+    .justify_between()
+    .items_center()
+    .w_full();
 
-    let goal_track =
-        WidgetNode::container(vec![WidgetNode::container(Vec::new()).with_style(Style {
-            background_color: Some(Color::rgb(17, 17, 17)),
-            corner_radius: Some(6.0),
-            height: Some(10.0),
-            width: Some(fill_w),
-            ..Style::empty()
-        })])
-        .with_style(Style {
-            background_color: Some(Color::rgba(17, 17, 17, 45)),
-            corner_radius: Some(6.0),
-            height: Some(10.0),
-            width_percent: Some(100.0),
-            overflow: Some(Overflow::Clip),
-            flex_shrink: Some(0.0),
-            ..Style::empty()
-        });
+    let goal_track = row([block().bg(dark_ink).rounded(6.0).size(fill_w, 10.0)])
+        .bg(Color::rgba(17, 17, 17, 45))
+        .rounded(6.0)
+        .h(10.0)
+        .w_full()
+        .overflow_hidden()
+        .shrink(0.0);
 
-    WidgetNode::container(vec![
+    let stats_row = row([
+        text(format!("✓ {awards}/4 awards"))
+            .color(dark_ink)
+            .text_size(13.0)
+            .medium()
+            .min_w(140.0)
+            .shrink(0.0),
+        text(format!("{pct}% of 8h"))
+            .color(Color::rgba(17, 17, 17, 185))
+            .text_size(13.0)
+            .bold()
+            .shrink(0.0),
+    ])
+    .justify_between()
+    .items_center()
+    .w_full()
+    .min_h(20.0)
+    .shrink(0.0);
+
+    col([
         top_row,
-        WidgetNode::text("THIS WEEK").with_style(Style {
-            color: Some(Color::rgba(17, 17, 17, 160)),
-            font_size: Some(11.0),
-            font_weight: Some(FontWeight::Bold),
-            ..Style::empty()
-        }),
-        WidgetNode::text(total).with_style(Style {
-            color: Some(Color::rgb(17, 17, 17)),
-            font_size: Some(36.0),
-            font_weight: Some(FontWeight::Bold),
-            ..Style::empty()
-        }),
-        WidgetNode::container(vec![
-            WidgetNode::text(format!("✓ {awards}/4 awards")).with_style(Style {
-                color: Some(Color::rgb(17, 17, 17)),
-                font_size: Some(13.0),
-                font_weight: Some(FontWeight::Medium),
-                min_width: Some(140.0),
-                flex_shrink: Some(0.0),
-                ..Style::empty()
-            }),
-            WidgetNode::text(format!("{pct}% of 8h")).with_style(Style {
-                color: Some(Color::rgba(17, 17, 17, 185)),
-                font_size: Some(13.0),
-                font_weight: Some(FontWeight::Bold),
-                flex_shrink: Some(0.0),
-                ..Style::empty()
-            }),
-        ])
-        .with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Row,
-                main_align: FlexAlign::SpaceBetween,
-                cross_align: FlexAlign::Center,
-                ..FlexLayout::default()
-            })),
-            width_percent: Some(100.0),
-            min_height: Some(20.0),
-            flex_shrink: Some(0.0),
-            ..Style::empty()
-        }),
+        text("THIS WEEK")
+            .color(Color::rgba(17, 17, 17, 160))
+            .text_size(11.0)
+            .bold(),
+        text(total).color(dark_ink).text_size(36.0).bold(),
+        stats_row,
         goal_track,
     ])
-    .with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Column,
-            gap: 10.0,
-            ..FlexLayout::default()
-        })),
-        background_color: Some(Color::rgb(248, 214, 99)),
-        corner_radius: Some(24.0),
-        padding: Some(Insets::all(18.0)),
-        flex_shrink: Some(0.0),
-        ..Style::empty()
-    })
+    .gap(10.0)
+    .bg(Color::rgb(248, 214, 99))
+    .rounded(24.0)
+    .p(18.0)
+    .shrink(0.0)
 }
 
 struct DayRingCell {
@@ -148,12 +103,12 @@ struct DayRingCell {
     ink: Color,
     sub_ink: Color,
     card_muted: Color,
-    sig: Signal<DaypulseState>,
+    ctx: DaypulseContext,
 }
 
 impl Component for DayRingCell {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let click_sig = self.sig.clone();
+        let bridge = self.ctx.clone();
         let idx = self.idx;
         ctx.on_event(move |ev: &Event| {
             if matches!(
@@ -161,7 +116,7 @@ impl Component for DayRingCell {
                 Event::Pointer(p)
                     if p.kind == PointerEventKind::Down && p.button == PointerButton::Left
             ) {
-                click_sig.update(|s| s.selected_day = idx);
+                bridge.dispatch_human("daypulse.select_day", json!({ "day": idx }));
                 EventPropagation::Stop
             } else {
                 EventPropagation::Continue
@@ -186,46 +141,28 @@ impl Component for DayRingCell {
             self.ink
         };
 
-        WidgetNode::container(vec![
-            WidgetNode::text(self.weekday).with_style(Style {
-                color: Some(self.sub_ink),
-                font_size: Some(11.0),
-                ..Style::empty()
-            }),
-            WidgetNode::container(vec![WidgetNode::text(self.date_num).with_style(Style {
-                color: Some(circle_fg),
-                font_size: Some(12.0),
-                font_weight: Some(FontWeight::Bold),
-                ..Style::empty()
-            })])
-            .with_style(Style {
-                background_color: Some(circle_bg),
-                border: Some(Border {
-                    width: 2.0,
-                    color: ring_color,
-                    style: BorderStyle::Solid,
-                }),
-                corner_radius: Some(16.0),
-                width: Some(32.0),
-                height: Some(32.0),
-                layout: Some(LayoutMode::Flex(FlexLayout {
-                    main_align: FlexAlign::Center,
-                    cross_align: FlexAlign::Center,
-                    ..FlexLayout::default()
-                })),
-                ..Style::empty()
-            }),
+        let circle = row([text(self.date_num).color(circle_fg).text_size(12.0).bold()])
+            .justify_center()
+            .items_center()
+            .bg(circle_bg)
+            .border(2.0, ring_color)
+            .rounded(16.0)
+            .size(32.0, 32.0);
+
+        let key = SemanticKey::new(format!("daypulse/day/{}", self.idx)).expect("valid key");
+        col([
+            text(self.weekday).color(self.sub_ink).text_size(11.0),
+            circle,
         ])
-        .with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Column,
-                gap: 4.0,
-                cross_align: FlexAlign::Center,
-                ..FlexLayout::default()
-            })),
-            flex_grow: Some(1.0),
-            ..Style::empty()
-        })
+        .gap(4.0)
+        .items_center()
+        .grow(1.0)
+        .cursor_pointer()
+        .semantic(
+            key,
+            SemanticRole::Button,
+            format!("{} {}", self.weekday, self.date_num),
+        )
     }
 }
 
@@ -234,13 +171,13 @@ pub(super) fn build_daily_log_strip(
     ink: Color,
     sub_ink: Color,
     card_muted: Color,
-    sig: Signal<DaypulseState>,
+    ctx: DaypulseContext,
 ) -> WidgetNode {
     let day_nodes: Vec<WidgetNode> = DAYS
         .iter()
         .enumerate()
         .map(|(idx, (weekday, date_num))| {
-            WidgetNode::component(DayRingCell {
+            comp(DayRingCell {
                 idx,
                 weekday,
                 date_num,
@@ -249,36 +186,17 @@ pub(super) fn build_daily_log_strip(
                 ink,
                 sub_ink,
                 card_muted,
-                sig: sig.clone(),
+                ctx: ctx.clone(),
             })
         })
         .collect();
 
-    WidgetNode::container(vec![
-        WidgetNode::text("Daily log").with_style(Style {
-            color: Some(ink),
-            font_size: Some(18.0),
-            font_weight: Some(FontWeight::Bold),
-            ..Style::empty()
-        }),
-        WidgetNode::container(day_nodes).with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Row,
-                gap: 4.0,
-                ..FlexLayout::default()
-            })),
-            ..Style::empty()
-        }),
+    col([
+        text("Daily log").color(ink).text_size(18.0).bold(),
+        row(day_nodes).gap(4.0),
     ])
-    .with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Column,
-            gap: 8.0,
-            ..FlexLayout::default()
-        })),
-        flex_shrink: Some(0.0),
-        ..Style::empty()
-    })
+    .gap(8.0)
+    .shrink(0.0)
 }
 
 pub(super) fn build_today_sessions(
@@ -289,16 +207,13 @@ pub(super) fn build_today_sessions(
 ) -> WidgetNode {
     let day_mins = state.day_minutes(state.selected_day);
     let mut rows = vec![
-        WidgetNode::text(format!(
+        text(format!(
             "Today · {} logged",
             DaypulseState::format_duration(day_mins)
         ))
-        .with_style(Style {
-            color: Some(ink),
-            font_size: Some(16.0),
-            font_weight: Some(FontWeight::Bold),
-            ..Style::empty()
-        }),
+        .color(ink)
+        .text_size(16.0)
+        .bold(),
     ];
 
     for entry in state
@@ -307,62 +222,39 @@ pub(super) fn build_today_sessions(
         .filter(|s| s.day_index == state.selected_day)
         .take(8)
     {
+        let swatch = block()
+            .bg(entry.category.accent_color())
+            .rounded(12.0)
+            .size(36.0, 36.0)
+            .shrink(0.0);
+
+        let body = col([
+            text(entry.title.clone()).color(ink).text_size(15.0).bold(),
+            text(format!("{} · {}", entry.category.label(), entry.notes))
+                .color(sub_ink)
+                .text_size(12.0),
+        ])
+        .gap(2.0)
+        .grow(1.0);
+
+        let dur = text(DaypulseState::format_duration(entry.duration_min))
+            .color(ink)
+            .text_size(14.0)
+            .bold();
+
         rows.push(
-            WidgetNode::container(vec![
-                WidgetNode::container(Vec::new()).with_style(Style {
-                    background_color: Some(entry.category.accent_color()),
-                    corner_radius: Some(12.0),
-                    width: Some(36.0),
-                    height: Some(36.0),
-                    flex_shrink: Some(0.0),
-                    ..Style::empty()
-                }),
-                WidgetNode::container(vec![
-                    WidgetNode::text(entry.title.clone()).with_style(Style {
-                        color: Some(ink),
-                        font_size: Some(15.0),
-                        font_weight: Some(FontWeight::Bold),
-                        ..Style::empty()
-                    }),
-                    WidgetNode::text(format!("{} · {}", entry.category.label(), entry.notes))
-                        .with_style(Style {
-                            color: Some(sub_ink),
-                            font_size: Some(12.0),
-                            ..Style::empty()
-                        }),
-                ])
-                .with_style(Style::empty().flex_col().gap(2.0).flex_grow(1.0)),
-                WidgetNode::text(DaypulseState::format_duration(entry.duration_min)).with_style(
-                    Style {
-                        color: Some(ink),
-                        font_size: Some(14.0),
-                        font_weight: Some(FontWeight::Bold),
-                        ..Style::empty()
-                    },
-                ),
-            ])
-            .with_style(Style {
-                layout: Some(LayoutMode::Flex(FlexLayout {
-                    direction: FlexDirection::Row,
-                    gap: 12.0,
-                    main_align: FlexAlign::SpaceBetween,
-                    cross_align: FlexAlign::Center,
-                })),
-                background_color: Some(card_muted),
-                corner_radius: Some(16.0),
-                padding: Some(Insets::new(12.0, 14.0, 12.0, 14.0)),
-                width_percent: Some(100.0),
-                flex_shrink: Some(0.0),
-                ..Style::empty()
-            }),
+            row([swatch, body, dur])
+                .gap(12.0)
+                .justify_between()
+                .items_center()
+                .bg(card_muted)
+                .rounded(16.0)
+                .px(14.0)
+                .py(12.0)
+                .w_full()
+                .shrink(0.0),
         );
     }
 
-    WidgetNode::container(rows).with_style(
-        Style::empty()
-            .flex_col()
-            .gap(10.0)
-            .flex_shrink(0.0)
-            .width_percent(100.0),
-    )
+    col(rows).gap(10.0).shrink(0.0).w_full()
 }

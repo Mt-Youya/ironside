@@ -86,8 +86,8 @@ impl DevReloadState {
         }
         let raw =
             fs::read_to_string(path).map_err(|e| format!("read dev-reload state failed: {e}"))?;
-        let snap: Self =
-            serde_json::from_str(&raw).map_err(|e| format!("parse dev-reload state failed: {e}"))?;
+        let snap: Self = serde_json::from_str(&raw)
+            .map_err(|e| format!("parse dev-reload state failed: {e}"))?;
         if snap.schema_version != 1 {
             return Err(format!(
                 "unsupported dev-reload schema_version: {}",
@@ -100,8 +100,7 @@ impl DevReloadState {
     /// Removes any persisted snapshot file (used by cold reset from terminal `r` or client menu).
     pub fn clear(path: &Path) -> Result<(), String> {
         if path.exists() {
-            fs::remove_file(path)
-                .map_err(|e| format!("remove dev-reload state failed: {e}"))?;
+            fs::remove_file(path).map_err(|e| format!("remove dev-reload state failed: {e}"))?;
         }
         Ok(())
     }

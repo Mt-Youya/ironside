@@ -1,24 +1,44 @@
 //! Tactile editorial native UI component for Daypulse (Ticket 06).
+//!
+//! Backed by a unified [`AgentKernel`] single source of truth shared between human UI actions
+//! and AI Agent / MCP `2026-07-28` tool calls.
 
+mod history;
+mod recap;
+mod shelf;
 mod today;
+
+use std::rc::Rc;
+use std::sync::{Arc, RwLock};
 
 use ironside_core::component::{BuildContext, Component, Event, EventPropagation, WidgetNode};
 use ironside_core::geometry::Insets;
 use ironside_core::native_control::NativeControlEvent;
-use ironside_core::style::{
-    Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
-};
-use ironside_reactivity::Signal;
+use ironside_core::style::{Color, Overflow, StackAlign};
+use ironside_kernel::{AgentKernel, KernelHandle, KernelSubscription};
+use ironside_reactivity::{Signal, Subscription};
+use ironside_widget::ergonomics::{block, container};
+use ironside_widget::{StyledNode, col, stack};
+use serde_json::json;
 
-use super::chrome::{build_floating_bottom_bar, pump_animations};
+use super::bridge::{DaypulseContext, SyncHookGuard};
+use super::chrome::build_floating_bottom_bar;
+use super::kernel_app::{DaypulseKernelApp, daypulse_default_kernel_config};
 use super::model::{DaypulseState, DaypulseTab};
 use super::sheet::build_log_session_sheet;
-use super::views_secondary::{build_history_archive, build_shelf_carousel, build_weekly_recap};
+use history::build_history_archive;
+use recap::build_weekly_recap;
+use shelf::build_shelf_carousel;
 use today::{build_daily_log_strip, build_hero_summary_card, build_today_sessions};
 
-/// Interactive tactile flagship component backed by reactive [`DaypulseState`].
+/// Interactive tactile flagship component backed by a unified [`AgentKernel`] single source of
+/// truth (`DaypulseKernelApp` + `KernelHandle`).
+#[derive(Clone)]
 pub struct DaypulseApp {
-    state: Signal<DaypulseState>,
+    ctx: DaypulseContext,
+    _kernel_sub: Rc<KernelSubscription>,
+    _mirror_sub: Rc<Subscription>,
+    _sync_hook: Rc<SyncHookGuard>,
 }
 
 impl Default for DaypulseApp {
@@ -28,43 +48,85 @@ impl Default for DaypulseApp {
 }
 
 impl DaypulseApp {
+    /// Creates a new `DaypulseApp` mounted on a unified local `AgentKernel` with default
+    /// human/agent governance policy (`daypulse.export_archive` requires approval for agents).
     pub fn new() -> Self {
+        let kernel_app = DaypulseKernelApp::with_sample_data();
+        let shared_state = kernel_app.shared_state();
+        let kernel = AgentKernel::mount_with_config(kernel_app, daypulse_default_kernel_config())
+            .expect("mount unified Daypulse AgentKernel");
+        let handle = KernelHandle::local(kernel);
+        Self::from_kernel(handle, shared_state)
+    }
+
+    /// Attaches a `DaypulseApp` view to an externally constructed [`KernelHandle`] and its
+    /// shared `Arc<RwLock<DaypulseState>>` single source of truth.
+    pub fn from_kernel(kernel: KernelHandle, shared_state: Arc<RwLock<DaypulseState>>) -> Self {
+        let (ctx, kernel_sub, mirror_sub, sync_hook) =
+            DaypulseContext::attach(kernel, shared_state);
         Self {
-            state: Signal::new(DaypulseState::with_sample_data()),
+            ctx,
+            _kernel_sub: Rc::new(kernel_sub),
+            _mirror_sub: Rc::new(mirror_sub),
+            _sync_hook: Rc::new(sync_hook),
         }
     }
 
+    /// Returns the shared [`KernelHandle`] used by both human UI actions and AI Agents / MCP.
+    pub fn kernel_handle(&self) -> KernelHandle {
+        self.ctx.kernel.clone()
+    }
+
+    /// Returns the shared `Arc<RwLock<DaypulseState>>` backing both UI and `DaypulseKernelApp`.
+    pub fn shared_state(&self) -> Arc<RwLock<DaypulseState>> {
+        Arc::clone(&self.ctx.shared_state)
+    }
+
+    /// Synchronizes the latest `AgentKernel` revision into the UI's reactive `Signal<u64>`
+    /// (triggering dirty rebuilds when state changed from another thread or agent) and returns
+    /// the current monotonic revision number.
+    pub fn sync_from_kernel(&self) -> u64 {
+        self.ctx.sync_from_kernel()
+    }
+
+    /// Returns the reactive `Signal<u64>` tracking the latest synced `AgentKernel` revision.
+    pub fn revision_signal(&self) -> Signal<u64> {
+        self.ctx.revision
+    }
+
+    /// Returns a backwards-compatible reactive [`Signal<DaypulseState>`] mirror kept in sync
+    /// with the unified [`AgentKernel`] state.
     pub fn state_signal(&self) -> Signal<DaypulseState> {
-        self.state.clone()
+        self.ctx.mirror_state
     }
 }
 
 impl Component for DaypulseApp {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let nav_sig = self.state.clone();
+        let nav_ctx = self.ctx.clone();
         ctx.on_event(move |ev: &Event| {
             if let Event::NativeControl(NativeControlEvent::SelectionChanged { value, .. }) = ev {
                 let handled = match value.as_str() {
                     "tab:today" => {
-                        nav_sig.update(|s| s.switch_tab(DaypulseTab::Today));
+                        nav_ctx.dispatch_human("daypulse.switch_tab", json!({ "tab": "today" }));
                         true
                     }
                     "tab:sheet" => {
-                        nav_sig.update(DaypulseState::toggle_log_sheet);
+                        nav_ctx.dispatch_human("daypulse.toggle_sheet", json!({}));
                         true
                     }
                     "tab:shelf" => {
-                        nav_sig.update(|s| s.switch_tab(DaypulseTab::MyShelf));
+                        nav_ctx.dispatch_human("daypulse.switch_tab", json!({ "tab": "my_shelf" }));
                         true
                     }
                     "tab:history" => {
-                        nav_sig.update(|s| s.switch_tab(DaypulseTab::History));
+                        nav_ctx.dispatch_human("daypulse.switch_tab", json!({ "tab": "history" }));
                         true
                     }
                     _ => false,
                 };
                 if handled {
-                    pump_animations(nav_sig.clone());
+                    nav_ctx.pump_animations();
                     return EventPropagation::Stop;
                 }
             }
@@ -93,20 +155,24 @@ impl Component for DaypulseApp {
             )
         };
 
-        let snapshot = self.state.get();
+        // Subscribe to Kernel revision and ephemeral 120Hz animation tick.
+        let _rev = self.ctx.revision.get();
+        let _tick = self.ctx.anim_tick.get();
+        let snapshot = self.ctx.snapshot();
         if snapshot.has_active_animation() {
-            pump_animations(self.state.clone());
+            self.ctx.pump_animations();
         }
+
         let mut content_children = Vec::new();
         match snapshot.active_tab {
             DaypulseTab::Today => {
-                content_children.push(build_hero_summary_card(&snapshot, self.state.clone()));
+                content_children.push(build_hero_summary_card(&snapshot, self.ctx.clone()));
                 content_children.push(build_daily_log_strip(
                     &snapshot,
                     ink,
                     sub_ink,
                     card_muted,
-                    self.state.clone(),
+                    self.ctx.clone(),
                 ));
                 content_children.push(build_today_sessions(&snapshot, ink, sub_ink, card_muted));
             }
@@ -117,33 +183,34 @@ impl Component for DaypulseApp {
                     sub_ink,
                     card_muted,
                     pill_bg,
-                    self.state.clone(),
+                    self.ctx.clone(),
                 ));
             }
             DaypulseTab::WeeklyRecap => {
                 content_children.push(build_weekly_recap(&snapshot, ink, sub_ink, card_muted));
             }
             DaypulseTab::History => {
-                content_children.push(build_history_archive(&snapshot, ink, sub_ink, card_muted));
+                content_children.push(build_history_archive(
+                    &snapshot,
+                    ink,
+                    sub_ink,
+                    card_muted,
+                    pill_bg,
+                    pill_fg,
+                    self.ctx.clone(),
+                ));
             }
         }
         let sheet_open = snapshot.log_sheet.is_open() || snapshot.log_sheet.progress() > 0.02;
 
-        let main_scroll = WidgetNode::container(content_children).with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Column,
-                gap: 14.0,
-                cross_align: FlexAlign::Stretch,
-                ..FlexLayout::default()
-            })),
-            width_percent: Some(100.0),
-            height_percent: Some(100.0),
-            min_height: Some(0.0),
-            padding: Some(Insets::new(10.0, 16.0, 132.0, 16.0)),
-            overflow_x: Some(Overflow::Clip),
-            overflow_y: Some(Overflow::Auto),
-            ..Style::empty()
-        });
+        let main_scroll = col(content_children)
+            .gap(14.0)
+            .items_stretch()
+            .full()
+            .min_h(0.0)
+            .p_insets(Insets::new(10.0, 16.0, 132.0, 16.0))
+            .overflow_x(Overflow::Clip)
+            .overflow_y(Overflow::Auto);
 
         let bottom_bar = build_floating_bottom_bar(
             &snapshot,
@@ -151,49 +218,38 @@ impl Component for DaypulseApp {
             ink,
             pill_bg,
             pill_fg,
-            self.state.clone(),
+            self.ctx.clone(),
         );
 
-        let floating_dock = WidgetNode::container(vec![bottom_bar]).with_style(Style {
-            position: Some(ironside_core::style::Position::Absolute),
-            inset: Some(Insets::new(None, Some(16.0), Some(24.0), Some(16.0))),
-            ..Style::empty()
-        });
+        let floating_dock = container([bottom_bar])
+            .absolute()
+            .right(16.0)
+            .bottom(24.0)
+            .left(16.0);
 
         let mut root_layers = vec![main_scroll];
         if sheet_open {
-            let sheet_node = build_log_session_sheet(
+            root_layers.push(build_log_session_sheet(
                 &snapshot,
                 ink,
                 sub_ink,
                 card_muted,
                 pill_bg,
                 pill_fg,
-                self.state.clone(),
-            );
-            root_layers.push(sheet_node);
+                self.ctx.clone(),
+            ));
         } else if ironside_core::viewport::current_target_platform().is_ios() {
             // iOS hosts the native Liquid Glass / UIVisualEffectView TabBar (`IronsideGlassTabBar`);
             // keep a zero-height Position::Absolute sentinel so edge-to-edge bottom bleed stays active.
-            root_layers.push(WidgetNode::container(Vec::new()).with_style(Style {
-                position: Some(ironside_core::style::Position::Absolute),
-                inset: Some(Insets::new(None, Some(0.0), Some(0.0), Some(0.0))),
-                height: Some(0.0),
-                ..Style::empty()
-            }));
+            root_layers.push(block().absolute().right(0.0).bottom(0.0).left(0.0).h(0.0));
         } else {
             root_layers.push(floating_dock);
         }
 
-        WidgetNode::container(root_layers).with_style(Style {
-            layout: Some(LayoutMode::Stack(ironside_core::style::StackLayout {
-                align: ironside_core::style::StackAlign::TopStart,
-            })),
-            background_color: Some(canvas_bg),
-            overflow: Some(Overflow::Clip),
-            width_percent: Some(100.0),
-            height_percent: Some(100.0),
-            ..Style::empty()
-        })
+        stack(root_layers)
+            .stack_align(StackAlign::TopStart)
+            .bg(canvas_bg)
+            .overflow_hidden()
+            .full()
     }
 }

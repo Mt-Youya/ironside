@@ -1,5 +1,7 @@
 //! Multi-window `winit::application::ApplicationHandler` event routing and lifecycle runner.
 
+#[cfg(feature = "debug")]
+use std::time::Duration;
 use std::time::Instant;
 
 use ironside_core::component::Component;
@@ -18,8 +20,10 @@ use winit::event_loop::EventLoopProxy;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::WindowId;
 
+use super::map_winit_theme;
 use super::window_state::{CreateWindowParams, HostWindow, WindowTable};
-use super::{MultiWindowContext, map_winit_theme};
+#[cfg(feature = "debug")]
+use crate::desktop_host::PreviewIpcBridge;
 use crate::desktop_host::extensions::{DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks};
 use crate::desktop_host::{CloseAction, DesktopApp};
 
@@ -33,6 +37,8 @@ pub(super) struct WinitRunner<E: Send + 'static> {
     pub(super) proxy: DesktopEventProxy<E>,
     pub(super) hooks: HostExtensionHooks<E>,
     pub(super) native_island_sync: Option<NativeIslandSyncHook>,
+    #[cfg(feature = "debug")]
+    pub(super) preview_ipc: Option<PreviewIpcBridge>,
     #[cfg(feature = "a11y-accesskit")]
     pub(super) a11y_proxy: EventLoopProxy<DesktopWakeEvent<E>>,
     pub(super) table: WindowTable,
@@ -42,28 +48,8 @@ pub(super) struct WinitRunner<E: Send + 'static> {
     pub(super) startup_error: Option<Error>,
 }
 
-/// Pure close-policy precedence resolver shared by `WinitRunner` and unit tests.
-pub(super) fn resolve_close_action_policy<FW, FP>(
-    handle: WindowHandle,
-    is_primary: bool,
-    on_window_close_requested: Option<FW>,
-    on_primary_close_requested: Option<FP>,
-) -> CloseAction
-where
-    FW: FnOnce(WindowHandle) -> CloseAction,
-    FP: FnOnce() -> CloseAction,
-{
-    if let Some(hook) = on_window_close_requested {
-        hook(handle)
-    } else if is_primary {
-        on_primary_close_requested.map_or(CloseAction::Close, |hook| hook())
-    } else {
-        CloseAction::Close
-    }
-}
-
 impl<E: Send + 'static> WinitRunner<E> {
-    fn dispatch_primary_hook(
+    pub(super) fn dispatch_primary_hook(
         &mut self,
         f: impl FnOnce(&mut HostExtensionHooks<E>, &mut DesktopApp) -> bool,
     ) {
@@ -88,48 +74,21 @@ impl<E: Send + 'static> WinitRunner<E> {
     }
 
     fn sync_control_flow(&self, event_loop: &ActiveEventLoop) {
-        if let Some(deadline) = self.table.earliest_deadline() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(self.started_at + deadline));
+        #[cfg_attr(not(feature = "debug"), allow(unused_mut))]
+        let mut wake_at = self
+            .table
+            .earliest_deadline()
+            .map(|deadline| self.started_at + deadline);
+        #[cfg(feature = "debug")]
+        if self.preview_ipc.is_some() {
+            let ipc_wake = Instant::now() + Duration::from_millis(16);
+            wake_at = Some(wake_at.map_or(ipc_wake, |prev| prev.min(ipc_wake)));
+        }
+        if let Some(target) = wake_at {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(target));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
         }
-    }
-
-    fn sync_window_native_islands(&mut self, window_id: WindowId) {
-        let Some(hook) = self.native_island_sync.as_mut() else {
-            return;
-        };
-        let Some(win) = self.table.get_mut(window_id) else {
-            return;
-        };
-        let _ = win.attach_native_islands();
-        if let Some(islands) = win.native_islands.as_mut() {
-            hook(win.handle, &mut win.app, islands);
-        }
-        if win.app.flush_external_updates() || win.app.needs_redraw() {
-            win.window.request_redraw();
-            win.sync_a11y_if_active();
-        }
-    }
-
-    fn resolve_close_action(&mut self, window_id: WindowId) -> Option<(WindowHandle, CloseAction)> {
-        let win = self.table.get(window_id)?;
-        let handle = win.handle;
-        let is_primary = win.is_primary;
-        let controller = &win.controller;
-        let action = resolve_close_action_policy(
-            handle,
-            is_primary,
-            self.hooks
-                .on_window_close_requested
-                .as_mut()
-                .map(|hook| move |h| hook(h, controller)),
-            self.hooks
-                .on_close_requested
-                .as_mut()
-                .map(|hook| move || hook(controller)),
-        );
-        Some((handle, action))
     }
 
     fn handle_window_resize(
@@ -209,97 +168,7 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: DesktopWakeEvent<E>) {
-        match event {
-            DesktopWakeEvent::KernelChanged => {
-                if let Some(sync) = self.sync.as_ref()
-                    && sync.sync_if_dirty()
-                {
-                    self.table.flush_all();
-                }
-            }
-            DesktopWakeEvent::UiTasksPending => {
-                for win in self.table.values_mut() {
-                    if win.app.drain_ui_tasks() || win.app.has_pending_bitmap_sync() {
-                        win.window.request_redraw();
-                        win.sync_a11y_if_active();
-                    }
-                }
-                if self.native_island_sync.is_some() {
-                    for id in self.table.window_ids() {
-                        self.sync_window_native_islands(id);
-                    }
-                }
-            }
-            DesktopWakeEvent::WindowCommand(cmd) => {
-                self.table
-                    .apply_command(event_loop, cmd, self.hooks.on_window_closed.as_mut());
-            }
-            DesktopWakeEvent::MenuItemClicked(item_id) => {
-                self.dispatch_primary_hook(|hooks, app| {
-                    hooks
-                        .on_menu_event
-                        .as_mut()
-                        .is_some_and(|h| h(item_id, app))
-                });
-            }
-            DesktopWakeEvent::TrayIconClicked => {
-                self.dispatch_primary_hook(|hooks, app| {
-                    hooks.on_tray_event.as_mut().is_some_and(|h| h(app))
-                });
-            }
-            DesktopWakeEvent::GlobalHotkeyTriggered(hotkey_id) => {
-                self.dispatch_primary_hook(|hooks, app| {
-                    hooks
-                        .on_global_hotkey
-                        .as_mut()
-                        .is_some_and(|h| h(hotkey_id, app))
-                });
-            }
-            DesktopWakeEvent::VisualPreferencesChanged(prefs) => {
-                let _ = self.visual_prefs_watcher.apply_snapshot(prefs);
-                self.dispatch_primary_hook(|hooks, app| {
-                    let prev = app.reduced_motion();
-                    app.set_reduced_motion(prefs.reduced_motion);
-                    let hooked = hooks
-                        .on_visual_preferences
-                        .as_mut()
-                        .is_some_and(|h| h(prefs, app));
-                    hooked || prev != prefs.reduced_motion
-                });
-            }
-            DesktopWakeEvent::Custom(custom) => {
-                if let Some(mut hook) = self.hooks.on_multi_window_event.take() {
-                    let mut ctx = MultiWindowContext {
-                        event_loop,
-                        table: &mut self.table,
-                        proxy: &self.proxy,
-                        shared_bitmaps: self.hooks.bitmap_registry.as_ref(),
-                        on_window_closed: self.hooks.on_window_closed.as_mut(),
-                        #[cfg(feature = "a11y-accesskit")]
-                        a11y_proxy: &self.a11y_proxy,
-                    };
-                    hook(custom, &mut ctx);
-                    ctx.flush_all();
-                    self.hooks.on_multi_window_event = Some(hook);
-                } else if let Some(hook) = self.hooks.on_custom_event.as_mut()
-                    && let Some(primary) = self.table.primary_handle()
-                    && let Some(win) = self.table.get_mut_by_handle(primary)
-                    && (hook(custom, &win.controller, &mut win.app)
-                        || win.app.has_pending_bitmap_sync())
-                {
-                    win.window.request_redraw();
-                    win.sync_a11y_if_active();
-                }
-            }
-            #[cfg(feature = "a11y-accesskit")]
-            DesktopWakeEvent::AccessKit(ak_event) => {
-                if let Some(win) = self.table.get_mut(ak_event.window_id) {
-                    win.handle_accesskit_event(ak_event);
-                }
-                // Flush sibling windows sharing reactive Signals so multi-window trees stay synced.
-                self.table.flush_all();
-            }
-        }
+        self.route_user_event(event_loop, event);
         self.sync_control_flow(event_loop);
     }
 
@@ -440,6 +309,8 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
                     win.render_if_needed();
                 }
                 self.sync_window_native_islands(window_id);
+                #[cfg(feature = "debug")]
+                self.pump_preview_ipc(event_loop);
             }
             _ => {}
         }
@@ -458,6 +329,8 @@ impl<E: Send + 'static> ApplicationHandler<DesktopWakeEvent<E>> for WinitRunner<
         for win in self.table.values_mut() {
             win.advance_time_and_redraw(elapsed);
         }
+        #[cfg(feature = "debug")]
+        self.pump_preview_ipc(event_loop);
         self.sync_control_flow(event_loop);
     }
 }

@@ -11,7 +11,7 @@ fn winit_host_trackpad_pinch_and_rotation_gestures_dispatch_scaled_events() {
     impl Component for GestureCanvas {
         fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
             let events = Arc::clone(&self.events);
-            let zoom_ticks = self.zoom_ticks.clone();
+            let zoom_ticks = self.zoom_ticks;
             ctx.on_event(move |event| {
                 if let Event::Gesture(g) = event {
                     events.lock().unwrap().push((g.kind.clone(), g.modifiers));
@@ -36,7 +36,7 @@ fn winit_host_trackpad_pinch_and_rotation_gestures_dispatch_scaled_events() {
     let mut app = DesktopApp::new(
         GestureCanvas {
             events: Arc::clone(&recorded),
-            zoom_ticks: zoom_ticks.clone(),
+            zoom_ticks,
         },
         Size::new(400.0, 300.0),
         2.0,
@@ -167,13 +167,7 @@ fn winit_host_deep_link_hooks_and_custom_native_islands_integrate_cleanly() {
     }
 
     let modal_open = Signal::new(false);
-    let mut app = DesktopApp::new(
-        ModalCustomHost {
-            modal_open: modal_open.clone(),
-        },
-        Size::new(320.0, 240.0),
-        1.0,
-    );
+    let mut app = DesktopApp::new(ModalCustomHost { modal_open }, Size::new(320.0, 240.0), 1.0);
     let mut manager = NativeIslandManager::new(MockNativeViewHost::new());
     let custom_views = [NativeCustomViewState::new(
         WidgetId::new(200),

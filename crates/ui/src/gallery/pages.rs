@@ -1,9 +1,9 @@
 //! Showcase page builders for `ironside-gallery`, designed for zero WCAG 2.2 AA violations
 //! across all light, dark, high-contrast, RTL, and Dynamic Type modes.
 
-use ironside_core::component::{BuildContext, WidgetNode, WidgetSemantics};
+use ironside_core::component::{BuildContext, WidgetNode};
 use ironside_core::semantic::{SemanticKey, SemanticRole};
-use ironside_core::style::Style;
+use ironside_widget::ergonomics::comp;
 use ironside_widget::{
     Badge, Button, CodeEditor, CodeLanguage, ColumnPin, DockWorkspace, PinnedColumnDef,
     PinnedVirtualTable, ProgressBar, Slider, Sparkline, StreamingMarkdownView, StyledNode, Switch,
@@ -29,20 +29,20 @@ pub(super) fn build_section_page(
 fn build_overview(state: &GalleryState) -> WidgetNode {
     let tokens = current_theme_tokens();
     let dir = state.layout_direction();
-    let open_sheet = state.sheet_open.clone();
+    let open_sheet = state.sheet_open;
 
     let hero = col([
         text("Ironside Component Gallery").title_md(),
         text("Pure-native six-platform UI showcase with live theme, RTL, Dynamic Type, high-contrast, reduced-motion, ViewportClass, Semantic Tree, and WCAG 2.2 AA inspection.")
             .text_color(tokens.text_primary)
-            .font_size(14.0),
+            .text_size(14.0),
         row([
-            WidgetNode::component(Badge::new("Zero WebView").tone(Tone::Info)),
-            WidgetNode::component(Badge::new("WCAG 2.2 AA").tone(Tone::Success)),
-            WidgetNode::component(Badge::new("120Hz Native").tone(Tone::Neutral)),
+            comp(Badge::new("Zero WebView").tone(Tone::Info)),
+            comp(Badge::new("WCAG 2.2 AA").tone(Tone::Success)),
+            comp(Badge::new("120Hz Native").tone(Tone::Neutral)),
         ])
         .gap(8.0),
-        WidgetNode::component(
+        comp(
             Button::new("Open Adaptive Sheet")
                 .semantic_key(SemanticKey::new("gallery/open_sheet").unwrap())
                 .on_click(move || open_sheet.set(true)),
@@ -51,11 +51,11 @@ fn build_overview(state: &GalleryState) -> WidgetNode {
     .panel()
     .p(16.0)
     .gap(10.0)
-    .style_with(Style::empty().direction(dir));
+    .direction(dir);
 
     let progress_card = col([
         text("Progress & Feedback").title_md(),
-        WidgetNode::component(ProgressBar::determinate(0.78).width(260.0)),
+        comp(ProgressBar::determinate(0.78).width(260.0)),
     ])
     .panel()
     .p(16.0)
@@ -68,25 +68,25 @@ fn build_forms(state: &GalleryState) -> WidgetNode {
     let dir = state.layout_direction();
     col([
         text("Forms, Glyph-Accurate Input & CodeEditor").title_md(),
-        WidgetNode::component(
-            Switch::new("Enable High-Contrast Preview", state.switch_on.clone())
+        comp(
+            Switch::new("Enable High-Contrast Preview", state.switch_on)
                 .semantic_key(SemanticKey::new("gallery/sample_switch").unwrap()),
         ),
-        WidgetNode::component(
-            Slider::new(state.slider_val.clone(), 0.0, 100.0)
+        comp(
+            Slider::new(state.slider_val, 0.0, 100.0)
                 .width(240.0)
                 .direction(dir)
                 .semantic_key(SemanticKey::new("gallery/sample_slider").unwrap())
                 .label("Intensity"),
         ),
-        WidgetNode::component(
-            TextInput::new(state.text_editor.clone())
+        comp(
+            TextInput::new(state.text_editor)
                 .placeholder("Type proportional, CJK, or Emoji text")
                 .semantic_key(SemanticKey::new("gallery/sample_input").unwrap())
                 .label("Sample Input"),
         ),
-        WidgetNode::component(
-            CodeEditor::new(state.code_editor.clone())
+        comp(
+            CodeEditor::new(state.code_editor)
                 .language(CodeLanguage::Rust)
                 .height(120.0)
                 .semantic_key(SemanticKey::new("gallery/sample_code").unwrap())
@@ -105,15 +105,15 @@ fn build_data_and_dock(state: &GalleryState) -> WidgetNode {
         PinnedColumnDef::new("tier", "SemVer Tier", 110.0),
         PinnedColumnDef::new("status", "Status", 90.0).pin(ColumnPin::Right),
     ];
-    let table = WidgetNode::component(PinnedVirtualTable::new(
+    let table = comp(PinnedVirtualTable::new(
         cols,
         200,
         32.0,
         440.0,
         160.0,
-        state.table_scroll_x.clone(),
-        state.table_scroll_y.clone(),
-        state.selection.clone(),
+        state.table_scroll_x,
+        state.table_scroll_y,
+        state.selection,
         |r, c| match c {
             0 => format!("#{r}"),
             1 => format!("ironside-mod-{r}"),
@@ -122,7 +122,7 @@ fn build_data_and_dock(state: &GalleryState) -> WidgetNode {
         },
     ));
 
-    let dock = WidgetNode::component(DockWorkspace::new(state.dock.clone(), |panel_id, _| {
+    let dock = comp(DockWorkspace::new(state.dock, |panel_id, _| {
         text(format!("Docked panel: {panel_id}")).body()
     }))
     .h(140.0);
@@ -138,12 +138,12 @@ fn build_data_and_dock(state: &GalleryState) -> WidgetNode {
 }
 
 fn build_streaming_and_charts(state: &GalleryState) -> WidgetNode {
-    let copied = state.last_copied_code.clone();
-    let approved = state.inline_approved.clone();
+    let copied = state.last_copied_code;
+    let approved = state.inline_approved;
     let is_approved = approved.get();
 
-    let md_view = WidgetNode::component(
-        StreamingMarkdownView::new(state.markdown.clone())
+    let md_view = comp(
+        StreamingMarkdownView::new(state.markdown)
             .on_copy_code(move |code| copied.set(code.to_string()))
             .slot_renderer(move |slot_id, _| {
                 let label = if is_approved {
@@ -151,7 +151,7 @@ fn build_streaming_and_charts(state: &GalleryState) -> WidgetNode {
                 } else {
                     format!("Approve ({slot_id})")
                 };
-                WidgetNode::component(
+                comp(
                     Button::new(label)
                         .semantic_key(SemanticKey::new("gallery/inline_approval").unwrap())
                         .on_click(approved.setter(true)),
@@ -159,7 +159,7 @@ fn build_streaming_and_charts(state: &GalleryState) -> WidgetNode {
             }),
     );
 
-    let spark = WidgetNode::component(
+    let spark = comp(
         Sparkline::new(vec![12.0, 28.0, 24.0, 45.0, 62.0])
             .width(240.0)
             .height(48.0),
@@ -190,12 +190,10 @@ fn build_a11y_inspector(state: &GalleryState) -> WidgetNode {
     );
     col([
         text("Semantic Tree & WCAG 2.2 AA Inspector").title_md(),
-        text(summary).body().semantics(
-            WidgetSemantics::new(
-                SemanticKey::new("gallery/inspector/summary").unwrap(),
-                SemanticRole::Status,
-            )
-            .with_label("Gallery Inspector Summary"),
+        text(summary).body().semantic(
+            SemanticKey::new("gallery/inspector/summary").unwrap(),
+            SemanticRole::Status,
+            "Gallery Inspector Summary",
         ),
     ])
     .panel()

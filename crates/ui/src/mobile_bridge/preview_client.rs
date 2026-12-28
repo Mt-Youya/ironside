@@ -148,13 +148,14 @@ pub unsafe extern "C" fn ironside_preview_render_scene_json(
         vector_refs: Vec<(usize, u64)>,
     }
 
-    let (mut scene, vector_refs) = if let Ok(wrapped) = serde_json::from_slice::<WrappedScene>(bytes) {
-        (wrapped.scene, wrapped.vector_refs)
-    } else if let Ok(raw) = serde_json::from_slice::<RenderScene>(bytes) {
-        (raw, Vec::new())
-    } else {
-        return -1;
-    };
+    let (mut scene, vector_refs) =
+        if let Ok(wrapped) = serde_json::from_slice::<WrappedScene>(bytes) {
+            (wrapped.scene, wrapped.vector_refs)
+        } else if let Ok(raw) = serde_json::from_slice::<RenderScene>(bytes) {
+            (raw, Vec::new())
+        } else {
+            return -1;
+        };
 
     if !vector_refs.is_empty()
         && let Ok(cache) = vector_cache().lock()

@@ -1,51 +1,24 @@
 //! Floating bottom pill navigation bar and tactile pill button component for Daypulse.
 
-use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use ironside_core::component::{
     BuildContext, Component, Event, EventPropagation, PointerButton, PointerEventKind, WidgetNode,
 };
-use ironside_core::geometry::Insets;
-use ironside_core::style::{
-    Color, FlexAlign, FlexDirection, FlexLayout, FontWeight, LayoutMode, Style,
-};
-use ironside_engine::runtime::schedule_unowned_timer;
-use ironside_reactivity::Signal;
+use ironside_core::semantic::{SemanticKey, SemanticRole};
+use ironside_core::style::Color;
+use ironside_widget::ergonomics::comp;
+use ironside_widget::{StyledNode, row, text};
+use serde_json::json;
 
+use super::bridge::DaypulseContext;
 use super::model::{DaypulseState, DaypulseTab};
-
-thread_local! {
-    static ANIM_PUMP_PENDING: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Starts a deduplicated recursive 120Hz (8ms) Sans-I/O timer pump owned by the runtime (not any
-/// transient child button widget) so rebuilding buttons or cards never cancels active spring motion.
-pub(super) fn pump_animations(sig: Signal<DaypulseState>) {
-    if ANIM_PUMP_PENDING.with(|f| f.replace(true)) {
-        return;
-    }
-    let scheduled = schedule_unowned_timer(Duration::from_millis(8), move || {
-        ANIM_PUMP_PENDING.with(|f| f.set(false));
-        let mut keep_going = false;
-        sig.update(|s| {
-            s.step_animations(8);
-            keep_going = s.has_active_animation();
-        });
-        if keep_going {
-            pump_animations(sig);
-        }
-    });
-    if scheduled.is_none() {
-        ANIM_PUMP_PENDING.with(|f| f.set(false));
-    }
-}
 
 pub(super) struct TapPill {
     label: String,
     bg: Color,
     fg: Color,
+    semantic_key: Option<SemanticKey>,
     on_tap: Rc<dyn Fn()>,
 }
 
@@ -54,12 +27,15 @@ impl TapPill {
         label: impl Into<String>,
         bg: Color,
         fg: Color,
+        semantic_key: Option<&str>,
         on_tap: impl Fn() + 'static,
     ) -> WidgetNode {
-        WidgetNode::component(Self {
+        let key = semantic_key.and_then(|k| SemanticKey::new(k).ok());
+        comp(Self {
             label: label.into(),
             bg,
             fg,
+            semantic_key: key,
             on_tap: Rc::new(on_tap),
         })
     }
@@ -80,21 +56,21 @@ impl Component for TapPill {
                 EventPropagation::Continue
             }
         });
-        WidgetNode::container(vec![WidgetNode::text(self.label.clone()).with_style(
-            Style {
-                color: Some(self.fg),
-                font_size: Some(13.0),
-                font_weight: Some(FontWeight::Bold),
-                ..Style::empty()
-            },
-        )])
-        .with_style(Style {
-            background_color: Some(self.bg),
-            corner_radius: Some(18.0),
-            padding: Some(Insets::new(8.0, 14.0, 8.0, 14.0)),
-            flex_shrink: Some(0.0),
-            ..Style::empty()
-        })
+        let pill = row([text(self.label.clone())
+            .color(self.fg)
+            .text_size(13.0)
+            .bold()])
+        .bg(self.bg)
+        .rounded(18.0)
+        .px(14.0)
+        .py(8.0)
+        .shrink(0.0)
+        .cursor_pointer();
+        if let Some(key) = &self.semantic_key {
+            pill.semantic(key.clone(), SemanticRole::Button, self.label.clone())
+        } else {
+            pill
+        }
     }
 }
 
@@ -104,7 +80,17 @@ pub(super) fn tap_pill(
     fg: Color,
     on_tap: impl Fn() + 'static,
 ) -> WidgetNode {
-    TapPill::node(label, bg, fg, on_tap)
+    TapPill::node(label, bg, fg, None, on_tap)
+}
+
+pub(super) fn tap_pill_keyed(
+    label: &str,
+    key: &str,
+    bg: Color,
+    fg: Color,
+    on_tap: impl Fn() + 'static,
+) -> WidgetNode {
+    TapPill::node(label, bg, fg, Some(key), on_tap)
 }
 
 pub(super) fn build_floating_bottom_bar(
@@ -113,94 +99,73 @@ pub(super) fn build_floating_bottom_bar(
     ink: Color,
     pill_bg: Color,
     pill_fg: Color,
-    sig: Signal<DaypulseState>,
+    ctx: DaypulseContext,
 ) -> WidgetNode {
-    let s1 = sig.clone();
-    let s2 = sig.clone();
-    let s3 = sig.clone();
-    let s4 = sig;
-    WidgetNode::container(vec![
-        tap_pill(
-            "Today",
-            if state.active_tab == DaypulseTab::Today {
-                pill_bg
-            } else {
-                card_muted
-            },
-            if state.active_tab == DaypulseTab::Today {
-                pill_fg
-            } else {
-                ink
-            },
-            move || {
-                s1.update(|s| s.switch_tab(DaypulseTab::Today));
-                pump_animations(s1.clone());
-            },
-        ),
-        tap_pill("+", pill_bg, pill_fg, move || {
-            s2.update(DaypulseState::toggle_log_sheet);
-            pump_animations(s2.clone());
-        }),
-        tap_pill(
-            "My shelf",
-            if state.active_tab == DaypulseTab::MyShelf {
-                pill_bg
-            } else {
-                card_muted
-            },
-            if state.active_tab == DaypulseTab::MyShelf {
-                pill_fg
-            } else {
-                ink
-            },
-            move || {
-                s3.update(|s| s.switch_tab(DaypulseTab::MyShelf));
-                pump_animations(s3.clone());
-            },
-        ),
-        tap_pill(
-            "10k",
-            if state.active_tab == DaypulseTab::History {
-                pill_bg
-            } else {
-                card_muted
-            },
-            if state.active_tab == DaypulseTab::History {
-                pill_fg
-            } else {
-                ink
-            },
-            move || {
-                s4.update(|s| s.switch_tab(DaypulseTab::History));
-                pump_animations(s4.clone());
-            },
-        ),
-    ])
-    .with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Row,
-            gap: 8.0,
-            main_align: FlexAlign::SpaceBetween,
-            cross_align: FlexAlign::Center,
-        })),
-        background_color: Some(if ink.r < 128 {
-            Color::rgb(255, 255, 255)
+    let c1 = ctx.clone();
+    let c2 = ctx.clone();
+    let c3 = ctx.clone();
+    let c4 = ctx;
+
+    let dock_bg = if ink.r < 128 {
+        Color::rgb(255, 255, 255)
+    } else {
+        Color::rgb(28, 34, 46)
+    };
+    let dock_border = if ink.r < 128 {
+        Color::rgba(17, 17, 17, 28)
+    } else {
+        Color::rgba(255, 255, 255, 34)
+    };
+
+    let tab_colors = |tab: DaypulseTab| {
+        if state.active_tab == tab {
+            (pill_bg, pill_fg)
         } else {
-            Color::rgb(28, 34, 46)
-        }),
-        border: Some(ironside_core::style::Border {
-            width: 1.0,
-            color: if ink.r < 128 {
-                Color::rgba(17, 17, 17, 28)
-            } else {
-                Color::rgba(255, 255, 255, 34)
+            (card_muted, ink)
+        }
+    };
+    let (today_bg, today_fg) = tab_colors(DaypulseTab::Today);
+    let (shelf_bg, shelf_fg) = tab_colors(DaypulseTab::MyShelf);
+    let (hist_bg, hist_fg) = tab_colors(DaypulseTab::History);
+
+    row([
+        tap_pill_keyed(
+            "Today",
+            "daypulse/nav/today",
+            today_bg,
+            today_fg,
+            move || {
+                c1.dispatch_human("daypulse.switch_tab", json!({ "tab": "today" }));
+                c1.pump_animations();
             },
-            style: ironside_core::style::BorderStyle::Solid,
+        ),
+        tap_pill_keyed("+", "daypulse/nav/sheet", pill_bg, pill_fg, move || {
+            c2.dispatch_human("daypulse.toggle_sheet", json!({}));
+            c2.pump_animations();
         }),
-        corner_radius: Some(30.0),
-        padding: Some(Insets::new(8.0, 12.0, 8.0, 12.0)),
-        width_percent: Some(100.0),
-        flex_shrink: Some(0.0),
-        ..Style::empty()
-    })
+        tap_pill_keyed(
+            "My shelf",
+            "daypulse/nav/my_shelf",
+            shelf_bg,
+            shelf_fg,
+            move || {
+                c3.dispatch_human("daypulse.switch_tab", json!({ "tab": "my_shelf" }));
+                c3.pump_animations();
+            },
+        ),
+        tap_pill_keyed("10k", "daypulse/nav/history", hist_bg, hist_fg, move || {
+            c4.dispatch_human("daypulse.switch_tab", json!({ "tab": "history" }));
+            c4.pump_animations();
+        }),
+    ])
+    .gap(8.0)
+    .justify_between()
+    .items_center()
+    .bg(dock_bg)
+    .border(1.0, dock_border)
+    .rounded(30.0)
+    .px(12.0)
+    .py(8.0)
+    .w_full()
+    .shrink(0.0)
 }

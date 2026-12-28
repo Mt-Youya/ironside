@@ -5,6 +5,18 @@
 
 mod a11y;
 mod debug_overlay;
+mod input;
+mod native_controls;
+#[cfg(not(any(
+    target_arch = "wasm32",
+    target_os = "ios",
+    target_os = "android",
+    target_env = "ohos"
+)))]
+mod os_host;
+#[cfg(all(feature = "debug", not(target_arch = "wasm32")))]
+pub mod preview_ipc;
+mod textures;
 mod viewport;
 use viewport::sanitize_scale;
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
@@ -21,31 +33,37 @@ pub mod window_registry;
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 mod winit_host;
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc};
 
 use ironside_core::component::Component;
 use ironside_core::geometry::{Rect, Size};
 use ironside_core::scene::RenderScene;
-use ironside_core::types::{Error, WidgetId};
+use ironside_core::types::WidgetId;
 use ironside_engine::bitmap::{BitmapSyncState, BitmapTextureRegistry};
 use ironside_engine::layout::{LayoutTree, SceneBuilder};
 use ironside_engine::runtime::{
-    ChangeSubscription, Event, ExternalDropEvent, ExternalDropKind, ImeEvent, ImeEventKind, Key,
-    Modifiers as KeyModifiers, PointerButton, PointerEvent, PointerEventKind, PointerType, Runtime,
-    RuntimeDirtyFlags, ScrollDelta, UiProxy, UiTaskQueue, WheelEvent, WidgetChanges, ui_channel,
+    ArenaOutcome, ArenaRecognizerKind, ChangeSubscription, Runtime, RuntimeDirtyFlags, UiProxy,
+    UiTaskQueue, WidgetChanges, ui_channel,
 };
 use ironside_reactivity::{ReadSignal, Signal, split_signal};
-use ironside_render_gpu::{CosmicTextMeasurer, GpuRenderer};
+use ironside_render_gpu::CosmicTextMeasurer;
 
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 pub use extensions::{DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, WindowHostCommand};
 #[cfg(feature = "wasm-debug-host")]
 pub use ironside_platform::WebWindowController;
+pub use ironside_platform::WindowHandle;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub use ironside_platform::{
-    TaskbarProgressState, WindowControlError, WindowController, WindowHandle, WinitWindowController,
+    TaskbarProgressState, WindowControlError, WindowController, WinitWindowController,
 };
 #[cfg(feature = "desktop-winit")]
 pub use key_map::map_winit_key_event;
+#[cfg(all(feature = "debug", not(target_arch = "wasm32")))]
+pub use preview_ipc::{PreviewIpcBridge, PreviewPumpResult};
 #[cfg(all(
     feature = "wasm-debug-host",
     target_arch = "wasm32",
@@ -78,10 +96,21 @@ pub struct DesktopApp {
     viewport_size: Signal<Size<f32>>,
     scale_factor: f32,
     needs_redraw: bool,
+    scene_generation: u64,
+    layout_compute_count: u64,
+    compositor_only_redraw_count: u64,
+    last_gesture_outcome: Option<ArenaOutcome>,
     a11y: Option<DesktopA11yBridge>,
     bitmap_registry: BitmapTextureRegistry,
     bitmap_sync: BitmapSyncState,
     debug_overlay: DebugOverlayState,
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        target_os = "ios",
+        target_os = "android",
+        target_env = "ohos"
+    )))]
+    os_capabilities: std::sync::Arc<dyn ironside_core::os_capabilities::OsCapabilityHost>,
 }
 
 impl DesktopApp {
@@ -103,14 +132,18 @@ impl DesktopApp {
         });
 
         runtime.mount(root);
+        runtime.sync_declarative_transitions();
 
         let scale = sanitize_scale(scale_factor);
         let measurer = CosmicTextMeasurer::new();
         let mut layout = LayoutTree::new();
+        let mut initial_layout_count = 0u64;
         if let Some(tree) = runtime.widget_tree() {
             layout.sync_widget_tree(tree);
             layout.compute(logical_size, &measurer);
+            initial_layout_count = 1;
         }
+        let _ = runtime.take_motion_dirty_state();
         let _ = runtime.take_dirty_flags();
 
         let (ui_proxy, ui_queue) = ui_channel();
@@ -127,52 +160,22 @@ impl DesktopApp {
             viewport_size: Signal::new(logical_size),
             scale_factor: scale,
             needs_redraw: true,
+            scene_generation: 1,
+            layout_compute_count: initial_layout_count,
+            compositor_only_redraw_count: 0,
+            last_gesture_outcome: None,
             a11y: Some(DesktopA11yBridge::standalone()),
             bitmap_registry: BitmapTextureRegistry::new(),
             bitmap_sync: BitmapSyncState::new(),
             debug_overlay: DebugOverlayState::new(),
+            #[cfg(not(any(
+                target_arch = "wasm32",
+                target_os = "ios",
+                target_os = "android",
+                target_env = "ohos"
+            )))]
+            os_capabilities: os_host::default_desktop_os_capabilities(),
         }
-    }
-
-    pub fn bitmap_registry(&self) -> BitmapTextureRegistry {
-        self.bitmap_registry.clone()
-    }
-
-    pub fn set_bitmap_registry(&mut self, registry: BitmapTextureRegistry) {
-        self.bitmap_registry = registry;
-        self.bitmap_sync.mark_registry_switched();
-        self.needs_redraw = true;
-    }
-
-    pub fn has_pending_bitmap_sync(&self) -> bool {
-        self.bitmap_registry.has_pending_sync(&self.bitmap_sync)
-    }
-
-    /// Synchronizes pending bitmap texture uploads and removals into `renderer`.
-    pub fn sync_gpu_textures(
-        &mut self,
-        renderer: &mut GpuRenderer,
-        reupload_all: bool,
-    ) -> Result<usize, Error> {
-        let plan = self
-            .bitmap_registry
-            .plan_sync(&self.bitmap_sync, reupload_all);
-        let mut applied = 0;
-        for id in plan.removals {
-            renderer.remove_rgba_texture(id);
-            self.bitmap_sync.mark_removed(id);
-            applied += 1;
-        }
-        for (id, revision, bitmap) in plan.uploads {
-            renderer.upload_rgba_texture(id, bitmap.width(), bitmap.height(), bitmap.rgba())?;
-            self.bitmap_sync.mark_uploaded(id, revision);
-            applied += 1;
-        }
-        self.bitmap_sync.mark_synced(plan.target_revision);
-        if applied > 0 {
-            self.needs_redraw = true;
-        }
-        Ok(applied)
     }
 
     pub fn ui_proxy(&self) -> UiProxy {
@@ -188,8 +191,9 @@ impl DesktopApp {
                 self.layout.sync_widget_tree(tree);
                 self.layout
                     .compute(self.effective_layout_size(), &self.measurer);
+                self.layout_compute_count = self.layout_compute_count.saturating_add(1);
             }
-            self.needs_redraw = true;
+            self.mark_needs_redraw();
         }
         ran > 0 || changed
     }
@@ -203,139 +207,6 @@ impl DesktopApp {
     /// Flushes runtime changes triggered outside input handlers (e.g., background `AgentKernel`).
     pub fn flush_external_updates(&mut self) -> bool {
         self.flush_changes()
-    }
-
-    /// Dispatches a pointer click at physical pixel coordinates and returns whether a redraw is needed.
-    pub fn handle_physical_click(
-        &mut self,
-        physical_x: f64,
-        physical_y: f64,
-        button: PointerButton,
-    ) -> bool {
-        self.handle_physical_pointer(
-            PointerEventKind::Down,
-            physical_x,
-            physical_y,
-            button,
-            PointerType::Mouse,
-            KeyModifiers::default(),
-        )
-    }
-
-    /// Dispatches any full-lifecycle pointer event at physical pixel coordinates.
-    pub fn handle_physical_pointer(
-        &mut self,
-        kind: PointerEventKind,
-        physical_x: f64,
-        physical_y: f64,
-        button: PointerButton,
-        pointer_type: PointerType,
-        modifiers: KeyModifiers,
-    ) -> bool {
-        let logical = self.logical_content_point(physical_x, physical_y);
-        if kind == PointerEventKind::Down
-            && self
-                .runtime
-                .handle_overlay_pointer_down(&self.layout, logical)
-                .unwrap_or(false)
-        {
-            return self.flush_changes();
-        }
-        let prev_debug_hover = self
-            .debug_overlay
-            .is_enabled()
-            .then(|| self.runtime.hovered_widgets().last().copied());
-        let hit = (kind != PointerEventKind::Leave)
-            .then(|| self.runtime.hit_test_with_overlays(&self.layout, logical))
-            .flatten();
-        if kind == PointerEventKind::Down {
-            let focus_target = hit.and_then(|id| self.runtime.nearest_focusable(id));
-            let _ = self
-                .runtime
-                .set_focus_with_layout(&self.layout, focus_target);
-        }
-        let fallback_id = self
-            .runtime
-            .widget_tree()
-            .map_or(WidgetId::new(0), |t| t.root().id());
-        let mut ev = PointerEvent::down(hit.unwrap_or(fallback_id), (logical.x, logical.y), button);
-        ev.kind = if kind == PointerEventKind::Leave {
-            PointerEventKind::Move
-        } else {
-            kind
-        };
-        ev.pointer_type = pointer_type;
-        ev.click_count = u8::from(kind == PointerEventKind::Down);
-        ev.modifiers = modifiers;
-        let _ = self
-            .runtime
-            .dispatch_pointer_with_layout(&self.layout, hit, ev);
-        let dirty = self.flush_changes();
-        if prev_debug_hover.is_some_and(|p| self.runtime.hovered_widgets().last().copied() != p) {
-            self.needs_redraw = true;
-            return true;
-        }
-        dirty
-    }
-
-    pub fn handle_physical_wheel(
-        &mut self,
-        physical_x: f64,
-        physical_y: f64,
-        delta: ScrollDelta,
-        modifiers: KeyModifiers,
-    ) -> bool {
-        let logical = self.logical_content_point(physical_x, physical_y);
-        if let Some(hit_id) = self.runtime.hit_test_with_overlays(&self.layout, logical) {
-            let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
-                widget_id: hit_id,
-                delta,
-                position: (logical.x, logical.y),
-                modifiers,
-            }));
-            let _ = self.runtime.handle_wheel(&self.layout, hit_id, delta);
-        }
-        self.flush_changes()
-    }
-
-    pub fn handle_ime(&mut self, kind: ImeEventKind) -> bool {
-        if let Some(focused) = self.runtime.focused_widget() {
-            let _ = self.runtime.dispatch_event(Event::Ime(ImeEvent {
-                widget_id: focused,
-                kind,
-            }));
-        }
-        self.flush_changes()
-    }
-
-    pub fn handle_external_drop(
-        &mut self,
-        physical_x: f64,
-        physical_y: f64,
-        kind: ExternalDropKind,
-    ) -> bool {
-        let logical = self.logical_content_point(physical_x, physical_y);
-        let target_id = self
-            .runtime
-            .hit_test_with_overlays(&self.layout, logical)
-            .or_else(|| self.runtime.focused_widget())
-            .or_else(|| self.runtime.widget_tree().map(|t| t.root().id()));
-        if let Some(widget_id) = target_id {
-            let _ = self
-                .runtime
-                .dispatch_event(Event::ExternalDrop(ExternalDropEvent { widget_id, kind }));
-        }
-        self.flush_changes()
-    }
-
-    pub fn advance_time(&mut self, now: Duration) -> bool {
-        self.debug_overlay.record_frame_timestamp(now);
-        let _ = self.runtime.advance_time(now);
-        self.flush_changes()
-    }
-
-    pub fn next_deadline(&self) -> Option<Duration> {
-        self.runtime.next_deadline()
     }
 
     pub fn has_modal_overlay(&self) -> bool {
@@ -359,17 +230,6 @@ impl DesktopApp {
         );
     }
 
-    pub fn handle_keyboard(&mut self, key: Key, modifiers: KeyModifiers) -> bool {
-        if key == Key::F(12) && modifiers == KeyModifiers::default() {
-            self.toggle_debug_overlay();
-            return true;
-        }
-        let _ = self
-            .runtime
-            .dispatch_keyboard_with_layout(&self.layout, key, modifiers);
-        self.flush_changes()
-    }
-
     pub fn handle_resize(
         &mut self,
         physical_width: u32,
@@ -388,6 +248,7 @@ impl DesktopApp {
         }
         self.runtime.update();
         let changes = std::mem::take(&mut *self.pending_changes.borrow_mut());
+        let _ = self.runtime.take_motion_dirty_state();
         let _ = self.runtime.take_dirty_flags();
         if let Some(tree) = self.runtime.widget_tree() {
             if !changes.is_empty() {
@@ -396,22 +257,24 @@ impl DesktopApp {
             if self.logical_size.width > 0.0 && self.logical_size.height > 0.0 {
                 self.layout
                     .compute(self.effective_layout_size(), &self.measurer);
+                self.layout_compute_count = self.layout_compute_count.saturating_add(1);
             }
         }
-        self.needs_redraw = true;
+        self.mark_needs_redraw();
         true
     }
 
     pub fn request_redraw(&mut self) {
-        self.needs_redraw = true;
+        self.mark_needs_redraw();
     }
 
-    /// Builds a `RenderScene` and clears the redraw flag, or `None` when clean.
-    pub fn take_scene_if_needed(&mut self) -> Option<RenderScene> {
-        if !self.needs_redraw {
-            return None;
-        }
-        self.needs_redraw = false;
+    pub(super) fn mark_needs_redraw(&mut self) {
+        self.needs_redraw = true;
+        self.scene_generation = self.scene_generation.wrapping_add(1);
+    }
+
+    /// Builds the current `RenderScene` without consuming the dirty redraw flag.
+    pub fn build_scene(&self) -> Option<RenderScene> {
         let mut scene = SceneBuilder::build_for_runtime_with_measurer(
             &self.runtime,
             &self.layout,
@@ -423,8 +286,50 @@ impl DesktopApp {
         Some(scene)
     }
 
+    /// Builds a `RenderScene` and clears the redraw flag, or `None` when clean.
+    pub fn take_scene_if_needed(&mut self) -> Option<RenderScene> {
+        if !self.needs_redraw {
+            return None;
+        }
+        self.needs_redraw = false;
+        self.build_scene()
+    }
+
     pub fn needs_redraw(&self) -> bool {
         self.needs_redraw
+    }
+
+    pub fn scene_generation(&self) -> u64 {
+        self.scene_generation
+    }
+
+    /// Returns how many times Taffy full layout recomputation ran on this app.
+    pub fn layout_compute_count(&self) -> u64 {
+        self.layout_compute_count
+    }
+
+    /// Returns how many frames skipped Taffy relayout because only compositor-layer motion tracks
+    /// (`opacity`, `transform`, `background_color`, etc.) were dirty.
+    pub fn compositor_only_redraw_count(&self) -> u64 {
+        self.compositor_only_redraw_count
+    }
+
+    /// Returns the most recent `GestureArena` winning recognizer `(participant_id, kind)`, if any.
+    pub fn last_gesture_winner(&self) -> Option<(u64, ArenaRecognizerKind)> {
+        match self.last_gesture_outcome {
+            Some(ArenaOutcome::Winner { id, kind, .. }) => Some((id, kind)),
+            _ => None,
+        }
+    }
+
+    /// Returns the most recent resolved [`ArenaOutcome`] recorded by the host touch pipeline.
+    pub fn last_gesture_outcome(&self) -> Option<&ArenaOutcome> {
+        self.last_gesture_outcome.as_ref()
+    }
+
+    /// Records the latest resolved [`ArenaOutcome`] from the touch gesture arena.
+    pub fn record_gesture_outcome(&mut self, outcome: ArenaOutcome) {
+        self.last_gesture_outcome = Some(outcome);
     }
 
     pub fn logical_size(&self) -> Size<f32> {
@@ -432,7 +337,7 @@ impl DesktopApp {
     }
 
     pub fn viewport_size_signal(&self) -> ReadSignal<Size<f32>> {
-        split_signal(self.viewport_size.clone()).0
+        split_signal(self.viewport_size).0
     }
 
     pub fn scale_factor(&self) -> f32 {
@@ -467,11 +372,12 @@ impl DesktopApp {
         if self.runtime.dirty_flags().intersects(transition_trigger) {
             self.runtime.sync_declarative_transitions();
         }
+        // Take motion dirty classification BEFORE `take_dirty_flags()`, which clears motion state.
+        let motion_dirty = self.runtime.take_motion_dirty_state();
         let dirty = self.runtime.take_dirty_flags();
         let has_changes = !changes.is_empty();
-        if (has_changes || dirty.needs_layout())
-            && let Some(tree) = self.runtime.widget_tree()
-        {
+        let needs_layout = has_changes || dirty.needs_layout() || motion_dirty.layout_dirty;
+        if needs_layout && let Some(tree) = self.runtime.widget_tree() {
             if has_changes {
                 self.layout.sync_changes(tree, &changes);
             } else {
@@ -479,9 +385,14 @@ impl DesktopApp {
             }
             self.layout
                 .compute(self.effective_layout_size(), &self.measurer);
+            self.layout_compute_count = self.layout_compute_count.saturating_add(1);
+        } else if motion_dirty.is_compositor_only() {
+            self.compositor_only_redraw_count = self.compositor_only_redraw_count.saturating_add(1);
         }
-        let redraw = has_changes || !dirty.is_empty();
-        self.needs_redraw |= redraw;
+        let redraw = needs_layout || !dirty.is_empty() || motion_dirty.any();
+        if redraw {
+            self.mark_needs_redraw();
+        }
         redraw
     }
 }

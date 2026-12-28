@@ -265,7 +265,7 @@ mod dev_impl {
 
             entry.builder_fn = Box::new(new_fn);
             let next_gen = entry.generation.get().saturating_add(1);
-            let gen_signal = entry.generation.clone();
+            let gen_signal = entry.generation;
             drop(slots);
             // Notify subscribed components after releasing the RefCell borrow.
             gen_signal.set(next_gen);
@@ -295,7 +295,7 @@ mod dev_impl {
                         slot: slot.to_string(),
                     });
                 };
-                (func, entry.generation.clone())
+                (func, entry.generation)
             };
             // Subscribes the active component rebuild observer to future hot-patch swaps.
             let _generation = gen_signal.get();

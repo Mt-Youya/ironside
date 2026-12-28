@@ -61,7 +61,7 @@ impl Component for HybridIslandDemo {
             WidgetNode::text(format!("GPU 预览: {}", self.text.get())),
             island,
             WidgetNode::component(ClearGpuButton {
-                text: self.text.clone(),
+                text: self.text,
                 clicks: Rc::clone(&self.clicks),
             }),
         ])
@@ -81,7 +81,7 @@ struct ClearGpuButton {
 impl Component for ClearGpuButton {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
-        let (text, clicks) = (self.text.clone(), Rc::clone(&self.clicks));
+        let (text, clicks) = (self.text, Rc::clone(&self.clicks));
         ctx.on_event(move |event| {
             if matches!(event, Event::Pointer(_)) {
                 clicks.set(clicks.get() + 1);
@@ -112,8 +112,8 @@ impl Harness {
         let (hits, clicks) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         let mut app = DesktopApp::new(
             HybridIslandDemo {
-                text: text.clone(),
-                show_input: show_input.clone(),
+                text,
+                show_input,
                 hits: Rc::clone(&hits),
                 clicks: Rc::clone(&clicks),
             },

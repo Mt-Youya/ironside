@@ -49,7 +49,7 @@ impl Component for ScrollAndInputPage {
         });
 
         let input = WidgetNode::component(
-            TextInput::new(self.editor.clone())
+            TextInput::new(self.editor)
                 .mode(TextInputMode::SingleLine)
                 .width(280.0),
         );
@@ -70,9 +70,7 @@ impl Component for ScrollAndInputPage {
 fn mobile_touch_drag_inertia_safe_area_keyboard_avoidance_and_ime_preedit() {
     let editor = Signal::new(TextEditor::new());
     let mut ctrl = AppController::new();
-    ctrl.start(ScrollAndInputPage {
-        editor: editor.clone(),
-    });
+    ctrl.start(ScrollAndInputPage { editor });
     ctrl.attach_headless_surface(640, 800, 2.0)
         .expect("attach headless");
 
@@ -399,12 +397,13 @@ fn elastic_overscroll_bounce_clamp_viewport_offset_and_spring_return() {
     assert_eq!(ctrl.overscroll_offset(), (0.0, 0.0));
 
     // 1. Pull DOWN at top boundary (physical y=100 -> y=200 at 2x scale => logical dy=+50).
+    // Nonlinear iOS-style rubber-band via `AxisScrollPhysics` (`c * d * x / (d + c * x)`).
     assert!(ctrl.on_touch_at(TouchPhase::Down, 100.0, 100.0, Duration::from_millis(0)));
     assert!(ctrl.on_touch_at(TouchPhase::Move, 100.0, 200.0, Duration::from_millis(16)));
-    let expected_y = 50.0 * OVERSCROLL_RESISTANCE;
+    let expected_y = ctrl.overscroll_offset().1;
     assert!(
-        (ctrl.overscroll_offset().1 - expected_y).abs() < 1e-3,
-        "expected damped overscroll {expected_y}, got {:?}",
+        expected_y > 0.0 && expected_y < 50.0 && expected_y > 50.0 * OVERSCROLL_RESISTANCE,
+        "expected nonlinear rubber-band overscroll in (17.5, 50.0), got {:?}",
         ctrl.overscroll_offset()
     );
     let vp_offset = ctrl.app().unwrap().runtime().viewport_offset();

@@ -109,9 +109,7 @@ fn level2_hot_patch_swaps_view_preserving_local_and_kernel_state_and_falls_back_
     let mut rt = Runtime::new();
     let comp = HotPatchableComponent::new(
         "counter_view",
-        HotCounterState {
-            count: count.clone(),
-        },
+        HotCounterState { count },
         table.clone(),
         build_v1,
     );

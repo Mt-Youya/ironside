@@ -15,7 +15,7 @@ use super::DesktopApp;
 impl DesktopApp {
     pub fn toggle_debug_overlay(&mut self) -> bool {
         let enabled = self.debug_overlay.toggle();
-        self.needs_redraw = true;
+        self.mark_needs_redraw();
         enabled
     }
 

@@ -32,7 +32,7 @@ fn desktop_app_tab_skips_disabled_controls_and_scrolls_focus_into_view() {
 fn terminal_app_code_editor_consumes_tab_for_indentation() {
     let code = Signal::new(TextEditor::with_text("let a = 1;"));
     let mut app = TerminalApp::new(
-        CodeEditor::new(code.clone()).tab_size(2),
+        CodeEditor::new(code).tab_size(2),
         40,
         10,
         TerminalColorMode::TrueColor,

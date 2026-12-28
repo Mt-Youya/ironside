@@ -1,22 +1,23 @@
-//! Mobile screen orientation, haptic feedback hooks, and scroll/overscroll bounce physics.
+//! Mobile screen orientation, haptic feedback hooks, and non-linear [`AxisScrollPhysics`]
+//! scroll/overscroll bounce state (ADR-0032).
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use ironside_engine::runtime::{AxisScrollPhysics, ScrollAxisLock, ScrollPhysicsProfile};
+
 use super::super::AppController;
 
-pub(super) const INERTIA_FRICTION_PER_SEC: f32 = 5.0;
-pub(super) const INERTIA_MIN_VELOCITY_PX_PER_SEC: f32 = 25.0;
-pub(super) const INERTIA_FRAME_INTERVAL: Duration = Duration::from_millis(8);
-
 /// Maximum rubber-band overscroll displacement in logical pixels.
-pub const OVERSCROLL_MAX_LOGICAL_PX: f32 = 96.0;
-/// Rubber-band resistance factor applied when dragging or flinging past a scroll boundary.
+pub const OVERSCROLL_MAX_LOGICAL_PX: f32 = ScrollPhysicsProfile::ios().max_overscroll_pt;
+/// Legacy baseline resistance constant kept for public API compatibility; live overscroll uses
+/// non-linear [`ScrollPhysicsProfile::rubber_band`] via [`AxisScrollPhysics`].
 pub const OVERSCROLL_RESISTANCE: f32 = 0.35;
 /// Exponential spring-return decay rate (per second) once touch releases.
-pub const OVERSCROLL_SPRING_DECAY_PER_SEC: f32 = 10.0;
+pub const OVERSCROLL_SPRING_DECAY_PER_SEC: f32 =
+    ScrollPhysicsProfile::ios().spring_return_decay_per_sec;
 /// Overscroll magnitude threshold (logical pixels) below which spring return snaps to zero.
-pub const OVERSCROLL_SETTLE_THRESHOLD_PX: f32 = 0.5;
+pub const OVERSCROLL_SETTLE_THRESHOLD_PX: f32 = ScrollPhysicsProfile::ios().settle_threshold_pt;
 
 /// Logical screen orientation derived from viewport `(width, height)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,76 +93,128 @@ impl HapticFeedbackKind {
 /// Host callback invoked when the UI requests platform haptic feedback.
 pub type HapticCallback = Arc<dyn Fn(HapticFeedbackKind) + Send + Sync>;
 
-#[derive(Default)]
 pub(super) struct ScrollPhysicsState {
-    pub(super) velocity_px_per_sec: (f32, f32),
+    profile: ScrollPhysicsProfile,
+    axis_lock: ScrollAxisLock,
+    axis: AxisScrollPhysics,
+    raw_overscroll_shadow: (f32, f32),
     pub(super) inertia_anchor_pos: (f64, f64),
-    pub(super) overscroll_offset: (f32, f32),
+    last_step_ms: u64,
+}
+
+impl Default for ScrollPhysicsState {
+    fn default() -> Self {
+        let profile = ScrollPhysicsProfile::ios();
+        let axis_lock = ScrollAxisLock::Both;
+        Self {
+            profile,
+            axis_lock,
+            axis: AxisScrollPhysics::new(profile, axis_lock),
+            raw_overscroll_shadow: (0.0, 0.0),
+            inertia_anchor_pos: (0.0, 0.0),
+            last_step_ms: 0,
+        }
+    }
 }
 
 impl ScrollPhysicsState {
+    pub(super) fn set_viewport_dimensions(&mut self, width: f32, height: f32) {
+        self.axis.set_viewport_dimensions(width, height);
+    }
+
+    pub(super) fn set_axis_lock(&mut self, axis_lock: ScrollAxisLock) {
+        self.axis_lock = axis_lock;
+        self.raw_overscroll_shadow = axis_lock.filter_delta(self.raw_overscroll_shadow);
+        self.axis.set_axis_lock(axis_lock);
+    }
+
+    pub(super) fn overscroll_offset(&self) -> (f32, f32) {
+        self.axis.overscroll_offset()
+    }
+
     pub(super) fn has_active_inertia(&self) -> bool {
-        self.velocity_px_per_sec.0.hypot(self.velocity_px_per_sec.1)
-            >= INERTIA_MIN_VELOCITY_PX_PER_SEC
+        let v = self.axis.velocity();
+        v.0.hypot(v.1) >= self.profile.min_velocity_pt_per_sec
     }
 
     pub(super) fn has_active_overscroll(&self) -> bool {
-        self.overscroll_offset.0.hypot(self.overscroll_offset.1) >= OVERSCROLL_SETTLE_THRESHOLD_PX
+        let o = self.axis.overscroll_offset();
+        o.0.hypot(o.1) >= self.profile.settle_threshold_pt
+    }
+
+    pub(super) fn next_deadline(&self, now: Duration, touch_held: bool) -> Option<Duration> {
+        let now_ms = now.as_millis() as u64;
+        if touch_held {
+            self.has_active_inertia().then(|| {
+                Duration::from_millis(now_ms.saturating_add(self.profile.frame_interval_ms))
+            })
+        } else {
+            self.axis
+                .next_deadline_ms(now_ms)
+                .map(Duration::from_millis)
+        }
+    }
+
+    pub(super) fn start_fling(&mut self, velocity: (f32, f32), now_ms: u64) {
+        self.axis.fling(velocity, now_ms);
+        self.last_step_ms = now_ms;
+    }
+
+    pub(super) fn stop_velocity(&mut self, now_ms: u64) {
+        self.axis.fling((0.0, 0.0), now_ms);
+        self.last_step_ms = now_ms;
     }
 
     pub(super) fn accumulate_overscroll(&mut self, dx: f32, dy: f32) -> bool {
-        let prev = self.overscroll_offset;
-        let next_x = (prev.0 + sanitize_finite(dx) * OVERSCROLL_RESISTANCE)
-            .clamp(-OVERSCROLL_MAX_LOGICAL_PX, OVERSCROLL_MAX_LOGICAL_PX);
-        let next_y = (prev.1 + sanitize_finite(dy) * OVERSCROLL_RESISTANCE)
-            .clamp(-OVERSCROLL_MAX_LOGICAL_PX, OVERSCROLL_MAX_LOGICAL_PX);
-        self.overscroll_offset = (next_x, next_y);
-        self.overscroll_offset != prev
+        let prev = self.axis.overscroll_offset();
+        let filtered = self
+            .axis_lock
+            .filter_delta((sanitize_finite(dx), sanitize_finite(dy)));
+        self.raw_overscroll_shadow.0 += filtered.0;
+        self.raw_overscroll_shadow.1 += filtered.1;
+        let next = self.axis.drag_overscroll((dx, dy));
+        next != prev
     }
 
     pub(super) fn retract_overscroll(&mut self, dx: f32, dy: f32) -> (f32, f32, bool) {
-        let prev = self.overscroll_offset;
-        let rem_x =
-            consume_overscroll_retraction(&mut self.overscroll_offset.0, sanitize_finite(dx));
-        let rem_y =
-            consume_overscroll_retraction(&mut self.overscroll_offset.1, sanitize_finite(dy));
-        (rem_x, rem_y, self.overscroll_offset != prev)
-    }
-
-    pub(super) fn step_inertia(&mut self, dt: f32) -> Option<(f32, f32)> {
-        if dt <= 0.0 || !self.has_active_inertia() {
-            return None;
-        }
-        let (vx, vy) = self.velocity_px_per_sec;
-        let decay = (-INERTIA_FRICTION_PER_SEC * dt).exp();
-        let step_x = vx * (1.0 + decay) * 0.5 * dt;
-        let step_y = vy * (1.0 + decay) * 0.5 * dt;
-        self.velocity_px_per_sec = (vx * decay, vy * decay);
-        if !self.has_active_inertia() {
-            self.velocity_px_per_sec = (0.0, 0.0);
-        }
-        Some((step_x, step_y))
-    }
-
-    pub(super) fn step_overscroll_spring(&mut self, dt: f32) -> bool {
-        if dt <= 0.0 || (self.overscroll_offset.0 == 0.0 && self.overscroll_offset.1 == 0.0) {
-            return false;
-        }
-        let decay = (-OVERSCROLL_SPRING_DECAY_PER_SEC * dt).exp();
-        let next_x = self.overscroll_offset.0 * decay;
-        let next_y = self.overscroll_offset.1 * decay;
-        if next_x.hypot(next_y) < OVERSCROLL_SETTLE_THRESHOLD_PX {
-            self.overscroll_offset = (0.0, 0.0);
+        let dx = sanitize_finite(dx);
+        let dy = sanitize_finite(dy);
+        let (applied_x, rem_x) = retract_axis(self.raw_overscroll_shadow.0, dx);
+        let (applied_y, rem_y) = retract_axis(self.raw_overscroll_shadow.1, dy);
+        let changed = if applied_x != 0.0 || applied_y != 0.0 {
+            self.accumulate_overscroll(applied_x, applied_y)
         } else {
-            self.overscroll_offset = (next_x, next_y);
+            false
+        };
+        if self.axis.overscroll_offset() == (0.0, 0.0) {
+            self.raw_overscroll_shadow = (0.0, 0.0);
         }
-        true
+        (rem_x, rem_y, changed)
+    }
+
+    /// Advances [`AxisScrollPhysics`] inertia and spring return to `now_ms`.
+    /// Returns `(inertial_scroll_delta, overscroll_changed)`.
+    pub(super) fn step(&mut self, now_ms: u64) -> ((f32, f32), bool) {
+        let prev_ov = self.axis.overscroll_offset();
+        let dt_ms = now_ms.saturating_sub(self.last_step_ms) as f32;
+        self.last_step_ms = now_ms;
+        let delta = self.axis.step(now_ms);
+        let next_ov = self.axis.overscroll_offset();
+        if next_ov == (0.0, 0.0) {
+            self.raw_overscroll_shadow = (0.0, 0.0);
+        } else if dt_ms > 0.0 {
+            let spring_decay = (-self.profile.spring_return_decay_per_sec * (dt_ms / 1000.0)).exp();
+            self.raw_overscroll_shadow.0 *= spring_decay;
+            self.raw_overscroll_shadow.1 *= spring_decay;
+        }
+        (delta, next_ov != prev_ov)
     }
 
     pub(super) fn settle_small_overscroll(&mut self) -> bool {
-        let (ox, oy) = self.overscroll_offset;
+        let (ox, oy) = self.axis.overscroll_offset();
         if (ox != 0.0 || oy != 0.0) && !self.has_active_overscroll() {
-            self.overscroll_offset = (0.0, 0.0);
+            self.axis.reset();
+            self.raw_overscroll_shadow = (0.0, 0.0);
             true
         } else {
             false
@@ -169,8 +222,10 @@ impl ScrollPhysicsState {
     }
 
     pub(super) fn reset(&mut self) {
-        self.velocity_px_per_sec = (0.0, 0.0);
-        self.overscroll_offset = (0.0, 0.0);
+        self.axis.reset();
+        self.raw_overscroll_shadow = (0.0, 0.0);
+        self.axis_lock = ScrollAxisLock::Both;
+        self.axis.set_axis_lock(ScrollAxisLock::Both);
     }
 }
 
@@ -233,24 +288,21 @@ impl AppController {
         }
     }
 
-    /// Returns the current elastic overscroll bounce offset in logical pixels `(x, y)`.
+    /// Returns the current non-linear elastic overscroll bounce offset in logical pixels `(x, y)`.
     pub fn overscroll_offset(&self) -> (f32, f32) {
-        self.mobile.physics.overscroll_offset
+        self.mobile.physics.overscroll_offset()
     }
 }
 
-fn consume_overscroll_retraction(offset: &mut f32, delta: f32) -> f32 {
-    if (*offset > 0.0 && delta < 0.0) || (*offset < 0.0 && delta > 0.0) {
-        let damped = delta * OVERSCROLL_RESISTANCE;
-        if damped.abs() <= offset.abs() {
-            *offset += damped;
-            return 0.0;
+fn retract_axis(raw_shadow: f32, delta: f32) -> (f32, f32) {
+    if (raw_shadow > 0.0 && delta < 0.0) || (raw_shadow < 0.0 && delta > 0.0) {
+        if delta.abs() <= raw_shadow.abs() {
+            (delta, 0.0)
+        } else {
+            (-raw_shadow, delta + raw_shadow)
         }
-        let consumed_delta = -(*offset) / OVERSCROLL_RESISTANCE;
-        *offset = 0.0;
-        delta - consumed_delta
     } else {
-        delta
+        (0.0, delta)
     }
 }
 

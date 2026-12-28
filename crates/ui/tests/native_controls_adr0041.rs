@@ -53,30 +53,30 @@ struct AllSixForm {
 
 impl Component for AllSixForm {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let sub_sig = self.submitted.clone();
-        let mut email = TextInput::new(self.email.clone())
+        let sub_sig = self.submitted;
+        let mut email = TextInput::new(self.email)
             .placeholder("Email")
             .keyboard_kind(KeyboardKind::Email)
             .return_key(ReturnKeyKind::Send)
             .on_submit(move |v| sub_sig.set(v.to_string()));
-        let mut password = TextInput::new(self.password.clone())
+        let mut password = TextInput::new(self.password)
             .mode(TextInputMode::Password)
             .placeholder("Secret");
-        let mut amount = NumberInput::new(self.amount.clone(), 5.0, 240.0)
+        let mut amount = NumberInput::new(self.amount, 5.0, 240.0)
             .step(5.0)
             .precision(1);
-        let mut notes = TextInput::new(self.notes.clone())
+        let mut notes = TextInput::new(self.notes)
             .mode(TextInputMode::MultiLine)
             .placeholder("Notes");
-        let mut date = DatePicker::new(self.date.clone());
+        let mut date = DatePicker::new(self.date);
         let mut select = Select::new(
             vec![
                 SelectOption::new("reading", "Reading"),
                 SelectOption::new("music", "Music"),
             ],
-            self.category.clone(),
+            self.category,
         );
-        let mut switch = Switch::new("Remind", self.remind.clone());
+        let mut switch = Switch::new("Remind", self.remind);
         if self.use_native {
             email = email.native();
             password = password.native();
@@ -158,14 +158,14 @@ fn six_controls_opt_in_native_vs_gpu_and_bidirectional_event_roundtrip() {
     let gpu_ctrl = mount_headless(
         AllSixForm {
             use_native: false,
-            email: email.clone(),
-            submitted: submitted.clone(),
-            password: password.clone(),
-            amount: amount.clone(),
-            notes: notes.clone(),
-            date: date.clone(),
-            category: category.clone(),
-            remind: remind.clone(),
+            email,
+            submitted,
+            password,
+            amount,
+            notes,
+            date,
+            category,
+            remind,
         },
         400,
         600,
@@ -192,14 +192,14 @@ fn six_controls_opt_in_native_vs_gpu_and_bidirectional_event_roundtrip() {
     let mut native_ctrl = mount_headless(
         AllSixForm {
             use_native: true,
-            email: email.clone(),
-            submitted: submitted.clone(),
+            email,
+            submitted,
             password,
-            amount: amount.clone(),
-            notes: notes.clone(),
-            date: date.clone(),
-            category: category.clone(),
-            remind: remind.clone(),
+            amount,
+            notes,
+            date,
+            category,
+            remind,
         },
         400,
         600,
@@ -286,14 +286,14 @@ fn sync_revision_echo_suppression_and_external_agent_update_with_real_widgets() 
     let mut ctrl = mount_headless(
         AllSixForm {
             use_native: true,
-            email: email.clone(),
+            email,
             submitted: Signal::new(String::new()),
             password: make_editor("pw"),
-            amount: amount.clone(),
+            amount,
             notes: make_editor("notes"),
             date: Signal::new(SimpleDate::new(2026, 12, 25)),
             category: Signal::new("reading".to_string()),
-            remind: remind.clone(),
+            remind,
         },
         400,
         600,
@@ -352,13 +352,13 @@ struct NativeOverlayPage {
 impl Component for NativeOverlayPage {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let mut children = vec![
-            WidgetNode::component(TextInput::new(self.text.clone()).width(220.0).native()),
+            WidgetNode::component(TextInput::new(self.text).width(220.0).native()),
             WidgetNode::container(Vec::new()).with_style(Style {
                 height: Some(120.0),
                 flex_shrink: Some(0.0),
                 ..Style::empty()
             }),
-            WidgetNode::component(Switch::new("Toggle", self.enabled.clone()).native()),
+            WidgetNode::component(Switch::new("Toggle", self.enabled).native()),
         ];
         if self.show_modal.get() {
             children.push(WidgetNode::overlay(
@@ -396,9 +396,9 @@ fn overlay_occlusion_hides_and_restores_native_controls_for_modal_and_non_modal(
     let text = make_editor("preserve me");
     let mut ctrl = mount_headless(
         NativeOverlayPage {
-            show_modal: show_modal.clone(),
-            show_popover: show_popover.clone(),
-            text: text.clone(),
+            show_modal,
+            show_popover,
+            text,
             enabled: Signal::new(true),
         },
         400,

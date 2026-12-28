@@ -23,6 +23,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::event_loop::EventLoopProxy;
 use winit::window::{Window, WindowId};
 
+use super::render_backend::WindowRenderer;
 use super::{BoxedRoot, build_window_attributes, map_winit_theme};
 #[cfg(feature = "a11y-accesskit")]
 use crate::desktop_host::extensions::DesktopWakeEvent;
@@ -218,12 +219,13 @@ impl WindowTable {
 pub(super) struct HostWindow {
     pub(super) handle: WindowHandle,
     pub(super) is_primary: bool,
-    // Declared before `window` so native child views tear down before the parent window drops.
+    // Declared before `window` so native child views and the render thread tear down before
+    // the parent OS window drops.
     pub(super) native_islands: Option<NativeIslandManager<DesktopNativeViewHost>>,
+    pub(super) renderer: WindowRenderer,
     wake_ui_tasks: Arc<dyn Fn() + Send + Sync>,
     pub(super) window: Arc<Window>,
     pub(super) controller: WinitWindowController,
-    pub(super) renderer: GpuRenderer,
     pub(super) app: DesktopApp,
     pub(super) cursor_pos: (f64, f64),
     #[cfg(feature = "a11y-accesskit")]
@@ -254,7 +256,7 @@ impl HostWindow {
             (phys.height as f32) / sanitize_scale(scale),
         );
 
-        let renderer = GpuRenderer::new_with_surface(Arc::clone(&window), logical, scale)?;
+        let gpu_renderer = GpuRenderer::new_with_surface(Arc::clone(&window), logical, scale)?;
 
         let mut app = match params.sync {
             Some(sync) => {
@@ -262,9 +264,15 @@ impl HostWindow {
             }
             None => DesktopApp::new(BoxedRoot(params.root), logical, scale),
         };
+        let has_shared_bitmaps = params.shared_bitmaps.is_some();
         if let Some(registry) = params.shared_bitmaps {
             app.set_bitmap_registry(registry);
         }
+        let require_direct_textures = has_shared_bitmaps
+            || app.has_pending_bitmap_sync()
+            || !app.bitmap_registry().is_empty();
+        let renderer =
+            WindowRenderer::try_new_prefer_threaded(gpu_renderer, require_direct_textures)?;
         let wake_proxy = params.proxy.clone();
         let wake_ui_tasks: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let _ = wake_proxy.wake_ui_tasks();
@@ -368,6 +376,21 @@ impl HostWindow {
         }
     }
 
+    /// Automatically synchronizes unified `.native()` controls when the mounted tree contains
+    /// any `.native()` widget (or once `native_islands` is attached), and routes inbound OS
+    /// control events back into [`DesktopApp`].
+    pub(super) fn sync_native_controls_auto(&mut self) -> bool {
+        let has_controls = !self.app.collect_native_controls().is_empty();
+        if !has_controls && self.native_islands.is_none() {
+            return false;
+        }
+        let _ = self.attach_native_islands();
+        let Some(manager) = self.native_islands.as_mut() else {
+            return false;
+        };
+        !self.app.sync_native_controls(manager).is_empty()
+    }
+
     pub(super) fn flush_and_request_redraw(&mut self) -> bool {
         let changed = self.app.flush_external_updates() || self.app.has_pending_bitmap_sync();
         if changed {
@@ -385,22 +408,7 @@ impl HostWindow {
     }
 
     pub(super) fn render_if_needed(&mut self) {
-        if self.renderer.surface_lifecycle().needs_full_redraw() {
-            self.app.request_redraw();
-        }
-        let cache_empty =
-            self.renderer.texture_cache_stats().0 == 0 && !self.app.bitmap_registry().is_empty();
-        if self
-            .app
-            .sync_gpu_textures(&mut self.renderer, cache_empty)
-            .is_err()
-        {
-            // Keep dirty so transient upload errors retry on the next redraw.
-            self.app.request_redraw();
-        }
-        if let Some(scene) = self.app.take_scene_if_needed() {
-            let _ = self.renderer.render_to_surface(&scene);
-        }
+        self.renderer.render_if_needed(&mut self.app);
         self.sync_a11y_if_active();
     }
 }

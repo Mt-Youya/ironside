@@ -1,4 +1,10 @@
 //! Headless `AgentKernel` implementation for the Daypulse flagship app (Ticket 06).
+//!
+//! Shares a single `Arc<RwLock<DaypulseState>>` with [`super::DaypulseApp`] so human UI actions
+//! and AI Agent / MCP `2026-07-28` actions execute on the exact same live state and monotonic
+//! [`ironside_core::agent::Revision`] timeline.
+
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use ironside_core::agent::{
     ActionDescriptor, ActionError, ActionRequest, ActionRisk, ActorKind, ActorSelector,
@@ -9,8 +15,10 @@ use ironside_core::semantic::{
     SemanticTreeBuilder, SemanticTreeError,
 };
 use ironside_kernel::{KernelApp, KernelAppMetadata, KernelConfig};
+use ironside_widget::controls::VirtualScrollAction;
 use serde_json::{Value, json};
 
+use super::archive::HISTORY_VIEWPORT_HEIGHT;
 use super::model::{DaypulseState, DaypulseTab, HobbyCategory};
 
 const SCHEMA_DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
@@ -39,7 +47,7 @@ fn draft(key: &str, role: SemanticRole) -> Result<SemanticNodeDraft, SemanticTre
 
 /// Default governance policy for Daypulse:
 /// - Humans/system actors allowed by default.
-/// - Agents may read & log sessions (`ActionRisk::Write`).
+/// - Agents may read & invoke write actions (`daypulse.*`, `ActionRisk::Write`).
 /// - Exporting the full archive (`daypulse.export_archive`) is `Destructive` and requires approval.
 pub fn daypulse_default_kernel_config() -> KernelConfig {
     let agent = ActorSelector::Kind {
@@ -61,8 +69,7 @@ pub fn daypulse_default_kernel_config() -> KernelConfig {
 
 /// Headless deterministic `KernelApp` shared by desktop, iOS, Terminal TUI, and MCP `2026-07-28`.
 pub struct DaypulseKernelApp {
-    state: DaypulseState,
-    clock_ms: u64,
+    state: Arc<RwLock<DaypulseState>>,
 }
 
 impl Default for DaypulseKernelApp {
@@ -73,14 +80,19 @@ impl Default for DaypulseKernelApp {
 
 impl DaypulseKernelApp {
     pub fn with_sample_data() -> Self {
-        Self {
-            state: DaypulseState::with_sample_data(),
-            clock_ms: 0,
-        }
+        Self::with_shared_state(Arc::new(RwLock::new(DaypulseState::with_sample_data())))
     }
 
-    pub fn state(&self) -> &DaypulseState {
-        &self.state
+    pub fn with_shared_state(state: Arc<RwLock<DaypulseState>>) -> Self {
+        Self { state }
+    }
+
+    pub fn shared_state(&self) -> Arc<RwLock<DaypulseState>> {
+        Arc::clone(&self.state)
+    }
+
+    pub fn state(&self) -> RwLockReadGuard<'_, DaypulseState> {
+        self.state.read().expect("daypulse state rwlock poisoned")
     }
 }
 
@@ -121,7 +133,10 @@ impl KernelApp for DaypulseKernelApp {
                 "Select active Coverflow shelf card index (0..=4)",
                 ActionRisk::Write,
                 object_schema(
-                    json!({ "index": { "type": "integer", "minimum": 0, "maximum": 4 } }),
+                    json!({
+                        "index": { "type": "integer", "minimum": 0, "maximum": 4 },
+                        "release_velocity": { "type": "number" }
+                    }),
                     &["index"],
                 ),
             ),
@@ -141,6 +156,27 @@ impl KernelApp for DaypulseKernelApp {
                 ),
             ),
             ActionDescriptor::new(
+                "daypulse.set_draft",
+                "Update Draft",
+                "Update in-progress New Session composer draft fields",
+                ActionRisk::Write,
+                object_schema(
+                    json!({
+                        "category": { "type": "string" },
+                        "title": { "type": "string" },
+                        "duration_min": { "type": "integer", "minimum": 5, "maximum": 480 }
+                    }),
+                    &[],
+                ),
+            ),
+            ActionDescriptor::new(
+                "daypulse.toggle_sheet",
+                "Toggle Log Sheet",
+                "Open, close, or toggle the New Session bottom sheet",
+                ActionRisk::Write,
+                object_schema(json!({ "open": { "type": "boolean" } }), &[]),
+            ),
+            ActionDescriptor::new(
                 "daypulse.search_history",
                 "Search History",
                 "Filter the 10,000+ virtualized activity archive",
@@ -150,11 +186,15 @@ impl KernelApp for DaypulseKernelApp {
             ActionDescriptor::new(
                 "daypulse.scroll_history",
                 "Scroll History",
-                "Scroll windowed virtual history archive to an item index",
+                "Scroll windowed virtual history archive by item index, pixel offset, or wheel delta",
                 ActionRisk::Write,
                 object_schema(
-                    json!({ "index": { "type": "integer", "minimum": 0 } }),
-                    &["index"],
+                    json!({
+                        "index": { "type": "integer", "minimum": 0 },
+                        "scroll_y": { "type": "number", "minimum": 0 },
+                        "delta_y": { "type": "number" }
+                    }),
+                    &[],
                 ),
             ),
             ActionDescriptor::new(
@@ -168,7 +208,8 @@ impl KernelApp for DaypulseKernelApp {
     }
 
     fn execute(&mut self, request: &ActionRequest) -> Result<Value, ActionError> {
-        self.clock_ms = self.clock_ms.saturating_add(16);
+        let mut state = self.state.write().expect("daypulse state rwlock poisoned");
+        let now_ms = state.anim_clock_ms;
         match request.action.as_str() {
             "daypulse.switch_tab" => {
                 let tab_str = request
@@ -182,7 +223,7 @@ impl KernelApp for DaypulseKernelApp {
                     DaypulseTab::from_slug(tab_str).ok_or_else(|| ActionError::InvalidParams {
                         reason: format!("unknown tab `{tab_str}`"),
                     })?;
-                self.state.active_tab = tab;
+                state.switch_tab(tab);
                 Ok(json!({ "active_tab": tab.slug() }))
             }
             "daypulse.select_day" => {
@@ -193,19 +234,27 @@ impl KernelApp for DaypulseKernelApp {
                     .ok_or_else(|| ActionError::InvalidParams {
                         reason: "missing integer `day`".into(),
                     })? as usize;
-                self.state.selected_day = day.min(6);
-                Ok(json!({ "selected_day": self.state.selected_day }))
+                state.selected_day = day.min(6);
+                Ok(json!({ "selected_day": state.selected_day }))
             }
             "daypulse.select_shelf_card" => {
-                let idx = request
+                if let Some(vel) = request
                     .params
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .ok_or_else(|| ActionError::InvalidParams {
-                        reason: "missing integer `index`".into(),
-                    })? as usize;
-                self.state.shelf_carousel.select(idx, self.clock_ms);
-                Ok(json!({ "active_card": self.state.shelf_carousel.active_index() }))
+                    .get("release_velocity")
+                    .and_then(Value::as_f64)
+                {
+                    state.shelf_carousel.release(vel as f32, 240.0, now_ms);
+                } else {
+                    let idx = request
+                        .params
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .ok_or_else(|| ActionError::InvalidParams {
+                            reason: "missing integer `index`".into(),
+                        })? as usize;
+                    state.select_shelf(idx);
+                }
+                Ok(json!({ "active_card": state.shelf_carousel.active_index() }))
             }
             "daypulse.log_session" => {
                 let cat_str = request
@@ -231,15 +280,38 @@ impl KernelApp for DaypulseKernelApp {
                     .get("duration_min")
                     .and_then(Value::as_u64)
                     .unwrap_or(30) as u32;
-                let id =
-                    self.state
-                        .log_session(category, title, notes, duration_min, self.clock_ms);
+                let id = state.log_session(category, title, notes, duration_min, now_ms);
                 Ok(json!({
                     "session_id": id,
-                    "total_week_minutes": self.state.total_week_minutes(),
-                    "weekly_goal_percent": self.state.weekly_goal_percent(),
-                    "awards_unlocked": self.state.awards_unlocked(),
+                    "total_week_minutes": state.total_week_minutes(),
+                    "weekly_goal_percent": state.weekly_goal_percent(),
+                    "awards_unlocked": state.awards_unlocked(),
                 }))
+            }
+            "daypulse.set_draft" => {
+                if let Some(cat_str) = request.params.get("category").and_then(Value::as_str)
+                    && let Some(cat) = HobbyCategory::from_slug(cat_str)
+                {
+                    state.draft_category = cat;
+                }
+                if let Some(title) = request.params.get("title").and_then(Value::as_str) {
+                    state.draft_title = title.to_string();
+                }
+                if let Some(mins) = request.params.get("duration_min").and_then(Value::as_u64) {
+                    state.draft_duration_min = (mins as u32).clamp(5, 480);
+                }
+                Ok(json!({
+                    "category": state.draft_category.slug(),
+                    "title": state.draft_title,
+                    "duration_min": state.draft_duration_min,
+                }))
+            }
+            "daypulse.toggle_sheet" => {
+                match request.params.get("open").and_then(Value::as_bool) {
+                    Some(open) => state.set_log_sheet_open(open),
+                    None => state.toggle_log_sheet(),
+                }
+                Ok(json!({ "sheet_open": state.log_sheet.is_open() }))
             }
             "daypulse.search_history" => {
                 let query = request
@@ -248,33 +320,58 @@ impl KernelApp for DaypulseKernelApp {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                self.state.search_query = query;
-                Ok(json!({ "query": self.state.search_query }))
-            }
-            "daypulse.scroll_history" => {
-                let idx = request
-                    .params
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize;
-                let next_y = self.state.history_index.apply_scroll_action(
-                    ironside_widget::controls::VirtualScrollAction::ScrollToIndex(idx),
-                    self.state.history_scroll_y,
-                    520.0,
-                );
-                self.state.history_scroll_y = next_y;
-                let win = self.state.history_window_semantics(520.0);
+                state.set_search_query(query);
+                let win = state.history_window_semantics(HISTORY_VIEWPORT_HEIGHT);
                 Ok(json!({
-                    "scroll_y": next_y,
+                    "query": state.search_query,
+                    "matched_count": win.total_count,
                     "visible_start": win.visible_start,
                     "visible_end": win.visible_end,
                 }))
             }
-            "daypulse.export_archive" => {
-                self.state.sync_progress_pct = 100;
+            "daypulse.scroll_history" => {
+                let next_y = if let Some(scroll_y) =
+                    request.params.get("scroll_y").and_then(Value::as_f64)
+                {
+                    let max_y = state
+                        .active_history_index()
+                        .max_scroll_offset(HISTORY_VIEWPORT_HEIGHT);
+                    (scroll_y as f32).clamp(0.0, max_y)
+                } else if let Some(delta_y) = request.params.get("delta_y").and_then(Value::as_f64)
+                {
+                    state.active_history_index().apply_scroll_action(
+                        VirtualScrollAction::ScrollBy(delta_y as f32),
+                        state.history_scroll_y,
+                        HISTORY_VIEWPORT_HEIGHT,
+                    )
+                } else {
+                    let idx = request
+                        .params
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as usize;
+                    state.active_history_index().apply_scroll_action(
+                        VirtualScrollAction::ScrollToIndex(idx),
+                        state.history_scroll_y,
+                        HISTORY_VIEWPORT_HEIGHT,
+                    )
+                };
+                state.history_scroll_y = next_y;
+                let win = state.history_window_semantics(HISTORY_VIEWPORT_HEIGHT);
                 Ok(json!({
-                    "exported_sessions": self.state.sessions.len(),
-                    "archive_total": self.state.history_total_count,
+                    "scroll_y": next_y,
+                    "visible_start": win.visible_start,
+                    "visible_end": win.visible_end,
+                    "total_count": win.total_count,
+                }))
+            }
+            "daypulse.export_archive" => {
+                state.sync_progress_pct = 100;
+                state.export_count = state.export_count.saturating_add(1);
+                Ok(json!({
+                    "export_count": state.export_count,
+                    "exported_sessions": state.sessions.len(),
+                    "archive_total": state.history_total_count,
                 }))
             }
             other => Err(ActionError::UnknownAction {
@@ -284,12 +381,13 @@ impl KernelApp for DaypulseKernelApp {
     }
 
     fn project_semantic_tree(&self) -> Result<SemanticTree, SemanticTreeError> {
+        let state = self.state.read().expect("daypulse state rwlock poisoned");
         let mut b = SemanticTreeBuilder::new();
         let root = b.set_root(draft("daypulse", SemanticRole::Document)?.with_label("Daypulse"))?;
 
-        let total = DaypulseState::format_duration(self.state.total_week_minutes());
-        let pct = self.state.weekly_goal_percent();
-        let awards = self.state.awards_unlocked();
+        let total = DaypulseState::format_duration(state.total_week_minutes());
+        let pct = state.weekly_goal_percent();
+        let awards = state.awards_unlocked();
 
         let header = b.add_child(root, draft("daypulse/header", SemanticRole::Header)?)?;
         b.add_child(
@@ -298,7 +396,7 @@ impl KernelApp for DaypulseKernelApp {
                 .with_label(format!(
                     "THIS WEEK · {total} · {pct}% of 8h · {awards}/4 awards"
                 ))
-                .with_value(self.state.total_week_minutes().to_string()),
+                .with_value(state.total_week_minutes().to_string()),
         )?;
 
         let nav = b.add_child(root, draft("daypulse/nav", SemanticRole::Nav)?)?;
@@ -309,7 +407,7 @@ impl KernelApp for DaypulseKernelApp {
             ("history", "History"),
         ] {
             let st = SemanticState {
-                selected: self.state.active_tab.slug() == slug,
+                selected: state.active_tab.slug() == slug,
                 ..SemanticState::default()
             };
             b.add_child(
@@ -324,22 +422,30 @@ impl KernelApp for DaypulseKernelApp {
             )?;
         }
 
-        // Windowed virtualized archive (never materializes all 10,000+ rows into SemanticTree)
-        let win = self.state.history_window_semantics(520.0);
+        // Windowed virtualized archive (never materializes all 10,000+ rows into SemanticTree).
+        let win = state.history_window_semantics(HISTORY_VIEWPORT_HEIGHT);
+        let list_label = if state.is_history_filtered() {
+            format!(
+                "Archive filter \"{}\" ({} matched, window {}..{})",
+                state.search_query, win.total_count, win.visible_start, win.visible_end
+            )
+        } else {
+            format!(
+                "Archive ({} total, window {}..{})",
+                win.total_count, win.visible_start, win.visible_end
+            )
+        };
         let list = b.add_child(
             root,
             draft("daypulse/history", SemanticRole::List)?
-                .with_label(format!(
-                    "Archive ({} total, window {}..{})",
-                    win.total_count, win.visible_start, win.visible_end
-                ))
+                .with_label(list_label)
                 .with_value(format!(
                     "{}:{}..{}",
                     win.total_count, win.visible_start, win.visible_end
                 )),
         )?;
 
-        for session in self.state.sessions.iter().take(10) {
+        for session in state.sessions.iter().take(10) {
             b.add_child(
                 list,
                 draft(

@@ -31,7 +31,7 @@ struct DebugCounterApp {
 
 impl Component for DebugCounterApp {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let sig = self.count.clone();
+        let sig = self.count;
         WidgetNode::container(vec![
             WidgetNode::text(format!("Count: {}", self.count.get())),
             WidgetNode::component(
@@ -84,13 +84,7 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
     let guard = DebugModeGuard::start(cfg).expect("start debug mode");
 
     let count = Signal::new(0u32);
-    let mut app = DesktopApp::new(
-        DebugCounterApp {
-            count: count.clone(),
-        },
-        Size::new(320.0, 200.0),
-        1.0,
-    );
+    let mut app = DesktopApp::new(DebugCounterApp { count }, Size::new(320.0, 200.0), 1.0);
     let mut gpu = GpuRenderer::new_headless().expect("headless gpu");
 
     // Frame 1: initial render
@@ -288,6 +282,7 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
     }
 
     // 6. Verify headless Mobile C-FFI `ironside_app_debug_snapshot_json`.
+    #[cfg(feature = "mobile-bridge")]
     #[allow(unsafe_code)]
     unsafe {
         use ironside_ui::mobile_bridge::{

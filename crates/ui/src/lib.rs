@@ -38,6 +38,8 @@ pub use desktop_host::{
     DesktopEventProxy, DesktopWakeEvent, HostExtensionHooks, MultiWindowContext, WindowHostCommand,
     WinitHost,
 };
+#[cfg(all(feature = "debug", not(target_arch = "wasm32")))]
+pub use desktop_host::{PreviewIpcBridge, PreviewPumpResult};
 #[cfg(all(
     feature = "wasm-debug-host",
     target_arch = "wasm32",
@@ -149,8 +151,8 @@ pub use ironside_render_terminal::{
 pub use ironside_render_terminal::{TerminalHost, map_crossterm_event};
 pub use ironside_widget as widget;
 pub use ironside_widget::{
-    Interactive, StyledNode, col, interactive, on_click, on_event, primary_button, row, spacer,
-    spacer_px, stack, text, ui,
+    Interactive, IntoRsxChildren, StyledNode, col, interactive, on_click, on_event, primary_button,
+    row, rsx, spacer, spacer_px, stack, text, ui,
 };
 
 #[cfg(test)]

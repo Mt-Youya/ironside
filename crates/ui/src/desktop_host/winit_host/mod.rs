@@ -1,6 +1,8 @@
 //! Multi-window `winit` desktop GPU host (`WinitHost`) and UI-thread window manager context.
 
+mod events;
 mod input;
+mod render_backend;
 mod runner;
 mod window_state;
 
@@ -87,6 +89,10 @@ impl WinitHost {
     ) -> std::result::Result<(), Error> {
         #[cfg(feature = "debug")]
         let _debug_guard = ironside_devtools::DebugModeGuard::from_env(&config.title);
+        #[cfg(feature = "debug")]
+        let preview_ipc = crate::desktop_host::PreviewIpcBridge::from_env()
+            .ok()
+            .flatten();
         let event_loop = EventLoop::<DesktopWakeEvent<E>>::with_user_event()
             .build()
             .map_err(|err| Error::PlatformError(format!("failed to create event loop: {err}")))?;
@@ -113,6 +119,8 @@ impl WinitHost {
             proxy,
             hooks,
             native_island_sync,
+            #[cfg(feature = "debug")]
+            preview_ipc,
             #[cfg(feature = "a11y-accesskit")]
             a11y_proxy,
             table: WindowTable::new(),

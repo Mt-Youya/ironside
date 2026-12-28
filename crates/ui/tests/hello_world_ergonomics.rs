@@ -36,11 +36,7 @@ fn hello_world_example_is_at_most_25_lines_and_works_interactively_in_light_and_
     for mode in [ThemeMode::Dark, ThemeMode::Light] {
         set_theme_mode(mode);
         let count = signal(0usize);
-        let mut app = DesktopApp::new(
-            HelloWorldFixture(count.clone()),
-            Size::new(420.0, 180.0),
-            1.0,
-        );
+        let mut app = DesktopApp::new(HelloWorldFixture(count), Size::new(420.0, 180.0), 1.0);
         let scene0 = SceneBuilder::build_for_runtime(app.runtime(), app.layout()).expect("scene0");
         assert!(scene0.draw_calls.iter().any(|dc| matches!(
             dc,

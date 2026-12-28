@@ -149,7 +149,7 @@ fn winit_host_touch_and_drop_helpers_deliver_touch_and_classified_drops() {
         fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
             let last_pt = Arc::clone(&self.last_pointer_type);
             let drops = Arc::clone(&self.drops);
-            let clicks = self.touch_clicks.clone();
+            let clicks = self.touch_clicks;
             ctx.on_event(move |event| {
                 match event {
                     Event::Pointer(p) => {
@@ -181,7 +181,7 @@ fn winit_host_touch_and_drop_helpers_deliver_touch_and_classified_drops() {
     let drops = Arc::new(Mutex::new(Vec::new()));
     let mut app = DesktopApp::new(
         SurfaceProbe {
-            touch_clicks: touch_clicks.clone(),
+            touch_clicks,
             last_pointer_type: Arc::clone(&last_pointer_type),
             drops: Arc::clone(&drops),
         },
@@ -263,13 +263,7 @@ fn winit_host_native_island_sync_hides_and_blurs_under_modal_overlay() {
     }
 
     let modal_open = Signal::new(false);
-    let mut app = DesktopApp::new(
-        OverlayRoot {
-            modal_open: modal_open.clone(),
-        },
-        Size::new(300.0, 200.0),
-        1.0,
-    );
+    let mut app = DesktopApp::new(OverlayRoot { modal_open }, Size::new(300.0, 200.0), 1.0);
     let mut manager = NativeIslandManager::new(MockNativeViewHost::new());
     let island = [NativeTextInputState::new(
         WidgetId::new(100),
@@ -305,7 +299,7 @@ fn winit_host_a11y_action_and_incremental_updates_work_on_plain_child_windows() 
     use ironside_widget::Button;
 
     let count = Signal::new(0usize);
-    let count_cb = count.clone();
+    let count_cb = count;
     let mut child_app = DesktopApp::new(
         Button::new("Increment")
             .semantic_key(SemanticKey::new("child/inc").unwrap())

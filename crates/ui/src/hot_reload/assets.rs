@@ -197,23 +197,23 @@ impl AssetHotReloader {
     }
 
     pub fn theme_signal(&self) -> ReadSignal<ThemeTokens> {
-        split_signal(self.theme_signal.clone()).0
+        split_signal(self.theme_signal).0
     }
 
     pub fn i18n_signal(&self) -> ReadSignal<I18nBundle> {
-        split_signal(self.i18n_signal.clone()).0
+        split_signal(self.i18n_signal).0
     }
 
     pub fn assets_signal(&self) -> ReadSignal<AssetRegistry> {
-        split_signal(self.assets_signal.clone()).0
+        split_signal(self.assets_signal).0
     }
 
     pub fn asset_revision_signal(&self) -> ReadSignal<u64> {
-        split_signal(self.revision_signal.clone()).0
+        split_signal(self.revision_signal).0
     }
 
     pub fn last_error_signal(&self) -> ReadSignal<Option<HotReloadError>> {
-        split_signal(self.last_error_signal.clone()).0
+        split_signal(self.last_error_signal).0
     }
 
     pub fn diagnostics(&self) -> &[HotReloadError] {

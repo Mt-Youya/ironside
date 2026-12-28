@@ -100,7 +100,9 @@ impl AppController {
         let phys_w = ((logical_width.max(1.0)) * scale).round().max(1.0) as u32;
         let phys_h = ((logical_height.max(1.0)) * scale).round().max(1.0) as u32;
         app.handle_resize(phys_w, phys_h, scale);
+        self.teardown_backend();
         self.backend = Some(RenderBackend::RemoteScene);
+        self.sync_physics_viewport();
         self.activate_and_sync();
         Ok(())
     }
@@ -177,8 +179,36 @@ impl AppController {
                 let frame = gpu.render_to_rgba(scene, logical_size, scale_factor)?;
                 Ok(Some(frame))
             }
+            RenderBackend::ThreadedHeadless {
+                host,
+                next_frame_id,
+            } => {
+                *next_frame_id = next_frame_id.wrapping_add(1).max(1);
+                let snap = ironside_render_gpu::RenderFrameSnapshot::new(
+                    Arc::new(scene.clone()),
+                    logical_size,
+                    scale_factor,
+                    *next_frame_id,
+                );
+                let frame = host.render_readback_sync(snap)?;
+                Ok(Some(frame))
+            }
             RenderBackend::LiveSurface(gpu) => {
                 gpu.render_to_surface(scene)?;
+                Ok(None)
+            }
+            RenderBackend::ThreadedLiveSurface {
+                host,
+                next_frame_id,
+            } => {
+                *next_frame_id = next_frame_id.wrapping_add(1).max(1);
+                let snap = ironside_render_gpu::RenderFrameSnapshot::new(
+                    Arc::new(scene.clone()),
+                    logical_size,
+                    scale_factor,
+                    *next_frame_id,
+                );
+                let _ = host.submit_frame(snap);
                 Ok(None)
             }
             #[cfg(feature = "software-renderer")]
@@ -212,7 +242,9 @@ impl AppController {
             }
             #[cfg(feature = "software-renderer")]
             RenderBackend::Software(sw) => sw.upload_rgba_texture(id, width, height, rgba),
-            RenderBackend::RemoteScene => Ok(()),
+            RenderBackend::ThreadedHeadless { .. }
+            | RenderBackend::ThreadedLiveSurface { .. }
+            | RenderBackend::RemoteScene => Ok(()),
         }
     }
 }
@@ -317,9 +349,7 @@ impl MultiViewportPreviewRunner {
             viewport.scale_factor,
         )?;
         controller.apply_remote_viewport(&viewport);
-        let scene = controller
-            .render_remote_scene(true)
-            .unwrap_or_default();
+        let scene = controller.render_remote_scene(true).unwrap_or_default();
         let native_controls = controller.collect_native_controls();
         let rev = controller.revision().map(|r| r.value()).unwrap_or(0);
         self.sessions.insert(session_id, controller);

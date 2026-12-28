@@ -96,18 +96,17 @@ impl Component for OutsideDismissHarness {
             Button::new("Behind").on_click(move || *clicks.borrow_mut() += 1),
         );
 
-        let dialog =
-            WidgetNode::component(Dialog::new(self.dialog_open.clone(), "Confirm", |_| {
-                WidgetNode::text("Dialog body")
-            }));
+        let dialog = WidgetNode::component(Dialog::new(self.dialog_open, "Confirm", |_| {
+            WidgetNode::text("Dialog body")
+        }));
         let popover = WidgetNode::component(Popover::new(
-            self.popover_open.clone(),
+            self.popover_open,
             |_| WidgetNode::text("PopTrigger"),
             |_| WidgetNode::text("PopBody"),
         ));
         let menu = WidgetNode::component(
             DropdownMenu::new(
-                self.menu_open.clone(),
+                self.menu_open,
                 vec![MenuItem::new("a", "Alpha"), MenuItem::new("b", "Beta")],
             )
             .anchor_point(Point::new(260.0, 120.0)),
@@ -120,11 +119,10 @@ impl Component for OutsideDismissHarness {
                 ],
                 Signal::new(String::new()),
             )
-            .open_signal(self.combo_open.clone()),
+            .open_signal(self.combo_open),
         );
         let picker = WidgetNode::component(
-            DatePicker::new(Signal::new(SimpleDate::new(2026, 12, 24)))
-                .open_signal(self.date_open.clone()),
+            DatePicker::new(Signal::new(SimpleDate::new(2026, 12, 24))).open_signal(self.date_open),
         );
 
         WidgetNode::container(vec![behind, dialog, popover, menu, combo, picker]).with_style(
@@ -147,14 +145,14 @@ impl Component for CodeEditorAndButtonApp {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         WidgetNode::container(vec![
             WidgetNode::component(
-                CodeEditor::new(self.code.clone())
+                CodeEditor::new(self.code)
                     .tab_size(2)
                     .width(360.0)
                     .height(100.0),
             ),
             WidgetNode::component(Button::new("NextBtn")),
             WidgetNode::component(
-                TextInput::new(self.multiline.clone())
+                TextInput::new(self.multiline)
                     .mode(TextInputMode::MultiLine)
                     .width(360.0)
                     .height(80.0),
@@ -185,7 +183,7 @@ impl Component for TooltipDelayHost {
                     })
                 })
                 .delay_ms(300)
-                .visible_signal(self.visible.clone()),
+                .visible_signal(self.visible),
             ),
             WidgetNode::container(vec![WidgetNode::text("Elsewhere")]).with_style(Style {
                 width: Some(100.0),
@@ -211,7 +209,7 @@ impl Component for TerminalScrollAndOverlayHost {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let items: Vec<WidgetNode> = (0..10)
             .map(|i| {
-                let clicked = self.clicked_item.clone();
+                let clicked = self.clicked_item;
                 WidgetNode::component(
                     Button::new(format!("Item{i}")).on_click(move || clicked.set(Some(i))),
                 )
@@ -233,7 +231,7 @@ impl Component for TerminalScrollAndOverlayHost {
         });
 
         let pop = WidgetNode::component(Popover::new(
-            self.pop_open.clone(),
+            self.pop_open,
             |_| WidgetNode::text("PopBtn"),
             |_| WidgetNode::text("PopContent"),
         ));

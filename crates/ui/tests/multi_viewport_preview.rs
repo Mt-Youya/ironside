@@ -24,9 +24,8 @@ fn multi_viewport_runner_shares_single_kernel_across_dark_iphone_and_light_ipad(
     );
 
     // Register a static bitmap and verify incremental upload delta plan.
-    let img_id = runner.register_bitmap(
-        DecodedBitmap::from_rgba(2, 2, vec![255u8; 16]).expect("valid 2x2 rgba"),
-    );
+    let img_id = runner
+        .register_bitmap(DecodedBitmap::from_rgba(2, 2, vec![255u8; 16]).expect("valid 2x2 rgba"));
     let uploads_first = runner.take_pending_bitmap_uploads();
     assert_eq!(uploads_first.len(), 1);
     assert_eq!(uploads_first[0].id, img_id);

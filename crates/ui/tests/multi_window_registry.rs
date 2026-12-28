@@ -17,7 +17,7 @@ struct CounterWindow {
 impl Component for CounterWindow {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
-        let count = self.count.clone();
+        let count = self.count;
         ctx.on_event(move |ev| {
             if let Event::Pointer(p) = ev
                 && p.kind == PointerEventKind::Down
@@ -44,14 +44,14 @@ fn window_registry_routes_events_per_window_and_supports_close_to_hide() {
     let w1 = reg
         .create_window(
             WindowConfig::new("Main", 400, 300),
-            CounterWindow { count: c1.clone() },
+            CounterWindow { count: c1 },
             1.0,
         )
         .unwrap();
     let w2 = reg
         .create_window(
             WindowConfig::new("Progress", 300, 120).with_resizable(false),
-            CounterWindow { count: c2.clone() },
+            CounterWindow { count: c2 },
             1.0,
         )
         .unwrap();
@@ -120,7 +120,7 @@ struct DropCollector {
 
 impl Component for DropCollector {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let dropped = self.dropped.clone();
+        let dropped = self.dropped;
         ctx.on_event(move |ev| {
             if let Event::ExternalDrop(drop) = ev
                 && let ExternalDropKind::Drop {
@@ -153,7 +153,7 @@ fn window_registry_isolates_external_drops_titles_flushes_and_deadlines() {
         .create_window(
             WindowConfig::new("Main", 800, 600),
             DropCollector {
-                dropped: main_drops.clone(),
+                dropped: main_drops,
             },
             1.0,
         )
@@ -165,7 +165,7 @@ fn window_registry_isolates_external_drops_titles_flushes_and_deadlines() {
                 .with_decorations(false)
                 .with_resizable(false),
             DropCollector {
-                dropped: target_drops.clone(),
+                dropped: target_drops,
             },
             1.0,
         )

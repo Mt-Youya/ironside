@@ -242,7 +242,7 @@ impl Component for ScrollableImePage {
             );
         }
         children.push(WidgetNode::component(
-            TextInput::new(self.editor.clone())
+            TextInput::new(self.editor)
                 .mode(TextInputMode::SingleLine)
                 .placeholder("请输入内容")
                 .width(260.0),

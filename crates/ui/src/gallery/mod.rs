@@ -7,8 +7,9 @@ mod pages;
 mod state;
 
 use ironside_core::component::{BuildContext, Component, WidgetNode};
-use ironside_core::style::Style;
+use ironside_core::semantic::SemanticKey;
 use ironside_core::viewport::ViewportClass;
+use ironside_widget::ergonomics::comp;
 use ironside_widget::{
     AdaptiveDestination, AdaptiveScaffold, AdaptiveSheet, Button, StyledNode, col,
     current_theme_tokens, row, set_accessibility_preferences, set_theme_mode,
@@ -53,35 +54,31 @@ impl GalleryApp {
 
     fn build_toolbar(&self) -> WidgetNode {
         let st_theme = self.state.clone();
-        let dark_btn = WidgetNode::component(
+        let dark_btn = comp(
             Button::new(if self.state.dark_mode.get() {
                 "Theme: Dark"
             } else {
                 "Theme: Light"
             })
-            .semantic_key(
-                ironside_core::semantic::SemanticKey::new("gallery/toggle_theme").unwrap(),
-            )
+            .semantic_key(SemanticKey::new("gallery/toggle_theme").unwrap())
             .on_click(move || {
                 st_theme.dark_mode.update(|v| *v = !*v);
                 set_theme_mode(st_theme.theme_mode());
             }),
         );
-        let rtl_btn = WidgetNode::component(
+        let rtl_btn = comp(
             Button::new(if self.state.rtl_mode.get() {
                 "Dir: RTL"
             } else {
                 "Dir: LTR"
             })
-            .semantic_key(ironside_core::semantic::SemanticKey::new("gallery/toggle_rtl").unwrap())
+            .semantic_key(SemanticKey::new("gallery/toggle_rtl").unwrap())
             .on_click(self.state.rtl_mode.toggler()),
         );
         let st_scale = self.state.clone();
-        let scale_btn = WidgetNode::component(
+        let scale_btn = comp(
             Button::new(format!("Scale: {:.1}x", self.state.font_scale.get()))
-                .semantic_key(
-                    ironside_core::semantic::SemanticKey::new("gallery/cycle_scale").unwrap(),
-                )
+                .semantic_key(SemanticKey::new("gallery/cycle_scale").unwrap())
                 .on_click(move || {
                     st_scale.font_scale.update(|s| {
                         *s = if *s < 1.2 {
@@ -96,39 +93,35 @@ impl GalleryApp {
                 }),
         );
         let st_hc = self.state.clone();
-        let hc_btn = WidgetNode::component(
+        let hc_btn = comp(
             Button::new(if self.state.high_contrast.get() {
                 "Contrast: High"
             } else {
                 "Contrast: Standard"
             })
-            .semantic_key(ironside_core::semantic::SemanticKey::new("gallery/toggle_hc").unwrap())
+            .semantic_key(SemanticKey::new("gallery/toggle_hc").unwrap())
             .on_click(move || {
                 st_hc.high_contrast.update(|v| *v = !*v);
                 set_accessibility_preferences(st_hc.accessibility_preferences());
             }),
         );
         let st_rm = self.state.clone();
-        let rm_btn = WidgetNode::component(
+        let rm_btn = comp(
             Button::new(if self.state.reduced_motion.get() {
                 "Motion: Reduced"
             } else {
                 "Motion: Full"
             })
-            .semantic_key(
-                ironside_core::semantic::SemanticKey::new("gallery/toggle_motion").unwrap(),
-            )
+            .semantic_key(SemanticKey::new("gallery/toggle_motion").unwrap())
             .on_click(move || {
                 st_rm.reduced_motion.update(|v| *v = !*v);
                 set_accessibility_preferences(st_rm.accessibility_preferences());
             }),
         );
         let st_vp = self.state.clone();
-        let vp_btn = WidgetNode::component(
+        let vp_btn = comp(
             Button::new(format!("Viewport: {:?}", self.state.simulated_class.get()))
-                .semantic_key(
-                    ironside_core::semantic::SemanticKey::new("gallery/cycle_viewport").unwrap(),
-                )
+                .semantic_key(SemanticKey::new("gallery/cycle_viewport").unwrap())
                 .on_click(move || {
                     st_vp.simulated_class.update(|c| {
                         *c = match *c {
@@ -162,10 +155,10 @@ impl Component for GalleryApp {
             .collect();
 
         let state_for_body = self.state.clone();
-        let scaffold = WidgetNode::component(
+        let scaffold = comp(
             AdaptiveScaffold::new(
                 destinations,
-                self.state.active_section.clone(),
+                self.state.active_section,
                 move |section_id, ctx| {
                     let sec = GallerySection::from_id(section_id);
                     pages::build_section_page(sec, &state_for_body, ctx)
@@ -175,23 +168,17 @@ impl Component for GalleryApp {
         )
         .grow(1.0);
 
-        let sheet = WidgetNode::component(
-            AdaptiveSheet::new(
-                "Gallery Inspector Sheet",
-                self.state.sheet_open.clone(),
-                |_| {
-                    text(
-                        "AdaptiveSheet switches automatically between BottomSheet and ModalDialog.",
-                    )
+        let sheet = comp(
+            AdaptiveSheet::new("Gallery Inspector Sheet", self.state.sheet_open, |_| {
+                text("AdaptiveSheet switches automatically between BottomSheet and ModalDialog.")
                     .body()
-                },
-            )
+            })
             .environment(env),
         );
 
         col([self.build_toolbar(), scaffold, sheet])
             .surface()
-            .style_with(Style::empty().direction(self.state.layout_direction()))
+            .direction(self.state.layout_direction())
             .p(12.0)
             .gap(10.0)
     }

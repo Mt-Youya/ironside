@@ -7,7 +7,9 @@ use super::DesktopApp;
 impl DesktopApp {
     pub fn set_reduced_motion(&mut self, enabled: bool) {
         self.runtime.set_reduced_motion(enabled);
-        self.needs_redraw |= self.runtime.has_visual_dirty();
+        if self.runtime.has_visual_dirty() {
+            self.mark_needs_redraw();
+        }
     }
 
     pub fn reduced_motion(&self) -> bool {
@@ -58,8 +60,9 @@ impl DesktopApp {
                 && layout_size.height > 0.0
             {
                 self.layout.compute(layout_size, &self.measurer);
+                self.layout_compute_count = self.layout_compute_count.saturating_add(1);
             }
-            self.needs_redraw = true;
+            self.mark_needs_redraw();
         }
     }
 

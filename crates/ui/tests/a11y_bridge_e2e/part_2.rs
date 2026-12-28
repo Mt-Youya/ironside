@@ -193,7 +193,7 @@ fn standalone_component_desktop_app_projects_a11y_tree_and_dispatches_actions() 
     use ironside_widget::Button;
 
     let clicks = Signal::new(0usize);
-    let clicks_cb = clicks.clone();
+    let clicks_cb = clicks;
     let mut app = DesktopApp::new(
         Button::new("Save")
             .semantic_key(sk("plain/save"))

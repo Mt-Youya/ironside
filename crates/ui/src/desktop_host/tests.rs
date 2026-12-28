@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use ironside_core::component::{
-    BuildContext, Component, Event, EventPropagation, OverlaySpec, WidgetNode,
+    BuildContext, Component, Event, EventPropagation, Key, Modifiers as KeyModifiers, OverlaySpec,
+    PointerButton, PointerEventKind, PointerType, WidgetNode,
 };
 use ironside_core::geometry::Size;
 use ironside_core::style::{FlexDirection, FlexLayout, LayoutMode, Style};
@@ -33,7 +34,7 @@ impl Component for DialogOverButton {
 
         let behind = WidgetNode::component(Button::new("behind").on_click(|| {}));
         let input = WidgetNode::component(
-            TextInput::new(self.editor.clone())
+            TextInput::new(self.editor)
                 .placeholder("type here")
                 .width(200.0)
                 .height(36.0),
@@ -85,7 +86,7 @@ fn click_inside_modal_dialog_focuses_its_input_and_accepts_typing() {
     let clicks = std::sync::Arc::new(AtomicU32::new(0));
     let mut app = DesktopApp::new(
         DialogOverButton {
-            editor: editor.clone(),
+            editor,
             clicks: clicks.clone(),
         },
         Size::new(800.0, 600.0),
@@ -147,9 +148,7 @@ fn handle_resize_updates_viewport_size_signal_and_rebuilds_subscribers() {
     assert_eq!(viewport.get(), Size::new(800.0, 600.0));
 
     // Mount a component subscribed directly to `viewport_size_signal`.
-    app.runtime_mut().mount(ViewportLabel {
-        size: viewport.clone(),
-    });
+    app.runtime_mut().mount(ViewportLabel { size: viewport });
     assert!(app.handle_resize(1600, 1000, 2.0));
     assert_eq!(viewport.get(), Size::new(800.0, 500.0));
 

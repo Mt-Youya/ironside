@@ -1,6 +1,7 @@
 //! Mobile safe-area/soft-keyboard viewport offsets, focus-driven soft-keyboard visibility,
 //! dark-mode sync, and IME preedit.
 
+mod nested_scroll;
 mod touch;
 
 use std::cell::OnceCell;
@@ -8,7 +9,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ironside_core::theme::SystemColorScheme;
-use ironside_engine::runtime::{GestureRecognizer, ImeEventKind};
+use ironside_core::types::WidgetId;
+use ironside_engine::runtime::{
+    ArenaOutcome, ArenaRecognizerKind, GestureArena, GestureRecognizer, ImeEventKind,
+    ScrollAxisLock,
+};
 use ironside_render_gpu::CosmicTextMeasurer;
 use ironside_widget::{ThemeMode, set_system_color_scheme, set_theme_mode};
 
@@ -55,9 +60,16 @@ pub(in crate::app_controller) struct MobileInputState {
     pub(in crate::app_controller) orientation_callback: Option<OrientationCallback>,
     pub(in crate::app_controller) haptic_callback: Option<HapticCallback>,
     pub(in crate::app_controller) touch_down_pos: Option<(f32, f32)>,
+    pub(in crate::app_controller) touch_down_target: Option<WidgetId>,
+    pub(in crate::app_controller) inertia_target: Option<WidgetId>,
     pub(in crate::app_controller) last_touch_pos: Option<(f32, f32)>,
     pub(in crate::app_controller) last_touch_time: Option<Duration>,
     pub(in crate::app_controller) dragging: bool,
+    pub(in crate::app_controller) edge_yielded: bool,
+    pub(in crate::app_controller) active_axis_lock: ScrollAxisLock,
+    pub(in crate::app_controller) pending_velocity: (f32, f32),
+    pub(in crate::app_controller) arena: GestureArena,
+    pub(in crate::app_controller) last_arena_outcome: Option<ArenaOutcome>,
     pub(super) physics: ScrollPhysicsState,
     pub(in crate::app_controller) last_clock: Duration,
     pub(in crate::app_controller) gestures: GestureRecognizer,
@@ -69,14 +81,42 @@ pub(in crate::app_controller) struct MobileInputState {
 impl MobileInputState {
     pub(in crate::app_controller) fn reset_interaction(&mut self) {
         self.touch_down_pos = None;
+        self.touch_down_target = None;
+        self.inertia_target = None;
         self.last_touch_pos = None;
         self.last_touch_time = None;
         self.dragging = false;
+        self.edge_yielded = false;
+        self.active_axis_lock = ScrollAxisLock::Both;
+        self.pending_velocity = (0.0, 0.0);
+        self.arena.reset();
         self.physics.reset();
     }
 }
 
 impl AppController {
+    /// Returns the most recent `GestureArena` winning recognizer `(participant_id, kind)`, if any.
+    pub fn last_gesture_winner(&self) -> Option<(u64, ArenaRecognizerKind)> {
+        match self.mobile.last_arena_outcome {
+            Some(ArenaOutcome::Winner { id, kind, .. }) => Some((id, kind)),
+            _ => None,
+        }
+    }
+
+    /// Returns the most recent resolved [`ArenaOutcome`] from the touch [`GestureArena`].
+    pub fn last_gesture_outcome(&self) -> Option<&ArenaOutcome> {
+        self.mobile.last_arena_outcome.as_ref()
+    }
+
+    pub(in crate::app_controller) fn sync_physics_viewport(&mut self) {
+        if let Some(app) = self.app.as_ref() {
+            let size = app.logical_size();
+            self.mobile
+                .physics
+                .set_viewport_dimensions(size.width, size.height);
+        }
+    }
+
     /// Updates safe-area insets (notch, home indicator, status bar) in logical pixels and applies
     /// the resulting viewport offset to `Runtime`.
     pub fn set_safe_area_insets(&mut self, insets: SafeAreaInsets) {
@@ -129,7 +169,7 @@ impl AppController {
 
     pub(in crate::app_controller) fn apply_mobile_viewport_offset(&mut self) -> f32 {
         let avoidance = self.keyboard_avoidance_offset();
-        let (ox, oy) = self.mobile.physics.overscroll_offset;
+        let (ox, oy) = self.mobile.physics.overscroll_offset();
         let offset = (
             self.mobile.safe_area.left + ox,
             self.mobile.safe_area.top - avoidance + oy,
@@ -165,7 +205,6 @@ impl AppController {
         if self.mobile.soft_keyboard_height <= 0.0 {
             return 0.0;
         }
-        // Fallback for OS-hosted `.native()` text/number inputs: avoid occlusion when visible.
         let mut max_bottom = 0.0_f32;
         for ctrl in self.collect_native_controls() {
             if !ctrl.visible {

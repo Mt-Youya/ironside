@@ -17,11 +17,11 @@ use ironside_widget::SystemColorScheme;
 use winit::event::TouchPhase;
 use winit::window::Theme;
 
+use super::events::resolve_close_action_policy;
 use super::input::{
     classify_desktop_drop_path, classify_desktop_drop_text, dispatch_touch_to_app,
     map_winit_touch_phase,
 };
-use super::runner::resolve_close_action_policy;
 use super::{WinitHost, build_window_attributes, map_winit_theme};
 use crate::desktop_host::{CloseAction, DesktopApp};
 
@@ -282,7 +282,7 @@ fn accesskit_action_dispatch_works_on_standalone_component_windows() {
     use ironside_widget::Button;
 
     let clicks = Signal::new(0usize);
-    let clicks_cb = clicks.clone();
+    let clicks_cb = clicks;
     let mut app = DesktopApp::new(
         Button::new("Child Action")
             .semantic_key(SemanticKey::new("child/action").unwrap())

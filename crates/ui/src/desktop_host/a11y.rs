@@ -345,7 +345,7 @@ impl DesktopApp {
 
         let flushed = self.flush_changes();
         if result.is_ok() || flushed {
-            self.needs_redraw = true;
+            self.mark_needs_redraw();
         }
         result
     }

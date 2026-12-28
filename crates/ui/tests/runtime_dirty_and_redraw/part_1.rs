@@ -93,11 +93,11 @@ fn desktop_app_outside_pointer_dismisses_dialog_popover_menu_combobox_and_datepi
 
     let mut app = DesktopApp::new(
         OutsideDismissHarness {
-            dialog_open: dialog_open.clone(),
-            popover_open: popover_open.clone(),
-            menu_open: menu_open.clone(),
-            combo_open: combo_open.clone(),
-            date_open: date_open.clone(),
+            dialog_open,
+            popover_open,
+            menu_open,
+            combo_open,
+            date_open,
             behind_clicks: Rc::clone(&behind_clicks),
         },
         Size::new(640.0, 480.0),
@@ -158,10 +158,7 @@ fn desktop_app_code_editor_consumes_tab_and_maps_scrolled_clicks_accurately() {
     let multiline = Signal::new(TextEditor::with_text(lines));
 
     let mut app = DesktopApp::new(
-        CodeEditorAndButtonApp {
-            code: code.clone(),
-            multiline: multiline.clone(),
-        },
+        CodeEditorAndButtonApp { code, multiline },
         Size::new(400.0, 320.0),
         1.0,
     );
@@ -252,13 +249,7 @@ fn desktop_app_code_editor_consumes_tab_and_maps_scrolled_clicks_accurately() {
 #[test]
 fn desktop_app_tooltip_waits_for_hover_delay_and_cancels_on_leave() {
     let visible = Signal::new(false);
-    let mut app = DesktopApp::new(
-        TooltipDelayHost {
-            visible: visible.clone(),
-        },
-        Size::new(300.0, 200.0),
-        1.0,
-    );
+    let mut app = DesktopApp::new(TooltipDelayHost { visible }, Size::new(300.0, 200.0), 1.0);
     let _ = app.take_scene_if_needed();
 
     // Enter trigger at t=0: must NOT pop up immediately (0ms), and must schedule a deadline.
@@ -321,8 +312,8 @@ fn terminal_app_wheel_scrolls_hit_tests_overlays_and_dismisses_on_outside_click(
     let clicked_item = Signal::new(None);
     let mut app = TerminalApp::new(
         TerminalScrollAndOverlayHost {
-            pop_open: pop_open.clone(),
-            clicked_item: clicked_item.clone(),
+            pop_open,
+            clicked_item,
         },
         30,
         10,

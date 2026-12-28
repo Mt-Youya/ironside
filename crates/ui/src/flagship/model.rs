@@ -1,135 +1,22 @@
 //! Domain model for the Daypulse flagship tactile tracker & Agent collaboration app (Ticket 06).
 
 use ironside_core::i18n::{LocaleId, PluralCategory};
-use ironside_core::style::Color;
 use ironside_core::text::TextEditorModel;
 use ironside_engine::runtime::{
     AnimatedReorderState, CoverflowCarouselState, SheetTransitionState, SpringConfig, SpringState,
 };
 use ironside_widget::controls::{ScrollAnchor, VariableHeightIndex, WindowedSemanticsSnapshot};
 
-/// High-saturation editorial category palette inspired by tactile iOS journal cards.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum HobbyCategory {
-    Reading,
-    Movies,
-    Music,
-    Photos,
-    Gaming,
-}
+use super::archive::{
+    HISTORY_OVERSCAN_ROWS, HISTORY_SHORT_ROW_HEIGHT, HISTORY_VIEWPORT_HEIGHT, HistoryRowItem,
+    build_filtered_history, build_variable_history_index, resolve_history_item,
+};
+pub use super::types::{DaypulseTab, HobbyCategory, SessionEntry};
 
-impl HobbyCategory {
-    pub const ALL: [Self; 5] = [
-        Self::Movies,
-        Self::Reading,
-        Self::Music,
-        Self::Photos,
-        Self::Gaming,
-    ];
+/// Vertical stride (px) between ranked cards in Weekly Recap FLIP reordering.
+pub const RECAP_ROW_STRIDE_PX: f32 = 76.0;
 
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Reading => "reading",
-            Self::Movies => "movies",
-            Self::Music => "music",
-            Self::Photos => "photos",
-            Self::Gaming => "gaming",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Reading => "Reading",
-            Self::Movies => "Movies",
-            Self::Music => "Music",
-            Self::Photos => "Photos",
-            Self::Gaming => "Gaming",
-        }
-    }
-
-    pub const fn volume_label(self) -> &'static str {
-        match self {
-            Self::Movies => "VOL. 01",
-            Self::Reading => "VOL. 02",
-            Self::Music => "VOL. 03",
-            Self::Photos => "VOL. 04",
-            Self::Gaming => "VOL. 05",
-        }
-    }
-
-    pub const fn accent_color(self) -> Color {
-        match self {
-            Self::Reading => Color::rgb(248, 214, 99), // Warm butter yellow #F8D663
-            Self::Movies => Color::rgb(59, 91, 219),   // Cobalt royal blue #3B5BDB
-            Self::Music => Color::rgb(247, 187, 211),  // Soft pastel pink #F7BBD3
-            Self::Photos => Color::rgb(46, 111, 109),  // Deep teal emerald #2E6F6D
-            Self::Gaming => Color::rgb(91, 75, 231),   // Indigo violet #5B4BE7
-        }
-    }
-
-    pub const fn text_on_accent(self) -> Color {
-        match self {
-            Self::Reading | Self::Music => Color::rgb(17, 17, 17),
-            Self::Movies | Self::Photos | Self::Gaming => Color::rgb(255, 255, 255),
-        }
-    }
-
-    pub fn from_slug(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "reading" => Some(Self::Reading),
-            "movies" => Some(Self::Movies),
-            "music" => Some(Self::Music),
-            "photos" => Some(Self::Photos),
-            "gaming" => Some(Self::Gaming),
-            _ => None,
-        }
-    }
-}
-
-/// Primary navigation tabs matching the floating bottom bar & desktop rail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DaypulseTab {
-    #[default]
-    Today,
-    MyShelf,
-    WeeklyRecap,
-    History,
-}
-
-impl DaypulseTab {
-    pub fn from_slug(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "today" => Some(Self::Today),
-            "shelf" | "my_shelf" | "myshelf" => Some(Self::MyShelf),
-            "recap" | "weekly_recap" => Some(Self::WeeklyRecap),
-            "history" | "search" => Some(Self::History),
-            _ => None,
-        }
-    }
-
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Today => "today",
-            Self::MyShelf => "my_shelf",
-            Self::WeeklyRecap => "weekly_recap",
-            Self::History => "history",
-        }
-    }
-}
-
-/// Single logged hobby/focus session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionEntry {
-    pub id: u64,
-    pub category: HobbyCategory,
-    pub title: String,
-    pub notes: String,
-    pub duration_min: u32,
-    /// Day of week index `0..=6` (`Mon`..=`Sun`).
-    pub day_index: usize,
-}
-
-/// Complete reactive state for the Daypulse flagship app.
+/// Complete single-source-of-truth state for the Daypulse flagship app.
 #[derive(Debug, Clone)]
 pub struct DaypulseState {
     pub active_tab: DaypulseTab,
@@ -142,6 +29,8 @@ pub struct DaypulseState {
     pub history_index: VariableHeightIndex,
     pub history_scroll_y: f32,
     pub search_query: String,
+    filtered_indices: Vec<usize>,
+    filtered_index: VariableHeightIndex,
     /// Composer sheet fields.
     pub draft_category: HobbyCategory,
     pub draft_title: String,
@@ -154,7 +43,8 @@ pub struct DaypulseState {
     pub log_sheet: SheetTransitionState,
     pub tab_enter: SpringState,
     pub goal_progress: SpringState,
-    /// Async background sync progress (`0..=100`) & locale.
+    /// Export count & background sync progress (`0..=100`) & locale.
+    pub export_count: u64,
     pub sync_progress_pct: u8,
     pub locale: String,
 }
@@ -227,21 +117,20 @@ impl DaypulseState {
         ];
 
         let history_total_count = 10_000;
-        let mut history_index = VariableHeightIndex::new(history_total_count, 58.0);
-        for i in 0..64 {
-            history_index.set_measured_height(i, if i % 3 == 0 { 84.0 } else { 58.0 });
-        }
+        let history_index = build_variable_history_index(history_total_count);
 
         let mut state = Self {
             active_tab: DaypulseTab::Today,
             selected_day: 6,
-            weekly_goal_min: 480, // 8h
+            weekly_goal_min: 480,
             sessions,
             next_session_id: 8,
             history_total_count,
             history_index,
             history_scroll_y: 0.0,
             search_query: String::new(),
+            filtered_indices: Vec::new(),
+            filtered_index: VariableHeightIndex::new(0, HISTORY_SHORT_ROW_HEIGHT),
             draft_category: HobbyCategory::Reading,
             draft_title: String::new(),
             draft_notes: TextEditorModel::new(),
@@ -252,6 +141,7 @@ impl DaypulseState {
             log_sheet: SheetTransitionState::new(),
             tab_enter: SpringState::settled(1.0, SpringConfig::snappy()),
             goal_progress: SpringState::settled(100.0, SpringConfig::gentle()),
+            export_count: 0,
             sync_progress_pct: 100,
             locale: "en-US".to_string(),
         };
@@ -303,9 +193,69 @@ impl DaypulseState {
         }
     }
 
+    pub fn set_log_sheet_open(&mut self, open: bool) {
+        let now = self.anim_clock_ms;
+        if open {
+            self.log_sheet.open(now);
+        } else {
+            self.log_sheet.dismiss(now);
+        }
+    }
+
     pub fn select_shelf(&mut self, index: usize) {
         let now = self.anim_clock_ms;
         self.shelf_carousel.select(index, now);
+    }
+
+    pub fn set_search_query(&mut self, query: String) {
+        let trimmed_changed = self.search_query != query;
+        self.search_query = query;
+        if self.search_query.trim().is_empty() {
+            self.filtered_indices.clear();
+            self.filtered_index = VariableHeightIndex::new(0, HISTORY_SHORT_ROW_HEIGHT);
+        } else {
+            let (matched, index) = build_filtered_history(
+                &self.sessions,
+                self.history_total_count,
+                &self.search_query,
+            );
+            self.filtered_indices = matched;
+            self.filtered_index = index;
+        }
+        if trimmed_changed {
+            self.history_scroll_y = 0.0;
+        } else {
+            let max_y = self
+                .active_history_index()
+                .max_scroll_offset(HISTORY_VIEWPORT_HEIGHT);
+            self.history_scroll_y = self.history_scroll_y.clamp(0.0, max_y);
+        }
+    }
+
+    pub fn is_history_filtered(&self) -> bool {
+        !self.search_query.trim().is_empty()
+    }
+
+    pub fn active_history_index(&self) -> &VariableHeightIndex {
+        if self.is_history_filtered() {
+            &self.filtered_index
+        } else {
+            &self.history_index
+        }
+    }
+
+    pub fn active_history_raw_index(&self, pos: usize) -> Option<usize> {
+        if self.is_history_filtered() {
+            self.filtered_indices.get(pos).copied()
+        } else if pos < self.history_total_count {
+            Some(pos)
+        } else {
+            None
+        }
+    }
+
+    pub fn history_item(&self, raw_index: usize) -> HistoryRowItem {
+        resolve_history_item(&self.sessions, raw_index)
     }
 
     pub fn total_week_minutes(&self) -> u32 {
@@ -374,9 +324,17 @@ impl DaypulseState {
         let targets: Vec<(&str, f32)> = ranked
             .iter()
             .enumerate()
-            .map(|(idx, (cat, _, _))| (cat.slug(), idx as f32 * 56.0))
+            .map(|(idx, (cat, _, _))| (cat.slug(), idx as f32 * RECAP_ROW_STRIDE_PX))
             .collect();
         self.recap_reorder.reconcile(&targets, now_ms);
+    }
+
+    /// Returns the live FLIP vertical translation offset (`current_y - target_y`) for a recap row.
+    pub fn recap_row_offset_y(&self, category: HobbyCategory, rank_index: usize) -> f32 {
+        let target_y = rank_index as f32 * RECAP_ROW_STRIDE_PX;
+        self.recap_reorder
+            .visual_y(category.slug())
+            .map_or(0.0, |visual_y| visual_y - target_y)
     }
 
     /// Logs a new session, prepends to the virtualized archive with scroll anchoring, and triggers
@@ -398,7 +356,6 @@ impl DaypulseState {
         };
         let dur = duration_min.clamp(5, 480);
 
-        // Preserve scroll anchor before prepending to virtualized history.
         let first_idx = self.history_index.index_at_offset(self.history_scroll_y);
         let anchor_key = format!("hist-{first_idx}");
         let anchor = ScrollAnchor::capture(
@@ -419,13 +376,27 @@ impl DaypulseState {
             },
         );
         self.history_total_count += 1;
-        self.history_index = VariableHeightIndex::new(self.history_total_count, 58.0);
-        self.history_scroll_y = anchor.reconcile_scroll_y(
-            |_| Some(first_idx + 1),
-            &self.history_index,
-            520.0,
-            self.history_scroll_y,
-        );
+        self.history_index = build_variable_history_index(self.history_total_count);
+        if self.is_history_filtered() {
+            let (matched, index) = build_filtered_history(
+                &self.sessions,
+                self.history_total_count,
+                &self.search_query,
+            );
+            self.filtered_indices = matched;
+            self.filtered_index = index;
+            let max_y = self
+                .filtered_index
+                .max_scroll_offset(HISTORY_VIEWPORT_HEIGHT);
+            self.history_scroll_y = self.history_scroll_y.clamp(0.0, max_y);
+        } else {
+            self.history_scroll_y = anchor.reconcile_scroll_y(
+                |_| Some(first_idx + 1),
+                &self.history_index,
+                HISTORY_VIEWPORT_HEIGHT,
+                self.history_scroll_y,
+            );
+        }
 
         let now = now_ms.max(self.anim_clock_ms);
         self.anim_clock_ms = now;
@@ -440,10 +411,13 @@ impl DaypulseState {
 
     /// Returns windowed semantic metadata for the 10,000+ virtualized history list.
     pub fn history_window_semantics(&self, viewport_height: f32) -> WindowedSemanticsSnapshot {
-        let range = self
-            .history_index
-            .visible_range(self.history_scroll_y, viewport_height, 2);
-        WindowedSemanticsSnapshot::from_range(self.history_total_count, range)
+        let index = self.active_history_index();
+        let range = index.visible_range(
+            self.history_scroll_y,
+            viewport_height,
+            HISTORY_OVERSCAN_ROWS,
+        );
+        WindowedSemanticsSnapshot::from_range(index.len(), range)
     }
 
     /// Formats a session count label using Unicode CLDR plural rules for the active locale.
