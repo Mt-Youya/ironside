@@ -315,13 +315,20 @@ final class IronsidePreviewClient {
             let controls = msg["native_controls"] as? [[String: Any]] ?? [], assets = msg["required_assets"] as? [[String: Any]] ?? []
             requestMissingAssets(assets)
             let wasEmpty = (pendingFrameSlot == nil)
-            let vecRefs = (msg["vector_refs"] as? [[UInt64]]) ?? []
+            let rawVecRefs = (msg["vector_refs"] as? [[Any]]) ?? []
+            let vecRefs: [[UInt64]] = rawVecRefs.compactMap { pair in
+                guard pair.count == 2,
+                      let idx = (pair[0] as? NSNumber)?.uint64Value,
+                      let hash = (pair[1] as? NSNumber)?.uint64Value else { return nil }
+                return [idx, hash]
+            }
             pendingFrameSlot = PreviewCoalescedFrame(frameSeq: seq, kernelRevision: rev, sceneJson: scene, nativeControls: controls, requiredAssets: assets, vectorRefs: vecRefs)
             if wasEmpty { DispatchQueue.main.async { [weak self] in self?.drainPendingFrame() } }
         case "rebuilding": showBanner("Rebuilding... \((msg["reason"] as? String) ?? "")", autoHide: false)
         case "asset_data":
             if let keyObj = msg["key"] as? [String: Any], let payload = msg["payload"] as? [String: Any], let k = Self.assetCacheKey(from: keyObj) {
                 inflightAssets.remove(k); storeAsset(key: k, payload: payload)
+                onAssetReceived?(keyObj, payload)
             }
         case "error": handleDisconnect(reason: "Preview Error (\(msg["code"] as? String ?? "unknown")): \(msg["message"] as? String ?? "")")
         case "pong":

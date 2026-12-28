@@ -18,7 +18,7 @@ typedef struct IronsideJniCallbackCtx {
     jmethodID method_id;
 } IronsideJniCallbackCtx;
 
-IronsideJniContext *ironside_jni_ironside_jni_ctx_from_handle(jlong handle) {
+IronsideJniContext *ironside_jni_ctx_from_handle(jlong handle) {
     if (handle == 0) {
         return NULL;
     }
@@ -30,7 +30,7 @@ IronsideJniContext *ironside_jni_ironside_jni_ctx_from_handle(jlong handle) {
  * Android CheckJNI aborts on 4-byte UTF-8 sequences (e.g. Emoji) passed to `NewStringUTF`
  * because JNI's `NewStringUTF` expects Modified UTF-8 (CESU-8 surrogate pairs).
  */
-jstring ironside_jni_ironside_jni_utf8_to_jstring(JNIEnv *env, const char *utf8) {
+jstring ironside_jni_utf8_to_jstring(JNIEnv *env, const char *utf8) {
     if (env == NULL || utf8 == NULL) {
         return NULL;
     }
@@ -133,7 +133,7 @@ jstring ironside_jni_ironside_jni_utf8_to_jstring(JNIEnv *env, const char *utf8)
  * Avoids `GetStringUTFChars`, which emits Modified UTF-8 surrogate pairs rejected by Rust UTF-8.
  * Caller owns the returned heap buffer and MUST `free()` it.
  */
-uint8_t *ironside_jni_ironside_jni_jstring_to_utf8(JNIEnv *env, jstring str, size_t *out_len) {
+uint8_t *ironside_jni_jstring_to_utf8(JNIEnv *env, jstring str, size_t *out_len) {
     if (env == NULL || str == NULL || out_len == NULL) {
         return NULL;
     }
@@ -358,7 +358,7 @@ static IronsideJniCallbackCtx *alloc_activity_callback_ctx(
     return cb;
 }
 
-jlong ironside_jni_ironside_jni_wrap_app_handle(IronsideAppHandle *app) {
+jlong ironside_jni_wrap_app_handle(IronsideAppHandle *app) {
     if (app == NULL) {
         return 0;
     }

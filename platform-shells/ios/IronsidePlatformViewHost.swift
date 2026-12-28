@@ -62,6 +62,22 @@ final class IronsidePlatformViewHost: NSObject, UITextFieldDelegate, UITextViewD
         for existingId in Array(entries.keys) where !liveIds.contains(existingId) { removeControl(id: existingId) }
     }
 
+    #if DEBUG
+    func syncFromRemoteControls(_ remoteControls: [[String: Any]], syncGuard: PreviewNativeControlSyncGuard) {
+        guard let data = try? JSONSerialization.data(withJSONObject: remoteControls),
+              let snapshots = try? decoder.decode([NativeControlSnapshotDto].self, from: data)
+        else { return }
+        var liveIds = Set<UInt64>()
+        for snap in snapshots {
+            liveIds.insert(snap.id)
+            if syncGuard.shouldApply(widgetId: snap.id, syncRevision: snap.descriptor.syncRevision) {
+                reconcile(snapshot: snap)
+            }
+        }
+        for existingId in Array(entries.keys) where !liveIds.contains(existingId) { removeControl(id: existingId) }
+    }
+    #endif
+
     private func reconcile(snapshot: NativeControlSnapshotDto) {
         guard let container = hostView else { return }
         let kindTag = snapshot.descriptor.kind.kind

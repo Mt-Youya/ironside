@@ -213,10 +213,67 @@ public final class IronsideViewController: UIViewController {
     #if DEBUG
     private func installDebugPreviewHostIfNeeded() {
         let client = IronsidePreviewClient(hostViewController: self)
+        client.onAssetReceived = { [weak self] keyObj, payload in
+            self?.handlePreviewAsset(keyObj: keyObj, payload: payload)
+        }
+        client.onFrameReady = { [weak self] frame in
+            self?.handlePreviewFrame(frame)
+        }
         client.installDebugLauncherButton(in: view)
         previewHost = client
         if let envUri = ProcessInfo.processInfo.environment["IRONSIDE_PREVIEW_URI"], !envUri.isEmpty {
             client.connect(uriString: envUri)
+        }
+    }
+
+    private func handlePreviewAsset(keyObj: [String: Any], payload: [String: Any]) {
+        guard let payloadKind = payload["payload_kind"] as? String else { return }
+        switch payloadKind {
+        case "vector_graphic":
+            guard let hash = (keyObj["content_hash"] as? NSNumber)?.uint64Value,
+                  let dataObj = payload["data"],
+                  let jsonData = try? JSONSerialization.data(withJSONObject: dataObj),
+                  !jsonData.isEmpty
+            else { return }
+            jsonData.withUnsafeBytes { raw in
+                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                _ = ironside_preview_register_vector_json(hash, ptr, jsonData.count)
+            }
+        case "image_rgba":
+            guard let handle = appHandle,
+                  let imageId = (keyObj["id"] as? NSNumber)?.uint64Value,
+                  let width = (payload["width"] as? NSNumber)?.uint32Value,
+                  let height = (payload["height"] as? NSNumber)?.uint32Value,
+                  let b64 = payload["rgba_base64"] as? String,
+                  let rgba = Data(base64Encoded: b64),
+                  !rgba.isEmpty
+            else { return }
+            rgba.withUnsafeBytes { raw in
+                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                _ = ironside_preview_upload_image_rgba(handle, imageId, width, height, ptr, rgba.count)
+            }
+        default:
+            break
+        }
+    }
+
+    private func handlePreviewFrame(_ frame: PreviewCoalescedFrame) {
+        guard let handle = appHandle, ironside_app_state(handle) == 2 else { return }
+        let startTime = CACurrentMediaTime()
+        let wrapped: [String: Any] = [
+            "scene": frame.sceneJson,
+            "vector_refs": frame.vectorRefs,
+        ]
+        guard let payload = try? JSONSerialization.data(withJSONObject: wrapped), !payload.isEmpty else { return }
+        let rc: Int32 = payload.withUnsafeBytes { raw in
+            guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+            return ironside_preview_render_scene_json(handle, ptr, payload.count)
+        }
+        if rc == 0, let client = previewHost {
+            platformViewHost?.syncFromRemoteControls(frame.nativeControls, syncGuard: client.nativeSyncGuard)
+            glassTabBar?.setDrawerHidden(platformViewHost?.hasVisibleControls ?? false)
+            let gpuUs = UInt64(max(0.0, (CACurrentMediaTime() - startTime) * 1_000_000.0))
+            client.reportFrameMetrics(frameSeq: frame.frameSeq, gpuFrameUs: gpuUs)
         }
     }
     #endif

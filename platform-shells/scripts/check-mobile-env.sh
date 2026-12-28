@@ -34,6 +34,18 @@ done
 PASS_COUNT=0
 SKIP_COUNT=0
 FAIL_COUNT=0
+TMP_DIRS=()
+
+cleanup_tmp_dirs() {
+  if [[ ${#TMP_DIRS[@]} -gt 0 ]]; then
+    for d in "${TMP_DIRS[@]}"; do
+      if [[ -n "$d" && -d "$d" ]]; then
+        rm -rf "$d"
+      fi
+    done
+  fi
+}
+trap cleanup_tmp_dirs EXIT INT TERM
 
 report_pass() {
   PASS_COUNT=$((PASS_COUNT + 1))
@@ -225,7 +237,9 @@ def parse_rust_ffi(directory: pathlib.Path):
     )
     protos = {}
     for rs_file in sorted(directory.glob("*.rs")):
-        if rs_file.name == "tests.rs":
+        # `preview_client.rs` is strictly gated behind `--features preview-client` and excluded
+        # from the stable production `IronsideBridge.h` ABI (ADR-0042).
+        if rs_file.name in ("tests.rs", "preview_client.rs"):
             continue
         cleaned = strip_c_comments(rs_file.read_text(encoding="utf-8"))
         for m in pattern.finditer(cleaned):
@@ -312,7 +326,7 @@ for sym in sorted(set(c_protos) & set(rs_protos)):
                 )
 
 call_checks = 0
-call_pattern = re.compile(r"\b(ironside_(?:app_[a-z0-9_]+|string_free))\s*\(")
+call_pattern = re.compile(r"\b(ironside_(?:app_[a-z0-9_]+|string_free|register_font_bytes))\s*\(")
 for cs_path in callsite_paths:
     if not cs_path.exists():
         errors.append(f"Missing call-site file: {cs_path}")
@@ -350,7 +364,7 @@ PYEOF
   fi
 fi
 
-# 2. C11 header syntax & strict warning check when `cc` is available
+# 2. C11 header syntax & Android JNI / HarmonyOS N-API compile + link verification when `cc` is available
 if command -v cc >/dev/null 2>&1; then
   if cc -x c -fsyntax-only -std=c11 -Wall -Wextra -Werror "$HEADER_FILE" >/dev/null 2>&1; then
     report_pass "C11 header syntax check: $HEADER_FILE (-x c -std=c11 -Wall -Wextra -Werror)"
@@ -358,8 +372,515 @@ if command -v cc >/dev/null 2>&1; then
     report_fail "C11 header syntax check failed: $HEADER_FILE"
     cc -x c -fsyntax-only -std=c11 -Wall -Wextra -Werror "$HEADER_FILE" || true
   fi
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    report_fail "python3 is required to generate C11 FFI stub link check"
+  else
+    C_LINK_TMP="$(mktemp -d)"
+    TMP_DIRS+=("$C_LINK_TMP")
+    mkdir -p \
+      "$C_LINK_TMP/android_inc/android" \
+      "$C_LINK_TMP/ohos_inc/napi" \
+      "$C_LINK_TMP/ohos_inc/ace/xcomponent"
+
+    cat > "$C_LINK_TMP/android_inc/android/log.h" <<'EOF'
+#ifndef IRONSIDE_STUB_ANDROID_LOG_H
+#define IRONSIDE_STUB_ANDROID_LOG_H
+enum { ANDROID_LOG_ERROR = 6 };
+int __android_log_print(int prio, const char *tag, const char *fmt, ...);
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/android_inc/android/native_window.h" <<'EOF'
+#ifndef IRONSIDE_STUB_ANDROID_NATIVE_WINDOW_H
+#define IRONSIDE_STUB_ANDROID_NATIVE_WINDOW_H
+typedef struct ANativeWindow ANativeWindow;
+void ANativeWindow_release(ANativeWindow *window);
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/android_inc/jni.h" <<'EOF'
+#ifndef IRONSIDE_STUB_JNI_H
+#define IRONSIDE_STUB_JNI_H
+#include <stddef.h>
+#include <stdint.h>
+
+#define JNIEXPORT
+#define JNICALL
+#define JNI_FALSE 0
+#define JNI_TRUE 1
+#define JNI_OK 0
+#define JNI_EDETACHED (-2)
+#define JNI_VERSION_1_6 0x00010006
+#define JNI_ABORT 2
+
+typedef uint8_t jboolean;
+typedef int8_t jbyte;
+typedef uint16_t jchar;
+typedef int32_t jint;
+typedef int64_t jlong;
+typedef float jfloat;
+typedef jint jsize;
+
+typedef void *jobject;
+typedef jobject jclass;
+typedef jobject jstring;
+typedef jobject jarray;
+typedef jarray jbyteArray;
+typedef jarray jfloatArray;
+typedef struct _jmethodID *jmethodID;
+
+struct JNINativeInterface;
+struct JNIInvokeInterface;
+typedef const struct JNINativeInterface *JNIEnv;
+typedef const struct JNIInvokeInterface *JavaVM;
+
+struct JNINativeInterface {
+    jstring (*NewString)(JNIEnv *env, const jchar *unicodeChars, jsize len);
+    jsize (*GetStringLength)(JNIEnv *env, jstring str);
+    const jchar *(*GetStringChars)(JNIEnv *env, jstring str, jboolean *isCopy);
+    void (*ReleaseStringChars)(JNIEnv *env, jstring str, const jchar *chars);
+    void (*CallVoidMethod)(JNIEnv *env, jobject obj, jmethodID methodID, ...);
+    jboolean (*ExceptionCheck)(JNIEnv *env);
+    void (*ExceptionClear)(JNIEnv *env);
+    void (*DeleteGlobalRef)(JNIEnv *env, jobject globalRef);
+    jint (*GetJavaVM)(JNIEnv *env, JavaVM **vm);
+    jclass (*GetObjectClass)(JNIEnv *env, jobject obj);
+    jmethodID (*GetMethodID)(JNIEnv *env, jclass clazz, const char *name, const char *sig);
+    void (*DeleteLocalRef)(JNIEnv *env, jobject localRef);
+    jobject (*NewGlobalRef)(JNIEnv *env, jobject obj);
+    jfloatArray (*NewFloatArray)(JNIEnv *env, jsize length);
+    void (*SetFloatArrayRegion)(JNIEnv *env, jfloatArray array, jsize start, jsize len, const jfloat *buf);
+    jsize (*GetArrayLength)(JNIEnv *env, jarray array);
+    jbyte *(*GetByteArrayElements)(JNIEnv *env, jbyteArray array, jboolean *isCopy);
+    void (*ReleaseByteArrayElements)(JNIEnv *env, jbyteArray array, jbyte *elems, jint mode);
+};
+
+struct JNIInvokeInterface {
+    jint (*GetEnv)(JavaVM *vm, void **penv, jint version);
+    jint (*AttachCurrentThread)(JavaVM *vm, JNIEnv **p_env, void *thr_args);
+    jint (*DetachCurrentThread)(JavaVM *vm);
+};
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/android_inc/android/native_window_jni.h" <<'EOF'
+#ifndef IRONSIDE_STUB_ANDROID_NATIVE_WINDOW_JNI_H
+#define IRONSIDE_STUB_ANDROID_NATIVE_WINDOW_JNI_H
+#include <android/native_window.h>
+#include <jni.h>
+ANativeWindow *ANativeWindow_fromSurface(JNIEnv *env, jobject surface);
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/ohos_inc/napi/native_api.h" <<'EOF'
+#ifndef IRONSIDE_STUB_NAPI_NATIVE_API_H
+#define IRONSIDE_STUB_NAPI_NATIVE_API_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define NAPI_AUTO_LENGTH ((size_t)-1)
+
+typedef struct napi_env__ *napi_env;
+typedef struct napi_value__ *napi_value;
+typedef struct napi_callback_info__ *napi_callback_info;
+typedef struct napi_threadsafe_function__ *napi_threadsafe_function;
+
+typedef enum {
+    napi_ok = 0,
+    napi_invalid_arg = 1
+} napi_status;
+
+typedef enum {
+    napi_default = 0
+} napi_property_attributes;
+
+typedef enum {
+    napi_tsfn_nonblocking = 0,
+    napi_tsfn_blocking = 1
+} napi_threadsafe_function_call_mode;
+
+typedef enum {
+    napi_tsfn_release = 0,
+    napi_tsfn_abort = 1
+} napi_threadsafe_function_release_mode;
+
+typedef napi_value (*napi_callback)(napi_env env, napi_callback_info info);
+typedef void (*napi_finalize)(napi_env env, void *finalize_data, void *finalize_hint);
+typedef void (*napi_threadsafe_function_call_js)(napi_env env, napi_value js_callback, void *context, void *data);
+
+typedef struct {
+    const char *utf8name;
+    napi_value name;
+    napi_callback method;
+    napi_callback getter;
+    napi_callback setter;
+    napi_value value;
+    napi_property_attributes attributes;
+    void *data;
+} napi_property_descriptor;
+
+typedef napi_value (*napi_addon_register_func)(napi_env env, napi_value exports);
+
+typedef struct napi_module {
+    int nm_version;
+    unsigned int nm_flags;
+    const char *nm_filename;
+    napi_addon_register_func nm_register_func;
+    const char *nm_modname;
+    void *nm_priv;
+    void *reserved[4];
+} napi_module;
+
+napi_status napi_create_int32(napi_env env, int32_t value, napi_value *result);
+napi_status napi_create_int64(napi_env env, int64_t value, napi_value *result);
+napi_status napi_create_double(napi_env env, double value, napi_value *result);
+napi_status napi_create_string_utf8(napi_env env, const char *str, size_t length, napi_value *result);
+napi_status napi_create_object(napi_env env, napi_value *result);
+napi_status napi_get_undefined(napi_env env, napi_value *result);
+napi_status napi_get_null(napi_env env, napi_value *result);
+napi_status napi_get_boolean(napi_env env, bool value, napi_value *result);
+napi_status napi_get_value_int32(napi_env env, napi_value value, int32_t *result);
+napi_status napi_get_value_int64(napi_env env, napi_value value, int64_t *result);
+napi_status napi_get_value_double(napi_env env, napi_value value, double *result);
+napi_status napi_get_value_bool(napi_env env, napi_value value, bool *result);
+napi_status napi_get_value_string_utf8(napi_env env, napi_value value, char *buf, size_t bufsize, size_t *result);
+napi_status napi_get_arraybuffer_info(napi_env env, napi_value arraybuffer, void **data, size_t *byte_length);
+napi_status napi_get_cb_info(napi_env env, napi_callback_info cbinfo, size_t *argc, napi_value *argv, napi_value *this_arg, void **data);
+napi_status napi_call_function(napi_env env, napi_value recv, napi_value func, size_t argc, const napi_value *argv, napi_value *result);
+napi_status napi_create_threadsafe_function(
+    napi_env env,
+    napi_value func,
+    napi_value async_resource,
+    napi_value async_resource_name,
+    size_t max_queue_size,
+    size_t initial_thread_count,
+    void *thread_finalize_data,
+    napi_finalize thread_finalize_cb,
+    void *context,
+    napi_threadsafe_function_call_js call_js_cb,
+    napi_threadsafe_function *result
+);
+napi_status napi_call_threadsafe_function(napi_threadsafe_function func, void *data, napi_threadsafe_function_call_mode is_blocking);
+napi_status napi_release_threadsafe_function(napi_threadsafe_function func, napi_threadsafe_function_release_mode mode);
+napi_status napi_get_named_property(napi_env env, napi_value object, const char *utf8name, napi_value *result);
+napi_status napi_set_named_property(napi_env env, napi_value object, const char *utf8name, napi_value value);
+napi_status napi_unwrap(napi_env env, napi_value js_object, void **result);
+napi_status napi_define_properties(napi_env env, napi_value object, size_t property_count, const napi_property_descriptor *properties);
+void napi_module_register(napi_module *mod);
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/ohos_inc/ace/xcomponent/native_interface_xcomponent.h" <<'EOF'
+#ifndef IRONSIDE_STUB_OH_NATIVE_XCOMPONENT_H
+#define IRONSIDE_STUB_OH_NATIVE_XCOMPONENT_H
+#include <stdbool.h>
+#include <stdint.h>
+
+#define OH_NATIVE_XCOMPONENT_OBJ "__NATIVE_XCOMPONENT_OBJ__"
+#define OH_MAX_TOUCH_POINTS_NUMBER 10
+
+enum {
+    OH_NATIVEXCOMPONENT_RESULT_SUCCESS = 0
+};
+
+typedef struct OH_NativeXComponent OH_NativeXComponent;
+
+typedef struct OH_NativeXComponent_TouchPoint {
+    int32_t id;
+    float screenX;
+    float screenY;
+    float x;
+    float y;
+    int32_t type;
+    double size;
+    float force;
+    int64_t timeStamp;
+    bool isPressed;
+} OH_NativeXComponent_TouchPoint;
+
+typedef struct OH_NativeXComponent_TouchEvent {
+    int32_t id;
+    float screenX;
+    float screenY;
+    float x;
+    float y;
+    int32_t type;
+    double size;
+    float force;
+    int64_t deviceId;
+    int64_t timeStamp;
+    OH_NativeXComponent_TouchPoint touchPoints[OH_MAX_TOUCH_POINTS_NUMBER];
+    uint32_t numPoints;
+} OH_NativeXComponent_TouchEvent;
+
+typedef struct OH_NativeXComponent_Callback {
+    void (*OnSurfaceCreated)(OH_NativeXComponent *component, void *window);
+    void (*OnSurfaceChanged)(OH_NativeXComponent *component, void *window);
+    void (*OnSurfaceDestroyed)(OH_NativeXComponent *component, void *window);
+    void (*DispatchTouchEvent)(OH_NativeXComponent *component, void *window);
+} OH_NativeXComponent_Callback;
+
+int32_t OH_NativeXComponent_GetXComponentSize(OH_NativeXComponent *component, const void *window, uint64_t *width, uint64_t *height);
+int32_t OH_NativeXComponent_GetTouchEvent(OH_NativeXComponent *component, const void *window, OH_NativeXComponent_TouchEvent *touchEvent);
+int32_t OH_NativeXComponent_RegisterCallback(OH_NativeXComponent *component, OH_NativeXComponent_Callback *callback);
+#endif
+EOF
+
+    python3 - "$HEADER_FILE" "$C_LINK_TMP/ffi_stubs.c" <<'PYEOF'
+import pathlib
+import re
+import sys
+
+header_path = pathlib.Path(sys.argv[1])
+out_path = pathlib.Path(sys.argv[2])
+
+raw = header_path.read_text(encoding="utf-8")
+raw = re.sub(r"/\*.*?\*/", "", raw, flags=re.S)
+raw = re.sub(r"//[^\n]*", "", raw)
+lines = [
+    line for line in raw.splitlines()
+    if not line.lstrip().startswith("#") and 'extern "C"' not in line
+]
+cleaned = "\n".join(lines)
+cleaned = re.sub(r"\bIRONSIDE_COUNTED_BY\s*\([^)]*\)", "", cleaned)
+
+pattern = re.compile(
+    r"([A-Za-z_][A-Za-z0-9_\s\*]*?)\b(ironside_[a-z0-9_]+)\s*\(([^)]*)\)\s*;",
+    re.S,
+)
+
+chunks = [
+    '#include <stddef.h>',
+    '#include <stdint.h>',
+    '#include "IronsideBridge.h"',
+    '',
+]
+
+count = 0
+for m in pattern.finditer(cleaned):
+    ret_raw = re.sub(r"\s+", " ", m.group(1).strip())
+    if ret_raw.startswith("typedef"):
+        continue
+    name = m.group(2)
+    params_raw = re.sub(r"\s+", " ", m.group(3).strip())
+    param_names = []
+    if params_raw and params_raw != "void":
+        for p in params_raw.split(","):
+            pm = re.match(r"^(.*?)([A-Za-z_][A-Za-z0-9_]*)$", p.strip())
+            if not pm:
+                raise SystemExit(f"Cannot parse C parameter '{p}' in {name}")
+            param_names.append(pm.group(2))
+    sig_params = params_raw if params_raw else "void"
+    body_lines = [f"    (void){pn};" for pn in param_names]
+    if ret_raw == "void":
+        pass
+    elif "*" in ret_raw:
+        body_lines.append("    return NULL;")
+    elif ret_raw == "float":
+        body_lines.append("    return 0.0f;")
+    else:
+        body_lines.append("    return 0;")
+    body = "\n".join(body_lines)
+    chunks.append(f"{ret_raw} {name}({sig_params}) {{\n{body}\n}}\n")
+    count += 1
+
+if count == 0:
+    raise SystemExit("No ironside_* prototypes found while generating ffi_stubs.c")
+
+out_path.write_text("\n".join(chunks), encoding="utf-8")
+PYEOF
+
+    cat > "$C_LINK_TMP/android_stubs.c" <<'EOF'
+#include <android/log.h>
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <stddef.h>
+
+#include "ironside_jni_internal.h"
+
+int __android_log_print(int prio, const char *tag, const char *fmt, ...) {
+    (void)prio;
+    (void)tag;
+    (void)fmt;
+    return 0;
+}
+
+void ANativeWindow_release(ANativeWindow *window) {
+    (void)window;
+}
+
+ANativeWindow *ANativeWindow_fromSurface(JNIEnv *env, jobject surface) {
+    (void)env;
+    (void)surface;
+    return NULL;
+}
+
+static IronsideJniContext *(*volatile g_ref_ctx)(jlong) = ironside_jni_ctx_from_handle;
+static jlong (*volatile g_ref_wrap)(IronsideAppHandle *) = ironside_jni_wrap_app_handle;
+static uint8_t *(*volatile g_ref_j2u)(JNIEnv *, jstring, size_t *) = ironside_jni_jstring_to_utf8;
+static jstring (*volatile g_ref_u2j)(JNIEnv *, const char *) = ironside_jni_utf8_to_jstring;
+
+int main(void) {
+    return (g_ref_ctx != NULL && g_ref_wrap != NULL && g_ref_j2u != NULL && g_ref_u2j != NULL)
+        ? 0
+        : 1;
+}
+EOF
+
+    cat > "$C_LINK_TMP/ohos_stubs.c" <<'EOF'
+#include <ace/xcomponent/native_interface_xcomponent.h>
+#include <napi/native_api.h>
+#include <stddef.h>
+
+#include "ironside_napi_internal.h"
+
+napi_status napi_create_int32(napi_env env, int32_t value, napi_value *result) {
+    (void)env; (void)value; (void)result; return napi_ok;
+}
+napi_status napi_create_int64(napi_env env, int64_t value, napi_value *result) {
+    (void)env; (void)value; (void)result; return napi_ok;
+}
+napi_status napi_create_double(napi_env env, double value, napi_value *result) {
+    (void)env; (void)value; (void)result; return napi_ok;
+}
+napi_status napi_create_string_utf8(napi_env env, const char *str, size_t length, napi_value *result) {
+    (void)env; (void)str; (void)length; (void)result; return napi_ok;
+}
+napi_status napi_create_object(napi_env env, napi_value *result) {
+    (void)env; (void)result; return napi_ok;
+}
+napi_status napi_get_undefined(napi_env env, napi_value *result) {
+    (void)env; (void)result; return napi_ok;
+}
+napi_status napi_get_null(napi_env env, napi_value *result) {
+    (void)env; (void)result; return napi_ok;
+}
+napi_status napi_get_boolean(napi_env env, bool value, napi_value *result) {
+    (void)env; (void)value; (void)result; return napi_ok;
+}
+napi_status napi_get_value_int32(napi_env env, napi_value value, int32_t *result) {
+    (void)env; (void)value; (void)result; return napi_ok;
+}
+napi_status napi_get_value_int64(napi_env env, napi_value value, int64_t *result) {
+    (void)env; (void)value; (void)result; return napi_ok;
+}
+napi_status napi_get_value_double(napi_env env, napi_value value, double *result) {
+    (void)env; (void)value; (void)result; return napi_ok;
+}
+napi_status napi_get_value_bool(napi_env env, napi_value value, bool *result) {
+    (void)env; (void)value; (void)result; return napi_ok;
+}
+napi_status napi_get_value_string_utf8(napi_env env, napi_value value, char *buf, size_t bufsize, size_t *result) {
+    (void)env; (void)value; (void)buf; (void)bufsize; (void)result; return napi_ok;
+}
+napi_status napi_get_arraybuffer_info(napi_env env, napi_value arraybuffer, void **data, size_t *byte_length) {
+    (void)env; (void)arraybuffer; (void)data; (void)byte_length; return napi_ok;
+}
+napi_status napi_get_cb_info(napi_env env, napi_callback_info cbinfo, size_t *argc, napi_value *argv, napi_value *this_arg, void **data) {
+    (void)env; (void)cbinfo; (void)argc; (void)argv; (void)this_arg; (void)data; return napi_ok;
+}
+napi_status napi_call_function(napi_env env, napi_value recv, napi_value func, size_t argc, const napi_value *argv, napi_value *result) {
+    (void)env; (void)recv; (void)func; (void)argc; (void)argv; (void)result; return napi_ok;
+}
+napi_status napi_create_threadsafe_function(
+    napi_env env,
+    napi_value func,
+    napi_value async_resource,
+    napi_value async_resource_name,
+    size_t max_queue_size,
+    size_t initial_thread_count,
+    void *thread_finalize_data,
+    napi_finalize thread_finalize_cb,
+    void *context,
+    napi_threadsafe_function_call_js call_js_cb,
+    napi_threadsafe_function *result
+) {
+    (void)env; (void)func; (void)async_resource; (void)async_resource_name;
+    (void)max_queue_size; (void)initial_thread_count; (void)thread_finalize_data;
+    (void)thread_finalize_cb; (void)context; (void)call_js_cb; (void)result;
+    return napi_ok;
+}
+napi_status napi_call_threadsafe_function(napi_threadsafe_function func, void *data, napi_threadsafe_function_call_mode is_blocking) {
+    (void)func; (void)data; (void)is_blocking; return napi_ok;
+}
+napi_status napi_release_threadsafe_function(napi_threadsafe_function func, napi_threadsafe_function_release_mode mode) {
+    (void)func; (void)mode; return napi_ok;
+}
+napi_status napi_get_named_property(napi_env env, napi_value object, const char *utf8name, napi_value *result) {
+    (void)env; (void)object; (void)utf8name; (void)result; return napi_ok;
+}
+napi_status napi_set_named_property(napi_env env, napi_value object, const char *utf8name, napi_value value) {
+    (void)env; (void)object; (void)utf8name; (void)value; return napi_ok;
+}
+napi_status napi_unwrap(napi_env env, napi_value js_object, void **result) {
+    (void)env; (void)js_object; (void)result; return napi_ok;
+}
+napi_status napi_define_properties(napi_env env, napi_value object, size_t property_count, const napi_property_descriptor *properties) {
+    (void)env; (void)object; (void)property_count; (void)properties; return napi_ok;
+}
+void napi_module_register(napi_module *mod) {
+    (void)mod;
+}
+int32_t OH_NativeXComponent_GetXComponentSize(OH_NativeXComponent *component, const void *window, uint64_t *width, uint64_t *height) {
+    (void)component; (void)window; (void)width; (void)height; return OH_NATIVEXCOMPONENT_RESULT_SUCCESS;
+}
+int32_t OH_NativeXComponent_GetTouchEvent(OH_NativeXComponent *component, const void *window, OH_NativeXComponent_TouchEvent *touchEvent) {
+    (void)component; (void)window; (void)touchEvent; return OH_NATIVEXCOMPONENT_RESULT_SUCCESS;
+}
+int32_t OH_NativeXComponent_RegisterCallback(OH_NativeXComponent *component, OH_NativeXComponent_Callback *callback) {
+    (void)component; (void)callback; return OH_NATIVEXCOMPONENT_RESULT_SUCCESS;
+}
+
+static IronsideAppHandle *(*volatile g_ref_app)(void) = ironside_napi_app_handle;
+static napi_value (*volatile g_ref_install)(napi_env, IronsideAppHandle *) = ironside_napi_install_app_handle;
+static napi_value (*volatile g_ref_i32)(napi_env, int32_t) = ironside_napi_make_int32;
+static napi_value (*volatile g_ref_i64)(napi_env, int64_t) = ironside_napi_make_int64;
+static napi_value (*volatile g_ref_f64)(napi_env, double) = ironside_napi_make_double;
+static char *(*volatile g_ref_utf8)(napi_env, napi_value, size_t *) = ironside_napi_read_utf8_arg;
+static void (*volatile g_ref_reg)(napi_env, napi_value) = ironside_napi_register_control_plane;
+
+int main(void) {
+    return (g_ref_app != NULL && g_ref_install != NULL && g_ref_i32 != NULL &&
+            g_ref_i64 != NULL && g_ref_f64 != NULL && g_ref_utf8 != NULL &&
+            g_ref_reg != NULL)
+        ? 0
+        : 1;
+}
+EOF
+
+    if cc -std=c11 -Wall -Wextra -Werror \
+      -I "$C_LINK_TMP/android_inc" \
+      -I platform-shells/ios \
+      -I platform-shells/android/ironside-shell/src/main/cpp \
+      platform-shells/android/jni/ironside_jni.c \
+      platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c \
+      "$C_LINK_TMP/ffi_stubs.c" \
+      "$C_LINK_TMP/android_stubs.c" \
+      -o "$C_LINK_TMP/verify_android_jni"; then
+      report_pass "C11 compile + link check: Android JNI (ironside_jni.c + ironside_control_jni_gen.c, -std=c11 -Wall -Wextra -Werror)"
+    else
+      report_fail "C11 compile + link check failed: Android JNI (ironside_jni.c + ironside_control_jni_gen.c)"
+    fi
+
+    if cc -std=c11 -Wall -Wextra -Werror \
+      -I "$C_LINK_TMP/ohos_inc" \
+      -I platform-shells/ios \
+      -I platform-shells/harmonyos/ironside/src/main/cpp \
+      platform-shells/harmonyos/napi/ironside_napi.c \
+      platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c \
+      "$C_LINK_TMP/ffi_stubs.c" \
+      "$C_LINK_TMP/ohos_stubs.c" \
+      -o "$C_LINK_TMP/verify_harmonyos_napi"; then
+      report_pass "C11 compile + link check: HarmonyOS N-API (ironside_napi.c + ironside_control_napi_gen.c, -std=c11 -Wall -Wextra -Werror)"
+    else
+      report_fail "C11 compile + link check failed: HarmonyOS N-API (ironside_napi.c + ironside_control_napi_gen.c)"
+    fi
+  fi
 else
-  report_skip "C11 header syntax check (cc compiler not found in PATH)"
+  report_skip "C11 header & JNI/N-API compile+link checks (cc compiler not found in PATH)"
 fi
 
 # 3. Verify iOS Swift shell avoids deprecated UIScreen.main and hardcoded IME (0, 0, 2, 20) placeholder
@@ -536,7 +1057,8 @@ if [[ -n "$IOS_DEV_DIR" ]] || xcodebuild -version >/dev/null 2>&1; then
     report_skip "iOS Rust cross-check (requires rustup targets aarch64-apple-ios & aarch64-apple-ios-sim)"
   fi
 
-  SWIFT_TMP="$(mktemp -d /tmp/ironside-swift-check.XXXXXX)"
+  SWIFT_TMP="$(mktemp -d)"
+  TMP_DIRS+=("$SWIFT_TMP")
   IOS_SDK_PATH="$(DEVELOPER_DIR="${IOS_DEV_DIR:-${DEVELOPER_DIR:-}}" xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)"
   if [[ -n "$IOS_SDK_PATH" ]]; then
     mkdir -p "$SWIFT_TMP/headers"
@@ -593,10 +1115,12 @@ if [[ -n "${ANDROID_NDK_HOME:-}" && -d "${ANDROID_NDK_HOME:-}" ]]; then
   if [[ -n "$NDK_CLANG" ]]; then
     if "$NDK_CLANG" -fsyntax-only -std=c11 -Wall -Wextra -Werror \
       -I platform-shells/ios \
-      platform-shells/android/jni/ironside_jni.c >/dev/null 2>&1; then
-      report_pass "Android JNI C11 compiler check (ironside_jni.c against Android NDK headers)"
+      -I platform-shells/android/ironside-shell/src/main/cpp \
+      platform-shells/android/jni/ironside_jni.c \
+      platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c >/dev/null 2>&1; then
+      report_pass "Android JNI C11 compiler check (ironside_jni.c + ironside_control_jni_gen.c against Android NDK headers)"
     else
-      report_fail "Android JNI C11 compiler check failed (ironside_jni.c)"
+      report_fail "Android JNI C11 compiler check failed (ironside_jni.c + ironside_control_jni_gen.c)"
     fi
   else
     report_skip "Android JNI C11 compiler check (aarch64-linux-android26-clang not found in ANDROID_NDK_HOME)"
@@ -612,7 +1136,8 @@ elif [[ -n "${ANDROID_SDK_ROOT:-}" && -f "${ANDROID_SDK_ROOT}/platforms/android-
   ANDROID_SDK_JAR="${ANDROID_SDK_ROOT}/platforms/android-35/android.jar"
 fi
 if command -v kotlinc >/dev/null 2>&1 && [[ -n "$ANDROID_SDK_JAR" ]]; then
-  KT_TMP="$(mktemp -d /tmp/ironside-kt-check.XXXXXX)"
+  KT_TMP="$(mktemp -d)"
+  TMP_DIRS+=("$KT_TMP")
   if kotlinc -cp "$ANDROID_SDK_JAR" -d "$KT_TMP" \
     platform-shells/android/IronsideActivity.kt \
     platform-shells/android/IronsideAccessibilityProvider.kt >/dev/null 2>&1; then
@@ -645,10 +1170,12 @@ if [[ -n "${OHOS_NDK_HOME:-}" && -d "${OHOS_NDK_HOME:-}" ]]; then
     if "$OHOS_CLANG" --target=aarch64-linux-ohos --sysroot="$OHOS_SYSROOT" \
       -fsyntax-only -std=c11 -Wall -Wextra -Werror \
       -I platform-shells/ios \
-      platform-shells/harmonyos/napi/ironside_napi.c >/dev/null 2>&1; then
-      report_pass "HarmonyOS N-API C11 compiler check (ironside_napi.c against OHOS NDK sysroot)"
+      -I platform-shells/harmonyos/ironside/src/main/cpp \
+      platform-shells/harmonyos/napi/ironside_napi.c \
+      platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c >/dev/null 2>&1; then
+      report_pass "HarmonyOS N-API C11 compiler check (ironside_napi.c + ironside_control_napi_gen.c against OHOS NDK sysroot)"
     else
-      report_fail "HarmonyOS N-API C11 compiler check failed (ironside_napi.c)"
+      report_fail "HarmonyOS N-API C11 compiler check failed (ironside_napi.c + ironside_control_napi_gen.c)"
     fi
   else
     report_skip "HarmonyOS N-API C11 compiler check (clang/sysroot not found in OHOS_NDK_HOME)"

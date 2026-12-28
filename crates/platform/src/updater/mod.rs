@@ -10,6 +10,8 @@ pub mod adapters;
 pub mod crypto;
 pub mod delta;
 pub mod ed25519;
+#[cfg(all(feature = "updater-https", not(target_arch = "wasm32")))]
+pub mod https;
 pub mod journal;
 mod json;
 pub mod manifest;
@@ -32,6 +34,8 @@ pub use crypto::{
 };
 pub use delta::{apply_block_delta, encode_block_delta};
 pub use ed25519::{ed25519_public_key_from_seed, ed25519_sign, ed25519_verify};
+#[cfg(all(feature = "updater-https", not(target_arch = "wasm32")))]
+pub use https::{HttpsTransportConfig, HttpsUpdateTransport};
 pub use journal::{
     BootRecoveryOutcome, InstallJournalRecord, InstallJournalStatus, UpdateInstallJournal,
     backup_path_for,

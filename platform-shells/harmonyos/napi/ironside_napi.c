@@ -39,19 +39,19 @@ static int32_t map_harmony_touch_type(int32_t touch_type) {
     }
 }
 
-napi_value ironside_napi_ironside_napi_make_int32(napi_env env, int32_t value) {
+napi_value ironside_napi_make_int32(napi_env env, int32_t value) {
     napi_value out = NULL;
     (void)napi_create_int32(env, value, &out);
     return out;
 }
 
-napi_value ironside_napi_ironside_napi_make_int64(napi_env env, int64_t value) {
+napi_value ironside_napi_make_int64(napi_env env, int64_t value) {
     napi_value out = NULL;
     (void)napi_create_int64(env, value, &out);
     return out;
 }
 
-napi_value ironside_napi_ironside_napi_make_double(napi_env env, double value) {
+napi_value ironside_napi_make_double(napi_env env, double value) {
     napi_value out = NULL;
     (void)napi_create_double(env, value, &out);
     return out;
@@ -67,7 +67,7 @@ static napi_value make_undefined(napi_env env) {
     return out;
 }
 
-char *ironside_napi_ironside_napi_read_utf8_arg(napi_env env, napi_value val, size_t *out_len) {
+char *ironside_napi_read_utf8_arg(napi_env env, napi_value val, size_t *out_len) {
     *out_len = 0;
     size_t required = 0;
     if (napi_get_value_string_utf8(env, val, NULL, 0, &required) != napi_ok) {
@@ -264,7 +264,7 @@ static OH_NativeXComponent_Callback g_xcomponent_callbacks = {
 
 /* --- ArkTS N-API Exported Methods --- */
 
-napi_value ironside_napi_ironside_napi_install_app_handle(napi_env env, IronsideAppHandle *app) {
+napi_value ironside_napi_install_app_handle(napi_env env, IronsideAppHandle *app) {
     if (app == NULL) {
         return ironside_napi_make_int32(env, -1);
     }
