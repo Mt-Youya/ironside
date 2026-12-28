@@ -5,16 +5,15 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 
 use ironside_core::agent::Actor;
-use ironside_core::component::WidgetNode;
-use ironside_core::geometry::Insets;
 use ironside_core::rich_text::TextSpan;
 use ironside_core::semantic::SemanticKey;
-use ironside_core::style::{Border, BorderSides, BorderStyle, Color, Style};
+use ironside_core::style::{Border, BorderSides, BorderStyle, Color};
 use ironside_kernel::{KernelHandle, parse_action_log_ndjson, replay_action_log_ndjson};
 use ironside_protocol::cli::{CliReplaySummary, execute_cli};
 use ironside_protocol::mcp::{McpServerAdapter, serve_stdio};
 use ironside_ui::{
     KernelSurface, SemanticRenderMetrics, TerminalHost, TerminalHostConfig, ViewOverrideRegistry,
+    rsx,
 };
 
 use crate::kernel_app::{TaskRunnerKernelApp, runner_default_kernel_config};
@@ -83,25 +82,24 @@ fn terminal_view_overrides() -> ViewOverrideRegistry {
                     .dim()
                     .color(Color::rgb(140, 152, 174)),
             );
-            WidgetNode::container(vec![WidgetNode::rich_text(spans).with_style(Style {
-                color: Some(Color::rgb(228, 236, 248)),
-                height: Some(1.0),
-                ..Style::empty()
-            })])
-            .with_style(Style {
-                padding: Some(Insets::new(0.0, 1.0, 0.0, 1.0)),
-                background_color: Some(Color::rgb(20, 34, 28)),
-                border_sides: Some(BorderSides {
-                    left: Some(Border {
-                        width: 0.5,
-                        color: Color::rgb(110, 224, 155),
-                        style: BorderStyle::Solid,
-                    }),
-                    ..BorderSides::default()
+            let left_border = BorderSides {
+                left: Some(Border {
+                    width: 0.5,
+                    color: Color::rgb(110, 224, 155),
+                    style: BorderStyle::Solid,
                 }),
-                height: Some(1.0),
-                ..Style::empty()
-            })
+                ..BorderSides::default()
+            };
+            rsx! {
+                <Container
+                    px={1}
+                    bg={Color::rgb(20, 34, 28)}
+                    border_sides={left_border}
+                    h={1}
+                >
+                    <RichText value={spans} color={Color::rgb(228, 236, 248)} h={1} />
+                </Container>
+            }
         },
     );
     reg

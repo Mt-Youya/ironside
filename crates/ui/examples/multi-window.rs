@@ -11,14 +11,12 @@ mod desktop {
     use ironside_core::component::{
         BuildContext, Component, DropPayload, Event, EventPropagation, ExternalDropKind, WidgetNode,
     };
-    use ironside_core::geometry::Insets;
-    use ironside_core::style::{FlexDirection, FlexLayout, LayoutMode, Style};
     use ironside_platform::{WindowConfig, WindowController, WindowHandle};
     use ironside_reactivity::Signal;
     use ironside_ui::desktop_host::{
         CloseAction, DesktopEventProxy, HostExtensionHooks, WinitHost,
     };
-    use ironside_widget::{Button, current_theme_tokens};
+    use ironside_widget::{current_theme_tokens, rsx};
 
     #[derive(Debug, Clone)]
     enum AppCommand {
@@ -38,50 +36,32 @@ mod desktop {
             let tokens = current_theme_tokens();
             let p1 = Rc::clone(&self.proxy);
             let p2 = Rc::clone(&self.proxy);
-            WidgetNode::container(vec![
-                WidgetNode::text("Ironside Multi-Window Demo").with_style(Style {
-                    color: Some(tokens.text_title),
-                    font_size: Some(18.0),
-                    ..Style::empty()
-                }),
-                WidgetNode::text(self.status.get()).with_style(Style {
-                    color: Some(tokens.text_muted),
-                    font_size: Some(13.0),
-                    ..Style::empty()
-                }),
-                WidgetNode::container(vec![
-                    WidgetNode::component(Button::new("打开置顶无边框拖放窗").on_click(
-                        move || {
-                            if let Some(p) = p1.borrow().as_ref() {
-                                let _ = p.send_custom(AppCommand::OpenDropTarget);
-                            }
-                        },
-                    )),
-                    WidgetNode::component(Button::new("打开独立进度子窗").on_click(move || {
-                        if let Some(p) = p2.borrow().as_ref() {
-                            let _ = p.send_custom(AppCommand::OpenProgress);
-                        }
-                    })),
-                ])
-                .with_style(Style {
-                    layout: Some(LayoutMode::Flex(FlexLayout {
-                        direction: FlexDirection::Row,
-                        gap: 10.0,
-                        ..FlexLayout::default()
-                    })),
-                    ..Style::default()
-                }),
-            ])
-            .with_style(Style {
-                layout: Some(LayoutMode::Flex(FlexLayout {
-                    direction: FlexDirection::Column,
-                    gap: 12.0,
-                    ..FlexLayout::default()
-                })),
-                padding: Some(Insets::all(18.0)),
-                background_color: Some(tokens.surface_canvas),
-                ..Style::default()
-            })
+            rsx! {
+                <Col gap={12} p={18} bg={tokens.surface_canvas}>
+                    <Text color={tokens.text_title} font-size={18}>"Ironside Multi-Window Demo"</Text>
+                    <Text color={tokens.text_muted} font-size={13}>{self.status.get()}</Text>
+                    <Row gap={10}>
+                        <Button
+                            on_click={move || {
+                                if let Some(p) = p1.borrow().as_ref() {
+                                    let _ = p.send_custom(AppCommand::OpenDropTarget);
+                                }
+                            }}
+                        >
+                            "打开置顶无边框拖放窗"
+                        </Button>
+                        <Button
+                            on_click={move || {
+                                if let Some(p) = p2.borrow().as_ref() {
+                                    let _ = p.send_custom(AppCommand::OpenProgress);
+                                }
+                            }}
+                        >
+                            "打开独立进度子窗"
+                        </Button>
+                    </Row>
+                </Col>
+            }
         }
     }
 
@@ -92,7 +72,7 @@ mod desktop {
 
     impl Component for DropTargetWindow {
         fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-            let status = self.status.clone();
+            let status = self.status;
             ctx.on_event(move |ev| {
                 if let Event::ExternalDrop(drop) = ev
                     && let ExternalDropKind::Drop {
@@ -110,48 +90,32 @@ mod desktop {
             let tokens = current_theme_tokens();
             let p_drag = Rc::clone(&self.proxy);
             let p_close = Rc::clone(&self.proxy);
-            WidgetNode::container(vec![
-                WidgetNode::text("悬浮拖放篮（置顶 / 无边框）").with_style(Style {
-                    color: Some(tokens.text_title),
-                    font_size: Some(13.0),
-                    ..Style::empty()
-                }),
-                WidgetNode::text("将文件拖入此窗口").with_style(Style {
-                    color: Some(tokens.text_muted),
-                    font_size: Some(12.0),
-                    ..Style::empty()
-                }),
-                WidgetNode::container(vec![
-                    WidgetNode::component(Button::new("拖动窗口").on_click(move || {
-                        if let Some(p) = p_drag.borrow().as_ref() {
-                            let _ = p.send_custom(AppCommand::DragDropTarget);
-                        }
-                    })),
-                    WidgetNode::component(Button::new("关闭").on_click(move || {
-                        if let Some(p) = p_close.borrow().as_ref() {
-                            let _ = p.send_custom(AppCommand::CloseDropTarget);
-                        }
-                    })),
-                ])
-                .with_style(Style {
-                    layout: Some(LayoutMode::Flex(FlexLayout {
-                        direction: FlexDirection::Row,
-                        gap: 8.0,
-                        ..FlexLayout::default()
-                    })),
-                    ..Style::default()
-                }),
-            ])
-            .with_style(Style {
-                layout: Some(LayoutMode::Flex(FlexLayout {
-                    direction: FlexDirection::Column,
-                    gap: 8.0,
-                    ..FlexLayout::default()
-                })),
-                padding: Some(Insets::all(12.0)),
-                background_color: Some(tokens.surface_panel),
-                ..Style::default()
-            })
+            rsx! {
+                <Col gap={8} p={12} bg={tokens.surface_panel}>
+                    <Text color={tokens.text_title} font-size={13}>"悬浮拖放篮（置顶 / 无边框）"</Text>
+                    <Text color={tokens.text_muted} font-size={12}>"将文件拖入此窗口"</Text>
+                    <Row gap={8}>
+                        <Button
+                            on_click={move || {
+                                if let Some(p) = p_drag.borrow().as_ref() {
+                                    let _ = p.send_custom(AppCommand::DragDropTarget);
+                                }
+                            }}
+                        >
+                            "拖动窗口"
+                        </Button>
+                        <Button
+                            on_click={move || {
+                                if let Some(p) = p_close.borrow().as_ref() {
+                                    let _ = p.send_custom(AppCommand::CloseDropTarget);
+                                }
+                            }}
+                        >
+                            "关闭"
+                        </Button>
+                    </Row>
+                </Col>
+            }
         }
     }
 
@@ -162,28 +126,12 @@ mod desktop {
     impl Component for ProgressChildWindow {
         fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
             let tokens = current_theme_tokens();
-            WidgetNode::container(vec![
-                WidgetNode::text("独立进度子窗").with_style(Style {
-                    color: Some(tokens.text_title),
-                    font_size: Some(15.0),
-                    ..Style::empty()
-                }),
-                WidgetNode::text(self.status.get()).with_style(Style {
-                    color: Some(tokens.text_primary),
-                    font_size: Some(13.0),
-                    ..Style::empty()
-                }),
-            ])
-            .with_style(Style {
-                layout: Some(LayoutMode::Flex(FlexLayout {
-                    direction: FlexDirection::Column,
-                    gap: 8.0,
-                    ..FlexLayout::default()
-                })),
-                padding: Some(Insets::all(16.0)),
-                background_color: Some(tokens.surface_canvas),
-                ..Style::default()
-            })
+            rsx! {
+                <Col gap={8} p={16} bg={tokens.surface_canvas}>
+                    <Text color={tokens.text_title} font-size={15}>"独立进度子窗"</Text>
+                    <Text color={tokens.text_primary} font-size={13}>{self.status.get()}</Text>
+                </Col>
+            }
         }
     }
 
@@ -193,11 +141,11 @@ mod desktop {
         let drop_handle: Rc<RefCell<Option<WindowHandle>>> = Rc::default();
 
         let p_ready = Rc::clone(&proxy_slot);
-        let status_ev = status.clone();
+        let status_ev = status;
         let p_ev = Rc::clone(&proxy_slot);
         let dh_ev = Rc::clone(&drop_handle);
         let dh_closed = Rc::clone(&drop_handle);
-        let status_closed = status.clone();
+        let status_closed = status;
 
         let hooks = HostExtensionHooks {
             on_window_ready: Some(Box::new(move |_ctrl, proxy| {
@@ -218,7 +166,7 @@ mod desktop {
                     if let Ok(h) = ctx.open_window(
                         cfg,
                         DropTargetWindow {
-                            status: status_ev.clone(),
+                            status: status_ev,
                             proxy: Rc::clone(&p_ev),
                         },
                     ) {
@@ -228,12 +176,7 @@ mod desktop {
                 }
                 AppCommand::OpenProgress => {
                     let cfg = WindowConfig::new("Task Progress", 420, 220).with_min_size(320, 180);
-                    if let Ok(h) = ctx.open_window(
-                        cfg,
-                        ProgressChildWindow {
-                            status: status_ev.clone(),
-                        },
-                    ) {
+                    if let Ok(h) = ctx.open_window(cfg, ProgressChildWindow { status: status_ev }) {
                         status_ev.set(format!("已打开独立进度子窗 #{:?}", h.0));
                     }
                 }

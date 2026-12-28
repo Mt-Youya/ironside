@@ -4,15 +4,14 @@
 use std::rc::Rc;
 
 use ironside_core::component::WidgetNode;
-use ironside_core::style::{FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style};
 use ironside_widget::{
     Checkbox, ContextMenuItem, DataTable, ProgressSegment, SegmentedProgressBar, Select,
-    SelectOption, TextInput, current_theme_tokens,
+    SelectOption, TextInput, current_theme_tokens, rsx,
 };
 
 use crate::scanner::{format_bytes, language_color};
 use crate::state::PilotState;
-use crate::theme::{badge, card, hstack, key, kpi_card, muted, subtle_button, title};
+use crate::theme::{badge, card, key, kpi_card, muted, subtle_button, title};
 
 pub fn build_files_view(st: &Rc<PilotState>, table_height: f32) -> WidgetNode {
     let t = current_theme_tokens();
@@ -20,40 +19,6 @@ pub fn build_files_view(st: &Rc<PilotState>, table_height: f32) -> WidgetNode {
     let max_lines = st.max_lines_usize();
     let oversized = snap.oversized_count(max_lines);
     let cache_bytes: u64 = snap.cleanup_candidates.iter().map(|c| c.size_bytes).sum();
-
-    let kpis = hstack(
-        vec![
-            kpi_card(
-                "真实文件",
-                snap.files.len().to_string(),
-                format!("跳过 {} 个缓存/版本目录", snap.skipped_dirs),
-                t.accent_primary,
-            ),
-            kpi_card(
-                "代码行数",
-                snap.total_lines.to_string(),
-                format!("总体积 {}", format_bytes(snap.total_bytes)),
-                t.status_success,
-            ),
-            kpi_card(
-                "超标源文件",
-                oversized.to_string(),
-                format!("阈值 > {max_lines} 行"),
-                if oversized > 0 {
-                    t.status_warning
-                } else {
-                    t.status_success
-                },
-            ),
-            kpi_card(
-                "构建缓存体积",
-                format_bytes(cache_bytes),
-                format!("{} 个候选目录", snap.cleanup_candidates.len()),
-                t.text_title,
-            ),
-        ],
-        8.0,
-    );
 
     let segments: Vec<ProgressSegment> = snap
         .languages
@@ -79,27 +44,29 @@ pub fn build_files_view(st: &Rc<PilotState>, table_height: f32) -> WidgetNode {
             )
         })
         .collect();
+    let scan_label = if st.scanning.get() {
+        "正在后台刷新扫描...".to_string()
+    } else {
+        format!("共识别 {} 类文件", snap.languages.len())
+    };
     let lang_card = card(
         vec![
-            hstack(
-                vec![
-                    title("语言体量分布", 13.5),
-                    muted(if st.scanning.get() {
-                        "正在后台刷新扫描...".to_string()
-                    } else {
-                        format!("共识别 {} 类文件", snap.languages.len())
-                    }),
-                ],
-                10.0,
-            ),
-            WidgetNode::component(
-                SegmentedProgressBar::new(segments)
-                    .width(560.0)
-                    .height(10.0)
-                    .label("语言分布")
-                    .semantic_key(key("pilot/lang/bar")),
-            ),
-            hstack(lang_badges, 6.0),
+            rsx! {
+                <Row items-center gap={10}>
+                    {title("语言体量分布", 13.5)}
+                    {muted(scan_label)}
+                </Row>
+            },
+            rsx! {
+                <Component
+                    value={SegmentedProgressBar::new(segments)
+                        .width(560.0)
+                        .height(10.0)
+                        .label("语言分布")
+                        .semantic_key(key("pilot/lang/bar"))}
+                />
+            },
+            rsx! { <Row items-center gap={6}>{lang_badges}</Row> },
         ],
         6.0,
     );
@@ -112,36 +79,7 @@ pub fn build_files_view(st: &Rc<PilotState>, table_height: f32) -> WidgetNode {
         ));
     }
 
-    let filter_bar = hstack(
-        vec![
-            WidgetNode::component(
-                TextInput::new(st.path_filter.clone())
-                    .placeholder("按路径筛选（如 crates/ui 或 .rs）")
-                    .width(240.0)
-                    .clipboard(std::sync::Arc::clone(&st.clipboard))
-                    .semantic_key(key("pilot/filter/path")),
-            ),
-            WidgetNode::component(
-                Select::new(lang_options, st.language_filter.clone())
-                    .width(150.0)
-                    .semantic_key(key("pilot/filter/lang")),
-            ),
-            WidgetNode::component(
-                Checkbox::new(format!("仅超标(>{max_lines})"), st.only_oversized.clone())
-                    .semantic_key(key("pilot/filter/oversized")),
-            ),
-            {
-                let s = Rc::clone(st);
-                subtle_button("查看选中源码", "pilot/files/inspect", move || {
-                    if let Some(first) = s.table_state.get().selected_rows.iter().next().cloned() {
-                        s.inspect_path(&first);
-                    }
-                })
-            },
-        ],
-        8.0,
-    );
-
+    let s_insp = Rc::clone(st);
     let queue = st.cleanup_queue.get();
     let filtered = st.filtered_files();
     let matched_count = filtered.len();
@@ -153,11 +91,11 @@ pub fn build_files_view(st: &Rc<PilotState>, table_height: f32) -> WidgetNode {
     let s_ctx = Rc::clone(st);
     let table = DataTable::new(
         rows,
-        st.table_state.clone(),
+        st.table_state,
         28.0,
         (table_height - 230.0).max(180.0),
     )
-    .scroll_y(st.table_scroll.clone())
+    .scroll_y(st.table_scroll)
     .semantic_key(key("pilot/files/table"))
     .context_menu_items(vec![
         ContextMenuItem::new("inspect", "预览源码"),
@@ -176,24 +114,68 @@ pub fn build_files_view(st: &Rc<PilotState>, table_height: f32) -> WidgetNode {
         _ => {}
     });
 
-    WidgetNode::container(vec![
-        kpis,
-        lang_card,
-        filter_bar,
-        muted(format!(
-            "当前匹配 {matched_count} / {} 个文件（右键任意行可预览源码、复制路径或加入清理队列）",
-            snap.files.len()
-        )),
-        WidgetNode::component(table),
-    ])
-    .with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Column,
-            main_align: FlexAlign::Start,
-            cross_align: FlexAlign::Stretch,
-            gap: 8.0,
-        })),
-        flex_grow: Some(1.0),
-        ..Style::default()
-    })
+    rsx! {
+        <Col items-stretch grow={1} gap={8}>
+            <Row items-center gap={8}>
+                {kpi_card(
+                    "真实文件",
+                    snap.files.len().to_string(),
+                    format!("跳过 {} 个缓存/版本目录", snap.skipped_dirs),
+                    t.accent_primary,
+                )}
+                {kpi_card(
+                    "代码行数",
+                    snap.total_lines.to_string(),
+                    format!("总体积 {}", format_bytes(snap.total_bytes)),
+                    t.status_success,
+                )}
+                {kpi_card(
+                    "超标源文件",
+                    oversized.to_string(),
+                    format!("阈值 > {max_lines} 行"),
+                    if oversized > 0 {
+                        t.status_warning
+                    } else {
+                        t.status_success
+                    },
+                )}
+                {kpi_card(
+                    "构建缓存体积",
+                    format_bytes(cache_bytes),
+                    format!("{} 个候选目录", snap.cleanup_candidates.len()),
+                    t.text_title,
+                )}
+            </Row>
+            {lang_card}
+            <Row items-center gap={8}>
+                <Component
+                    value={TextInput::new(st.path_filter)
+                        .placeholder("按路径筛选（如 crates/ui 或 .rs）")
+                        .width(240.0)
+                        .clipboard(std::sync::Arc::clone(&st.clipboard))
+                        .semantic_key(key("pilot/filter/path"))}
+                />
+                <Component
+                    value={Select::new(lang_options, st.language_filter)
+                        .width(150.0)
+                        .semantic_key(key("pilot/filter/lang"))}
+                />
+                <Component
+                    value={Checkbox::new(format!("仅超标(>{max_lines})"), st.only_oversized)
+                        .semantic_key(key("pilot/filter/oversized"))}
+                />
+                {subtle_button("查看选中源码", "pilot/files/inspect", move || {
+                    if let Some(first) = s_insp.table_state.get().selected_rows.iter().next().cloned()
+                    {
+                        s_insp.inspect_path(&first);
+                    }
+                })}
+            </Row>
+            {muted(format!(
+                "当前匹配 {matched_count} / {} 个文件（右键任意行可预览源码、复制路径或加入清理队列）",
+                snap.files.len()
+            ))}
+            <Component value={table} />
+        </Col>
+    }
 }

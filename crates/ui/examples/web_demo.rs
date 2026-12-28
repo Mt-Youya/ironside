@@ -11,13 +11,13 @@ mod web_app {
     use ironside_core::component::{
         BuildContext, Component, DropPayload, Event, EventPropagation, ExternalDropKind, WidgetNode,
     };
-    use ironside_core::style::{Color, FlexDirection, FlexLayout, LayoutMode, Style};
+    use ironside_core::style::Color;
     use ironside_core::text::TextEditor;
     use ironside_platform::WindowConfig;
     use ironside_reactivity::Signal;
     use ironside_render_gpu::SharedFontRegistry;
     use ironside_ui::desktop_host::WebHost;
-    use ironside_widget::{Button, TextInput, TextInputMode};
+    use ironside_widget::{TextInput, TextInputMode, rsx};
     use wasm_bindgen::prelude::*;
 
     struct WebDemoRoot {
@@ -28,7 +28,7 @@ mod web_app {
 
     impl Component for WebDemoRoot {
         fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-            let drop_sig = self.drop_status.clone();
+            let drop_sig = self.drop_status;
             ctx.on_event(move |event| {
                 if let Event::ExternalDrop(drop_ev) = event {
                     match &drop_ev.kind {
@@ -70,39 +70,23 @@ mod web_app {
                 Color::rgb(15, 23, 42)
             };
 
-            let dark_toggle = self.dark_theme.clone();
-            WidgetNode::container(vec![
-                WidgetNode::text("Ironside WebAssembly Demo — 中文与跨端输入测试").with_style(
-                    Style {
-                        color: Some(fg),
-                        font_size: Some(18.0),
-                        ..Style::empty()
-                    },
-                ),
-                WidgetNode::component(
-                    TextInput::new(self.editor.clone())
-                        .mode(TextInputMode::SingleLine)
-                        .width(360.0),
-                ),
-                WidgetNode::component(Button::new("Toggle Light / Dark Theme").on_click(
-                    move || {
-                        dark_toggle.set(!dark_toggle.get());
-                    },
-                )),
-                WidgetNode::text(self.drop_status.get()).with_style(Style {
-                    color: Some(fg),
-                    ..Style::empty()
-                }),
-            ])
-            .with_style(Style {
-                layout: Some(LayoutMode::Flex(FlexLayout {
-                    direction: FlexDirection::Column,
-                    gap: 12.0,
-                    ..FlexLayout::default()
-                })),
-                background_color: Some(bg),
-                ..Style::default()
-            })
+            let dark_toggle = self.dark_theme;
+            rsx! {
+                <Col gap={12} bg={bg}>
+                    <Text color={fg} font-size={18}>
+                        "Ironside WebAssembly Demo — 中文与跨端输入测试"
+                    </Text>
+                    <Component
+                        value={TextInput::new(self.editor)
+                            .mode(TextInputMode::SingleLine)
+                            .width(360.0)}
+                    />
+                    <Button on_click={move || dark_toggle.set(!dark_toggle.get())}>
+                        "Toggle Light / Dark Theme"
+                    </Button>
+                    <Text color={fg}>{self.drop_status.get()}</Text>
+                </Col>
+            }
         }
     }
 

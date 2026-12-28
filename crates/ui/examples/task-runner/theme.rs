@@ -1,13 +1,10 @@
-//! Industrial Graphite & Emerald theme tokens and layout primitives for `task-runner`.
+//! Industrial Graphite & Emerald theme tokens and `rsx!` primitives for `task-runner`.
 
 use ironside_core::component::{OverlaySpec, WidgetNode};
-use ironside_core::geometry::Insets;
 use ironside_core::semantic::SemanticKey;
-use ironside_core::style::{
-    Border, BorderStyle, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
-};
+use ironside_core::style::{Border, BorderStyle, Color, Overflow, Style};
 use ironside_widget::{
-    Button, ThemeMode, ThemePalette, ThemeTokens, current_theme_tokens, set_custom_theme_palette,
+    ThemeMode, ThemePalette, ThemeTokens, current_theme_tokens, rsx, set_custom_theme_palette,
     set_theme_mode,
 };
 
@@ -58,118 +55,59 @@ pub fn install_runner_theme(mode: ThemeMode) {
     set_theme_mode(mode);
 }
 
-pub fn hstack(children: Vec<WidgetNode>, gap: f32) -> WidgetNode {
-    WidgetNode::container(children).with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Row,
-            main_align: FlexAlign::Start,
-            cross_align: FlexAlign::Center,
-            gap,
-        })),
-        ..Style::default()
-    })
-}
-
-pub fn hstack_stretch(children: Vec<WidgetNode>, gap: f32) -> WidgetNode {
-    WidgetNode::container(children).with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Row,
-            main_align: FlexAlign::Start,
-            cross_align: FlexAlign::Stretch,
-            gap,
-        })),
-        flex_grow: Some(1.0),
-        ..Style::default()
-    })
-}
-
-pub fn vstack(children: Vec<WidgetNode>, gap: f32) -> WidgetNode {
-    WidgetNode::container(children).with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Column,
-            main_align: FlexAlign::Start,
-            cross_align: FlexAlign::Stretch,
-            gap,
-        })),
-        ..Style::default()
-    })
-}
-
 pub fn card(children: Vec<WidgetNode>, gap: f32) -> WidgetNode {
     let t = current_theme_tokens();
-    WidgetNode::container(children).with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Column,
-            main_align: FlexAlign::Start,
-            cross_align: FlexAlign::Stretch,
-            gap,
-        })),
-        padding: Some(Insets::all(11.0)),
-        background_color: Some(t.surface_panel),
-        corner_radius: Some(8.0),
-        border: Some(Border {
-            width: 1.0,
-            color: t.border_normal,
-            style: BorderStyle::Solid,
-        }),
-        ..Style::default()
-    })
+    rsx! {
+        <Col
+            items-stretch
+            gap={gap}
+            p={11}
+            bg={t.surface_panel}
+            rounded={8}
+            border={(1, t.border_normal)}
+        >
+            {children}
+        </Col>
+    }
 }
 
 pub fn title(text: impl Into<String>, size: f32) -> WidgetNode {
     let t = current_theme_tokens();
-    WidgetNode::text(text).with_style(Style {
-        color: Some(t.text_title),
-        font_size: Some(size),
-        ..Style::empty()
-    })
+    let content = text.into();
+    rsx! { <Text color={t.text_title} font-size={size}>{content}</Text> }
 }
 
 pub fn body(text: impl Into<String>) -> WidgetNode {
     let t = current_theme_tokens();
-    WidgetNode::text(text).with_style(Style {
-        color: Some(t.text_primary),
-        font_size: Some(13.0),
-        ..Style::empty()
-    })
+    let content = text.into();
+    rsx! { <Text color={t.text_primary} font-size={13}>{content}</Text> }
 }
 
 pub fn muted(text: impl Into<String>) -> WidgetNode {
     let t = current_theme_tokens();
-    WidgetNode::text(text).with_style(Style {
-        color: Some(t.text_muted),
-        font_size: Some(12.0),
-        ..Style::empty()
-    })
+    let content = text.into();
+    rsx! { <Text color={t.text_muted} font-size={12}>{content}</Text> }
 }
 
 pub fn badge(text: impl Into<String>, fg: Color) -> WidgetNode {
     let t = current_theme_tokens();
-    WidgetNode::container(vec![WidgetNode::text(text).with_style(Style {
-        color: Some(fg),
-        font_size: Some(11.0),
-        ..Style::empty()
-    })])
-    .with_style(Style {
-        padding: Some(Insets::new(2.0, 8.0, 2.0, 8.0)),
-        background_color: Some(t.surface_control),
-        corner_radius: Some(999.0),
-        border: Some(Border {
-            width: 1.0,
-            color: t.border_normal,
-            style: BorderStyle::Solid,
-        }),
-        ..Style::default()
-    })
+    let content = text.into();
+    rsx! {
+        <Container
+            px={8}
+            py={2}
+            bg={t.surface_control}
+            rounded={999}
+            border={(1, t.border_normal)}
+        >
+            <Text color={fg} font-size={11}>{content}</Text>
+        </Container>
+    }
 }
 
 pub fn divider() -> WidgetNode {
     let t = current_theme_tokens();
-    WidgetNode::container(Vec::new()).with_style(Style {
-        height: Some(1.0),
-        background_color: Some(t.border_normal),
-        ..Style::default()
-    })
+    rsx! { <Block h={1} bg={t.border_normal} /> }
 }
 
 pub fn subtle_button(
@@ -178,21 +116,19 @@ pub fn subtle_button(
     on_click: impl Fn() + 'static,
 ) -> WidgetNode {
     let t = current_theme_tokens();
-    WidgetNode::component(
-        Button::new(label)
-            .semantic_key(key(sem))
-            .style(Style {
-                background_color: Some(t.surface_control),
-                color: Some(t.text_primary),
-                border: Some(Border {
-                    width: 1.0,
-                    color: t.border_normal,
-                    style: BorderStyle::Solid,
-                }),
-                ..Style::empty()
-            })
-            .on_click(on_click),
-    )
+    let style = Style {
+        background_color: Some(t.surface_control),
+        color: Some(t.text_primary),
+        border: Some(Border {
+            width: 1.0,
+            color: t.border_normal,
+            style: BorderStyle::Solid,
+        }),
+        ..Style::empty()
+    };
+    rsx! {
+        <Button label={label} semantic_key={key(sem)} style={style} on_click={on_click} />
+    }
 }
 
 pub fn nav_button(
@@ -220,12 +156,9 @@ pub fn nav_button(
             ..Style::empty()
         }
     };
-    WidgetNode::component(
-        Button::new(label)
-            .semantic_key(key(sem))
-            .style(style)
-            .on_click(on_click),
-    )
+    rsx! {
+        <Button label={label} semantic_key={key(sem)} style={style} on_click={on_click} />
+    }
 }
 
 pub fn danger_button(
@@ -234,42 +167,34 @@ pub fn danger_button(
     on_click: impl Fn() + 'static,
 ) -> WidgetNode {
     let t = current_theme_tokens();
-    WidgetNode::component(
-        Button::new(label)
-            .semantic_key(key(sem))
-            .style(Style {
-                background_color: Some(t.status_danger),
-                color: Some(Color::white()),
-                ..Style::empty()
-            })
-            .on_click(on_click),
-    )
+    let style = Style {
+        background_color: Some(t.status_danger),
+        color: Some(Color::white()),
+        ..Style::empty()
+    };
+    rsx! {
+        <Button label={label} semantic_key={key(sem)} style={style} on_click={on_click} />
+    }
 }
 
 pub fn modal(title_text: impl Into<String>, width: f32, body_nodes: Vec<WidgetNode>) -> WidgetNode {
     let t = current_theme_tokens();
-    let mut children = Vec::with_capacity(body_nodes.len() + 2);
-    children.push(title(title_text, 15.5));
-    children.push(divider());
-    children.extend(body_nodes);
-    let panel = WidgetNode::container(children).with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Column,
-            gap: 10.0,
-            ..FlexLayout::default()
-        })),
-        width: Some(width),
-        max_height: Some(540.0),
-        overflow: Some(Overflow::Auto),
-        padding: Some(Insets::all(18.0)),
-        background_color: Some(t.surface_popup),
-        corner_radius: Some(10.0),
-        border: Some(Border {
-            width: 1.0,
-            color: t.border_normal,
-            style: BorderStyle::Solid,
-        }),
-        ..Style::default()
-    });
-    WidgetNode::overlay(OverlaySpec::modal(), panel)
+    rsx! {
+        <Overlay spec={OverlaySpec::modal()}>
+            <Col
+                gap={10}
+                w={width}
+                max_h={540}
+                overflow={Overflow::Auto}
+                p={18}
+                bg={t.surface_popup}
+                rounded={10}
+                border={(1, t.border_normal)}
+            >
+                {title(title_text, 15.5)}
+                {divider()}
+                {body_nodes}
+            </Col>
+        </Overlay>
+    }
 }

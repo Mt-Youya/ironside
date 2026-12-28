@@ -5,18 +5,13 @@ use std::rc::Rc;
 
 use ironside_core::agent::ApprovalStatus;
 use ironside_core::component::WidgetNode;
-use ironside_core::geometry::Insets;
-use ironside_core::style::{
-    Border, BorderStyle, FlexDirection, FlexLayout, LayoutMode, Overflow, Style,
-};
+use ironside_core::style::Overflow;
 use ironside_widget::{
-    Button, Checkbox, SelectableText, TabItem, Tabs, TextInput, current_theme_tokens,
+    Checkbox, SelectableText, TabItem, Tabs, TextInput, current_theme_tokens, rsx,
 };
 
 use crate::state::RunnerState;
-use crate::theme::{
-    badge, body, card, danger_button, divider, hstack, key, muted, subtle_button, title, vstack,
-};
+use crate::theme::{badge, body, card, danger_button, divider, key, muted, subtle_button, title};
 
 pub fn build_inspector_pane(st: &Rc<RunnerState>) -> WidgetNode {
     let t = current_theme_tokens();
@@ -37,26 +32,21 @@ pub fn build_inspector_pane(st: &Rc<RunnerState>) -> WidgetNode {
         build_approvals_panel(&s_approvals)
     });
 
-    let tabs = Tabs::new(vec![logs_tab, approvals_tab], st.inspector_tab.clone())
+    let tabs = Tabs::new(vec![logs_tab, approvals_tab], st.inspector_tab)
         .semantic_key(key("runner/inspector/tabs"));
 
-    WidgetNode::container(vec![WidgetNode::component(tabs)]).with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Column,
-            gap: 8.0,
-            ..FlexLayout::default()
-        })),
-        width: Some(400.0),
-        padding: Some(Insets::all(10.0)),
-        background_color: Some(t.surface_panel),
-        corner_radius: Some(8.0),
-        border: Some(Border {
-            width: 1.0,
-            color: t.border_normal,
-            style: BorderStyle::Solid,
-        }),
-        ..Style::default()
-    })
+    rsx! {
+        <Col
+            gap={8}
+            w={400}
+            p={10}
+            bg={t.surface_panel}
+            rounded={8}
+            border={(1, t.border_normal)}
+        >
+            <Component value={tabs} />
+        </Col>
+    }
 }
 
 fn build_logs_panel(st: &Rc<RunnerState>) -> WidgetNode {
@@ -89,57 +79,50 @@ fn build_logs_panel(st: &Rc<RunnerState>) -> WidgetNode {
     let s_clear = Rc::clone(st);
     let rendered_copy = rendered.clone();
 
-    vstack(
-        vec![
-            muted(job_title),
-            hstack(
-                vec![
-                    WidgetNode::component(
-                        TextInput::new(st.log_filter_text.clone())
-                            .placeholder("过滤日志关键字...")
-                            .width(170.0)
-                            .clipboard(std::sync::Arc::clone(&st.clipboard))
-                            .semantic_key(key("runner/logs/filter")),
-                    ),
-                    WidgetNode::component(
-                        Checkbox::new("仅 stderr", st.log_only_stderr.clone())
-                            .semantic_key(key("runner/logs/stderr")),
-                    ),
-                ],
-                6.0,
-            ),
-            hstack(
-                vec![
-                    subtle_button("看全部日志", "runner/logs/all", move || {
-                        s_all.focused_job_id.set(None);
-                    }),
-                    subtle_button("复制日志", "runner/logs/copy", move || {
-                        s_copy.clipboard.write_text(&rendered_copy);
-                        s_copy.status.set("已复制当前过滤后的日志".to_string());
-                    }),
-                    subtle_button("清空缓冲", "runner/logs/clear", move || {
-                        s_clear.logs.set(Vec::new());
-                    }),
-                ],
-                6.0,
-            ),
-            divider(),
-            WidgetNode::container(vec![WidgetNode::component(
-                SelectableText::new(rendered)
-                    .clipboard(std::sync::Arc::clone(&st.clipboard))
-                    .semantic_key(key("runner/logs/content")),
-            )])
-            .with_style(Style {
-                padding: Some(Insets::all(8.0)),
-                background_color: Some(t.surface_canvas),
-                corner_radius: Some(6.0),
-                overflow: Some(Overflow::Auto),
-                height: Some(460.0),
-                ..Style::default()
-            }),
-        ],
-        8.0,
-    )
+    rsx! {
+        <Col items-stretch gap={8}>
+            {muted(job_title)}
+            <Row items-center gap={6}>
+                <Component
+                    value={TextInput::new(st.log_filter_text)
+                        .placeholder("过滤日志关键字...")
+                        .width(170.0)
+                        .clipboard(std::sync::Arc::clone(&st.clipboard))
+                        .semantic_key(key("runner/logs/filter"))}
+                />
+                <Component
+                    value={Checkbox::new("仅 stderr", st.log_only_stderr)
+                        .semantic_key(key("runner/logs/stderr"))}
+                />
+            </Row>
+            <Row items-center gap={6}>
+                {subtle_button("看全部日志", "runner/logs/all", move || {
+                    s_all.focused_job_id.set(None);
+                })}
+                {subtle_button("复制日志", "runner/logs/copy", move || {
+                    s_copy.clipboard.write_text(&rendered_copy);
+                    s_copy.status.set("已复制当前过滤后的日志".to_string());
+                })}
+                {subtle_button("清空缓冲", "runner/logs/clear", move || {
+                    s_clear.logs.set(Vec::new());
+                })}
+            </Row>
+            {divider()}
+            <Container
+                p={8}
+                bg={t.surface_canvas}
+                rounded={6}
+                overflow={Overflow::Auto}
+                h={460}
+            >
+                <Component
+                    value={SelectableText::new(rendered)
+                        .clipboard(std::sync::Arc::clone(&st.clipboard))
+                        .semantic_key(key("runner/logs/content"))}
+                />
+            </Container>
+        </Col>
+    }
 }
 
 fn build_approvals_panel(st: &Rc<RunnerState>) -> WidgetNode {
@@ -148,58 +131,79 @@ fn build_approvals_panel(st: &Rc<RunnerState>) -> WidgetNode {
     let logs = st.action_log.get();
     let s_sim = Rc::clone(st);
 
-    let mut nodes = vec![
-        WidgetNode::component(
-            Button::new("模拟 AI Agent 注册高危命令")
-                .semantic_key(key("runner/approvals/sim"))
-                .on_click(move || s_sim.simulate_agent_custom_job()),
-        ),
-        muted("AI Agent 注册任意外部命令时必须经人类操作员批准。"),
-    ];
-
-    if approvals.is_empty() {
-        nodes.push(muted("当前无审批记录。"));
+    let approval_nodes: Vec<WidgetNode> = if approvals.is_empty() {
+        vec![muted("当前无审批记录。")]
     } else {
-        for rec in approvals.iter().rev().take(6) {
-            let color = match rec.status {
-                ApprovalStatus::Pending => t.status_warning,
-                ApprovalStatus::Approved => t.status_success,
-                _ => t.status_danger,
-            };
-            let mut row = vec![
-                badge(format!("#{}", rec.id), color),
-                body(format!("{} ({:?})", rec.request.action, rec.status)),
-            ];
-            if rec.status == ApprovalStatus::Pending {
-                let id = rec.id;
-                let s_ok = Rc::clone(st);
-                let s_no = Rc::clone(st);
-                row.push(WidgetNode::component(
-                    Button::new("批准")
-                        .semantic_key(key(&format!("runner/approve/{id}")))
-                        .on_click(move || s_ok.decide_approval(id, true)),
-                ));
-                row.push(danger_button(
-                    "拒绝",
-                    &format!("runner/reject/{id}"),
-                    move || s_no.decide_approval(id, false),
-                ));
-            }
-            nodes.push(card(
-                vec![hstack(row, 6.0), muted(rec.impact_summary.clone())],
-                4.0,
-            ));
-        }
-    }
+        approvals
+            .iter()
+            .rev()
+            .take(6)
+            .map(|rec| {
+                let color = match rec.status {
+                    ApprovalStatus::Pending => t.status_warning,
+                    ApprovalStatus::Approved => t.status_success,
+                    _ => t.status_danger,
+                };
+                let pending_actions = (rec.status == ApprovalStatus::Pending).then(|| {
+                    let id = rec.id;
+                    let s_ok = Rc::clone(st);
+                    let s_no = Rc::clone(st);
+                    [
+                        rsx! {
+                            <Button
+                                semantic_key={key(&format!("runner/approve/{id}"))}
+                                on_click={move || s_ok.decide_approval(id, true)}
+                            >
+                                "批准"
+                            </Button>
+                        },
+                        danger_button("拒绝", &format!("runner/reject/{id}"), move || {
+                            s_no.decide_approval(id, false);
+                        }),
+                    ]
+                });
+                card(
+                    vec![
+                        rsx! {
+                            <Row items-center gap={6}>
+                                {badge(format!("#{}", rec.id), color)}
+                                {body(format!("{} ({:?})", rec.request.action, rec.status))}
+                                {pending_actions}
+                            </Row>
+                        },
+                        muted(rec.impact_summary.clone()),
+                    ],
+                    4.0,
+                )
+            })
+            .collect()
+    };
 
-    nodes.push(divider());
-    nodes.push(title("Action Log 审计", 13.0));
-    for entry in logs.iter().rev().take(8) {
-        nodes.push(muted(format!(
-            "#{} [r{}] {} ({:?})",
-            entry.seq, entry.revision_after.0, entry.action, entry.actor.kind
-        )));
-    }
+    let log_nodes: Vec<WidgetNode> = logs
+        .iter()
+        .rev()
+        .take(8)
+        .map(|entry| {
+            muted(format!(
+                "#{} [r{}] {} ({:?})",
+                entry.seq, entry.revision_after.0, entry.action, entry.actor.kind
+            ))
+        })
+        .collect();
 
-    vstack(nodes, 6.0)
+    rsx! {
+        <Col items-stretch gap={6}>
+            <Button
+                semantic_key={key("runner/approvals/sim")}
+                on_click={move || s_sim.simulate_agent_custom_job()}
+            >
+                "模拟 AI Agent 注册高危命令"
+            </Button>
+            {muted("AI Agent 注册任意外部命令时必须经人类操作员批准。")}
+            {approval_nodes}
+            {divider()}
+            {title("Action Log 审计", 13.0)}
+            {log_nodes}
+        </Col>
+    }
 }

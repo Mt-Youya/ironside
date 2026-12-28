@@ -9,19 +9,15 @@ use std::rc::Rc;
 use ironside_core::component::{
     BuildContext, Component, DropPayload, Event, EventPropagation, ExternalDropKind, WidgetNode,
 };
-use ironside_core::geometry::Insets;
-use ironside_core::style::{FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style};
 use ironside_widget::{
-    Button, Checkbox, ContextMenuItem, DataTable, ProgressSegment, SegmentedProgressBar, Select,
-    SelectOption, SelectableText, Switch, TextInput, ThemeMode, current_theme_tokens,
+    Checkbox, ContextMenuItem, DataTable, ProgressSegment, SegmentedProgressBar, Select,
+    SelectOption, SelectableText, Switch, TextInput, ThemeMode, current_theme_tokens, rsx,
     set_theme_mode,
 };
 
 use crate::parser::{LogLevel, compute_stats};
 use crate::state::StudioState;
-use crate::theme::{
-    badge, card, divider, hstack, hstack_stretch, key, modal, muted, subtle_button, title, vstack,
-};
+use crate::theme::{badge, card, divider, key, modal, muted, subtle_button, title};
 
 pub struct StudioRoot {
     pub state: Rc<StudioState>,
@@ -52,39 +48,23 @@ impl Component for StudioRoot {
             EventPropagation::Continue
         });
 
-        let top = build_top_bar(st);
-        let summary = build_stats_and_filters(st);
-        let table_pane = build_log_table(st, self.table_height);
-        let insp = inspector::build_inspector(st);
-
-        let middle = hstack_stretch(vec![table_pane, insp], 12.0);
-        let footer = hstack(
-            vec![
-                muted(format!("状态：{}", st.status.get())),
-                badge(
-                    format!("书签 {} 条", st.bookmarks.get().len()),
-                    t.accent_primary,
-                ),
-            ],
-            10.0,
-        );
-
-        let mut children = vec![top, divider(), summary, middle, divider(), footer];
-        if st.report_modal_open.get() {
-            children.push(build_report_modal(st));
+        rsx! {
+            <Col items-stretch gap={8} p={12} bg={t.surface_canvas}>
+                {build_top_bar(st)}
+                {divider()}
+                {build_stats_and_filters(st)}
+                <Row items-stretch grow={1} gap={12}>
+                    {build_log_table(st, self.table_height)}
+                    {inspector::build_inspector(st)}
+                </Row>
+                {divider()}
+                <Row items-center gap={10}>
+                    {muted(format!("状态：{}", st.status.get()))}
+                    {badge(format!("书签 {} 条", st.bookmarks.get().len()), t.accent_primary)}
+                </Row>
+                {st.report_modal_open.get().then(|| build_report_modal(st))}
+            </Col>
         }
-
-        WidgetNode::container(children).with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Column,
-                main_align: FlexAlign::Start,
-                cross_align: FlexAlign::Stretch,
-                gap: 8.0,
-            })),
-            padding: Some(Insets::all(12.0)),
-            background_color: Some(t.surface_canvas),
-            ..Style::default()
-        })
     }
 }
 
@@ -104,71 +84,59 @@ fn build_top_bar(st: &Rc<StudioState>) -> WidgetNode {
     let s_report = Rc::clone(st);
     let s_pop = Rc::clone(st);
 
-    let left = hstack(
-        vec![
-            title("Log Studio · 取证与审计分析台", 16.5),
-            badge(file_label, t.text_primary),
-            WidgetNode::component(
-                Switch::new("Live Tail", st.live_tail.clone())
-                    .semantic_key(key("studio/top/live-tail")),
-            ),
-        ],
-        8.0,
-    );
-
-    let right = hstack(
-        vec![
-            subtle_button("打开日志…", "studio/top/open", move || {
-                if let Some(cb) = s_open.host.borrow().pick_file.clone() {
-                    cb();
-                } else {
-                    s_open.status.set("当前宿主不支持文件选择弹窗".to_string());
-                }
-            }),
-            subtle_button("拉取增量", "studio/top/poll", move || {
-                let n = s_tail.poll_tail_delta();
-                if n == 0 {
-                    s_tail.status.set("文件无新增行".to_string());
-                }
-            }),
-            subtle_button("写入探针行", "studio/top/probe", move || {
-                s_probe.append_live_probe_line();
-            }),
-            WidgetNode::component(
-                Button::new("复盘报告")
-                    .semantic_key(key("studio/top/report"))
-                    .on_click(move || {
+    rsx! {
+        <Row justify-between items-center gap={10}>
+            <Row items-center gap={8}>
+                {title("Log Studio · 取证与审计分析台", 16.5)}
+                {badge(file_label, t.text_primary)}
+                <Component
+                    value={Switch::new("Live Tail", st.live_tail)
+                        .semantic_key(key("studio/top/live-tail"))}
+                />
+            </Row>
+            <Row items-center gap={6}>
+                {subtle_button("打开日志…", "studio/top/open", move || {
+                    if let Some(cb) = s_open.host.borrow().pick_file.clone() {
+                        cb();
+                    } else {
+                        s_open.status.set("当前宿主不支持文件选择弹窗".to_string());
+                    }
+                })}
+                {subtle_button("拉取增量", "studio/top/poll", move || {
+                    let n = s_tail.poll_tail_delta();
+                    if n == 0 {
+                        s_tail.status.set("文件无新增行".to_string());
+                    }
+                })}
+                {subtle_button("写入探针行", "studio/top/probe", move || {
+                    s_probe.append_live_probe_line();
+                })}
+                <Button
+                    semantic_key={key("studio/top/report")}
+                    on_click={move || {
                         let _ = s_report.generate_incident_report();
                         s_report.report_modal_open.set(true);
-                    }),
-            ),
-            subtle_button("独立复盘窗", "studio/top/popout", move || {
-                let _ = s_pop.generate_incident_report();
-                if let Some(cb) = s_pop.host.borrow().open_report_window.clone() {
-                    cb();
-                } else {
-                    s_pop.report_modal_open.set(true);
-                }
-            }),
-            subtle_button("浅色", "studio/theme/light", || {
-                set_theme_mode(ThemeMode::Light)
-            }),
-            subtle_button("深色", "studio/theme/dark", || {
-                set_theme_mode(ThemeMode::Dark)
-            }),
-        ],
-        6.0,
-    );
-
-    WidgetNode::container(vec![left, right]).with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Row,
-            main_align: FlexAlign::SpaceBetween,
-            cross_align: FlexAlign::Center,
-            gap: 10.0,
-        })),
-        ..Style::default()
-    })
+                    }}
+                >
+                    "复盘报告"
+                </Button>
+                {subtle_button("独立复盘窗", "studio/top/popout", move || {
+                    let _ = s_pop.generate_incident_report();
+                    if let Some(cb) = s_pop.host.borrow().open_report_window.clone() {
+                        cb();
+                    } else {
+                        s_pop.report_modal_open.set(true);
+                    }
+                })}
+                {subtle_button("浅色", "studio/theme/light", || {
+                    set_theme_mode(ThemeMode::Light)
+                })}
+                {subtle_button("深色", "studio/theme/dark", || {
+                    set_theme_mode(ThemeMode::Dark)
+                })}
+            </Row>
+        </Row>
+    }
 }
 
 fn build_stats_and_filters(st: &Rc<StudioState>) -> WidgetNode {
@@ -191,58 +159,51 @@ fn build_stats_and_filters(st: &Rc<StudioState>) -> WidgetNode {
         source_opts.push(SelectOption::new(s.clone(), s));
     }
 
-    let stats_row = hstack(
-        vec![
-            badge(
-                format!("总计 {}", stats.total),
-                current_theme_tokens().text_title,
-            ),
-            badge(format!("ERROR {}", stats.errors), LogLevel::Error.color()),
-            badge(format!("WARN {}", stats.warns), LogLevel::Warn.color()),
-            badge(format!("INFO {}", stats.infos), LogLevel::Info.color()),
-            badge(
+    let tokens = current_theme_tokens();
+    let stats_row = rsx! {
+        <Row items-center gap={8}>
+            {badge(format!("总计 {}", stats.total), tokens.text_title)}
+            {badge(format!("ERROR {}", stats.errors), LogLevel::Error.color())}
+            {badge(format!("WARN {}", stats.warns), LogLevel::Warn.color())}
+            {badge(format!("INFO {}", stats.infos), LogLevel::Info.color())}
+            {badge(
                 format!("DEBUG {}", stats.debugs + stats.traces),
                 LogLevel::Debug.color(),
-            ),
-            badge(
-                format!("ActionLog {}", stats.action_entries),
-                current_theme_tokens().accent_primary,
-            ),
-            WidgetNode::component(
-                SegmentedProgressBar::new(segments)
+            )}
+            {badge(format!("ActionLog {}", stats.action_entries), tokens.accent_primary)}
+            <Component
+                value={SegmentedProgressBar::new(segments)
                     .width(280.0)
                     .height(10.0)
-                    .label("日志级别占比"),
-            ),
-        ],
-        8.0,
-    );
+                    .label("日志级别占比")}
+            />
+        </Row>
+    };
 
-    let filter_row = hstack(
-        vec![
-            WidgetNode::component(
-                TextInput::new(st.keyword_editor.clone())
+    let filter_row = rsx! {
+        <Row items-center gap={8}>
+            <Component
+                value={TextInput::new(st.keyword_editor)
                     .placeholder("关键字 / JSON 字段值过滤...")
                     .width(260.0)
                     .clipboard(std::sync::Arc::clone(&st.clipboard))
-                    .semantic_key(key("studio/filter/keyword")),
-            ),
-            WidgetNode::component(
-                Select::new(source_opts, st.source_filter.clone())
+                    .semantic_key(key("studio/filter/keyword"))}
+            />
+            <Component
+                value={Select::new(source_opts, st.source_filter)
                     .width(160.0)
-                    .semantic_key(key("studio/filter/source")),
-            ),
-            WidgetNode::component(Checkbox::new("ERROR", st.show_error.clone())),
-            WidgetNode::component(Checkbox::new("WARN", st.show_warn.clone())),
-            WidgetNode::component(Checkbox::new("INFO", st.show_info.clone())),
-            WidgetNode::component(Checkbox::new("DEBUG", st.show_debug.clone())),
-            WidgetNode::component(
-                Checkbox::new("仅看书签", st.only_bookmarked.clone())
-                    .semantic_key(key("studio/filter/bookmarked")),
-            ),
-        ],
-        8.0,
-    );
+                    .semantic_key(key("studio/filter/source"))}
+            />
+            <Component value={Checkbox::new("ERROR", st.show_error)} />
+            <Component value={Checkbox::new("WARN", st.show_warn)} />
+            <Component value={Checkbox::new("INFO", st.show_info)} />
+            <Component value={Checkbox::new("DEBUG", st.show_debug)} />
+            <Component
+                value={Checkbox::new("仅看书签", st.only_bookmarked)
+                    .semantic_key(key("studio/filter/bookmarked"))}
+            />
+        </Row>
+    };
 
     card(vec![stats_row, filter_row], 8.0)
 }
@@ -258,37 +219,14 @@ fn build_log_table(st: &Rc<StudioState>, table_height: f32) -> WidgetNode {
 
     let s_insp = Rc::clone(st);
     let s_bm = Rc::clone(st);
-    let toolbar = hstack(
-        vec![
-            subtle_button("检视选中行", "studio/table/inspect", move || {
-                if let Some(first) = s_insp.table_state.get().selected_rows.iter().next()
-                    && let Ok(ln) = first.parse::<usize>()
-                {
-                    s_insp.inspect_line(ln);
-                }
-            }),
-            subtle_button("切换选中书签", "studio/table/bookmark", move || {
-                if let Some(first) = s_bm.table_state.get().selected_rows.iter().next()
-                    && let Ok(ln) = first.parse::<usize>()
-                {
-                    s_bm.toggle_bookmark(ln);
-                }
-            }),
-            muted(format!(
-                "匹配 {total} 条日志（右键任意行可检视 JSON 树、打书签、按来源筛选或复制原文）"
-            )),
-        ],
-        8.0,
-    );
-
     let s_ctx = Rc::clone(st);
     let table = DataTable::new(
         rows,
-        st.table_state.clone(),
+        st.table_state,
         26.0,
         (table_height - 190.0).max(200.0),
     )
-    .scroll_y(st.table_scroll.clone())
+    .scroll_y(st.table_scroll)
     .semantic_key(key("studio/table"))
     .context_menu_items(vec![
         ContextMenuItem::new("inspect", "检视 JSON / 上下文"),
@@ -330,16 +268,30 @@ fn build_log_table(st: &Rc<StudioState>, table_height: f32) -> WidgetNode {
         }
     });
 
-    WidgetNode::container(vec![toolbar, WidgetNode::component(table)]).with_style(Style {
-        layout: Some(LayoutMode::Flex(FlexLayout {
-            direction: FlexDirection::Column,
-            main_align: FlexAlign::Start,
-            cross_align: FlexAlign::Stretch,
-            gap: 8.0,
-        })),
-        flex_grow: Some(1.0),
-        ..Style::default()
-    })
+    rsx! {
+        <Col items-stretch grow={1} gap={8}>
+            <Row items-center gap={8}>
+                {subtle_button("检视选中行", "studio/table/inspect", move || {
+                    if let Some(first) = s_insp.table_state.get().selected_rows.iter().next()
+                        && let Ok(ln) = first.parse::<usize>()
+                    {
+                        s_insp.inspect_line(ln);
+                    }
+                })}
+                {subtle_button("切换选中书签", "studio/table/bookmark", move || {
+                    if let Some(first) = s_bm.table_state.get().selected_rows.iter().next()
+                        && let Ok(ln) = first.parse::<usize>()
+                    {
+                        s_bm.toggle_bookmark(ln);
+                    }
+                })}
+                {muted(format!(
+                    "匹配 {total} 条日志（右键任意行可检视 JSON 树、打书签、按来源筛选或复制原文）"
+                ))}
+            </Row>
+            <Component value={table} />
+        </Col>
+    }
 }
 
 fn build_report_modal(st: &Rc<StudioState>) -> WidgetNode {
@@ -354,34 +306,36 @@ fn build_report_modal(st: &Rc<StudioState>) -> WidgetNode {
         "故障取证与审计复盘报告（Markdown）",
         660.0,
         vec![
-            WidgetNode::component(
-                SelectableText::new(md)
-                    .clipboard(std::sync::Arc::clone(&st.clipboard))
-                    .semantic_key(key("studio/report/body")),
-            ),
-            hstack(
-                vec![
-                    subtle_button("复制报告", "studio/report/copy", move || {
+            rsx! {
+                <Component
+                    value={SelectableText::new(md)
+                        .clipboard(std::sync::Arc::clone(&st.clipboard))
+                        .semantic_key(key("studio/report/body"))}
+                />
+            },
+            rsx! {
+                <Row items-center gap={8}>
+                    {subtle_button("复制报告", "studio/report/copy", move || {
                         s_copy.clipboard.write_text(&md_copy);
                         s_copy.status.set("已复制复盘报告到剪贴板".to_string());
-                    }),
-                    WidgetNode::component(
-                        Button::new("保存为 Markdown…")
-                            .semantic_key(key("studio/report/save"))
-                            .on_click(move || {
-                                if let Some(cb) = s_save.host.borrow().save_report.clone() {
-                                    cb(md_save.clone());
-                                } else {
-                                    s_save.status.set("当前宿主不支持文件保存弹窗".to_string());
-                                }
-                            }),
-                    ),
-                    subtle_button("关闭", "studio/report/close", move || {
+                    })}
+                    <Button
+                        semantic_key={key("studio/report/save")}
+                        on_click={move || {
+                            if let Some(cb) = s_save.host.borrow().save_report.clone() {
+                                cb(md_save.clone());
+                            } else {
+                                s_save.status.set("当前宿主不支持文件保存弹窗".to_string());
+                            }
+                        }}
+                    >
+                        "保存为 Markdown…"
+                    </Button>
+                    {subtle_button("关闭", "studio/report/close", move || {
                         s_close.report_modal_open.set(false);
-                    }),
-                ],
-                8.0,
-            ),
+                    })}
+                </Row>
+            },
         ],
     )
 }
@@ -398,42 +352,29 @@ impl Component for IncidentReportWindow {
         let s_refresh = Rc::clone(&self.state);
         let s_copy = Rc::clone(&self.state);
         let md_copy = md.clone();
+        let display_md = if md.is_empty() {
+            "点击「刷新」生成最新事故复盘报告。".to_string()
+        } else {
+            md
+        };
 
-        vstack(
-            vec![
-                hstack(
-                    vec![
-                        title("独立事故复盘窗", 15.5),
-                        subtle_button("刷新", "studio/child/refresh", move || {
-                            let _ = s_refresh.generate_incident_report();
-                        }),
-                        subtle_button("复制全文", "studio/child/copy", move || {
-                            s_copy.clipboard.write_text(&md_copy);
-                        }),
-                    ],
-                    8.0,
-                ),
-                divider(),
-                WidgetNode::component(
-                    SelectableText::new(if md.is_empty() {
-                        "点击「刷新」生成最新事故复盘报告。".to_string()
-                    } else {
-                        md
-                    })
-                    .clipboard(std::sync::Arc::clone(&self.state.clipboard)),
-                ),
-            ],
-            10.0,
-        )
-        .with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Column,
-                gap: 10.0,
-                ..FlexLayout::default()
-            })),
-            padding: Some(Insets::all(14.0)),
-            background_color: Some(t.surface_canvas),
-            ..Style::default()
-        })
+        rsx! {
+            <Col gap={10} p={14} bg={t.surface_canvas}>
+                <Row items-center gap={8}>
+                    {title("独立事故复盘窗", 15.5)}
+                    {subtle_button("刷新", "studio/child/refresh", move || {
+                        let _ = s_refresh.generate_incident_report();
+                    })}
+                    {subtle_button("复制全文", "studio/child/copy", move || {
+                        s_copy.clipboard.write_text(&md_copy);
+                    })}
+                </Row>
+                {divider()}
+                <Component
+                    value={SelectableText::new(display_md)
+                        .clipboard(std::sync::Arc::clone(&self.state.clipboard))}
+                />
+            </Col>
+        }
     }
 }

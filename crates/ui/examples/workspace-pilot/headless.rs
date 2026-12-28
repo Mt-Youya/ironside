@@ -7,18 +7,15 @@ use std::sync::mpsc;
 
 use ironside_core::agent::Actor;
 use ironside_core::component::WidgetNode;
-use ironside_core::geometry::Insets;
 use ironside_core::rich_text::TextSpan;
 use ironside_core::semantic::SemanticKey;
-use ironside_core::style::{
-    Border, BorderSides, BorderStyle, Color, FlexAlign, FlexDirection, FlexLayout, FontWeight,
-    LayoutMode, Style,
-};
+use ironside_core::style::{Border, BorderSides, BorderStyle, Color, FontWeight};
 use ironside_kernel::{KernelHandle, parse_action_log_ndjson, replay_action_log_ndjson};
 use ironside_protocol::cli::{CliReplaySummary, execute_cli};
 use ironside_protocol::mcp::{McpServerAdapter, serve_stdio};
 use ironside_ui::{
     KernelSurface, SemanticRenderMetrics, TerminalHost, TerminalHostConfig, ViewOverrideRegistry,
+    rsx,
 };
 
 use crate::kernel_app::{WorkspacePilotKernelApp, pilot_default_kernel_config};
@@ -59,54 +56,44 @@ fn terminal_view_overrides() -> ViewOverrideRegistry {
                     }
                 }
             }
-            WidgetNode::container(vec![WidgetNode::rich_text(badges).with_style(Style {
-                color: Some(Color::rgb(228, 236, 248)),
-                height: Some(1.0),
-                ..Style::empty()
-            })])
-            .with_style(Style {
-                padding: Some(Insets::new(0.0, 1.0, 0.0, 1.0)),
-                background_color: Some(Color::rgb(22, 30, 46)),
-                border_sides: Some(BorderSides {
-                    left: Some(Border {
-                        width: 0.5,
-                        color: Color::rgb(96, 210, 255),
-                        style: BorderStyle::Solid,
-                    }),
-                    ..BorderSides::default()
+            let left_border = BorderSides {
+                left: Some(Border {
+                    width: 0.5,
+                    color: Color::rgb(96, 210, 255),
+                    style: BorderStyle::Solid,
                 }),
-                height: Some(1.0),
-                ..Style::empty()
-            })
+                ..BorderSides::default()
+            };
+            rsx! {
+                <Container
+                    px={1}
+                    bg={Color::rgb(22, 30, 46)}
+                    border_sides={left_border}
+                    h={1}
+                >
+                    <RichText value={badges} color={Color::rgb(228, 236, 248)} h={1} />
+                </Container>
+            }
         },
     );
     reg.register(
         SemanticKey::new("pilot/filters").expect("valid key"),
         |node, ctx| {
             let snap = ctx.snapshot();
-            let mut items: Vec<WidgetNode> = node
+            let items: Vec<WidgetNode> = node
                 .children
                 .iter()
                 .filter_map(|id| snap.semantic_tree.get(*id))
                 .map(|child| ctx.render_node(child))
                 .collect();
-            items.push(
-                WidgetNode::text("Tab 切焦点 · Enter/Space 执行 · Ctrl+C 退出").with_style(Style {
-                    color: Some(Color::rgb(140, 152, 174)),
-                    font_weight: Some(FontWeight::Light),
-                    ..Style::empty()
-                }),
-            );
-            WidgetNode::container(items).with_style(Style {
-                layout: Some(LayoutMode::Flex(FlexLayout {
-                    direction: FlexDirection::Row,
-                    main_align: FlexAlign::SpaceBetween,
-                    cross_align: FlexAlign::Center,
-                    gap: 1.0,
-                })),
-                height: Some(1.0),
-                ..Style::empty()
-            })
+            rsx! {
+                <Row justify-between items-center gap={1} h={1}>
+                    {items}
+                    <Text color={Color::rgb(140, 152, 174)} font_weight={FontWeight::Light}>
+                        "Tab 切焦点 · Enter/Space 执行 · Ctrl+C 退出"
+                    </Text>
+                </Row>
+            }
         },
     );
     reg

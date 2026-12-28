@@ -5,14 +5,11 @@
 use std::rc::Rc;
 
 use ironside_core::component::{BuildContext, Component, WidgetNode};
-use ironside_core::geometry::Insets;
-use ironside_core::style::{FlexDirection, FlexLayout, LayoutMode, Overflow, Style};
-use ironside_widget::{ProgressBar, SelectableText, current_theme_tokens};
+use ironside_core::style::Overflow;
+use ironside_widget::{ProgressBar, SelectableText, current_theme_tokens, rsx};
 
 use crate::state::RunnerState;
-use crate::theme::{
-    badge, body, danger_button, divider, hstack, muted, subtle_button, title, vstack,
-};
+use crate::theme::{badge, body, danger_button, divider, muted, subtle_button, title};
 
 pub struct DetachedLogWindow {
     pub state: Rc<RunnerState>,
@@ -48,49 +45,35 @@ impl Component for DetachedLogWindow {
         let jid_stop = self.job_id.clone();
         let text_copy = text.clone();
 
-        vstack(
-            vec![
-                hstack(
-                    vec![
-                        title(job_name, 14.5),
-                        subtle_button("重跑", "runner/child-log/run", move || {
-                            s_run.run_jobs(std::slice::from_ref(&jid_run), false);
-                        }),
-                        danger_button("停止", "runner/child-log/stop", move || {
-                            s_stop.cancel_job(&jid_stop);
-                        }),
-                        subtle_button("复制", "runner/child-log/copy", move || {
-                            s_copy.clipboard.write_text(&text_copy);
-                        }),
-                    ],
-                    8.0,
-                ),
-                divider(),
-                WidgetNode::container(vec![WidgetNode::component(
-                    SelectableText::new(text)
-                        .clipboard(std::sync::Arc::clone(&self.state.clipboard)),
-                )])
-                .with_style(Style {
-                    padding: Some(Insets::all(10.0)),
-                    background_color: Some(t.surface_panel),
-                    corner_radius: Some(6.0),
-                    overflow: Some(Overflow::Auto),
-                    flex_grow: Some(1.0),
-                    ..Style::default()
-                }),
-            ],
-            8.0,
-        )
-        .with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Column,
-                gap: 8.0,
-                ..FlexLayout::default()
-            })),
-            padding: Some(Insets::all(12.0)),
-            background_color: Some(t.surface_canvas),
-            ..Style::default()
-        })
+        rsx! {
+            <Col gap={8} p={12} bg={t.surface_canvas}>
+                <Row items-center gap={8}>
+                    {title(job_name, 14.5)}
+                    {subtle_button("重跑", "runner/child-log/run", move || {
+                        s_run.run_jobs(std::slice::from_ref(&jid_run), false);
+                    })}
+                    {danger_button("停止", "runner/child-log/stop", move || {
+                        s_stop.cancel_job(&jid_stop);
+                    })}
+                    {subtle_button("复制", "runner/child-log/copy", move || {
+                        s_copy.clipboard.write_text(&text_copy);
+                    })}
+                </Row>
+                {divider()}
+                <Container
+                    p={10}
+                    bg={t.surface_panel}
+                    rounded={6}
+                    overflow={Overflow::Auto}
+                    grow={1}
+                >
+                    <Component
+                        value={SelectableText::new(text)
+                            .clipboard(std::sync::Arc::clone(&self.state.clipboard))}
+                    />
+                </Container>
+            </Col>
+        }
     }
 }
 
@@ -110,57 +93,40 @@ impl Component for FloatingHudWindow {
         let s_stop = Rc::clone(&self.state);
         let s_close = Rc::clone(&self.state);
 
-        vstack(
-            vec![
-                hstack(
-                    vec![
-                        title("Task Runner HUD", 13.5),
-                        badge(format!("跑 {running} / 排 {queued}"), t.accent_primary),
-                    ],
-                    6.0,
-                ),
-                WidgetNode::component(
-                    ProgressBar::determinate(fraction)
+        rsx! {
+            <Col gap={7} p={12} bg={t.surface_panel}>
+                <Row items-center gap={6}>
+                    {title("Task Runner HUD", 13.5)}
+                    {badge(format!("跑 {running} / 排 {queued}"), t.accent_primary)}
+                </Row>
+                <Component
+                    value={ProgressBar::determinate(fraction)
                         .width(230.0)
                         .height(8.0)
                         .fill_color(if failed > 0 {
                             t.status_danger
                         } else {
                             t.accent_primary
-                        }),
-                ),
-                body(format!("完成 {done}/{total} · 成功 {ok} · 失败 {failed}")),
-                muted(self.state.status.get()),
-                hstack(
-                    vec![
-                        subtle_button("拖动", "runner/hud/drag", move || {
-                            if let Some(cb) = s_drag.bridge.borrow().drag_hud_window.clone() {
-                                cb();
-                            }
-                        }),
-                        danger_button("全停", "runner/hud/stop", move || {
-                            s_stop.cancel_all();
-                        }),
-                        subtle_button("关闭", "runner/hud/close", move || {
-                            if let Some(cb) = s_close.bridge.borrow().close_hud_window.clone() {
-                                cb();
-                            }
-                        }),
-                    ],
-                    6.0,
-                ),
-            ],
-            7.0,
-        )
-        .with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Column,
-                gap: 7.0,
-                ..FlexLayout::default()
-            })),
-            padding: Some(Insets::all(12.0)),
-            background_color: Some(t.surface_panel),
-            ..Style::default()
-        })
+                        })}
+                />
+                {body(format!("完成 {done}/{total} · 成功 {ok} · 失败 {failed}"))}
+                {muted(self.state.status.get())}
+                <Row items-center gap={6}>
+                    {subtle_button("拖动", "runner/hud/drag", move || {
+                        if let Some(cb) = s_drag.bridge.borrow().drag_hud_window.clone() {
+                            cb();
+                        }
+                    })}
+                    {danger_button("全停", "runner/hud/stop", move || {
+                        s_stop.cancel_all();
+                    })}
+                    {subtle_button("关闭", "runner/hud/close", move || {
+                        if let Some(cb) = s_close.bridge.borrow().close_hud_window.clone() {
+                            cb();
+                        }
+                    })}
+                </Row>
+            </Col>
+        }
     }
 }
