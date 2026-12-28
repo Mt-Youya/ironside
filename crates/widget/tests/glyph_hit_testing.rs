@@ -259,7 +259,7 @@ fn text_input_click_hit_and_drag_selection_proportional_cjk_emoji_within_one_px(
     with_scoped_text_layout_engine(engine, || {
         let text = "iiWW世界👨‍👩‍👧‍👦end";
         let editor = signal(TextEditor::with_text(text));
-        let input = TextInput::new(editor.clone())
+        let input = TextInput::new(editor)
             .width(360.0)
             .font_size(14.0)
             .keymap(Keymap::for_platform(false));
@@ -346,7 +346,7 @@ fn text_input_single_line_horizontal_scroll_uses_real_glyph_widths() {
         // Width 120 -> inner_width = 120 - 22 = 98px.
         // 14 narrow 'i's = 63px <= 98px (no scroll); 8 wide 'W's = 144px > 98px (must scroll!).
         let narrow_ed = signal(TextEditor::with_text("iiiiiiiiiiiiii"));
-        let narrow_input = TextInput::new(narrow_ed.clone()).width(120.0);
+        let narrow_input = TextInput::new(narrow_ed).width(120.0);
         let narrow_probe = narrow_input.clone();
         let mut rt_narrow = Runtime::new();
         let root_narrow = rt_narrow.mount(narrow_input);
@@ -359,7 +359,7 @@ fn text_input_single_line_horizontal_scroll_uses_real_glyph_widths() {
         );
 
         let wide_ed = signal(TextEditor::with_text("WWWWWWWW"));
-        let wide_input = TextInput::new(wide_ed.clone()).width(120.0);
+        let wide_input = TextInput::new(wide_ed).width(120.0);
         let wide_probe = wide_input.clone();
         let mut rt_wide = Runtime::new();
         let root_wide = rt_wide.mount(wide_input);
@@ -384,7 +384,7 @@ fn text_input_multiline_arrow_up_down_preserves_visual_x_across_proportional_lin
     with_scoped_text_layout_engine(engine, || {
         let text = "WWWWWW\niiiiiiiiiiii\nW\nWWWWWW";
         let editor = signal(TextEditor::with_text(text));
-        let input = TextInput::new(editor.clone())
+        let input = TextInput::new(editor)
             .mode(TextInputMode::MultiLine)
             .width(300.0)
             .height(140.0)
@@ -434,7 +434,7 @@ fn code_editor_click_drag_selection_and_vertical_arrow_keys_with_gutter() {
     with_scoped_text_layout_engine(engine, || {
         let code = "WW = 1;\niiiiiiii = \"世界\";\nW = \"👨‍👩‍👧‍👦\";";
         let editor = signal(TextEditor::with_text(code));
-        let widget = CodeEditor::new(editor.clone())
+        let widget = CodeEditor::new(editor)
             .language(CodeLanguage::Rust)
             .font_size(14.0)
             .show_line_numbers(true)
@@ -507,7 +507,7 @@ fn selectable_text_and_markdown_view_use_shaped_paragraph_for_rich_and_bidi_geom
             TextSpan::plain("مرحبا").bold(),
             TextSpan::plain(" 123"),
         ])
-        .selection_signal(sel_state.clone())
+        .selection_signal(sel_state)
         .style(Style {
             font_size: Some(14.0),
             ..Style::default()

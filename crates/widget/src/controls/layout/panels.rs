@@ -69,8 +69,8 @@ impl SplitPane {
 impl Component for SplitPane {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
-        let ratio_sig = self.ratio.clone();
-        let dragging_sig = self.dragging.clone();
+        let ratio_sig = self.ratio;
+        let dragging_sig = self.dragging;
         let dir = self.direction;
         let min_r = self.min_ratio;
         let max_r = self.max_ratio;
@@ -220,7 +220,7 @@ impl Component for AccordionHeader {
         ctx.set_focusable(true);
         let id = self.id.clone();
         let allow_multiple = self.allow_multiple;
-        let open_ids = self.open_ids.clone();
+        let open_ids = self.open_ids;
         ctx.on_event(move |event| {
             let toggle = match event {
                 Event::Pointer(p) => {
@@ -325,7 +325,7 @@ impl Component for Accordion {
                     title: sec.title.clone(),
                     expanded,
                     allow_multiple: self.allow_multiple,
-                    open_ids: self.open_ids.clone(),
+                    open_ids: self.open_ids,
                     semantic_key: hdr_key,
                 },
             ));

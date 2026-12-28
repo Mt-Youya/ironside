@@ -215,7 +215,7 @@ impl Component for TreeRowItem {
         let has_children = self.row.has_children;
         let depth = self.row.depth;
         let roots = Rc::clone(&self.roots);
-        let state_sig = self.state.clone();
+        let state_sig = self.state;
         ctx.on_event(move |event| {
             if let Event::Pointer(p) = event
                 && p.kind == PointerEventKind::Down
@@ -316,7 +316,7 @@ impl VirtualListSource for TreeVirtualSource {
             row,
             is_focused,
             roots: Rc::clone(&self.roots),
-            state: self.state.clone(),
+            state: self.state,
             semantic_key: item_key,
         })
     }
@@ -372,7 +372,7 @@ impl Component for TreeView {
         ctx.set_focusable(true);
 
         let roots_ev = Rc::clone(&self.roots);
-        let state_ev = self.state.clone();
+        let state_ev = self.state;
         ctx.on_event(move |event| {
             let Event::Keyboard(k) = event else {
                 return EventPropagation::Continue;
@@ -432,16 +432,12 @@ impl Component for TreeView {
             rows,
             focused_id: snapshot.focused,
             roots: Rc::clone(&self.roots),
-            state: self.state.clone(),
+            state: self.state,
             base_key: self.semantic_key.clone(),
         });
 
-        let mut list = VirtualList::new(
-            source,
-            self.row_height,
-            self.viewport_height,
-            self.scroll_y.clone(),
-        );
+        let mut list =
+            VirtualList::new(source, self.row_height, self.viewport_height, self.scroll_y);
         if let Some(w) = self.width {
             list = list.width(w);
         }

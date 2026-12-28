@@ -47,19 +47,18 @@ impl Component for RebuildHost {
                         SelectOption::new("b", "Beta"),
                         SelectOption::new("c", "Gamma"),
                     ],
-                    self.selected_opt.clone(),
+                    self.selected_opt,
                 )
                 .semantic_key(SemanticKey::new("host/combo").unwrap()),
             ),
             WidgetNode::keyed_component(
                 "date",
-                DatePicker::new(self.selected_date.clone())
+                DatePicker::new(self.selected_date)
                     .semantic_key(SemanticKey::new("host/date").unwrap()),
             ),
             WidgetNode::keyed_component(
                 "color",
-                ColorPicker::new(self.color.clone())
-                    .semantic_key(SemanticKey::new("host/color").unwrap()),
+                ColorPicker::new(self.color).semantic_key(SemanticKey::new("host/color").unwrap()),
             ),
         ];
         if self.show_child.get() {
@@ -99,11 +98,11 @@ fn retained_local_state_survives_parent_rebuild_and_cleans_up_scope_on_unmount()
 
     let mut rt = Runtime::new();
     let _root = rt.mount(RebuildHost {
-        tick: tick.clone(),
-        show_child: show_child.clone(),
-        selected_opt: selected_opt.clone(),
-        selected_date: selected_date.clone(),
-        color: color.clone(),
+        tick,
+        show_child,
+        selected_opt,
+        selected_date,
+        color,
         cleanup_hits: Rc::clone(&cleanup_hits),
     });
 

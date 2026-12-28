@@ -29,7 +29,7 @@ fn text_input_supports_navigation_selection_clipboard_undo_redo_and_ime() {
 
     let mut rt = Runtime::new();
     let root_id = rt.mount(
-        TextInput::new(editor.clone())
+        TextInput::new(editor)
             .keymap(Keymap::for_platform(false))
             .clipboard(clip.clone())
             .semantic_key(SemanticKey::new("form/url").unwrap())
@@ -103,7 +103,7 @@ fn password_mode_masks_display_and_blocks_copy_while_multiline_supports_newlines
     let clip = Arc::new(MemoryClipboard::new());
     let mut rt = Runtime::new();
     let pw_id = rt.mount(
-        TextInput::new(pw_editor.clone())
+        TextInput::new(pw_editor)
             .mode(TextInputMode::Password)
             .keymap(Keymap::for_platform(false))
             .clipboard(clip.clone())
@@ -122,7 +122,7 @@ fn password_mode_masks_display_and_blocks_copy_while_multiline_supports_newlines
     let ml_editor = signal(TextEditor::with_text("line1"));
     let mut rt2 = Runtime::new();
     let ml_id = rt2.mount(
-        TextInput::new(ml_editor.clone())
+        TextInput::new(ml_editor)
             .mode(TextInputMode::MultiLine)
             .keymap(Keymap::for_platform(false))
             .semantic_key(SemanticKey::new("form/notes").unwrap()),

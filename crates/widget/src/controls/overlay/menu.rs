@@ -91,8 +91,8 @@ impl Component for MenuItemRow {
         let index = self.index;
         let id = self.item.id.clone();
         let disabled = self.item.disabled;
-        let highlighted_sig = self.highlighted_sig.clone();
-        let open = self.open.clone();
+        let highlighted_sig = self.highlighted_sig;
+        let open = self.open;
         let on_select = self.on_select.clone();
         ctx.on_event(move |event| {
             if disabled {
@@ -169,9 +169,9 @@ impl Component for DropdownMenu {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
         let highlighted_state = ctx.use_state("highlighted", || Signal::new(0usize));
-        let open = self.open.clone();
+        let open = self.open;
         let items = self.items.clone();
-        let highlighted = highlighted_state.clone();
+        let highlighted = highlighted_state;
         let on_select = self.on_select.clone();
 
         ctx.on_event(move |event| match event {
@@ -236,8 +236,8 @@ impl Component for DropdownMenu {
                         index: idx,
                         item: item.clone(),
                         highlighted: idx == hi,
-                        highlighted_sig: highlighted_state.clone(),
-                        open: self.open.clone(),
+                        highlighted_sig: highlighted_state,
+                        open: self.open,
                         on_select: self.on_select.clone(),
                         semantic_key: item_key,
                     },

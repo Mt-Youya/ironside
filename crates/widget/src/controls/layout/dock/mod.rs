@@ -2,6 +2,7 @@
 
 pub mod kernel_app;
 mod ops;
+mod split;
 pub mod tree;
 pub mod view;
 

@@ -181,9 +181,7 @@ impl LazyRoutePool {
                 .mounted
                 .get(prev)
                 .is_some_and(|m| m.unmount_policy == UnmountPolicy::DestroyOnPop);
-            if should_destroy
-                && let Some(removed) = self.mounted.remove(prev)
-            {
+            if should_destroy && let Some(removed) = self.mounted.remove(prev) {
                 removed.scope.dispose();
             }
         }

@@ -95,7 +95,7 @@ struct DrawerCloseButton {
 impl Component for DrawerCloseButton {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
-        let open = self.open.clone();
+        let open = self.open;
         let on_close = self.on_close.clone();
         ctx.on_event(move |event| {
             let activated = match event {
@@ -152,7 +152,7 @@ impl Component for DrawerCloseButton {
 
 impl Component for Drawer {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let open_sig = self.open.clone();
+        let open_sig = self.open;
         let on_close = self.on_close.clone();
         ctx.on_event(move |event| match event {
             Event::Dismiss(_) => {
@@ -219,7 +219,7 @@ impl Component for Drawer {
             WidgetNode::keyed_component(
                 "drawer-close",
                 DrawerCloseButton {
-                    open: self.open.clone(),
+                    open: self.open,
                     on_close: self.on_close.clone(),
                     semantic_key: close_key,
                 },

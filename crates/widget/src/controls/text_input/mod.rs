@@ -199,13 +199,13 @@ impl Component for TextInput {
             return self.build_native_island(ctx);
         }
 
-        let editor_sig = self.editor.clone();
-        let focused_sig = ctx.use_state("focused", || self.focused.clone());
-        let dragging_sig = ctx.use_state("dragging", || self.dragging.clone());
-        let scroll_x_sig = ctx.use_state("scroll_x_chars", || self.scroll_x_chars.clone());
-        let preferred_x_sig = ctx.use_state("preferred_x", || self.preferred_x.clone());
-        let focused_read = focused_sig.clone();
-        let scroll_x_read = scroll_x_sig.clone();
+        let editor_sig = self.editor;
+        let focused_sig = ctx.use_state("focused", || self.focused);
+        let dragging_sig = ctx.use_state("dragging", || self.dragging);
+        let scroll_x_sig = ctx.use_state("scroll_x_chars", || self.scroll_x_chars);
+        let preferred_x_sig = ctx.use_state("preferred_x", || self.preferred_x);
+        let focused_read = focused_sig;
+        let scroll_x_read = scroll_x_sig;
         let mode = self.mode;
         let font_size = self.font_size;
         let inner_width = (self.width - (PADDING_X + BORDER_WIDTH) * 2.0).max(1.0);

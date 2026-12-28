@@ -73,7 +73,7 @@ impl Component for RadioItem {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
         let value = self.option.value.clone();
-        let selected = self.selected.clone();
+        let selected = self.selected;
         let on_change = self.on_change.clone();
         ctx.on_event(move |event| {
             let picked = match event {
@@ -183,7 +183,7 @@ impl Component for RadioItem {
 impl Component for RadioGroup {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let options = self.options.clone();
-        let selected = self.selected.clone();
+        let selected = self.selected;
         let on_change = self.on_change.clone();
         ctx.on_event(move |event| {
             let Event::Keyboard(k) = event else {
@@ -218,7 +218,7 @@ impl Component for RadioGroup {
                 format!("radio-{}", opt.value),
                 RadioItem {
                     option: opt.clone(),
-                    selected: self.selected.clone(),
+                    selected: self.selected,
                     on_change: self.on_change.clone(),
                     semantic_key: item_key,
                 },

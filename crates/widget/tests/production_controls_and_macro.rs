@@ -23,7 +23,7 @@ fn dialog_tooltip_popover_and_dropdown_menu_manage_overlays_and_dismiss() {
     let closed_cb = Rc::clone(&closed_count);
 
     let mut h = UiTestHarness::mount(
-        Dialog::new(dialog_open.clone(), "Confirm Delete", |_| {
+        Dialog::new(dialog_open, "Confirm Delete", |_| {
             WidgetNode::text("Proceed?")
         })
         .semantic_key(SemanticKey::new("dlg/confirm").unwrap())
@@ -47,7 +47,7 @@ fn dialog_tooltip_popover_and_dropdown_menu_manage_overlays_and_dismiss() {
     let tip_vis = Signal::new(true);
     let h_tip = UiTestHarness::mount(
         Tooltip::new("Helpful hint", |_| WidgetNode::text("Hover me"))
-            .visible_signal(tip_vis.clone())
+            .visible_signal(tip_vis)
             .semantic_key(SemanticKey::new("tip/hint").unwrap()),
         Size::new(300.0, 100.0),
     );
@@ -62,7 +62,7 @@ fn dialog_tooltip_popover_and_dropdown_menu_manage_overlays_and_dismiss() {
     let pop_open = Signal::new(true);
     let mut h_pop = UiTestHarness::mount(
         Popover::new(
-            pop_open.clone(),
+            pop_open,
             |_| WidgetNode::text("Trigger"),
             |_| WidgetNode::text("Popover body"),
         )
@@ -79,7 +79,7 @@ fn dialog_tooltip_popover_and_dropdown_menu_manage_overlays_and_dismiss() {
     let picked_cb = Rc::clone(&picked);
     let mut h_menu = UiTestHarness::mount(
         DropdownMenu::new(
-            menu_open.clone(),
+            menu_open,
             vec![
                 MenuItem::new("copy", "Copy"),
                 MenuItem::new("paste", "Paste"),
@@ -118,7 +118,7 @@ fn toast_split_pane_accordion_combobox_and_router_work_end_to_end() {
     let mut h_split = UiTestHarness::mount(
         SplitPane::new(
             SplitDirection::Horizontal,
-            ratio.clone(),
+            ratio,
             400.0,
             |_| {
                 WidgetNode::component(
@@ -149,7 +149,7 @@ fn toast_split_pane_accordion_combobox_and_router_work_end_to_end() {
                 AccordionSection::new("s1", "General", |_| WidgetNode::text("General Body")),
                 AccordionSection::new("s2", "Advanced", |_| WidgetNode::text("Advanced Body")),
             ],
-            open_ids.clone(),
+            open_ids,
         )
         .allow_multiple(false),
         Size::new(300.0, 200.0),
@@ -170,10 +170,10 @@ fn toast_split_pane_accordion_combobox_and_router_work_end_to_end() {
                 SelectOption::new("rs", "Rust"),
                 SelectOption::new("go", "Go"),
             ],
-            selected.clone(),
+            selected,
         )
         .query_signal(query)
-        .open_signal(open.clone()),
+        .open_signal(open),
         Size::new(300.0, 200.0),
     );
     assert!(h_combo.rendered_texts().iter().any(|t| t == "Rust"));

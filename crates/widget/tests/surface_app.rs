@@ -65,10 +65,7 @@ fn pure_component_projects_semantic_tree_and_handles_agent_press_and_set_value()
     let name = signal("initial".to_string());
 
     let mut runtime = Runtime::new();
-    runtime.mount(CounterForm {
-        count: count.clone(),
-        name: name.clone(),
-    });
+    runtime.mount(CounterForm { count, name });
 
     let queue = WidgetSurfaceQueue::new();
     let wakeups = Arc::new(AtomicUsize::new(0));

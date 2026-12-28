@@ -147,9 +147,9 @@ impl Component for CardStack {
         ctx.set_focusable(true);
         let card_count = self.card_count;
         let threshold = self.swipe_threshold;
-        let current_sig = self.current_index.clone();
-        let start_x_sig = self.drag_start_x.clone();
-        let dx_sig = self.drag_dx.clone();
+        let current_sig = self.current_index;
+        let start_x_sig = self.drag_start_x;
+        let dx_sig = self.drag_dx;
         let on_swipe = self.on_swipe.clone();
 
         ctx.on_event(move |event| match event {
@@ -259,7 +259,7 @@ impl Component for CardStack {
 
         let status = WidgetNode::component(DeckStatus {
             card_count: self.card_count,
-            current_index: self.current_index.clone(),
+            current_index: self.current_index,
         });
 
         let mut node = WidgetNode::container(vec![deck_box, status]).with_style(Style {

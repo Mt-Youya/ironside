@@ -102,10 +102,10 @@ struct DateTrigger {
 
 impl Component for DateTrigger {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let selected = self.selected.clone();
-        let view_month = self.view_month.clone();
-        let focused_day = self.focused_day.clone();
-        let open = self.open.clone();
+        let selected = self.selected;
+        let view_month = self.view_month;
+        let focused_day = self.focused_day;
+        let open = self.open;
         ctx.on_event(move |event| {
             if let Event::Pointer(p) = event
                 && p.kind == PointerEventKind::Down
@@ -166,7 +166,7 @@ impl Component for DatePicker {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
         if self.use_native {
-            let selected_sig = self.selected.clone();
+            let selected_sig = self.selected;
             let on_change = self.on_change.clone();
             ctx.on_event(move |event| match event {
                 Event::NativeControl(NativeControlEvent::DateChanged {
@@ -219,13 +219,12 @@ impl Component for DatePicker {
         let focused_day_state = ctx.use_state("focused_day", || Signal::new(initial));
         let open_state = self
             .open
-            .clone()
             .unwrap_or_else(|| ctx.use_state("open", || Signal::new(false)));
 
-        let selected = self.selected.clone();
-        let view_month = view_month_state.clone();
-        let focused_day = focused_day_state.clone();
-        let open = open_state.clone();
+        let selected = self.selected;
+        let view_month = view_month_state;
+        let focused_day = focused_day_state;
+        let open = open_state;
         let on_change = self.on_change.clone();
 
         ctx.on_event(move |event| match event {
@@ -304,10 +303,10 @@ impl Component for DatePicker {
                 is_open,
                 width: self.width,
                 focused_ring: is_open || ctx.is_focused(),
-                selected: self.selected.clone(),
-                view_month: view_month_state.clone(),
-                focused_day: focused_day_state.clone(),
-                open: open_state.clone(),
+                selected: self.selected,
+                view_month: view_month_state,
+                focused_day: focused_day_state,
+                open: open_state,
             },
         );
         let mut children = vec![trigger];
@@ -317,7 +316,7 @@ impl Component for DatePicker {
                 cur_selected,
                 view: view_month_state.get(),
                 focus: focused_day_state.get(),
-                selected: self.selected.clone(),
+                selected: self.selected,
                 view_month: view_month_state,
                 focused_day: focused_day_state,
                 open: open_state,

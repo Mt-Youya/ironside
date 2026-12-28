@@ -50,7 +50,7 @@ fn button_checkbox_radio_and_switch_handle_events_callbacks_and_semantics() {
     let cb_log = Rc::new(RefCell::new(Vec::new()));
     let cb_log_ref = Rc::clone(&cb_log);
     let chk_root = rt.mount(
-        Checkbox::new("Auto-resume", checked.clone())
+        Checkbox::new("Auto-resume", checked)
             .semantic_key(SemanticKey::new("form/auto").unwrap())
             .on_change(move |v| cb_log_ref.borrow_mut().push(v)),
     );
@@ -72,7 +72,7 @@ fn button_checkbox_radio_and_switch_handle_events_callbacks_and_semantics() {
                 RadioOption::new("http", "HTTP"),
                 RadioOption::new("socks", "SOCKS5"),
             ],
-            selected.clone(),
+            selected,
         )
         .semantic_key(SemanticKey::new("form/proto").unwrap()),
     );
@@ -88,8 +88,7 @@ fn button_checkbox_radio_and_switch_handle_events_callbacks_and_semantics() {
     // 4. Switch
     let enabled = Signal::new(false);
     let sw_root = rt.mount(
-        Switch::new("Speed limit", enabled.clone())
-            .semantic_key(SemanticKey::new("form/limit").unwrap()),
+        Switch::new("Speed limit", enabled).semantic_key(SemanticKey::new("form/limit").unwrap()),
     );
     rt.dispatch_event(Event::Pointer(PointerEvent::down(
         sw_root,
@@ -110,7 +109,7 @@ fn slider_number_input_and_overlay_select_emit_expected_values_and_render_scene(
     // 1. Slider pointer drag + keyboard stepping
     let slider_val = Signal::new(20.0_f32);
     let slider_root = rt.mount(
-        Slider::new(slider_val.clone(), 0.0, 100.0)
+        Slider::new(slider_val, 0.0, 100.0)
             .step(5.0)
             .width(200.0)
             .semantic_key(SemanticKey::new("form/threads").unwrap()),
@@ -141,7 +140,7 @@ fn slider_number_input_and_overlay_select_emit_expected_values_and_render_scene(
 
     // 2. NumberInput / SpinButton range clamping and stepping
     let num_val = Signal::new(4.0_f64);
-    let num_widget = NumberInput::new(num_val.clone(), 0.0, 16.0)
+    let num_widget = NumberInput::new(num_val, 0.0, 16.0)
         .step(2.0)
         .semantic_key(SemanticKey::new("form/max-conn").unwrap());
     assert_eq!(num_widget.parse_and_validate("25"), Some(16.0));
@@ -166,9 +165,9 @@ fn slider_number_input_and_overlay_select_emit_expected_values_and_render_scene(
                 SelectOption::new("fr", "French"),
                 SelectOption::new("zh", "Zhongwen"),
             ],
-            choice.clone(),
+            choice,
         )
-        .open_signal(open.clone())
+        .open_signal(open)
         .semantic_key(SemanticKey::new("form/lang").unwrap()),
     );
 
@@ -230,13 +229,13 @@ fn local_coordinates_key_space_and_number_input_typing_work_in_offset_containers
         fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
             WidgetNode::container(vec![
                 WidgetNode::component(
-                    Slider::new(self.slider_val.clone(), 0.0, 100.0)
+                    Slider::new(self.slider_val, 0.0, 100.0)
                         .step(1.0)
                         .width(200.0),
                 ),
-                WidgetNode::component(Checkbox::new("Agree", self.checked.clone())),
-                WidgetNode::component(NumberInput::new(self.num_val.clone(), 0.0, 100.0).step(1.0)),
-                WidgetNode::component(TextInput::new(self.editor.clone()).width(200.0)),
+                WidgetNode::component(Checkbox::new("Agree", self.checked)),
+                WidgetNode::component(NumberInput::new(self.num_val, 0.0, 100.0).step(1.0)),
+                WidgetNode::component(TextInput::new(self.editor).width(200.0)),
             ])
             .with_style(Style {
                 layout: Some(LayoutMode::Flex(FlexLayout {
@@ -257,10 +256,10 @@ fn local_coordinates_key_space_and_number_input_typing_work_in_offset_containers
 
     let mut h = UiTestHarness::mount(
         OffsetForm {
-            slider_val: slider_val.clone(),
-            checked: checked.clone(),
-            num_val: num_val.clone(),
-            editor: editor.clone(),
+            slider_val,
+            checked,
+            num_val,
+            editor,
         },
         Size::new(400.0, 240.0),
     );

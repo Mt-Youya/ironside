@@ -25,7 +25,7 @@ impl Component for Host {
         WidgetNode::container(vec![
             WidgetNode::text(label),
             WidgetNode::component(
-                TextInput::new(self.editor.clone())
+                TextInput::new(self.editor)
                     .placeholder("https://example.com")
                     .width(200.0),
             ),
@@ -60,7 +60,7 @@ fn has_caret(h: &UiTestHarness) -> bool {
 fn mount_focused(editor: &Signal<TextEditor>) -> UiTestHarness {
     let mut h = UiTestHarness::mount(
         Host {
-            editor: editor.clone(),
+            editor: *editor,
             tick: Signal::new(0),
         },
         Size::new(400.0, 200.0),
@@ -95,13 +95,7 @@ fn focused_border_is_blue(h: &UiTestHarness) -> bool {
 fn focused_input_shows_caret_and_keeps_focus_style_across_parent_rebuild() {
     let editor = Signal::new(TextEditor::new());
     let tick = Signal::new(0);
-    let mut h = UiTestHarness::mount(
-        Host {
-            editor: editor.clone(),
-            tick: tick.clone(),
-        },
-        Size::new(400.0, 200.0),
-    );
+    let mut h = UiTestHarness::mount(Host { editor, tick }, Size::new(400.0, 200.0));
     assert!(!has_caret(&h), "unfocused input must not draw a caret");
 
     // The input sits below the one-line label; click its middle.

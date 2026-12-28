@@ -139,8 +139,8 @@ fn simple_date_calendar_math_and_date_picker_navigation_and_selection() {
     let changes_cb = Rc::clone(&changes);
 
     let mut h = UiTestHarness::mount(
-        DatePicker::new(selected.clone())
-            .open_signal(open.clone())
+        DatePicker::new(selected)
+            .open_signal(open)
             .label("Due date")
             .on_change(move |d| changes_cb.borrow_mut().push(d))
             .semantic_key(SemanticKey::new("form/due-date").unwrap()),
@@ -197,7 +197,7 @@ fn color_picker_updates_from_sliders_palette_swatches_and_external_signal() {
     let log_cb = Rc::clone(&log);
 
     let mut h = UiTestHarness::mount(
-        ColorPicker::new(color.clone())
+        ColorPicker::new(color)
             .label("Accent")
             .on_change(move |c| log_cb.borrow_mut().push(c))
             .semantic_key(SemanticKey::new("theme/accent").unwrap()),

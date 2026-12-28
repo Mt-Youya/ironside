@@ -33,8 +33,8 @@ struct MonthNavButton {
 impl Component for MonthNavButton {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let next_month = self.next_month;
-        let view_month = self.view_month.clone();
-        let focused_day = self.focused_day.clone();
+        let view_month = self.view_month;
+        let focused_day = self.focused_day;
         ctx.on_event(move |event| {
             if let Event::Pointer(p) = event
                 && p.kind == PointerEventKind::Down
@@ -101,9 +101,9 @@ struct CalendarDayCell {
 impl Component for CalendarDayCell {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let date = self.date;
-        let selected = self.selected.clone();
-        let focused_day = self.focused_day.clone();
-        let open = self.open.clone();
+        let selected = self.selected;
+        let focused_day = self.focused_day;
+        let open = self.open;
         let on_change = self.on_change.clone();
         ctx.on_event(move |event| {
             if let Event::Pointer(p) = event
@@ -198,8 +198,8 @@ pub(super) fn build_calendar_popup(params: CalendarPopupParams<'_>) -> WidgetNod
             MonthNavButton {
                 symbol: "<",
                 next_month: false,
-                view_month: params.view_month.clone(),
-                focused_day: params.focused_day.clone(),
+                view_month: params.view_month,
+                focused_day: params.focused_day,
                 semantic_key: prev_key,
             },
         ),
@@ -215,7 +215,7 @@ pub(super) fn build_calendar_popup(params: CalendarPopupParams<'_>) -> WidgetNod
                 symbol: ">",
                 next_month: true,
                 view_month: params.view_month,
-                focused_day: params.focused_day.clone(),
+                focused_day: params.focused_day,
                 semantic_key: next_key,
             },
         ),
@@ -271,9 +271,9 @@ pub(super) fn build_calendar_popup(params: CalendarPopupParams<'_>) -> WidgetNod
                 date: d,
                 is_selected: d == params.cur_selected,
                 is_focused: d == params.focus,
-                selected: params.selected.clone(),
-                focused_day: params.focused_day.clone(),
-                open: params.open.clone(),
+                selected: params.selected,
+                focused_day: params.focused_day,
+                open: params.open,
                 on_change: params.on_change.clone(),
             },
         ));

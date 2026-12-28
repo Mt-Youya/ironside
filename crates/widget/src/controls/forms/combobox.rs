@@ -105,9 +105,9 @@ struct ComboOptionRow {
 impl Component for ComboOptionRow {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let opt = self.option.clone();
-        let selected = self.selected.clone();
-        let query = self.query.clone();
-        let open = self.open.clone();
+        let selected = self.selected;
+        let query = self.query;
+        let open = self.open;
         let on_change = self.on_change.clone();
         ctx.on_event(move |event| {
             if let Event::Pointer(p) = event
@@ -153,11 +153,9 @@ impl Component for ComboBox {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let query_state = self
             .query
-            .clone()
             .unwrap_or_else(|| ctx.use_state("query", || Signal::new(TextEditor::new())));
         let open_state = self
             .open
-            .clone()
             .unwrap_or_else(|| ctx.use_state("open", || Signal::new(false)));
         let highlighted_state = ctx.use_state("highlighted", || Signal::new(0usize));
 
@@ -170,10 +168,10 @@ impl Component for ComboBox {
             .collect();
 
         let filtered_ev = filtered.clone();
-        let selected = self.selected.clone();
-        let query = query_state.clone();
-        let open = open_state.clone();
-        let highlighted = highlighted_state.clone();
+        let selected = self.selected;
+        let query = query_state;
+        let open = open_state;
+        let highlighted = highlighted_state;
         let on_change = self.on_change.clone();
 
         ctx.on_event(move |event| match event {
@@ -221,15 +219,15 @@ impl Component for ComboBox {
             _ => EventPropagation::Continue,
         });
 
-        let open_on_change = open_state.clone();
-        let hi_reset = highlighted_state.clone();
+        let open_on_change = open_state;
+        let hi_reset = highlighted_state;
         let filtered_submit = filtered.clone();
-        let selected_submit = self.selected.clone();
-        let query_submit = query_state.clone();
-        let open_submit = open_state.clone();
-        let hi_submit = highlighted_state.clone();
+        let selected_submit = self.selected;
+        let query_submit = query_state;
+        let open_submit = open_state;
+        let hi_submit = highlighted_state;
         let on_change_submit = self.on_change.clone();
-        let input = TextInput::new(query_state.clone())
+        let input = TextInput::new(query_state)
             .placeholder(self.placeholder.clone())
             .width(self.width)
             .on_change(move |_| {
@@ -276,9 +274,9 @@ impl Component for ComboBox {
                             ComboOptionRow {
                                 option: opt,
                                 highlighted: idx == hi,
-                                selected: self.selected.clone(),
-                                query: query_state.clone(),
-                                open: open_state.clone(),
+                                selected: self.selected,
+                                query: query_state,
+                                open: open_state,
                                 on_change: self.on_change.clone(),
                             },
                         )

@@ -30,7 +30,7 @@ impl Component for ColumnHeaderCell {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let col_id = self.column.id.clone();
         let initial_w = self.column.width;
-        let state_sig = self.state.clone();
+        let state_sig = self.state;
         let widget_id = ctx.widget_id();
 
         ctx.on_event(move |event| {
@@ -122,7 +122,7 @@ pub(super) struct ColumnToggleItem {
 impl Component for ColumnToggleItem {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let col_id = self.col_id.clone();
-        let state_sig = self.state.clone();
+        let state_sig = self.state;
         ctx.on_event(move |event| {
             if let Event::Pointer(p) = event
                 && p.kind == PointerEventKind::Down
@@ -164,7 +164,7 @@ impl Component for ContextMenuButton {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let action_id = self.action_id.clone();
         let row_id = self.row_id.clone();
-        let state_sig = self.state.clone();
+        let state_sig = self.state;
         let on_action = self.on_action.clone();
         ctx.on_event(move |event| {
             if let Event::Pointer(p) = event

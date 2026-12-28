@@ -81,8 +81,8 @@ fn data_table_numeric_sort_pointer_capture_resize_and_keyboard_scroll_follow() {
 
     let mut rt = Runtime::new();
     let root = rt.mount(
-        DataTable::new(rows, state.clone(), 30.0, 60.0)
-            .scroll_y(scroll_y.clone())
+        DataTable::new(rows, state, 30.0, 60.0)
+            .scroll_y(scroll_y)
             .semantic_key(SemanticKey::new("tbl").unwrap()),
     );
     let mut layout = LayoutTree::new();
@@ -169,7 +169,7 @@ fn dropdown_menu_skips_disabled_items_and_updates_highlight_on_hover() {
     let mut rt = Runtime::new();
     let root = rt.mount(
         DropdownMenu::new(
-            open.clone(),
+            open,
             vec![
                 MenuItem::new("first", "First"),
                 MenuItem::new("disabled", "Disabled").disabled(true),

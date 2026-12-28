@@ -47,8 +47,8 @@ pub use layout::{
 pub use navigation::{
     AdaptiveDestination, AdaptiveNavForm, AdaptiveScaffold, AdaptiveSheet, AdaptiveSheetMode,
     LazyRoute, NavigationStack, RouteEntry, RouterView, TabItem, Tabs, UnmountPolicy,
-    current_viewport_environment,
-    set_viewport_environment, set_viewport_size_and_modality, viewport_environment_signal,
+    current_viewport_environment, set_viewport_environment, set_viewport_size_and_modality,
+    viewport_environment_signal,
 };
 pub use overlay::{Dialog, DropdownMenu, MenuItem, Popover, Tooltip};
 pub use pickers::{ColorPicker, DEFAULT_COLOR_PALETTE, DatePicker, SimpleDate, format_hex};

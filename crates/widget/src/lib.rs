@@ -18,16 +18,16 @@ pub use controls::{
     DataPoint, DataTable, DatePicker, Dialog, Divider, DockDropZone, DockLayoutState, DockNode,
     DockPanelSpec, DockSplitAxis, DockWorkspace, DockWorkspaceApp, Drawer, DrawerSide,
     DropdownMenu, DualAxisTableWindow, FlatTreeRow, Form, FormField, FormFieldState, FormRow,
-    FormSection, FormState, HighlightSpan, HighlightTokenKind, LazyGrid, LazyRoute, LineChart, MarkdownBlock,
-    MarkdownView, MenuItem, NavigationStack, NumberInput, Pagination, PagingAxis, PagingFeed,
-    PinnedColumnDef, PinnedVirtualTable, Popover, ProgressBar, ProgressSegment, RadioGroup,
-    RadioOption, RouteEntry, RouterView, SegmentedProgressBar, Select, SelectOption, UnmountPolicy,
+    FormSection, FormState, HighlightSpan, HighlightTokenKind, LazyGrid, LazyRoute, LineChart,
+    MarkdownBlock, MarkdownView, MenuItem, NavigationStack, NumberInput, Pagination, PagingAxis,
+    PagingFeed, PinnedColumnDef, PinnedVirtualTable, Popover, ProgressBar, ProgressSegment,
+    RadioGroup, RadioOption, RouteEntry, RouterView, SegmentedProgressBar, Select, SelectOption,
     SelectableText, SelectionMode, SelectionModel, Sheet, SheetDetent, SimpleDate, Slider,
     SortDirection, Sparkline, Spinner, SplitDirection, SplitPane, StatusBar, StickyHeaderList,
     StickySection, StreamingBlock, StreamingMarkdownState, StreamingMarkdownView, StretchyHeader,
     SwipeDirection, Switch, SyntaxHighlighter, TabItem, TableColumn, TableRowData, TableState,
     Tabs, TextInput, TextInputMode, TextSelectionState, ToastHost, ToastItem, ToastQueue, Tone,
-    Toolbar, Tooltip, TreeNode, TreeState, TreeView, ValidationRule, VirtualList,
+    Toolbar, Tooltip, TreeNode, TreeState, TreeView, UnmountPolicy, ValidationRule, VirtualList,
     VirtualListSource, card_stack_transform, compute_dual_axis_window,
     current_viewport_environment, format_hex, highlight_code_line, max_scroll_offset,
     next_page_after_drag, parse_inline_spans, parse_markdown_blocks, render_highlighted_line,
@@ -35,14 +35,14 @@ pub use controls::{
     visible_row_range,
 };
 pub use ergonomics::{
-    Interactive, StyledNode, col, interactive, on_click, on_event, primary_button, row, spacer,
-    spacer_px, stack, text,
+    Interactive, IntoRsxChildren, StyledNode, col, interactive, on_click, on_event, primary_button,
+    row, spacer, spacer_px, stack, text,
 };
 pub use ironside_core::component::{WidgetNode, WidgetSemantics};
 pub use ironside_core::rich_text::{TextSpan, TextSpanStyle, rich_text_plain};
 pub use ironside_core::style::Style;
 pub use ironside_widget_macros;
-pub use ironside_widget_macros::ui;
+pub use ironside_widget_macros::{rsx, ui};
 
 #[doc(hidden)]
 pub const fn ironside_core_flex_center() -> ironside_core::style::FlexAlign {
@@ -54,7 +54,8 @@ pub const fn ironside_core_cursor_pointer() -> ironside_core::style::CursorShape
     ironside_core::style::CursorShape::Pointer
 }
 
-/// Compile-fail verification for `ui!` macro diagnostics (no external trybuild dependency needed):
+/// Compile-fail verification for `ui!` and `rsx!` macro diagnostics (no external trybuild
+/// dependency needed):
 ///
 /// ```compile_fail
 /// use ironside_widget::ui;
@@ -64,6 +65,26 @@ pub const fn ironside_core_cursor_pointer() -> ironside_core::style::CursorShape
 /// ```compile_fail
 /// use ironside_widget::ui;
 /// let _ = ui! { text("hello") { bogus_attr: 1 } };
+/// ```
+///
+/// ```compile_fail
+/// use ironside_widget::rsx;
+/// let _ = rsx! { <unknown_tag /> };
+/// ```
+///
+/// ```compile_fail
+/// use ironside_widget::rsx;
+/// let _ = rsx! { <Text bogus_attr={1}>"hello"</Text> };
+/// ```
+///
+/// ```compile_fail
+/// use ironside_widget::rsx;
+/// let _ = rsx! { <Col><Text>"unclosed"</Col> };
+/// ```
+///
+/// ```compile_fail
+/// use ironside_widget::rsx;
+/// let _ = rsx! { <Image /> };
 /// ```
 #[doc(hidden)]
 pub mod __macro_compile_fail_doctests {}

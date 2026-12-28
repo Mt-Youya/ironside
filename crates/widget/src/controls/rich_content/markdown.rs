@@ -20,6 +20,7 @@ use ironside_core::text::{
 use crate::theme::{ThemeTokens, current_theme_tokens};
 
 use super::code_view::{CodeLanguage, CodeView};
+pub use super::inline::parse_inline_spans;
 
 /// Parsed block element emitted by [`parse_markdown_blocks`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,73 +158,6 @@ pub fn parse_markdown_blocks(source: &str) -> Vec<MarkdownBlock> {
     }
 
     blocks
-}
-
-/// Parses inline Markdown spans (`**bold**`, `*italic*`, `` `code` ``) into themed [`TextSpan`]s.
-pub fn parse_inline_spans(text: &str, tokens: ThemeTokens) -> Vec<TextSpan> {
-    let mut spans = Vec::new();
-    let mut plain = String::new();
-    let mut i = 0;
-
-    let flush = |buf: &mut String, out: &mut Vec<TextSpan>| {
-        if !buf.is_empty() {
-            out.push(TextSpan::plain(std::mem::take(buf)).color(tokens.text_primary));
-        }
-    };
-
-    while i < text.len() {
-        let rest = &text[i..];
-        if let Some(after) = rest.strip_prefix('`')
-            && let Some(end) = after.find('`')
-            && end > 0
-        {
-            flush(&mut plain, &mut spans);
-            spans.push(
-                TextSpan::plain(&after[..end])
-                    .monospace()
-                    .color(tokens.accent_primary)
-                    .background(tokens.surface_control),
-            );
-            i += 1 + end + 1;
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("**")
-            && let Some(end) = after.find("**")
-            && end > 0
-        {
-            flush(&mut plain, &mut spans);
-            spans.push(
-                TextSpan::plain(&after[..end])
-                    .bold()
-                    .color(tokens.text_primary),
-            );
-            i += end + 4;
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix('*')
-            && !after.starts_with('*')
-            && let Some(end) = after.find('*')
-            && end > 0
-        {
-            flush(&mut plain, &mut spans);
-            spans.push(
-                TextSpan::plain(&after[..end])
-                    .italic()
-                    .color(tokens.text_primary),
-            );
-            i += end + 2;
-            continue;
-        }
-        let ch = rest.chars().next().unwrap();
-        plain.push(ch);
-        i += ch.len_utf8();
-    }
-
-    flush(&mut plain, &mut spans);
-    if spans.is_empty() {
-        spans.push(TextSpan::plain("").color(tokens.text_primary));
-    }
-    spans
 }
 
 /// Pure-Rust Markdown subset viewer rendering headings, rules, quotes, lists, code blocks,

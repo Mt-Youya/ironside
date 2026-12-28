@@ -74,7 +74,7 @@ fn selectable_text_supports_pointer_drag_select_all_and_copy_to_clipboard() {
     let clipboard = Arc::new(MemoryClipboard::new());
     let selection = Signal::new(TextSelectionState::default());
     let widget = SelectableText::new("Hello Ironside")
-        .selection_signal(selection.clone())
+        .selection_signal(selection)
         .clipboard(clipboard.clone())
         .keymap(Keymap::for_platform(false))
         .char_width(10.0);

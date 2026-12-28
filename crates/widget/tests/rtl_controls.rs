@@ -11,7 +11,7 @@ fn rtl_slider_mirrors_pointer_drag_and_arrow_keys() {
     let val = signal(50.0_f32);
     let mut rt = Runtime::new();
     let root = rt.mount(
-        Slider::new(val.clone(), 0.0, 100.0)
+        Slider::new(val, 0.0, 100.0)
             .step(10.0)
             .width(200.0)
             .direction(LayoutDirection::Rtl),

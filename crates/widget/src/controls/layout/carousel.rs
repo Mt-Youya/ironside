@@ -272,8 +272,8 @@ impl Component for Carousel {
         let stride = (self.item_width + self.gap).max(1.0);
         let nav = self.nav.clone();
         let ev_nav = nav.clone();
-        let last_x = self.drag_last_x.clone();
-        let vel_sig = self.drag_velocity.clone();
+        let last_x = self.drag_last_x;
+        let vel_sig = self.drag_velocity;
 
         ctx.on_event(move |event| match event {
             Event::Pointer(p) => match p.kind {

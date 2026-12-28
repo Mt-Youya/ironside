@@ -179,9 +179,9 @@ impl Component for PagingFeed {
             PagingAxis::Horizontal => self.page_width,
         };
         let threshold = self.snap_threshold;
-        let current_sig = self.current_page.clone();
-        let start_sig = self.drag_start_pos.clone();
-        let offset_sig = self.drag_offset.clone();
+        let current_sig = self.current_page;
+        let start_sig = self.drag_start_pos;
+        let offset_sig = self.drag_offset;
         let on_page_change = self.on_page_change.clone();
 
         ctx.on_event(move |event| match event {
@@ -295,7 +295,7 @@ impl Component for PagingFeed {
 
         let indicator = WidgetNode::component(PageIndicator {
             page_count: self.page_count,
-            current_page: self.current_page.clone(),
+            current_page: self.current_page,
             axis: self.axis,
         });
 

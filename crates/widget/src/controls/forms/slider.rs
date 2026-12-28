@@ -96,8 +96,8 @@ impl Component for Slider {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
 
-        let value_sig = self.value.clone();
-        let dragging_sig = self.dragging.clone();
+        let value_sig = self.value;
+        let dragging_sig = self.dragging;
         let min = self.min;
         let max = self.max;
         let step = self.step;

@@ -191,10 +191,10 @@ impl Component for PaletteSwatchButton {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
         let swatch = self.swatch;
-        let color = self.color.clone();
-        let r_sig = self.r_sig.clone();
-        let g_sig = self.g_sig.clone();
-        let b_sig = self.b_sig.clone();
+        let color = self.color;
+        let r_sig = self.r_sig;
+        let g_sig = self.g_sig;
+        let b_sig = self.b_sig;
         let on_change = self.on_change.clone();
 
         ctx.on_event(move |event| {
@@ -249,8 +249,8 @@ impl Component for ColorPicker {
             let r = Signal::new(initial.r as f32);
             let g = Signal::new(initial.g as f32);
             let b = Signal::new(initial.b as f32);
-            let c_watch = self.color.clone();
-            let (r_w, g_w, b_w) = (r.clone(), g.clone(), b.clone());
+            let c_watch = self.color;
+            let (r_w, g_w, b_w) = (r, g, b);
             let _ = Effect::new(move || {
                 let cur = c_watch.get();
                 r_w.set_if_changed(cur.r as f32);
@@ -263,7 +263,7 @@ impl Component for ColorPicker {
         let header = WidgetNode::keyed_component(
             "color-preview",
             ColorPreviewHeader {
-                color: self.color.clone(),
+                color: self.color,
                 label: self.label.clone(),
                 semantic_key: self.semantic_key.clone(),
             },
@@ -271,9 +271,9 @@ impl Component for ColorPicker {
 
         let build_channel_row =
             |code: &'static str, name: &'static str, channel_sig: Signal<f32>, channel_idx: u8| {
-                let color = self.color.clone();
+                let color = self.color;
                 let on_change = self.on_change.clone();
-                let mut slider = Slider::new(channel_sig.clone(), 0.0, 255.0)
+                let mut slider = Slider::new(channel_sig, 0.0, 255.0)
                     .step(1.0)
                     .width(self.slider_width)
                     .label(name)
@@ -323,9 +323,9 @@ impl Component for ColorPicker {
 
         let mut children = vec![
             header,
-            build_channel_row("R", "Red", r_sig.clone(), 0),
-            build_channel_row("G", "Green", g_sig.clone(), 1),
-            build_channel_row("B", "Blue", b_sig.clone(), 2),
+            build_channel_row("R", "Red", r_sig, 0),
+            build_channel_row("G", "Green", g_sig, 1),
+            build_channel_row("B", "Blue", b_sig, 2),
         ];
 
         if !self.palette.is_empty() {
@@ -338,10 +338,10 @@ impl Component for ColorPicker {
                         format!("color-swatch-{idx}"),
                         PaletteSwatchButton {
                             swatch,
-                            color: self.color.clone(),
-                            r_sig: r_sig.clone(),
-                            g_sig: g_sig.clone(),
-                            b_sig: b_sig.clone(),
+                            color: self.color,
+                            r_sig,
+                            g_sig,
+                            b_sig,
                             on_change: self.on_change.clone(),
                         },
                     )

@@ -33,7 +33,7 @@ impl TextInput {
 
     /// Builds the Native View Island placeholder node when `.native()` is enabled.
     pub(super) fn build_native_island(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let editor_sig = self.editor.clone();
+        let editor_sig = self.editor;
         let on_change = self.on_change.clone();
         let on_submit = self.on_submit.clone();
         ctx.on_event(move |event| match event {

@@ -237,7 +237,7 @@ impl Checkbox {
 impl Component for Checkbox {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(!self.disabled);
-        let checked_sig = self.checked.clone();
+        let checked_sig = self.checked;
         let disabled = self.disabled;
         let on_change = self.on_change.clone();
         ctx.on_event(move |event| {

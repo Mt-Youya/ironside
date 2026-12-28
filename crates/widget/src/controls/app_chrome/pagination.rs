@@ -92,7 +92,7 @@ impl Component for PageButton {
         ctx.set_focusable(!self.disabled);
         let disabled = self.disabled;
         let target = self.target_page;
-        let current_page = self.current_page.clone();
+        let current_page = self.current_page;
         let on_change = self.on_change.clone();
 
         ctx.on_event(move |event| {
@@ -180,7 +180,7 @@ impl Component for Pagination {
         let total = self.total_pages;
         let cur = self.current_page.get().clamp(1, total);
 
-        let page_ev = self.current_page.clone();
+        let page_ev = self.current_page;
         let on_change_ev = self.on_change.clone();
         ctx.on_event(move |event| {
             let Event::Keyboard(k) = event else {
@@ -219,7 +219,7 @@ impl Component for Pagination {
                 target_page: cur.saturating_sub(1).max(1),
                 active: false,
                 disabled: cur <= 1,
-                current_page: self.current_page.clone(),
+                current_page: self.current_page,
                 on_change: self.on_change.clone(),
                 semantic_key: prev_key,
             },
@@ -239,7 +239,7 @@ impl Component for Pagination {
                             target_page: p,
                             active: p == cur,
                             disabled: false,
-                            current_page: self.current_page.clone(),
+                            current_page: self.current_page,
                             on_change: self.on_change.clone(),
                             semantic_key: page_key,
                         },
@@ -266,7 +266,7 @@ impl Component for Pagination {
                 target_page: (cur + 1).min(total),
                 active: false,
                 disabled: cur >= total,
-                current_page: self.current_page.clone(),
+                current_page: self.current_page,
                 on_change: self.on_change.clone(),
                 semantic_key: next_key,
             },

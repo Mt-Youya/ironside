@@ -171,7 +171,7 @@ struct SheetScrim {
 
 impl Component for SheetScrim {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let open = self.open.clone();
+        let open = self.open;
         let on_dismiss = self.on_dismiss.clone();
         let dismiss_on_scrim = self.dismiss_on_scrim;
         ctx.on_event(move |event| {
@@ -210,7 +210,7 @@ struct SheetCloseButton {
 impl Component for SheetCloseButton {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
-        let open = self.open.clone();
+        let open = self.open;
         let on_dismiss = self.on_dismiss.clone();
         ctx.on_event(move |event| {
             let activated = match event {
@@ -262,7 +262,7 @@ impl Component for SheetCloseButton {
 
 impl Component for Sheet {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let open_sig = self.open.clone();
+        let open_sig = self.open;
         let on_dismiss = self.on_dismiss.clone();
         ctx.on_event(move |event| match event {
             Event::Dismiss(_) if open_sig.get() => {
@@ -318,7 +318,7 @@ impl Component for Sheet {
                     WidgetNode::keyed_component(
                         "sheet-close",
                         SheetCloseButton {
-                            open: self.open.clone(),
+                            open: self.open,
                             on_dismiss: self.on_dismiss.clone(),
                             semantic_key: close_key,
                         },
@@ -403,7 +403,7 @@ impl Component for Sheet {
             WidgetNode::keyed_component(
                 "sheet-scrim",
                 SheetScrim {
-                    open: self.open.clone(),
+                    open: self.open,
                     dismiss_on_scrim: self.dismiss_on_scrim,
                     on_dismiss: self.on_dismiss.clone(),
                 },

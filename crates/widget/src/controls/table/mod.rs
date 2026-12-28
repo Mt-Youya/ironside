@@ -97,7 +97,7 @@ impl Component for TableRowWidget {
         let row_id = self.row.id.clone();
         let idx = self.sorted_index;
         let ordered_ids = Rc::clone(&self.ordered_ids);
-        let state_sig = self.state.clone();
+        let state_sig = self.state;
 
         ctx.on_event(move |event| {
             let Event::Pointer(p) = event else {
@@ -221,7 +221,7 @@ impl VirtualListSource for TableVirtualSource {
             ordered_ids: Rc::clone(&self.ordered_ids),
             visible_columns: Rc::clone(&self.visible_columns),
             is_selected,
-            state: self.state.clone(),
+            state: self.state,
             semantic_key: row_key,
         })
     }
@@ -242,12 +242,11 @@ impl Component for DataTable {
 
         let scroll_y = self
             .scroll_y
-            .clone()
             .unwrap_or_else(|| ctx.use_state("scroll_y", || Signal::new(0.0f32)));
 
         let ids_ev = Rc::clone(&ordered_ids);
-        let state_ev = self.state.clone();
-        let scroll_y_ev = scroll_y.clone();
+        let state_ev = self.state;
+        let scroll_y_ev = scroll_y;
         let row_h = self.row_height;
         let vp_h = self.viewport_height;
         ctx.on_event(move |event| match event {
@@ -317,7 +316,7 @@ impl Component for DataTable {
                 ColumnHeaderCell {
                     column: col.clone(),
                     sort: snapshot.sort_for(&col.id),
-                    state: self.state.clone(),
+                    state: self.state,
                     semantic_key: hdr_key,
                 },
             ));
@@ -344,7 +343,7 @@ impl Component for DataTable {
             sorted_indices,
             ordered_ids,
             visible_columns,
-            state: self.state.clone(),
+            state: self.state,
             base_key: self.semantic_key.clone(),
         });
 
@@ -366,7 +365,7 @@ impl Component for DataTable {
                             col_id: c.id.clone(),
                             title: c.title.clone(),
                             visible: c.visible,
-                            state: self.state.clone(),
+                            state: self.state,
                         },
                     )
                 })
@@ -400,7 +399,7 @@ impl Component for DataTable {
                             action_id: item.id.clone(),
                             label: item.label.clone(),
                             row_id: row_id.clone(),
-                            state: self.state.clone(),
+                            state: self.state,
                             on_action: self.on_context_action.clone(),
                         },
                     )

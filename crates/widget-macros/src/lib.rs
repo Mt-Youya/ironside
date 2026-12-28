@@ -4,6 +4,7 @@
 
 mod codegen;
 mod parse;
+mod rsx;
 mod shorthand;
 
 use proc_macro::TokenStream;
@@ -27,4 +28,26 @@ use syn::parse_macro_input;
 pub fn ui(input: TokenStream) -> TokenStream {
     let node = parse_macro_input!(input as parse::UiNode);
     codegen::expand_root(&node).into()
+}
+
+/// Declaratively constructs a `::ironside_widget::WidgetNode` tree using XML/JSX-style syntax
+/// powered by `rstml`.
+///
+/// Compiles at zero runtime cost to standard `::ironside_widget` builders, `StyledNode`
+/// modifiers, `Interactive` wrappers, and `Component` nodes.
+///
+/// Supported forms:
+/// - Built-in layout & primitive tags (PascalCase or snake_case): `<Col>`, `<Row>`, `<Stack>`,
+///   `<Grid cols={n}>`, `<Container>`, `<Block />`, `<Spacer />`, `<Empty />`, `<Text>`,
+///   `<RichText>`, `<Image id={...} />`, `<VectorGraphic>`, `<Overlay spec={...}>`,
+///   `<Placeholder>`, `<PrimaryButton>`, `<Button>`, `<Badge>`, `<Divider />`, `<Component>`
+/// - React-style fragments `<>...</>` (flattened directly into parent containers) and XML comments
+/// - All `StyledNode` modifiers as flag (`surface`, `items_center` / `items-center`, `bold`) or
+///   value (`p={20}`, `gap={12.0}`, `bg={color}`, `style={...}`, `semantics={...}`, `on_click={...}`)
+///   attributes
+/// - Dynamic Rust child blocks `{expr}` via `IntoRsxChildren` (`WidgetNode`, `Option<T>`, `Vec<T>`)
+/// - Custom `Component` structs as PascalCase or path tags (`<MyCard key="k" title="Hi" />`)
+#[proc_macro]
+pub fn rsx(input: TokenStream) -> TokenStream {
+    rsx::expand(input.into()).into()
 }

@@ -126,8 +126,8 @@ struct SpinStepButton {
 
 impl Component for SpinStepButton {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let value = self.value.clone();
-        let draft = self.draft.clone();
+        let value = self.value;
+        let draft = self.draft;
         let delta = self.delta;
         let min = self.min;
         let max = self.max;
@@ -173,7 +173,7 @@ impl Component for NumberInput {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
         if self.use_native {
-            let value_sig = self.value.clone();
+            let value_sig = self.value;
             let min = self.min;
             let max = self.max;
             let step = self.step;
@@ -220,8 +220,8 @@ impl Component for NumberInput {
                     ..Style::empty()
                 });
         }
-        let value_sig = self.value.clone();
-        let draft_sig = self.draft.clone();
+        let value_sig = self.value;
+        let draft_sig = self.draft;
         let min = self.min;
         let max = self.max;
         let step = self.step;
@@ -338,8 +338,8 @@ impl Component for NumberInput {
             SpinStepButton {
                 symbol: "-",
                 delta: -step_val,
-                value: self.value.clone(),
-                draft: self.draft.clone(),
+                value: self.value,
+                draft: self.draft,
                 min: self.min,
                 max: self.max,
                 step: self.step,
@@ -351,8 +351,8 @@ impl Component for NumberInput {
             SpinStepButton {
                 symbol: "+",
                 delta: step_val,
-                value: self.value.clone(),
-                draft: self.draft.clone(),
+                value: self.value,
+                draft: self.draft,
                 min: self.min,
                 max: self.max,
                 step: self.step,

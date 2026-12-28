@@ -10,9 +10,10 @@ use std::rc::Rc;
 
 use ironside_core::component::{BuildContext, Component, WidgetNode, WidgetSemantics};
 use ironside_core::semantic::{SemanticKey, SemanticRole};
-use ironside_core::style::{Border, BorderStyle, FontWeight, Style};
+use ironside_core::style::{Border, BorderStyle, Style};
 use ironside_reactivity::Signal;
 
+use super::inline::{rich_body, rich_heading, rich_quote, rich_table_header};
 use crate::controls::rich_content::{CodeLanguage, highlight_code_line};
 use crate::ergonomics::{Interactive, StyledNode, col, row, spacer, text};
 use crate::theme::current_theme_tokens;
@@ -347,16 +348,9 @@ impl Component for StreamingMarkdownView {
 
         for (idx, block) in blocks.into_iter().enumerate() {
             let node = match block {
-                StreamingBlock::Heading { level, text: t } => {
-                    let size = match level {
-                        1 => 22.0,
-                        2 => 18.0,
-                        _ => 15.0,
-                    };
-                    text(t).font_size(size).bold().text_color(tokens.text_title)
-                }
-                StreamingBlock::Paragraph(t) => text(t).body(),
-                StreamingBlock::Quote(t) => WidgetNode::container(vec![text(t).muted()])
+                StreamingBlock::Heading { level, text: t } => rich_heading(level, &t, tokens),
+                StreamingBlock::Paragraph(t) => rich_body(&t, tokens),
+                StreamingBlock::Quote(t) => WidgetNode::container(vec![rich_quote(&t, tokens)])
                     .p_start(12.0)
                     .style_with(Style {
                         border_logical: Some(ironside_core::style::LogicalBorderSides {
@@ -373,9 +367,12 @@ impl Component for StreamingMarkdownView {
                     let rows: Vec<WidgetNode> = items
                         .into_iter()
                         .map(|(depth, item)| {
-                            text(format!("• {item}"))
-                                .body()
-                                .p_start((depth as f32) * 14.0)
+                            row([
+                                text("•").text_color(tokens.accent_primary).bold(),
+                                rich_body(&item, tokens),
+                            ])
+                            .gap(6.0)
+                            .p_start((depth as f32) * 14.0)
                         })
                         .collect();
                     col(rows).gap(4.0)
@@ -385,7 +382,7 @@ impl Component for StreamingMarkdownView {
                         .into_iter()
                         .map(|(done, label)| {
                             let mark = if done { "☑" } else { "☐" };
-                            text(format!("{mark} {label}")).body()
+                            row([text(mark).body(), rich_body(&label, tokens)]).gap(6.0)
                         })
                         .collect();
                     col(rows).gap(4.0)
@@ -394,22 +391,13 @@ impl Component for StreamingMarkdownView {
                     let mut table_rows = Vec::with_capacity(rows.len() + 1);
                     let hdr_cells: Vec<WidgetNode> = headers
                         .into_iter()
-                        .map(|h| {
-                            text(h)
-                                .text_color(tokens.text_title)
-                                .style_with(Style {
-                                    font_weight: Some(FontWeight::Bold),
-                                    ..Style::empty()
-                                })
-                                .px(8.0)
-                                .py(4.0)
-                        })
+                        .map(|h| rich_table_header(&h, tokens))
                         .collect();
                     table_rows.push(row(hdr_cells).bg(tokens.surface_panel));
                     for r in rows {
                         let cells: Vec<WidgetNode> = r
                             .into_iter()
-                            .map(|c| text(c).body().px(8.0).py(4.0))
+                            .map(|c| rich_body(&c, tokens).px(8.0).py(4.0))
                             .collect();
                         table_rows.push(row(cells));
                     }

@@ -191,11 +191,11 @@ impl Component for CodeEditor {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
 
-        let editor_sig = self.editor.clone();
-        let focused_sig = ctx.use_state("focused", || self.focused.clone());
-        let dragging_sig = ctx.use_state("dragging", || self.dragging.clone());
-        let preferred_x_sig = ctx.use_state("preferred_x", || self.preferred_x.clone());
-        let focused_read = focused_sig.clone();
+        let editor_sig = self.editor;
+        let focused_sig = ctx.use_state("focused", || self.focused);
+        let dragging_sig = ctx.use_state("dragging", || self.dragging);
+        let preferred_x_sig = ctx.use_state("preferred_x", || self.preferred_x);
+        let focused_read = focused_sig;
         let tab_size = self.tab_size;
         let show_nums = self.show_line_numbers;
         let font_size = self.font_size;

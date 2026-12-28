@@ -103,7 +103,7 @@ impl ToastQueue {
     }
 
     pub fn signal(&self) -> Signal<Vec<ToastItem>> {
-        self.items.clone()
+        self.items
     }
 }
 

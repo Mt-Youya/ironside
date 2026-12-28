@@ -29,15 +29,15 @@ impl Component for ElasticControlsPage {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         WidgetNode::container(vec![
             WidgetNode::component(Button::new("Save Changes")),
-            WidgetNode::component(Checkbox::new("Enable alerts", self.checked.clone())),
-            WidgetNode::component(Switch::new("Dark mode", self.toggled.clone())),
-            WidgetNode::component(TextInput::new(self.editor.clone()).placeholder("Name")),
+            WidgetNode::component(Checkbox::new("Enable alerts", self.checked)),
+            WidgetNode::component(Switch::new("Dark mode", self.toggled)),
+            WidgetNode::component(TextInput::new(self.editor).placeholder("Name")),
             WidgetNode::component(Select::new(
                 vec![
                     SelectOption::new("a", "Option Alpha"),
                     SelectOption::new("b", "Option Beta"),
                 ],
-                self.selected.clone(),
+                self.selected,
             )),
         ])
         .with_style(Style {

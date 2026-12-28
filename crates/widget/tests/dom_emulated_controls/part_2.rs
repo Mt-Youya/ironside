@@ -159,7 +159,7 @@ fn drawer_command_palette_breadcrumb_pagination_toolbar_and_status_bar() {
     let closed = Rc::new(RefCell::new(0usize));
     let closed_cb = Rc::clone(&closed);
     let mut h_drawer = UiTestHarness::mount(
-        Drawer::new(drawer_open.clone(), DrawerSide::Bottom, |_| {
+        Drawer::new(drawer_open, DrawerSide::Bottom, |_| {
             WidgetNode::text("Sheet content")
         })
         .title("Actions")
@@ -202,7 +202,7 @@ fn drawer_command_palette_breadcrumb_pagination_toolbar_and_status_bar() {
     let exec_cb = Rc::clone(&executed);
     let mut h_pal = UiTestHarness::mount(
         CommandPalette::new(
-            pal_open.clone(),
+            pal_open,
             vec![
                 CommandItem::new("file.open", "Open File")
                     .category("File")
@@ -215,7 +215,7 @@ fn drawer_command_palette_breadcrumb_pagination_toolbar_and_status_bar() {
                     .shortcut("Cmd+K L"),
             ],
         )
-        .query_signal(pal_query.clone())
+        .query_signal(pal_query)
         .on_select(move |id| *exec_cb.borrow_mut() = id)
         .semantic_key(SemanticKey::new("chrome/palette").unwrap()),
         Size::new(600.0, 400.0),
@@ -260,7 +260,7 @@ fn drawer_command_palette_breadcrumb_pagination_toolbar_and_status_bar() {
     let page_log = Rc::new(RefCell::new(Vec::new()));
     let page_cb = Rc::clone(&page_log);
     let mut h_page = UiTestHarness::mount(
-        Pagination::new(page.clone(), 10)
+        Pagination::new(page, 10)
             .on_change(move |p| page_cb.borrow_mut().push(p))
             .semantic_key(SemanticKey::new("chrome/pages").unwrap()),
         Size::new(500.0, 60.0),

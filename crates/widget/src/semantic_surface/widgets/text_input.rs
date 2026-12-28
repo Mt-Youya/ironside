@@ -28,7 +28,7 @@ impl Component for SemanticTextInput {
         let preedit_state = ctx.use_state("ime_preedit", || {
             ironside_reactivity::Signal::new(None::<String>)
         });
-        let preedit_for_event = preedit_state.clone();
+        let preedit_for_event = preedit_state;
 
         ctx.on_event(move |event| match event {
             Event::Focus(focus) => {

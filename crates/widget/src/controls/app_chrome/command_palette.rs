@@ -142,8 +142,8 @@ struct CommandRow {
 impl Component for CommandRow {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let id = self.item.id.clone();
-        let open = self.open.clone();
-        let query = self.query.clone();
+        let open = self.open;
+        let query = self.query;
         let on_select = self.on_select.clone();
         ctx.on_event(move |event| {
             if let Event::Pointer(p) = event
@@ -257,9 +257,9 @@ impl Component for CommandPalette {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let filtered = filter_commands(&self.items, &self.query.get().text);
 
-        let open_ev = self.open.clone();
-        let query_ev = self.query.clone();
-        let highlighted_ev = self.highlighted.clone();
+        let open_ev = self.open;
+        let query_ev = self.query;
+        let highlighted_ev = self.highlighted;
         let on_select_ev = self.on_select.clone();
         let on_close_ev = self.on_close.clone();
         let filtered_ev = filtered.clone();
@@ -318,14 +318,14 @@ impl Component for CommandPalette {
         }
 
         let tokens = current_theme_tokens();
-        let hi_reset = self.highlighted.clone();
+        let hi_reset = self.highlighted;
         let filtered_submit = filtered.clone();
-        let hi_submit = self.highlighted.clone();
-        let open_submit = self.open.clone();
-        let query_submit = self.query.clone();
+        let hi_submit = self.highlighted;
+        let open_submit = self.open;
+        let query_submit = self.query;
         let on_select_submit = self.on_select.clone();
 
-        let mut search = TextInput::new(self.query.clone())
+        let mut search = TextInput::new(self.query)
             .placeholder(self.placeholder.clone())
             .width((self.width - 24.0).max(160.0))
             .on_change(move |_| hi_reset.set(0))
@@ -370,8 +370,8 @@ impl Component for CommandPalette {
                         CommandRow {
                             item,
                             highlighted: idx == hi,
-                            open: self.open.clone(),
-                            query: self.query.clone(),
+                            open: self.open,
+                            query: self.query,
                             on_select: self.on_select.clone(),
                             semantic_key: row_key,
                         },

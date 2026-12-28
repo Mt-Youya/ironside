@@ -39,12 +39,12 @@ impl ThemeState {
 }
 
 thread_local! {
-    static THEME_SIGNAL: RefCell<Signal<ThemeState>> = RefCell::new(Signal::new(ThemeState::default()));
+    static THEME_SIGNAL: RefCell<Signal<ThemeState>> = RefCell::new(Signal::new_unscoped(ThemeState::default()));
 }
 
 /// Returns the thread-local reactive theme signal.
 pub fn theme_signal() -> Signal<ThemeState> {
-    THEME_SIGNAL.with(|cell| cell.borrow().clone())
+    THEME_SIGNAL.with(|cell| *cell.borrow())
 }
 
 /// Reads the currently resolved [`ThemeTokens`], automatically subscribing the active component

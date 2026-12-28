@@ -34,7 +34,7 @@ fn send_key(h: &mut UiTestHarness, key: Key, modifiers: Modifiers) {
 #[test]
 fn text_input_horizontal_scroll_tracks_caret_across_typing_and_navigation() {
     let editor = signal(TextEditor::new());
-    let input = TextInput::new(editor.clone())
+    let input = TextInput::new(editor)
         .width(100.0)
         .keymap(Keymap::for_platform(false));
     let scroll_probe = input.clone();
@@ -83,7 +83,7 @@ fn text_input_horizontal_scroll_tracks_caret_across_typing_and_navigation() {
 fn code_editor_supports_gutter_tab_indent_auto_indent_undo_redo_selection_and_highlighting() {
     let editor = signal(TextEditor::with_text("fn main() {"));
     let clip = Arc::new(MemoryClipboard::new());
-    let component = CodeEditor::new(editor.clone())
+    let component = CodeEditor::new(editor)
         .language(CodeLanguage::Rust)
         .tab_size(2)
         .keymap(Keymap::for_platform(false))

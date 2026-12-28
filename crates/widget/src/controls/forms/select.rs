@@ -110,8 +110,8 @@ struct SelectOptionRow {
 impl Component for SelectOptionRow {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let value = self.option.value.clone();
-        let selected = self.selected.clone();
-        let open = self.open.clone();
+        let selected = self.selected;
+        let open = self.open;
         let on_change = self.on_change.clone();
         ctx.on_event(move |event| {
             if let Event::Pointer(p) = event
@@ -158,13 +158,13 @@ impl Component for Select {
         ctx.set_focusable(true);
 
         let options = self.options.clone();
-        let selected = self.selected.clone();
-        let open = self.open.clone();
-        let highlighted = self.highlighted.clone();
+        let selected = self.selected;
+        let open = self.open;
+        let highlighted = self.highlighted;
         let on_change = self.on_change.clone();
 
         if self.use_native {
-            let sel_sig = selected.clone();
+            let sel_sig = selected;
             let cb_sig = on_change.clone();
             ctx.on_event(move |event| match event {
                 Event::NativeControl(NativeControlEvent::SelectionChanged { value, .. }) => {
@@ -345,8 +345,8 @@ impl Component for Select {
                     SelectOptionRow {
                         option: opt.clone(),
                         is_highlighted: idx == hi_idx,
-                        selected: self.selected.clone(),
-                        open: self.open.clone(),
+                        selected: self.selected,
+                        open: self.open,
                         on_change: self.on_change.clone(),
                     },
                 ));

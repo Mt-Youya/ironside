@@ -80,7 +80,7 @@ impl Dialog {
 
 impl Component for Dialog {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let open_sig = self.open.clone();
+        let open_sig = self.open;
         let on_close = self.on_close.clone();
         ctx.on_event(move |event| match event {
             Event::Dismiss(_) => {
@@ -216,16 +216,12 @@ impl Component for Tooltip {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let visible_state = self
             .visible
-            .clone()
             .unwrap_or_else(|| ctx.use_state("visible", || Signal::new(false)));
         let delay = self.delay;
         let delay_ctrl = ctx.use_state("delay_controller", || {
-            Rc::new(RefCell::new(TooltipDelay::new(
-                delay,
-                visible_state.clone(),
-            )))
+            Rc::new(RefCell::new(TooltipDelay::new(delay, visible_state)))
         });
-        let vis = visible_state.clone();
+        let vis = visible_state;
         ctx.on_event(move |event| match event {
             Event::Pointer(p) if p.kind == PointerEventKind::Enter => {
                 delay_ctrl.borrow_mut().on_hover_enter_deferred();
@@ -321,7 +317,7 @@ impl Popover {
 
 impl Component for Popover {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let open_sig = self.open.clone();
+        let open_sig = self.open;
         ctx.on_event(move |event| match event {
             Event::Dismiss(_) => {
                 if open_sig.get() {

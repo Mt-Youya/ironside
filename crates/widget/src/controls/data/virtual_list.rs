@@ -169,7 +169,7 @@ impl<S: VirtualListSource> Component for VirtualList<S> {
         let row_height = self.row_height;
         let viewport_height = self.viewport_height;
         let max_scroll = max_scroll_offset(total, row_height, viewport_height);
-        let scroll_y_signal = self.scroll_y.clone();
+        let scroll_y_signal = self.scroll_y;
         ctx.on_event(move |event| {
             let Event::Wheel(wheel) = event else {
                 return EventPropagation::Continue;

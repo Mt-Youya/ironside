@@ -242,7 +242,7 @@ impl Component for SelectableText {
         let plain = self.plain.clone();
         let spans = self.spans.clone();
         let style_for_hit = self.style.clone();
-        let selection = self.selection.clone();
+        let selection = self.selection;
         let clipboard = Arc::clone(&self.clipboard);
         let keymap = self.keymap.clone();
         let fixed_char_width = self.fixed_char_width;

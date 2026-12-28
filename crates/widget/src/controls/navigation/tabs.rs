@@ -82,7 +82,7 @@ impl Component for TabButton {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
         let id = self.id.clone();
-        let active = self.active.clone();
+        let active = self.active;
         let on_change = self.on_change.clone();
         ctx.on_event(move |event| {
             let activated = match event {
@@ -154,7 +154,7 @@ impl Component for Tabs {
         ctx.set_focusable(true);
 
         let ids: Vec<String> = self.items.iter().map(|i| i.id.clone()).collect();
-        let active_sig = self.active.clone();
+        let active_sig = self.active;
         let on_change = self.on_change.clone();
 
         ctx.on_event(move |event| {
@@ -208,7 +208,7 @@ impl Component for Tabs {
                     id: item.id.clone(),
                     label: item.label.clone(),
                     is_active,
-                    active: self.active.clone(),
+                    active: self.active,
                     on_change: self.on_change.clone(),
                     semantic_key: tab_key,
                 },

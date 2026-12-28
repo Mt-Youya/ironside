@@ -16,12 +16,12 @@ use crate::theme::current_theme_tokens;
 
 thread_local! {
     static VIEWPORT_ENV_SIGNAL: RefCell<Signal<ViewportEnvironment>> =
-        RefCell::new(Signal::new(ViewportEnvironment::default()));
+        RefCell::new(Signal::new_unscoped(ViewportEnvironment::default()));
 }
 
 /// Returns the thread-local reactive [`ViewportEnvironment`] signal.
 pub fn viewport_environment_signal() -> Signal<ViewportEnvironment> {
-    VIEWPORT_ENV_SIGNAL.with(|cell| cell.borrow().clone())
+    VIEWPORT_ENV_SIGNAL.with(|cell| *cell.borrow())
 }
 
 /// Updates the active reactive [`ViewportEnvironment`] (rebuilding subscribed adaptive controls).
@@ -133,7 +133,7 @@ impl AdaptiveScaffold {
         min_target: f32,
     ) -> WidgetNode {
         let tokens = current_theme_tokens();
-        let active = self.active_id.clone();
+        let active = self.active_id;
         let target_id = dest.id.clone();
         let caption = match form {
             AdaptiveNavForm::NavigationRail => dest.short_icon.clone(),
@@ -322,7 +322,7 @@ impl Component for AdaptiveSheet {
         let tokens = current_theme_tokens();
         let mode = AdaptiveSheetMode::for_environment(env);
         let min_target = env.min_interactive_target_lp();
-        let open_sig = self.open.clone();
+        let open_sig = self.open;
 
         let close_btn = Interactive::new(
             WidgetNode::container(vec![text("Close").text_color(tokens.text_primary)])
