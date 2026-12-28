@@ -38,6 +38,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Enforce architecture redlines (<=500 lines, zero module_inception, zero #[path])
+        run: |
+          python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in sorted(pathlib.Path("crates").glob("**/src/**/*.rs")) if sum(1 for _ in p.open("rb"))>500]; assert not bad, f"Files exceeding 500 lines: {bad}"; print("OK <=500")'
+          ! grep -rn "module_inception\|#\[path" crates/*/src/ crates/render/*/src/
+
       - name: Run Clippy (Linux host)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
