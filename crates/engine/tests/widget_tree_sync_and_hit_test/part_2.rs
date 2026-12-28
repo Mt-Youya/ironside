@@ -5,7 +5,7 @@ fn incremental_sync_changes_toggles_empty_and_wrapper_targets_cleanly() {
     let measurer = measurer_10x20();
     let mode = signal(SlotMode::Hidden);
     let mut rt = Runtime::new();
-    let root_id = rt.mount(ToggleHost(mode.clone()));
+    let root_id = rt.mount(ToggleHost(mode));
     let (last_changes, _sub) = capture_changes(&rt);
 
     let root_children = rt.get_widget(root_id).unwrap().children().to_vec();
@@ -93,7 +93,7 @@ fn incremental_sync_changes_toggles_empty_and_wrapper_targets_cleanly() {
     );
 
     let root_mode = signal(SlotMode::Hidden);
-    let root_toggle_id = rt.mount(ToggleTarget(root_mode.clone()));
+    let root_toggle_id = rt.mount(ToggleTarget(root_mode));
     let mut root_layout = LayoutTree::new();
     root_layout.sync_widget_tree(rt.widget_tree().unwrap());
     assert!(root_layout.is_empty());

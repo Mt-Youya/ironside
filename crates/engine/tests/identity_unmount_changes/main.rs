@@ -137,9 +137,9 @@ struct SignalSwitchingParent {
 impl Component for SignalSwitchingParent {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let active_sig = if self.use_first_sig.get() {
-            self.sig_first.clone()
+            self.sig_first
         } else {
-            self.sig_second.clone()
+            self.sig_second
         };
         WidgetNode::component(ReactiveLeaf {
             name: "child",
@@ -281,7 +281,7 @@ impl Component for ReactiveMid {
             WidgetNode::text(format!("mid-val:{v}")),
             WidgetNode::component(ReactiveLeaf {
                 name: "leaf",
-                sig: self.leaf_sig.clone(),
+                sig: self.leaf_sig,
                 tracker: self.leaf_tracker.clone(),
             }),
         ])
@@ -310,8 +310,8 @@ impl Component for ReactiveBranch {
         self.branch_tracker.record_build(ctx.widget_id());
         let _ = self.branch_sig.get();
         WidgetNode::component(ReactiveMid {
-            mid_sig: self.mid_sig.clone(),
-            leaf_sig: self.leaf_sig.clone(),
+            mid_sig: self.mid_sig,
+            leaf_sig: self.leaf_sig,
             mid_tracker: self.mid_tracker.clone(),
             leaf_tracker: self.leaf_tracker.clone(),
         })
@@ -344,14 +344,14 @@ impl Component for CascadeRoot {
         self.root_builds.set(self.root_builds.get() + 1);
         let mut children = vec![WidgetNode::component(ReactiveLeaf {
             name: "survivor",
-            sig: self.survivor_sig.clone(),
+            sig: self.survivor_sig,
             tracker: self.survivor_tracker.clone(),
         })];
         if self.show_branch.get() {
             children.push(WidgetNode::component(ReactiveBranch {
-                branch_sig: self.branch_sig.clone(),
-                mid_sig: self.mid_sig.clone(),
-                leaf_sig: self.leaf_sig.clone(),
+                branch_sig: self.branch_sig,
+                mid_sig: self.mid_sig,
+                leaf_sig: self.leaf_sig,
                 branch_tracker: self.branch_tracker.clone(),
                 mid_tracker: self.mid_tracker.clone(),
                 leaf_tracker: self.leaf_tracker.clone(),
@@ -377,9 +377,9 @@ impl Component for UnmountRoot {
         self.root_tracker.record_build(ctx.widget_id());
         let _ = self.root_sig.get();
         WidgetNode::component(ReactiveBranch {
-            branch_sig: self.branch_sig.clone(),
-            mid_sig: self.mid_sig.clone(),
-            leaf_sig: self.leaf_sig.clone(),
+            branch_sig: self.branch_sig,
+            mid_sig: self.mid_sig,
+            leaf_sig: self.leaf_sig,
             branch_tracker: self.branch_tracker.clone(),
             mid_tracker: self.mid_tracker.clone(),
             leaf_tracker: self.leaf_tracker.clone(),

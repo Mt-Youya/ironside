@@ -7,7 +7,7 @@ fn signal_write_does_not_rebuild_until_explicit_update() {
     let builds = Rc::new(Cell::new(0));
 
     let root_id = rt.mount(SignalCounter {
-        count: count.clone(),
+        count,
         builds: Rc::clone(&builds),
     });
 
@@ -80,8 +80,8 @@ fn updating_one_signal_rebuilds_only_dependent_sibling_and_ignores_unsubscribed_
     let static_builds = Rc::new(Cell::new(0));
 
     let root_id = rt.mount(SelectiveParent {
-        sig_a: sig_a.clone(),
-        sig_b: sig_b.clone(),
+        sig_a,
+        sig_b,
         parent_builds: Rc::clone(&parent_builds),
         a_builds: Rc::clone(&a_builds),
         b_builds: Rc::clone(&b_builds),
@@ -149,8 +149,8 @@ fn multiple_writes_to_same_or_multiple_signals_before_update_rebuild_widget_once
     let builds = Rc::new(Cell::new(0));
 
     let root_id = rt.mount(SumTwoSignals {
-        a: a.clone(),
-        b: b.clone(),
+        a,
+        b,
         builds: Rc::clone(&builds),
     });
 
@@ -184,7 +184,7 @@ fn ancestor_and_descendants_sharing_signal_rebuild_once_each_top_down() {
     let leaf_builds = Rc::new(Cell::new(0));
 
     let root_id = rt.mount(SharedRoot {
-        shared: shared.clone(),
+        shared,
         root_builds: Rc::clone(&root_builds),
         mid_builds: Rc::clone(&mid_builds),
         leaf_builds: Rc::clone(&leaf_builds),
@@ -228,9 +228,9 @@ fn conditional_branch_recomputes_dependencies_and_unsubscribes_inactive_signals(
     let builds = Rc::new(Cell::new(0));
 
     let root_id = rt.mount(ConditionalBranch {
-        show_a: show_a.clone(),
-        a: a.clone(),
-        b: b.clone(),
+        show_a,
+        a,
+        b,
         builds: Rc::clone(&builds),
     });
 
@@ -301,9 +301,9 @@ fn switching_child_component_type_stops_old_child_from_reacting_to_its_signal() 
     let second = LifecycleCounters::new();
 
     let root_id = rt.mount(SwitchingParent {
-        use_first: use_first.clone(),
-        first_sig: first_sig.clone(),
-        second_sig: second_sig.clone(),
+        use_first,
+        first_sig,
+        second_sig,
         first: first.clone(),
         second: second.clone(),
     });

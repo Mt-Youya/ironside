@@ -28,7 +28,7 @@ fn signal_with_and_update_are_zero_copy_and_set_if_changed_short_circuits() {
         value: 10,
         clones: Rc::clone(&clones),
     });
-    let (read, write) = split_signal(sig.clone());
+    let (read, write) = split_signal(sig);
 
     let hits = Rc::new(Cell::new(0usize));
     let hits_cb = Rc::clone(&hits);
@@ -68,19 +68,15 @@ fn signal_with_and_update_are_zero_copy_and_set_if_changed_short_circuits() {
 #[test]
 fn diamond_dependency_is_glitch_free_and_evaluates_once() {
     let a = signal(1i32);
-    let a_for_b = a.clone();
-    let b = Memo::new(move || a_for_b.get() * 2);
-    let a_for_c = a.clone();
-    let c = Memo::new(move || a_for_c.get() * 10);
+    let b = Memo::new(move || a.get() * 2);
+    let c = Memo::new(move || a.get() * 10);
 
     let d_evals = Rc::new(Cell::new(0usize));
     let d_evals_cb = Rc::clone(&d_evals);
-    let b_for_d = b.clone();
-    let c_for_d = c.clone();
     let d = Memo::new(move || {
         d_evals_cb.set(d_evals_cb.get() + 1);
-        let bv = b_for_d.get();
-        let cv = c_for_d.get();
+        let bv = b.get();
+        let cv = c.get();
         // Invariant: cv is always 5 * bv (no mixed old/new glitch).
         assert_eq!(cv, bv * 5, "glitch detected: b={bv}, c={cv}");
         bv + cv
@@ -90,10 +86,9 @@ fn diamond_dependency_is_glitch_free_and_evaluates_once() {
     let observed = Rc::new(RefCell::new(Vec::new()));
     let effect_runs_cb = Rc::clone(&effect_runs);
     let observed_cb = Rc::clone(&observed);
-    let d_for_eff = d.clone();
     let _eff = Effect::new(move || {
         effect_runs_cb.set(effect_runs_cb.get() + 1);
-        observed_cb.borrow_mut().push(d_for_eff.get());
+        observed_cb.borrow_mut().push(d.get());
     });
 
     assert_eq!(d.get(), 12);
@@ -117,22 +112,19 @@ fn diamond_dependency_is_glitch_free_and_evaluates_once() {
 #[test]
 fn memo_equality_cutoff_skips_downstream_memo_and_effect() {
     let source = signal(1i32);
-    let s1 = source.clone();
-    let parity = Memo::new(move || s1.get() % 2);
+    let parity = Memo::new(move || source.get() % 2);
 
     let downstream_evals = Rc::new(Cell::new(0usize));
     let d_evals_cb = Rc::clone(&downstream_evals);
-    let p1 = parity.clone();
     let label = Memo::new(move || {
         d_evals_cb.set(d_evals_cb.get() + 1);
-        if p1.get() == 0 { "even" } else { "odd" }
+        if parity.get() == 0 { "even" } else { "odd" }
     });
 
     let effect_runs = Rc::new(Cell::new(0usize));
     let eff_cb = Rc::clone(&effect_runs);
-    let l1 = label.clone();
     let _eff = Effect::new(move || {
-        let _ = l1.get();
+        let _ = label.get();
         eff_cb.set(eff_cb.get() + 1);
     });
 
@@ -163,13 +155,10 @@ fn batch_coalesces_multiple_writes_and_untrack_prevents_tracking() {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let runs_cb = Rc::clone(&runs);
     let seen_cb = Rc::clone(&seen);
-    let a_c = a.clone();
-    let b_c = b.clone();
-    let ign_c = ignored.clone();
     let _eff = Effect::new(move || {
         runs_cb.set(runs_cb.get() + 1);
-        let extra = untrack(|| ign_c.get());
-        seen_cb.borrow_mut().push(a_c.get() + b_c.get() + extra);
+        let extra = untrack(|| ignored.get());
+        seen_cb.borrow_mut().push(a.get() + b.get() + extra);
     });
 
     assert_eq!(runs.get(), 1);
@@ -211,21 +200,19 @@ fn scope_disposal_cleans_up_subscriptions_memos_effects_and_cleanups() {
     let sub_hits = Rc::new(Cell::new(0usize));
 
     let scope = Scope::new();
-    let s1 = sig.clone();
     let eff_runs_cb = Rc::clone(&effect_runs);
     let cleanups_eff = Rc::clone(&cleanups);
     let cleanups_scope = Rc::clone(&cleanups);
     let sub_hits_cb = Rc::clone(&sub_hits);
 
     scope.run(|| {
-        let sub = s1.subscribe(move || sub_hits_cb.set(sub_hits_cb.get() + 1));
+        let sub = sig.subscribe(move || sub_hits_cb.set(sub_hits_cb.get() + 1));
         scope.keep(sub);
 
         on_cleanup(move || cleanups_scope.borrow_mut().push("scope"));
 
-        let s_eff = s1.clone();
         let _eff = Effect::new(move || {
-            let v = s_eff.get();
+            let v = sig.get();
             eff_runs_cb.set(eff_runs_cb.get() + 1);
             let log = Rc::clone(&cleanups_eff);
             on_cleanup(move || {

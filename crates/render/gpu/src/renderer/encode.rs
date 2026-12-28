@@ -2,7 +2,7 @@ use ironside_core::scene::{DrawCall, RenderScene};
 
 use super::GpuRenderer;
 use super::batch::{
-    ClipEntry, apply_point_transform, apply_rect_transform, encode_solid_rect,
+    ClipEntry, apply_point_transform, decompose_rect_transform, encode_solid_rect, flip_uv,
     is_valid_positive_rect, push_glyph_batches, push_image_quad, push_rect_batch, push_rect_range,
     push_yuv_quad, resolve_radii,
 };
@@ -140,16 +140,15 @@ impl GpuRenderer {
                     corner_radius,
                 } => {
                     let Some(clip) = active_clip else { continue };
-                    let (t_rect, rot) = apply_rect_transform(*rect, transform);
+                    let tr = decompose_rect_transform(*rect, transform);
                     let radii = resolve_radii(scene, call_idx, *corner_radius, scale);
                     let start = pending.rects.len() as u32;
                     let added = super::effects::push_box_shadow_instances(
                         &mut pending.rects,
-                        t_rect,
+                        tr,
                         *shadow,
                         radii,
                         opacity,
-                        rot,
                         is_srgb,
                         scale,
                         viewport,
@@ -162,16 +161,15 @@ impl GpuRenderer {
                     corner_radius,
                 } => {
                     let Some(clip) = active_clip else { continue };
-                    let (t_rect, rot) = apply_rect_transform(*rect, transform);
+                    let tr = decompose_rect_transform(*rect, transform);
                     let radii = resolve_radii(scene, call_idx, *corner_radius, scale);
                     let start = pending.rects.len() as u32;
                     let added = super::effects::push_inset_shadow_instances(
                         &mut pending.rects,
-                        t_rect,
+                        tr,
                         *shadow,
                         radii,
                         opacity,
-                        rot,
                         is_srgb,
                         scale,
                         viewport,
@@ -184,16 +182,15 @@ impl GpuRenderer {
                     corner_radius,
                 } => {
                     let Some(clip) = active_clip else { continue };
-                    let (t_rect, rot) = apply_rect_transform(*rect, transform);
+                    let tr = decompose_rect_transform(*rect, transform);
                     let radii = resolve_radii(scene, call_idx, *corner_radius, scale);
                     let start = pending.rects.len() as u32;
                     let added = super::effects::push_gradient_instances(
                         &mut pending.rects,
-                        t_rect,
+                        tr,
                         *gradient,
                         radii,
                         opacity,
-                        rot,
                         is_srgb,
                         scale,
                         viewport,
@@ -206,16 +203,15 @@ impl GpuRenderer {
                     corner_radius,
                 } => {
                     let Some(clip) = active_clip else { continue };
-                    let (t_rect, rot) = apply_rect_transform(*rect, transform);
+                    let tr = decompose_rect_transform(*rect, transform);
                     let radii = resolve_radii(scene, call_idx, *corner_radius, scale);
                     let start = pending.rects.len() as u32;
                     let added = super::effects::push_radial_gradient_instances(
                         &mut pending.rects,
-                        t_rect,
+                        tr,
                         *gradient,
                         radii,
                         opacity,
-                        rot,
                         is_srgb,
                         scale,
                         viewport,
@@ -229,17 +225,16 @@ impl GpuRenderer {
                     border,
                 } => {
                     let Some(clip) = active_clip else { continue };
-                    let (t_rect, rot) = apply_rect_transform(*rect, transform);
+                    let tr = decompose_rect_transform(*rect, transform);
                     encode_solid_rect(
                         &mut pending,
                         scene,
                         call_idx,
-                        t_rect,
+                        tr,
                         *color,
                         *corner_radius,
                         *border,
                         opacity,
-                        rot,
                         clip,
                         is_srgb,
                         scale,
@@ -306,10 +301,12 @@ impl GpuRenderer {
                 }
                 DrawCall::Image { rect, image_id, .. } => {
                     let Some(clip) = active_clip else { continue };
-                    let (t_rect, _) = apply_rect_transform(*rect, transform);
+                    let tr = decompose_rect_transform(*rect, transform);
+                    let t_rect = tr.rect;
                     if !is_valid_positive_rect(t_rect) || opacity <= 0.0 {
                         continue;
                     }
+                    let uv = flip_uv(scene.image_uv_for(call_idx), tr.flip_x, tr.flip_y);
                     if let Some(yuv_desc) = self.yuv_state.touch_descriptor(*image_id) {
                         if let Some(guard) = self.yuv_state.share_release_guard(*image_id) {
                             self.frame_external_guards.push(guard);
@@ -321,7 +318,7 @@ impl GpuRenderer {
                             clip.clip_slot,
                             t_rect,
                             *image_id,
-                            scene.image_uv_for(call_idx),
+                            uv,
                             opacity,
                             yuv_desc,
                             is_srgb,
@@ -344,7 +341,7 @@ impl GpuRenderer {
                         clip.clip_slot,
                         t_rect,
                         *image_id,
-                        scene.image_uv_for(call_idx),
+                        uv,
                         opacity,
                         premultiplied,
                         is_srgb,
@@ -373,15 +370,18 @@ impl GpuRenderer {
                                 scale,
                             )
                         {
-                            let (t_rect, _) = apply_rect_transform(logical_rect, transform);
+                            let tr = decompose_rect_transform(logical_rect, transform);
+                            if !is_valid_positive_rect(tr.rect) || opacity <= 0.0 {
+                                continue;
+                            }
                             push_image_quad(
                                 &mut pending.batches,
                                 &mut pending.images,
                                 clip.scissor,
                                 clip.clip_slot,
-                                t_rect,
+                                tr.rect,
                                 image_id,
-                                [0.0, 0.0, 1.0, 1.0],
+                                flip_uv([0.0, 0.0, 1.0, 1.0], tr.flip_x, tr.flip_y),
                                 opacity,
                                 true,
                                 is_srgb,
@@ -400,19 +400,25 @@ impl GpuRenderer {
                 } => {
                     let Some(clip) = active_clip else { continue };
                     #[cfg(feature = "vector")]
-                    self.encode_vector_graphic(
-                        &mut pending,
-                        apply_rect_transform(*rect, transform).0,
-                        data,
-                        *current_color,
-                        opacity,
-                        clip,
-                        is_srgb,
-                        scale,
-                        target_w,
-                        target_h,
-                        viewport,
-                    );
+                    {
+                        let mut tr = decompose_rect_transform(*rect, transform);
+                        if transform.is_none() && scene.auto_flip_rtl_for(call_idx) {
+                            tr.flip_x = true;
+                        }
+                        self.encode_vector_graphic(
+                            &mut pending,
+                            tr,
+                            data,
+                            *current_color,
+                            opacity,
+                            clip,
+                            is_srgb,
+                            scale,
+                            target_w,
+                            target_h,
+                            viewport,
+                        );
+                    }
                     #[cfg(not(feature = "vector"))]
                     let _ = (clip, rect, data, current_color);
                 }

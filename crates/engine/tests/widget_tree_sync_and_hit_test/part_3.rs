@@ -8,10 +8,7 @@ fn end_to_end_click_hit_test_bubbles_through_wrapper_writes_signal_and_updates_l
     let expanded = signal(false);
 
     let mut rt = Runtime::new();
-    let root_id = rt.mount(InteractiveCounterPage {
-        count: count.clone(),
-        expanded: expanded.clone(),
-    });
+    let root_id = rt.mount(InteractiveCounterPage { count, expanded });
     let (pending_changes, _sub) = capture_changes(&rt);
 
     let root_children = rt.get_widget(root_id).unwrap().children().to_vec();

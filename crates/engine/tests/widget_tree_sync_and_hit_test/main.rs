@@ -236,7 +236,7 @@ impl Component for ToggleTarget {
 struct MiddleSlotWrapper(Signal<SlotMode>);
 impl Component for MiddleSlotWrapper {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        WidgetNode::component(ToggleTarget(self.0.clone()))
+        WidgetNode::component(ToggleTarget(self.0))
     }
 }
 
@@ -245,7 +245,7 @@ impl Component for ToggleHost {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         WidgetNode::container(vec![
             WidgetNode::text("Top"),
-            WidgetNode::component(MiddleSlotWrapper(self.0.clone())),
+            WidgetNode::component(MiddleSlotWrapper(self.0)),
             WidgetNode::text("Bottom"),
         ])
         .with_style(flex_col(10.0))
@@ -355,8 +355,8 @@ struct ActionButtonWrapper {
 
 impl Component for ActionButtonWrapper {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let count = self.count.clone();
-        let expanded = self.expanded.clone();
+        let count = self.count;
+        let expanded = self.expanded;
         ctx.on_event(move |event| {
             if matches!(
                 event,
@@ -401,10 +401,10 @@ impl Component for InteractiveCounterPage {
         WidgetNode::container(vec![
             WidgetNode::text(format!("Count: {display_value}")),
             WidgetNode::component(ActionButtonWrapper {
-                count: self.count.clone(),
-                expanded: self.expanded.clone(),
+                count: self.count,
+                expanded: self.expanded,
             }),
-            WidgetNode::component(ExpandablePanel(self.expanded.clone())),
+            WidgetNode::component(ExpandablePanel(self.expanded)),
             WidgetNode::container(vec![WidgetNode::text("Footer")])
                 .with_style(fixed_box(120.0, 30.0)),
         ])

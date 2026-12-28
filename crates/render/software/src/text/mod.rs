@@ -17,6 +17,7 @@ use cosmic_text::{
 use ironside_core::geometry::Rect;
 use ironside_core::scene::SceneTextStyle;
 use ironside_core::style::{Color, FontWeight, TextModifiers};
+use ironside_core::text::DEFAULT_LINE_HEIGHT_RATIO;
 use tiny_skia::{Mask, Pixmap, Transform as SkTransform};
 
 use crate::clip_layer::{fill_solid_rect, to_skia_color};
@@ -116,10 +117,16 @@ impl SoftwareTextEngine {
         if content.is_empty() || color.a == 0 || opacity <= 0.0 {
             return;
         }
-        let size = font_size.max(1.0);
-        let line_height = text_style
+        let size = if font_size.is_finite() {
+            font_size.max(1.0)
+        } else {
+            14.0
+        };
+        let lh_ratio = text_style
             .and_then(|s| s.line_height)
-            .unwrap_or_else(|| (size * 1.25).ceil());
+            .filter(|v| v.is_finite() && *v > 0.5)
+            .unwrap_or(DEFAULT_LINE_HEIGHT_RATIO);
+        let logical_lh = (size * lh_ratio).ceil();
 
         let mut attrs = Attrs::new();
         if let Some(style) = text_style {
@@ -148,7 +155,7 @@ impl SoftwareTextEngine {
             opacity
         };
         let phys_size = (size * scale).max(1.0);
-        let phys_lh = (line_height * scale).max(phys_size);
+        let phys_lh = (logical_lh * scale).max(1.0);
         let max_w = (bounds.width > 0.0).then_some(bounds.width * scale);
 
         let mut buf = Buffer::new(&mut self.font_system, Metrics::new(phys_size, phys_lh));
@@ -245,9 +252,15 @@ impl SoftwareTextEngine {
         if !drew_any {
             let step = (size * 0.55).max(3.0);
             let mut cursor_x = bounds.x;
+            let mut cursor_y = bounds.y;
             for ch in content.chars() {
+                if ch == '\n' {
+                    cursor_x = bounds.x;
+                    cursor_y += logical_lh;
+                    continue;
+                }
                 if !ch.is_whitespace() {
-                    let g = Rect::new(cursor_x, bounds.y + size * 0.15, step * 0.7, size * 0.7);
+                    let g = Rect::new(cursor_x, cursor_y + size * 0.15, step * 0.7, size * 0.7);
                     fill_solid_rect(
                         pixmap,
                         g,

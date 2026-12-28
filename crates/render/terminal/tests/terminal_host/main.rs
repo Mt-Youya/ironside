@@ -47,8 +47,8 @@ impl Component for TextInputField {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
 
-        let value = self.value.clone();
-        let focused = self.focused.clone();
+        let value = self.value;
+        let focused = self.focused;
         ctx.on_event(move |event| match event {
             Event::Focus(FocusEvent {
                 focused: is_focused,
@@ -113,8 +113,8 @@ impl Component for ClickableActionButton {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
 
-        let clicks = self.clicks.clone();
-        let focused = self.focused.clone();
+        let clicks = self.clicks;
+        let focused = self.focused;
         ctx.on_event(move |event| match event {
             Event::Focus(FocusEvent {
                 focused: is_focused,
@@ -180,17 +180,17 @@ impl Component for OfflineFormApp {
             }),
             WidgetNode::component(TextInputField {
                 prefix: "A",
-                value: self.first_val.clone(),
-                focused: self.first_focused.clone(),
+                value: self.first_val,
+                focused: self.first_focused,
             }),
             WidgetNode::component(TextInputField {
                 prefix: "B",
-                value: self.second_val.clone(),
-                focused: self.second_focused.clone(),
+                value: self.second_val,
+                focused: self.second_focused,
             }),
             WidgetNode::component(ClickableActionButton {
-                clicks: self.clicks.clone(),
-                focused: self.btn_focused.clone(),
+                clicks: self.clicks,
+                focused: self.btn_focused,
             }),
         ])
         .with_style(Style {

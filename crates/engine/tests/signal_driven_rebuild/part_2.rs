@@ -15,14 +15,14 @@ fn multiple_runtimes_update_independently_with_shared_and_local_signals() {
     let mut rt2 = Runtime::new();
 
     let root1 = rt1.mount(DualSignalRoot {
-        shared: shared.clone(),
-        local: local1.clone(),
+        shared,
+        local: local1,
         shared_builds: Rc::clone(&rt1_shared_builds),
         local_builds: Rc::clone(&rt1_local_builds),
     });
     let root2 = rt2.mount(DualSignalRoot {
-        shared: shared.clone(),
-        local: local2.clone(),
+        shared,
+        local: local2,
         shared_builds: Rc::clone(&rt2_shared_builds),
         local_builds: Rc::clone(&rt2_local_builds),
     });
@@ -84,9 +84,9 @@ fn panic_during_update_preserves_previous_widget_tree_and_subscriptions() {
     let aborted = LifecycleCounters::new();
 
     let root_id = rt.mount(PanicSafeParent {
-        trigger_panic: trigger_panic.clone(),
-        old_child_sig: old_child_sig.clone(),
-        aborted_sibling_sig: aborted_sibling_sig.clone(),
+        trigger_panic,
+        old_child_sig,
+        aborted_sibling_sig,
         old: old.clone(),
         aborted: aborted.clone(),
     });
@@ -146,8 +146,8 @@ fn panic_in_one_dirty_widget_does_not_lose_other_dirty_widgets_in_same_batch() {
     let second_builds = Rc::new(Cell::new(0));
 
     let root_id = rt.mount(TwoDirtySiblingsRoot {
-        first_panic: first_panic.clone(),
-        second_count: second_count.clone(),
+        first_panic,
+        second_count,
         second_builds: Rc::clone(&second_builds),
     });
     let second_id = rt.get_widget(root_id).unwrap().children()[1];

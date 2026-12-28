@@ -90,8 +90,8 @@ fn dirty_flags_track_tree_hover_pressed_scroll_scrollbar_transition_overlay_and_
     let show_overlay = Signal::new(false);
     let mut rt = Runtime::new();
     let root_id = rt.mount(HoverScrollTransitionApp {
-        label: label.clone(),
-        show_overlay: show_overlay.clone(),
+        label,
+        show_overlay,
     });
 
     assert!(rt.has_visual_dirty());

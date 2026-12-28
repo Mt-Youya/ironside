@@ -174,7 +174,7 @@ fn internal_drag_and_drop_lifecycle_drop_cancel_and_detach_cleanup() {
 
     let mut rt = Runtime::new();
     let root = rt.mount(DndBoardApp {
-        show_source: show_source.clone(),
+        show_source,
         log: Rc::clone(&log),
     });
     let mut layout = LayoutTree::new();

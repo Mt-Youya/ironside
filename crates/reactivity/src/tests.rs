@@ -14,7 +14,7 @@ fn test_signal_basic() {
 #[test]
 fn test_write_signal_notifies_like_signal_set() {
     let sig = signal(0);
-    let (read, write) = split_signal(sig.clone());
+    let (read, write) = split_signal(sig);
 
     let sig_hits = Rc::new(Cell::new(0));
     let read_hits = Rc::new(Cell::new(0));
@@ -67,10 +67,9 @@ fn test_subscriber_can_read_same_signal_without_panic() {
     let sig = signal(1);
     let observed = Rc::new(RefCell::new(Vec::new()));
 
-    let sig_for_cb = sig.clone();
     let observed_cb = Rc::clone(&observed);
     let _sub = sig.subscribe(move || {
-        observed_cb.borrow_mut().push(sig_for_cb.get());
+        observed_cb.borrow_mut().push(sig.get());
     });
 
     sig.set(42);
@@ -84,16 +83,15 @@ fn test_subscriber_can_write_and_subscribe_reentrantly() {
     let extra_sub: Rc<RefCell<Option<Subscription>>> = Rc::new(RefCell::new(None));
     let extra_hits = Rc::new(Cell::new(0));
 
-    let sig_for_cb = sig.clone();
     let extra_sub_cb = Rc::clone(&extra_sub);
     let extra_hits_cb = Rc::clone(&extra_hits);
     let _sub = sig.subscribe(move || {
-        if sig_for_cb.get() == 1 {
+        if sig.get() == 1 {
             let hits = Rc::clone(&extra_hits_cb);
-            *extra_sub_cb.borrow_mut() = Some(sig_for_cb.subscribe(move || {
+            *extra_sub_cb.borrow_mut() = Some(sig.subscribe(move || {
                 hits.set(hits.get() + 1);
             }));
-            sig_for_cb.set(2);
+            sig.set(2);
         }
     });
 
@@ -161,7 +159,7 @@ fn test_with_observer_tracks_signal_and_read_signal_and_ignores_outside_reads() 
 #[test]
 fn test_with_observer_deduplicates_repeated_reads_of_same_signal() {
     let sig = signal(1);
-    let (read, write) = split_signal(sig.clone());
+    let (read, write) = split_signal(sig);
 
     let hits = Rc::new(Cell::new(0));
     let hits_cb = Rc::clone(&hits);
@@ -283,14 +281,13 @@ fn test_reads_inside_notification_callback_do_not_leak_to_outer_observer() {
     let inner_cb_hits = Rc::new(Cell::new(0));
     let inner_cb_sub: Rc<RefCell<Option<Subscription>>> = Rc::new(RefCell::new(None));
 
-    let leaked_for_cb = leaked_candidate.clone();
     let inner_hits_for_cb = Rc::clone(&inner_cb_hits);
     let inner_sub_for_cb = Rc::clone(&inner_cb_sub);
     let _trigger_sub = trigger.subscribe(move || {
-        let _ = leaked_for_cb.get();
+        let _ = leaked_candidate.get();
 
         let hits = Rc::clone(&inner_hits_for_cb);
-        let (_, sub) = with_observer(move || hits.set(hits.get() + 1), || leaked_for_cb.get());
+        let (_, sub) = with_observer(move || hits.set(hits.get() + 1), || leaked_candidate.get());
         *inner_sub_for_cb.borrow_mut() = Some(sub);
     });
 
@@ -313,7 +310,7 @@ fn test_reads_inside_notification_callback_do_not_leak_to_outer_observer() {
 }
 
 #[test]
-fn test_subscription_does_not_keep_dropped_signal_alive_and_non_static_signal_works() {
+fn test_subscription_does_not_keep_disposed_signal_alive() {
     struct DropFlag(Rc<Cell<bool>>);
     impl Drop for DropFlag {
         fn drop(&mut self) {
@@ -322,25 +319,57 @@ fn test_subscription_does_not_keep_dropped_signal_alive_and_non_static_signal_wo
     }
 
     let dropped = Rc::new(Cell::new(false));
-    let sub = {
-        let sig = signal(DropFlag(Rc::clone(&dropped)));
-        sig.subscribe(|| {})
+    let (sig, sub) = {
+        let scope = Scope::new();
+        scope.run(|| {
+            let sig = signal(DropFlag(Rc::clone(&dropped)));
+            let sub = sig.subscribe(|| {});
+            (sig, sub)
+        })
     };
     assert!(dropped.get());
+    assert!(sig.is_disposed());
     sub.unsubscribe();
 
-    let local = String::from("hello");
-    let borrowed_sig = signal(local.as_str());
-    let hits = Rc::new(Cell::new(0));
-    let hits_cb = Rc::clone(&hits);
-    let (val, _sub) = with_observer(
-        move || hits_cb.set(hits_cb.get() + 1),
-        || borrowed_sig.get(),
+    let dropped_explicit = Rc::new(Cell::new(false));
+    let sig2 = signal(DropFlag(Rc::clone(&dropped_explicit)));
+    let sub2 = sig2.subscribe(|| {});
+    assert!(!dropped_explicit.get());
+    sig2.dispose();
+    assert!(dropped_explicit.get());
+    assert!(sig2.is_disposed());
+    sub2.unsubscribe();
+}
+
+#[test]
+fn test_arena_free_list_reuses_slot_id_and_bumps_generation_against_aba() {
+    let first = Signal::new(String::from("v1"));
+    let first_id = first.key.id;
+    let first_gen = first.key.generation;
+
+    first.dispose();
+    assert!(first.is_disposed());
+    assert_eq!(first.try_get(), None);
+
+    let second = Signal::new(String::from("v2"));
+    assert_eq!(
+        second.key.id, first_id,
+        "disposed slot must be reused from the arena free-list"
     );
-    assert_eq!(val, "hello");
-    borrowed_sig.set("world");
-    assert_eq!(borrowed_sig.get(), "world");
-    assert_eq!(hits.get(), 1);
+    assert!(
+        second.key.generation > first_gen,
+        "reused slot must carry a strictly newer generation to prevent ABA"
+    );
+
+    // Stale handle must remain disposed and must not disturb the newly allocated occupant.
+    assert!(first.is_disposed());
+    assert_eq!(first.try_get(), None);
+    assert!(!first.try_set(String::from("stale")));
+    first.dispose();
+
+    assert!(!second.is_disposed());
+    assert_eq!(second.get(), "v2");
+    second.dispose();
 }
 
 #[cfg(panic = "unwind")]

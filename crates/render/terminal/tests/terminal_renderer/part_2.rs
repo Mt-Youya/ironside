@@ -156,9 +156,7 @@ fn resize_and_signal_update_rerender_responsive_flex_layout_cleanly() {
         *changes_sink.borrow_mut() = changes.clone();
     });
 
-    rt.mount(ResponsiveSplitPage {
-        status: status.clone(),
-    });
+    rt.mount(ResponsiveSplitPage { status });
 
     let measurer = TerminalTextMeasurer;
     let mut layout = LayoutTree::new();

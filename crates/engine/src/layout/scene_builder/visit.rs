@@ -70,6 +70,11 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
             if let Some(animated_opacity) = rt.sample_scalar_transition(widget.id(), "opacity") {
                 resolved.to_mut().opacity = Some(animated_opacity.clamp(0.0, 1.0));
             }
+            if let Some(animated_transform) =
+                rt.sample_transform_transition(widget.id(), "transform")
+            {
+                resolved.to_mut().transform = Some(animated_transform);
+            }
         }
         Some(resolved)
     }
@@ -82,8 +87,12 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
         (self.opacity * local).clamp(0.0, 1.0)
     }
 
-    fn effective_transform(&self, style: Option<&Style>) -> Transform {
-        match style.and_then(|s| s.transform) {
+    fn effective_transform(&self, widget_id: WidgetId, style: Option<&Style>) -> Transform {
+        let local = style.and_then(|s| s.transform).or_else(|| {
+            self.runtime
+                .and_then(|rt| rt.sample_transform_transition(widget_id, "transform"))
+        });
+        match local {
             Some(local) if local != Transform::identity() => {
                 compose_transforms(self.transform, local)
             }
@@ -118,7 +127,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
             let style = resolved.as_deref();
             let direction = self.layout.resolved_direction(widget.id());
             self.opacity = self.effective_opacity(style);
-            self.transform = self.effective_transform(style);
+            self.transform = self.effective_transform(widget.id(), style);
             emit_rect_if_visible(
                 self.scene,
                 geom.rect,
@@ -189,7 +198,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     adjusted_style = Some(hc);
                 }
                 let style = adjusted_style.as_ref().or(style);
-                let next_transform = self.effective_transform(style);
+                let next_transform = self.effective_transform(widget.id(), style);
                 if plan.push_layer {
                     let layer_idx = self.scene.add_draw_call(DrawCall::PushLayer {
                         rect,
@@ -398,7 +407,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
         let style_ref = style.as_deref();
         let direction = self.layout.resolved_direction(widget.id());
         let opacity = self.effective_opacity(style_ref);
-        let transform = self.effective_transform(style_ref);
+        let transform = self.effective_transform(widget.id(), style_ref);
         emit_rect_if_visible(self.scene, rect, style_ref, direction, opacity, transform);
         Some(LeafDraw {
             rect,

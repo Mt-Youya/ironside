@@ -1,11 +1,15 @@
 use std::cell::{Cell, RefCell};
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::marker::PhantomData;
 use std::rc::{Rc, Weak};
 
 use super::{PendingTask, SourceNode, next_task_id, schedule_task};
+use crate::arena::{self, SlotKey};
 use crate::observer::{
     ObserverGuard, SignalId, next_signal_id, subscribe_observer_list, track_source_read,
 };
-use crate::scope::register_in_active_scope;
+use crate::scope::{Scope, register_in_active_scope};
 use crate::subscription::{
     Callback, SingleSubscription, SubscriberList, SubscriberNode, Subscription, subscribe_list,
 };
@@ -17,6 +21,8 @@ enum NodeState {
     Dirty,
 }
 
+type ComputeFn<T> = Rc<dyn Fn() -> T>;
+
 struct MemoInner<T> {
     id: SignalId,
     observer_task_id: u64,
@@ -24,7 +30,7 @@ struct MemoInner<T> {
     version: Cell<u64>,
     last_notified_version: Cell<u64>,
     disposed: Cell<bool>,
-    compute: Box<dyn Fn() -> T>,
+    compute: RefCell<Option<ComputeFn<T>>>,
     value: RefCell<Option<T>>,
     deps: RefCell<Vec<(Rc<dyn SourceNode>, u64)>>,
     dep_subs: RefCell<Vec<SingleSubscription>>,
@@ -90,9 +96,17 @@ impl<T: PartialEq + 'static> MemoInner<T> {
             NodeState::Dirty => {}
         }
 
+        let Some(compute) = self.compute.borrow().as_ref().map(Rc::clone) else {
+            return self.version.get();
+        };
+
         let guard = ObserverGuard::push_graph();
-        let new_value = (self.compute)();
+        let new_value = compute();
         let new_deps = guard.pop_graph();
+
+        if self.disposed.get() {
+            return self.version.get();
+        }
 
         let weak_self = Rc::downgrade(self);
         let mark_cb = SubscriberNode::new(move || {
@@ -131,7 +145,11 @@ impl<T: PartialEq + 'static> MemoInner<T> {
         }
         self.deps.borrow_mut().clear();
         let old_subs = std::mem::take(&mut *self.dep_subs.borrow_mut());
+        let old_val = self.value.borrow_mut().take();
+        let old_compute = self.compute.borrow_mut().take();
         drop(old_subs);
+        drop(old_val);
+        drop(old_compute);
     }
 }
 
@@ -190,23 +208,46 @@ impl<T: PartialEq + 'static> SourceNode for MemoSource<T> {
     }
 }
 
-/// Glitch-free, equality-gated derived computation cached across reads.
+/// `Copy` generational handle to a glitch-free, equality-gated derived computation cached across
+/// reads.
 pub struct Memo<T: PartialEq + 'static> {
-    inner: Rc<MemoInner<T>>,
+    pub(crate) key: SlotKey,
+    _marker: PhantomData<*const T>,
 }
+
+impl<T: PartialEq + 'static> Copy for Memo<T> {}
 
 impl<T: PartialEq + 'static> Clone for Memo<T> {
     fn clone(&self) -> Self {
-        Self {
-            inner: Rc::clone(&self.inner),
-        }
+        *self
+    }
+}
+
+impl<T: PartialEq + 'static> PartialEq for Memo<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl<T: PartialEq + 'static> Eq for Memo<T> {}
+
+impl<T: PartialEq + 'static> Hash for Memo<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key.hash(state);
+    }
+}
+
+impl<T: PartialEq + 'static> fmt::Debug for Memo<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Memo")
+            .field("id", &self.key.id)
+            .field("generation", &self.key.generation)
+            .finish()
     }
 }
 
 impl<T: PartialEq + 'static> Memo<T> {
-    /// Creates a new derived memo. Automatically detaches upstream dependencies when an
-    /// enclosing [`Scope`](crate::Scope) is disposed.
-    pub fn new(compute: impl Fn() -> T + 'static) -> Self {
+    fn alloc_inner(compute: impl Fn() -> T + 'static) -> SlotKey {
         let inner = Rc::new(MemoInner {
             id: next_signal_id(),
             observer_task_id: next_task_id(),
@@ -214,7 +255,7 @@ impl<T: PartialEq + 'static> Memo<T> {
             version: Cell::new(0),
             last_notified_version: Cell::new(0),
             disposed: Cell::new(false),
-            compute: Box::new(compute),
+            compute: RefCell::new(Some(Rc::new(compute))),
             value: RefCell::new(None),
             deps: RefCell::new(Vec::new()),
             dep_subs: RefCell::new(Vec::new()),
@@ -223,27 +264,102 @@ impl<T: PartialEq + 'static> Memo<T> {
         });
         let ver = inner.ensure_valid();
         inner.last_notified_version.set(ver);
+        arena::alloc(inner)
+    }
 
-        let weak = Rc::downgrade(&inner);
-        let _ = register_in_active_scope(move || {
-            if let Some(m) = weak.upgrade() {
-                m.dispose();
-            }
-        });
+    fn dispose_key(key: SlotKey) {
+        if let Some(inner) = arena::remove_typed::<MemoInner<T>>(key) {
+            inner.dispose();
+        }
+    }
 
-        Self { inner }
+    /// Creates a new derived memo. Automatically detaches upstream dependencies and frees its
+    /// cached value when an enclosing [`Scope`](crate::Scope) is disposed.
+    pub fn new(compute: impl Fn() -> T + 'static) -> Self {
+        let key = Self::alloc_inner(compute);
+        let _ = register_in_active_scope(move || Self::dispose_key(key));
+        Self {
+            key,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Creates a derived memo detached from any enclosing [`Scope`].
+    pub fn new_unscoped(compute: impl Fn() -> T + 'static) -> Self {
+        Self {
+            key: Self::alloc_inner(compute),
+            _marker: PhantomData,
+        }
+    }
+
+    /// Creates a derived memo explicitly owned by `scope`.
+    pub fn new_in_scope(scope: &Scope, compute: impl Fn() -> T + 'static) -> Self {
+        let key = Self::alloc_inner(compute);
+        scope.on_cleanup(move || Self::dispose_key(key));
+        Self {
+            key,
+            _marker: PhantomData,
+        }
+    }
+
+    fn inner(&self) -> Option<Rc<MemoInner<T>>> {
+        arena::get::<MemoInner<T>>(self.key)
+    }
+
+    fn expect_inner(&self, op: &str) -> Rc<MemoInner<T>> {
+        self.inner().unwrap_or_else(|| {
+            panic!(
+                "attempted to {op} a disposed Memo (slot={}, generation={})",
+                self.key.id, self.key.generation
+            )
+        })
+    }
+
+    /// Returns `true` if this memo has been disposed.
+    pub fn is_disposed(&self) -> bool {
+        !arena::is_alive(self.key)
+    }
+
+    /// Explicitly disposes this memo, unsubscribing from upstream sources and freeing its value.
+    pub fn dispose(self) {
+        Self::dispose_key(self.key);
     }
 
     /// Borrows the current memoized value without cloning it, tracking this memo as a dependency.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        self.inner.ensure_valid();
+        let inner = self.expect_inner("read");
+        Self::with_inner(&inner, f, true)
+    }
+
+    /// Like [`Memo::with`], returning `None` if this memo has been disposed.
+    pub fn try_with<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        let inner = self.inner()?;
+        Some(Self::with_inner(&inner, f, true))
+    }
+
+    /// Borrows the current memoized value without registering a reactive dependency.
+    pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        let inner = self.expect_inner("read");
+        Self::with_inner(&inner, f, false)
+    }
+
+    /// Like [`Memo::with_untracked`], returning `None` if this memo has been disposed.
+    pub fn try_with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        let inner = self.inner()?;
+        Some(Self::with_inner(&inner, f, false))
+    }
+
+    fn with_inner<R>(inner: &Rc<MemoInner<T>>, f: impl FnOnce(&T) -> R, track: bool) -> R {
+        inner.ensure_valid();
         let result = {
-            let guard = self.inner.value.borrow();
+            let guard = inner.value.borrow();
             let val = guard.as_ref().expect("memo value initialized");
             f(val)
         };
-        let source: Rc<dyn SourceNode> = Rc::new(MemoSource(Rc::clone(&self.inner)));
-        track_source_read(&source);
+        if track {
+            let source: Rc<dyn SourceNode> = Rc::new(MemoSource(Rc::clone(inner)));
+            track_source_read(&source);
+        }
         result
     }
 
@@ -255,11 +371,37 @@ impl<T: PartialEq + 'static> Memo<T> {
         self.with(Clone::clone)
     }
 
+    /// Like [`Memo::get`], returning `None` if this memo has been disposed.
+    pub fn try_get(&self) -> Option<T>
+    where
+        T: Clone,
+    {
+        self.try_with(Clone::clone)
+    }
+
+    /// Returns a cloned copy of the current memoized value without registering a dependency.
+    pub fn get_untracked(&self) -> T
+    where
+        T: Clone,
+    {
+        self.with_untracked(Clone::clone)
+    }
+
+    /// Like [`Memo::get_untracked`], returning `None` if this memo has been disposed.
+    pub fn try_get_untracked(&self) -> Option<T>
+    where
+        T: Clone,
+    {
+        self.try_with_untracked(Clone::clone)
+    }
+
     /// Subscribes to changes in this memo's computed value.
     pub fn subscribe(&self, f: impl Fn() + 'static) -> Subscription {
-        Subscription::single(subscribe_list(
-            &self.inner.observer_subs,
-            SubscriberNode::new(f),
-        ))
+        match self.inner() {
+            Some(inner) => {
+                Subscription::single(subscribe_list(&inner.observer_subs, SubscriberNode::new(f)))
+            }
+            None => Subscription::empty(),
+        }
     }
 }

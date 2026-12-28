@@ -243,7 +243,7 @@ struct ClickCounter {
 impl Component for ClickCounter {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         self.builds.set(self.builds.get() + 1);
-        let count = self.count.clone();
+        let count = self.count;
         ctx.on_event(move |event| {
             if matches!(
                 event,
@@ -286,7 +286,7 @@ struct CallbackParent {
 
 impl Component for CallbackParent {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let total_for_cb = self.total.clone();
+        let total_for_cb = self.total;
         let on_click: Rc<dyn Fn()> = Rc::new(move || {
             total_for_cb.set(total_for_cb.get() + 1);
         });
@@ -306,7 +306,7 @@ struct WriteSignalChild {
 
 impl Component for WriteSignalChild {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let write_status = self.write_status.clone();
+        let write_status = self.write_status;
         ctx.on_event(move |event| {
             if let Event::Keyboard(kb) = event {
                 match &kb.key {
@@ -337,7 +337,7 @@ impl Component for WriteSignalParent {
         WidgetNode::container(vec![
             WidgetNode::text(format!("Status: {}", self.read_status.get())),
             WidgetNode::component(WriteSignalChild {
-                write_status: self.write_status.clone(),
+                write_status: self.write_status,
             }),
         ])
     }

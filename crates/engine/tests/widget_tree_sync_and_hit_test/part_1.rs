@@ -197,9 +197,7 @@ fn incremental_sync_changes_adds_removes_reorders_and_updates_without_leaks() {
 
     let items = signal(vec![item_a.clone(), item_b.clone()]);
     let mut rt = Runtime::new();
-    let root_id = rt.mount(DynamicListApp {
-        items: items.clone(),
-    });
+    let root_id = rt.mount(DynamicListApp { items });
     let (last_changes, _sub) = capture_changes(&rt);
 
     let mut layout = LayoutTree::new();

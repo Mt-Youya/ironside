@@ -269,7 +269,7 @@ impl TooltipDelay {
             self.open.set(true);
             return;
         }
-        let open = self.open.clone();
+        let open = self.open;
         self.pending_timer = Some(runtime.schedule_timer(self.delay, move || {
             open.set(true);
         }));
@@ -291,7 +291,7 @@ impl TooltipDelay {
             self.open.set(true);
             return;
         }
-        let open = self.open.clone();
+        let open = self.open;
         self.deferred_handle = schedule_in_active_runtime(self.delay, move || {
             open.set(true);
         });

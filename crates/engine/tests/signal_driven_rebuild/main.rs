@@ -98,11 +98,11 @@ impl Component for SelectiveParent {
         self.parent_builds.set(self.parent_builds.get() + 1);
         WidgetNode::container(vec![
             WidgetNode::component(SignalCounter {
-                count: self.sig_a.clone(),
+                count: self.sig_a,
                 builds: Rc::clone(&self.a_builds),
             }),
             WidgetNode::component(SignalCounter {
-                count: self.sig_b.clone(),
+                count: self.sig_b,
                 builds: Rc::clone(&self.b_builds),
             }),
             WidgetNode::component(StaticSibling {
@@ -153,7 +153,7 @@ impl Component for SharedMid {
         children.push(WidgetNode::text(format!("mid={v}")));
         for _ in 0..8 {
             children.push(WidgetNode::component(SharedLeaf {
-                shared: self.shared.clone(),
+                shared: self.shared,
                 builds: Rc::clone(&self.leaf_builds),
             }));
         }
@@ -175,7 +175,7 @@ impl Component for SharedRoot {
         WidgetNode::container(vec![
             WidgetNode::text(format!("root={v}")),
             WidgetNode::component(SharedMid {
-                shared: self.shared.clone(),
+                shared: self.shared,
                 mid_builds: Rc::clone(&self.mid_builds),
                 leaf_builds: Rc::clone(&self.leaf_builds),
             }),
@@ -253,12 +253,12 @@ impl Component for SwitchingParent {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         if self.use_first.get() {
             WidgetNode::component(FirstBranchChild {
-                value: self.first_sig.clone(),
+                value: self.first_sig,
                 counters: self.first.clone(),
             })
         } else {
             WidgetNode::component(SecondBranchChild {
-                value: self.second_sig.clone(),
+                value: self.second_sig,
                 counters: self.second.clone(),
             })
         }
@@ -276,11 +276,11 @@ impl Component for DualSignalRoot {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         WidgetNode::container(vec![
             WidgetNode::component(SignalCounter {
-                count: self.shared.clone(),
+                count: self.shared,
                 builds: Rc::clone(&self.shared_builds),
             }),
             WidgetNode::component(SignalCounter {
-                count: self.local.clone(),
+                count: self.local,
                 builds: Rc::clone(&self.local_builds),
             }),
         ])
@@ -312,14 +312,14 @@ impl Component for PanicSafeParent {
         if self.trigger_panic.get() {
             WidgetNode::container(vec![
                 WidgetNode::component(SecondBranchChild {
-                    value: self.aborted_sibling_sig.clone(),
+                    value: self.aborted_sibling_sig,
                     counters: self.aborted.clone(),
                 }),
                 WidgetNode::component(PanicOnChildBuild),
             ])
         } else {
             WidgetNode::component(FirstBranchChild {
-                value: self.old_child_sig.clone(),
+                value: self.old_child_sig,
                 counters: self.old.clone(),
             })
         }
@@ -353,10 +353,10 @@ impl Component for TwoDirtySiblingsRoot {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         WidgetNode::container(vec![
             WidgetNode::component(ConditionalPanicChild {
-                should_panic: self.first_panic.clone(),
+                should_panic: self.first_panic,
             }),
             WidgetNode::component(SignalCounter {
-                count: self.second_count.clone(),
+                count: self.second_count,
                 builds: Rc::clone(&self.second_builds),
             }),
         ])

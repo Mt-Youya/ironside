@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::graph::Memo;
+use crate::signal::Signal;
 use crate::subscription::Subscription;
 
 type CleanupFn = Box<dyn FnOnce()>;
@@ -60,6 +62,7 @@ impl ScopeInner {
 enum CleanupTarget {
     Scope(Rc<ScopeInner>),
     Effect(Vec<CleanupFn>),
+    Unscoped,
 }
 
 thread_local! {
@@ -71,9 +74,17 @@ struct ScopeRunGuard {
 }
 
 impl ScopeRunGuard {
-    fn push_scope(inner: Rc<ScopeInner>) -> Self {
-        CLEANUP_STACK.with(|stack| stack.borrow_mut().push(CleanupTarget::Scope(inner)));
+    fn push(target: CleanupTarget) -> Self {
+        CLEANUP_STACK.with(|stack| stack.borrow_mut().push(target));
         Self { popped: false }
+    }
+
+    fn push_scope(inner: Rc<ScopeInner>) -> Self {
+        Self::push(CleanupTarget::Scope(inner))
+    }
+
+    fn push_unscoped() -> Self {
+        Self::push(CleanupTarget::Unscoped)
     }
 
     fn pop(mut self) {
@@ -128,10 +139,14 @@ impl Drop for EffectCleanupGuard {
 
 pub(crate) fn register_in_active_scope(cleanup: impl FnOnce() + 'static) -> bool {
     let target = CLEANUP_STACK.with(|stack| {
-        stack.borrow().iter().rev().find_map(|entry| match entry {
-            CleanupTarget::Scope(scope) => Some(Rc::clone(scope)),
-            CleanupTarget::Effect(_) => None,
-        })
+        for entry in stack.borrow().iter().rev() {
+            match entry {
+                CleanupTarget::Scope(scope) => return Some(Rc::clone(scope)),
+                CleanupTarget::Effect(_) => continue,
+                CleanupTarget::Unscoped => return None,
+            }
+        }
+        None
     });
     if let Some(scope) = target {
         scope.add_cleanup(Box::new(cleanup));
@@ -139,6 +154,17 @@ pub(crate) fn register_in_active_scope(cleanup: impl FnOnce() + 'static) -> bool
     } else {
         false
     }
+}
+
+/// Runs `f` detached from any enclosing [`Scope`] so signals, memos, and effects created inside
+/// `f` live in the root arena instead of being disposed when the outer scope ends.
+///
+/// Reactive dependency tracking (`with_observer` / `Memo` / `Effect`) is unaffected.
+pub fn unscoped<R>(f: impl FnOnce() -> R) -> R {
+    let guard = ScopeRunGuard::push_unscoped();
+    let result = f();
+    guard.pop();
+    result
 }
 
 /// Registers a cleanup callback on the innermost active [`Effect`](crate::Effect) run or
@@ -158,7 +184,7 @@ pub fn on_cleanup(f: impl FnOnce() + 'static) {
                 None
             }
             Some(CleanupTarget::Scope(scope)) => Some(Rc::clone(scope)),
-            None => None,
+            Some(CleanupTarget::Unscoped) | None => None,
         }
     });
     if let (Some(scope), Some(cb)) = (target, cleanup) {
@@ -166,8 +192,8 @@ pub fn on_cleanup(f: impl FnOnce() + 'static) {
     }
 }
 
-/// Reactive ownership scope that automatically disposes all registered subscriptions, memos,
-/// effects, child scopes, and cleanup callbacks when dropped or explicitly disposed.
+/// Reactive ownership scope that automatically disposes all registered signals, subscriptions,
+/// memos, effects, child scopes, and cleanup callbacks when dropped or explicitly disposed.
 pub struct Scope {
     inner: Rc<ScopeInner>,
     owned: bool,
@@ -196,13 +222,28 @@ impl Scope {
         }
     }
 
-    /// Runs `f` with this scope active so newly created effects, memos, and [`on_cleanup`]
-    /// callbacks attach to it automatically.
+    /// Runs `f` with this scope active so newly created signals, effects, memos, and
+    /// [`on_cleanup`] callbacks attach to it automatically.
     pub fn run<R>(&self, f: impl FnOnce() -> R) -> R {
         let guard = ScopeRunGuard::push_scope(Rc::clone(&self.inner));
         let result = f();
         guard.pop();
         result
+    }
+
+    /// Creates a [`Signal`] owned by this scope; its arena slot and stored value are freed when
+    /// this scope is disposed.
+    pub fn create_signal<T: 'static>(&self, value: T) -> Signal<T> {
+        Signal::new_in_scope(self, value)
+    }
+
+    /// Creates a [`Memo`] owned by this scope; its upstream subscriptions and cached value are
+    /// freed when this scope is disposed.
+    pub fn create_memo<T: PartialEq + 'static>(
+        &self,
+        compute: impl Fn() -> T + 'static,
+    ) -> Memo<T> {
+        Memo::new_in_scope(self, compute)
     }
 
     /// Attaches a [`Subscription`] to this scope so it is unsubscribed on disposal.

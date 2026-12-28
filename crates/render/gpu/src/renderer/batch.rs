@@ -42,23 +42,97 @@ fn sanitize_radius(r: f32) -> f32 {
     if r.is_finite() && r > 0.0 { r } else { 0.0 }
 }
 
-pub(super) fn apply_rect_transform(
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RectTransform {
+    pub(super) rect: Rect<f32>,
+    pub(super) rot: f32,
+    pub(super) flip_x: bool,
+    pub(super) flip_y: bool,
+}
+
+pub(super) fn flip_uv(mut uv: [f32; 4], flip_x: bool, flip_y: bool) -> [f32; 4] {
+    if flip_x {
+        uv.swap(0, 2);
+    }
+    if flip_y {
+        uv.swap(1, 3);
+    }
+    uv
+}
+
+pub(super) fn flip_radii(mut radii: [f32; 4], flip_x: bool, flip_y: bool) -> [f32; 4] {
+    if flip_x {
+        radii.swap(0, 1);
+        radii.swap(2, 3);
+    }
+    if flip_y {
+        radii.swap(0, 3);
+        radii.swap(1, 2);
+    }
+    radii
+}
+
+pub(super) fn decompose_rect_transform(
     rect: Rect<f32>,
     transform: Option<Transform>,
-) -> (Rect<f32>, f32) {
+) -> RectTransform {
     let Some(t) = transform else {
-        return (rect, 0.0);
+        return RectTransform {
+            rect,
+            rot: 0.0,
+            flip_x: false,
+            flip_y: false,
+        };
     };
     let sx = (t.a * t.a + t.b * t.b).sqrt().max(0.0);
     let sy = (t.c * t.c + t.d * t.d).sqrt().max(0.0);
-    let rot = t.b.atan2(t.a);
+    let det = t.a * t.d - t.b * t.c;
+    let axis_aligned = t.b.abs() <= 1e-5 && t.c.abs() <= 1e-5;
+    let (flip_x, flip_y, rot) = if axis_aligned {
+        (t.a < 0.0, t.d < 0.0, 0.0)
+    } else if det < 0.0 {
+        (true, false, (-t.b).atan2(-t.a))
+    } else {
+        (false, false, t.b.atan2(t.a))
+    };
     let w = rect.width * sx;
     let h = rect.height * sy;
     let cx = rect.x + rect.width * 0.5;
     let cy = rect.y + rect.height * 0.5;
-    let ncx = cx + t.e;
-    let ncy = cy + t.f;
-    (Rect::new(ncx - w * 0.5, ncy - h * 0.5, w, h), rot)
+    let (ncx, ncy) = if axis_aligned {
+        // Canvas-space mirrors (e.g. `Transform::flip_horizontal_in_rect`) encode the pivot
+        // in `e`/`f`, whereas center-origin `Transform::scale(-1, 1)` leaves `e`/`f` at zero.
+        let x = if flip_x && t.e != 0.0 {
+            t.a * cx + t.e
+        } else {
+            cx + t.e
+        };
+        let y = if flip_y && t.f != 0.0 {
+            t.d * cy + t.f
+        } else {
+            cy + t.f
+        };
+        (x, y)
+    } else if det < 0.0 && (t.e != 0.0 || t.f != 0.0) {
+        let mapped = t.transform_point(Point::new(cx, cy));
+        (mapped.x, mapped.y)
+    } else {
+        (cx + t.e, cy + t.f)
+    };
+    RectTransform {
+        rect: Rect::new(ncx - w * 0.5, ncy - h * 0.5, w, h),
+        rot,
+        flip_x,
+        flip_y,
+    }
+}
+
+pub(super) fn apply_rect_transform(
+    rect: Rect<f32>,
+    transform: Option<Transform>,
+) -> (Rect<f32>, f32) {
+    let tr = decompose_rect_transform(rect, transform);
+    (tr.rect, tr.rot)
 }
 
 pub(super) fn apply_point_transform(pos: Point<f32>, transform: Option<Transform>) -> Point<f32> {
@@ -270,17 +344,17 @@ pub(super) fn encode_solid_rect(
     pending: &mut PendingDraws,
     scene: &RenderScene,
     call_idx: usize,
-    t_rect: Rect<f32>,
+    tr: RectTransform,
     color: Color,
     corner_radius: f32,
     border: Option<Border>,
     opacity: f32,
-    rot: f32,
     clip: ClipEntry,
     is_srgb: bool,
     scale: f32,
     viewport: [f32; 2],
 ) {
+    let t_rect = tr.rect;
     if !is_valid_positive_rect(t_rect) || opacity <= 0.0 {
         return;
     }
@@ -300,7 +374,11 @@ pub(super) fn encode_solid_rect(
         }
         _ => ([0.0, 0.0, 0.0, 0.0], 0.0, 0.0),
     };
-    let radii = resolve_radii(scene, call_idx, corner_radius, scale);
+    let radii = flip_radii(
+        resolve_radii(scene, call_idx, corner_radius, scale),
+        tr.flip_x,
+        tr.flip_y,
+    );
     let start = pending.rects.len() as u32;
     pending.rects.push(RectInstance {
         rect: [
@@ -313,7 +391,7 @@ pub(super) fn encode_solid_rect(
         border_color,
         radii,
         params: [border_width, RECT_MODE_SOLID, viewport[0], viewport[1]],
-        extra: [border_style, scale, 0.0, rot],
+        extra: [border_style, scale, 0.0, tr.rot],
     });
     push_rect_batch(&mut pending.batches, clip.scissor, clip.clip_slot, start);
 }
@@ -324,7 +402,7 @@ impl super::GpuRenderer {
     pub(super) fn encode_vector_graphic(
         &mut self,
         pending: &mut PendingDraws,
-        t_rect: Rect<f32>,
+        tr: RectTransform,
         data: &ironside_core::semantic::VectorGraphicData,
         current_color: Color,
         opacity: f32,
@@ -338,7 +416,7 @@ impl super::GpuRenderer {
         use crate::vector::rasterize::{VectorSegment, ViewBoxMapping, split_vector_segments};
         use ironside_core::style::TextModifiers;
 
-        let Some(mapping) = ViewBoxMapping::compute(data.view_box, t_rect, scale) else {
+        let Some(mapping) = ViewBoxMapping::compute(data.view_box, tr.rect, scale) else {
             return;
         };
         let Some(vg_scissor) =
@@ -347,6 +425,7 @@ impl super::GpuRenderer {
         else {
             return;
         };
+        let uv = flip_uv([0.0, 0.0, 1.0, 1.0], tr.flip_x, tr.flip_y);
         for segment in split_vector_segments(data, &mapping, current_color) {
             match segment {
                 VectorSegment::Raster { primitives } => {
@@ -365,7 +444,7 @@ impl super::GpuRenderer {
                             clip.clip_slot,
                             mapping.fitted_logical_rect,
                             image_id,
-                            [0.0, 0.0, 1.0, 1.0],
+                            uv,
                             opacity,
                             true,
                             is_srgb,

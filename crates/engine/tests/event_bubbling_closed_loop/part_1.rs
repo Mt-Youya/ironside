@@ -238,7 +238,7 @@ fn rebuild_replaces_old_event_handlers_and_clears_when_none_registered() {
     let log = Rc::new(RefCell::new(Vec::new()));
 
     let root_id = rt.mount(DynamicHandlerComponent {
-        mode: mode.clone(),
+        mode,
         log: Rc::clone(&log),
     });
 
@@ -267,7 +267,7 @@ fn parent_rebuild_replaces_event_handlers_on_matched_child_preserving_widget_id(
     let log = Rc::new(RefCell::new(Vec::new()));
 
     let root_id = rt.mount(ParentReplacingChildHandler {
-        child_tag: child_tag.clone(),
+        child_tag,
         log: Rc::clone(&log),
     });
     let child_id = rt.get_widget(root_id).unwrap().children()[0];
@@ -300,7 +300,7 @@ fn panic_during_rebuild_preserves_previous_event_handlers() {
     let log = Rc::new(RefCell::new(Vec::new()));
 
     let root_id = rt.mount(PanicSafeHandlerComponent {
-        should_panic: should_panic.clone(),
+        should_panic,
         log: Rc::clone(&log),
     });
 
@@ -321,7 +321,7 @@ fn dispatching_to_unmounted_child_returns_widget_error_without_invoking_handlers
     let log = Rc::new(RefCell::new(Vec::new()));
 
     let root_id = rt.mount(ConditionalChildParent {
-        show_child: show_child.clone(),
+        show_child,
         log: Rc::clone(&log),
     });
     let child_id = rt.get_widget(root_id).unwrap().children()[0];

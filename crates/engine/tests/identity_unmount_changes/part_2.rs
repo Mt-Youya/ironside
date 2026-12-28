@@ -18,10 +18,10 @@ fn explicit_unmount_clears_tree_cascades_hooks_and_releases_all_subscriptions() 
     let leaf_tracker = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(UnmountRoot {
-        root_sig: root_sig.clone(),
-        branch_sig: branch_sig.clone(),
-        mid_sig: mid_sig.clone(),
-        leaf_sig: leaf_sig.clone(),
+        root_sig,
+        branch_sig,
+        mid_sig,
+        leaf_sig,
         root_tracker: root_tracker.clone(),
         branch_tracker: branch_tracker.clone(),
         mid_tracker: mid_tracker.clone(),
@@ -84,7 +84,7 @@ fn change_notification_reports_leaf_rebuild_and_skips_when_no_changes() {
 
     let root_id = rt.mount(ReactiveLeaf {
         name: "leaf",
-        sig: count.clone(),
+        sig: count,
         tracker,
     });
 
@@ -122,11 +122,11 @@ fn change_notification_reports_added_removed_with_cascaded_descendants_and_rebui
     let events = Rc::new(RefCell::new(Vec::new()));
     let root_builds = Rc::new(Cell::new(0));
     let root_id = rt.mount(CascadeRoot {
-        show_branch: show_branch.clone(),
-        survivor_sig: survivor_sig.clone(),
-        branch_sig: branch_sig.clone(),
-        mid_sig: mid_sig.clone(),
-        leaf_sig: leaf_sig.clone(),
+        show_branch,
+        survivor_sig,
+        branch_sig,
+        mid_sig,
+        leaf_sig,
         root_builds,
         survivor_tracker: TrackedLifecycle::new(Rc::clone(&events)),
         branch_tracker: TrackedLifecycle::new(Rc::clone(&events)),
@@ -201,7 +201,7 @@ fn change_notification_reports_simultaneous_add_remove_and_rebuild_on_keyed_list
     let tc = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(KeyedListParent {
-        items: items.clone(),
+        items,
         trackers: vec![("a", ta), ("b", tb), ("c", tc)],
         wrap_in_inline_container: false,
     });
@@ -244,7 +244,7 @@ fn change_notification_for_keyed_reorder_has_only_rebuilt_and_no_added_or_remove
     let tc = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(KeyedListParent {
-        items: items.clone(),
+        items,
         trackers: vec![("a", ta), ("b", tb), ("c", tc)],
         wrap_in_inline_container: true,
     });
@@ -296,7 +296,7 @@ fn change_subscription_unsubscribe_drop_and_cancel_during_notification() {
         let mut rt = Runtime::new();
         rt.mount(ReactiveLeaf {
             name: "leaf",
-            sig: count.clone(),
+            sig: count,
             tracker: TrackedLifecycle::new(Rc::clone(&events)),
         });
 
@@ -351,7 +351,7 @@ fn keyed_placeholders_retain_widget_ids_when_reordered() {
     let mut rt = Runtime::new();
     let keys = signal(vec!["slot-a", "slot-b", "slot-c"]);
 
-    let root_id = rt.mount(PlaceholderList { keys: keys.clone() });
+    let root_id = rt.mount(PlaceholderList { keys });
     let initial_ids = rt.get_widget(root_id).unwrap().children().to_vec();
     let (id_a, id_b, id_c) = (initial_ids[0], initial_ids[1], initial_ids[2]);
 

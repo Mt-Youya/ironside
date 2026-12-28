@@ -160,12 +160,12 @@ fn terminal_app_offline_click_hit_test_focus_typing_tab_and_resize() {
 
     let mut app = TerminalApp::new(
         OfflineFormApp {
-            first_val: first_val.clone(),
-            first_focused: first_focused.clone(),
-            second_val: second_val.clone(),
-            second_focused: second_focused.clone(),
-            clicks: clicks.clone(),
-            btn_focused: btn_focused.clone(),
+            first_val,
+            first_focused,
+            second_val,
+            second_focused,
+            clicks,
+            btn_focused,
         },
         20,
         10,

@@ -9,7 +9,7 @@ fn unkeyed_child_preserves_widget_id_and_skips_remount_when_parent_rebuilds_same
     let b_tracker = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(UnkeyedParent {
-        version: version.clone(),
+        version,
         a_tracker: a_tracker.clone(),
         b_tracker: b_tracker.clone(),
     });
@@ -67,9 +67,9 @@ fn matched_child_updates_signal_dependencies_while_preserving_widget_id() {
     let child_tracker = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(SignalSwitchingParent {
-        use_first_sig: use_first_sig.clone(),
-        sig_first: sig_first.clone(),
-        sig_second: sig_second.clone(),
+        use_first_sig,
+        sig_first,
+        sig_second,
         child_tracker: child_tracker.clone(),
     });
     let child_id = rt.get_widget(root_id).unwrap().children()[0];
@@ -112,7 +112,7 @@ fn unkeyed_child_replaces_widget_id_and_cycles_lifecycle_when_type_changes() {
     let b_tracker = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(TypeSwitchParent {
-        use_a: use_a.clone(),
+        use_a,
         a_tracker: a_tracker.clone(),
         b_tracker: b_tracker.clone(),
     });
@@ -155,7 +155,7 @@ fn keyed_siblings_retain_widget_ids_and_skip_remount_when_reordered() {
     let tc = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(KeyedListParent {
-        items: items.clone(),
+        items,
         trackers: vec![("a", ta.clone()), ("b", tb.clone()), ("c", tc.clone())],
         wrap_in_inline_container: false,
     });
@@ -206,7 +206,7 @@ fn keyed_child_with_same_key_but_different_type_replaces_widget_id() {
     let b_tracker = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(SameKeyDifferentTypeParent {
-        use_a: use_a.clone(),
+        use_a,
         a_tracker: a_tracker.clone(),
         b_tracker: b_tracker.clone(),
     });
@@ -244,7 +244,7 @@ fn nested_keyed_list_inside_inline_container_preserves_ids_on_reorder() {
     let tc = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(KeyedListParent {
-        items: items.clone(),
+        items,
         trackers: vec![("a", ta.clone()), ("b", tb.clone()), ("c", tc.clone())],
         wrap_in_inline_container: true,
     });
@@ -297,11 +297,11 @@ fn removing_branch_cascades_unmount_children_before_parents_and_releases_signal_
     let leaf_tracker = TrackedLifecycle::new(Rc::clone(&events));
 
     let root_id = rt.mount(CascadeRoot {
-        show_branch: show_branch.clone(),
-        survivor_sig: survivor_sig.clone(),
-        branch_sig: branch_sig.clone(),
-        mid_sig: mid_sig.clone(),
-        leaf_sig: leaf_sig.clone(),
+        show_branch,
+        survivor_sig,
+        branch_sig,
+        mid_sig,
+        leaf_sig,
         root_builds: Rc::clone(&root_builds),
         survivor_tracker: survivor_tracker.clone(),
         branch_tracker: branch_tracker.clone(),

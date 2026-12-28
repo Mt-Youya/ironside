@@ -7,9 +7,11 @@ use std::sync::Arc;
 
 use ironside_core::geometry::{Point, Rect, Size};
 use ironside_core::render::Renderer;
-use ironside_core::scene::{Clip, DrawCall, ImageId, PathOp, RenderScene};
+use ironside_core::scene::{Clip, DrawCall, ImageId, PathOp, RenderScene, SceneTextStyle};
 use ironside_core::semantic::{VectorColor, VectorGraphicData, VectorPrimitive};
-use ironside_core::style::{Border, BorderStyle, BoxShadow, Color, CornerRadii, LinearGradient};
+use ironside_core::style::{
+    Border, BorderStyle, BoxShadow, Color, CornerRadii, LinearGradient, TextModifiers,
+};
 use ironside_engine::dirty_diff::DirtyRegions;
 use ironside_render_software::SoftwareRenderer;
 
@@ -249,6 +251,113 @@ fn software_incremental_dirty_rect_redraw_matches_full_redraw_byte_for_byte() {
         panic!(
             "dirty={dirty_c:?} mismatch at ({px},{py}): inc={:?} full={:?}",
             first.1.0, first.1.1
+        );
+    }
+}
+
+/// Finds vertical contiguous ink bands `(start_y, end_y, centroid_y)` of bright text rows.
+fn find_text_line_bands(frame: &ironside_render_software::SoftwareFrame) -> Vec<(u32, u32, f32)> {
+    let mut bands = Vec::new();
+    let mut in_band = false;
+    let mut start_y = 0u32;
+    let mut weight_sum = 0.0_f64;
+    let mut y_weight_sum = 0.0_f64;
+
+    for y in 0..frame.height {
+        let mut row_ink = 0.0_f64;
+        for x in 0..frame.width {
+            let p = frame.pixel(x, y).unwrap();
+            if p[0] > 40 && p[1] > 40 && p[2] > 40 {
+                row_ink += f64::from(p[0]);
+            }
+        }
+        if row_ink > 0.0 {
+            if !in_band {
+                in_band = true;
+                start_y = y;
+                weight_sum = 0.0;
+                y_weight_sum = 0.0;
+            }
+            weight_sum += row_ink;
+            y_weight_sum += row_ink * f64::from(y);
+        } else if in_band {
+            bands.push((start_y, y - 1, (y_weight_sum / weight_sum) as f32));
+            in_band = false;
+        }
+    }
+    if in_band {
+        bands.push((
+            start_y,
+            frame.height - 1,
+            (y_weight_sum / weight_sum) as f32,
+        ));
+    }
+    bands
+}
+
+#[test]
+fn software_renderer_respects_line_height_multiplier_for_multiline_text() {
+    let mut renderer = SoftwareRenderer::new();
+    let font_size = 20.0_f32;
+
+    let render_multiline = |renderer: &mut SoftwareRenderer, lh: f32, scale: f32| {
+        let mut scene = RenderScene::new();
+        scene.add_draw_call(DrawCall::Rectangle {
+            rect: Rect::new(0.0, 0.0, 200.0, 140.0),
+            color: Color::black(),
+            corner_radius: 0.0,
+            border: None,
+        });
+        scene.add_rich_styled_text(
+            Point::new(12.0, 10.0),
+            "LineA\nLineB",
+            Color::white(),
+            font_size,
+            TextModifiers::NONE,
+            SceneTextStyle {
+                line_height: Some(lh),
+                ..SceneTextStyle::default()
+            },
+        );
+        renderer
+            .render_to_rgba(&scene, Size::new(200.0, 140.0), scale)
+            .expect("render multiline text")
+    };
+
+    for scale in [1.0_f32, 2.0_f32] {
+        let frame_1x = render_multiline(&mut renderer, 1.0, scale);
+        let frame_2x = render_multiline(&mut renderer, 2.0, scale);
+
+        let bands_1x = find_text_line_bands(&frame_1x);
+        let bands_2x = find_text_line_bands(&frame_2x);
+        assert_eq!(
+            bands_1x.len(),
+            2,
+            "scale={scale}: expected 2 ink bands for line_height=1.0, got {bands_1x:?}"
+        );
+        assert_eq!(
+            bands_2x.len(),
+            2,
+            "scale={scale}: expected 2 ink bands for line_height=2.0, got {bands_2x:?}"
+        );
+
+        let spacing_1x = bands_1x[1].2 - bands_1x[0].2;
+        let spacing_2x = bands_2x[1].2 - bands_2x[0].2;
+        let expected_1x = font_size * 1.0 * scale;
+        let expected_2x = font_size * 2.0 * scale;
+        let expected_delta = expected_2x - expected_1x;
+
+        assert!(
+            (spacing_1x - expected_1x).abs() <= 2.5 * scale,
+            "scale={scale}: line_height=1.0 spacing expected ~{expected_1x}, got {spacing_1x} (bands={bands_1x:?})"
+        );
+        assert!(
+            (spacing_2x - expected_2x).abs() <= 2.5 * scale,
+            "scale={scale}: line_height=2.0 spacing expected ~{expected_2x}, got {spacing_2x} (bands={bands_2x:?})"
+        );
+        assert!(
+            spacing_2x - spacing_1x >= expected_delta - 3.0 * scale,
+            "scale={scale}: expected line_height=2.0 spacing ({spacing_2x}) to exceed 1.0 ({spacing_1x}) by ~{expected_delta}px"
         );
     }
 }

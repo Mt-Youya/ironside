@@ -315,9 +315,7 @@ fn rtl_layout_direction_mirrors_flex_grid_stack_and_inherits_from_locale() {
 
     let dir_sig = signal(LayoutDirection::Rtl);
     let mut rt = Runtime::new();
-    let root = rt.mount(NestedDirectionApp {
-        dir: dir_sig.clone(),
-    });
+    let root = rt.mount(NestedDirectionApp { dir: dir_sig });
     let mut layout = LayoutTree::new();
     layout.sync_widget_tree(rt.widget_tree().unwrap());
     layout.compute(Size::new(200.0, 40.0), &measurer);

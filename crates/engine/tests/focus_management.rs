@@ -172,7 +172,7 @@ fn unmounting_or_disabling_focusable_clears_focused_widget() {
 
     let show_child = signal(true);
     let root_id = rt.mount(ConditionalFocusTree {
-        show_child: show_child.clone(),
+        show_child,
         log: Rc::clone(&log),
     });
     let child_id = rt.get_widget(root_id).unwrap().children()[0];
@@ -185,7 +185,7 @@ fn unmounting_or_disabling_focusable_clears_focused_widget() {
 
     let self_focusable = signal(true);
     let self_id = rt.mount(ToggleFocusableSelf {
-        focusable: self_focusable.clone(),
+        focusable: self_focusable,
     });
     rt.set_focus(Some(self_id)).unwrap();
     assert!(rt.is_focusable(self_id));
@@ -198,7 +198,7 @@ fn unmounting_or_disabling_focusable_clears_focused_widget() {
 
     let child_focusable = signal(true);
     let parent_id = rt.mount(ToggleFocusableChildParent {
-        child_focusable: child_focusable.clone(),
+        child_focusable,
         log: Rc::clone(&log),
     });
     let matched_child_id = rt.get_widget(parent_id).unwrap().children()[0];

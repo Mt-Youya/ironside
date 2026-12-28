@@ -409,7 +409,7 @@ struct ClickableCounterPage {
 
 impl Component for ClickableCounterPage {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        let clicks = self.clicks.clone();
+        let clicks = self.clicks;
         ctx.on_event(move |event| {
             if matches!(event, Event::Pointer(_)) {
                 clicks.set(clicks.get() + 1);

@@ -13,7 +13,7 @@ fn escape_handling_rich_text_cell_layout_hardware_cursor_and_diff_flush() {
     impl Component for RichCursorApp {
         fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
             ctx.set_focusable(true);
-            let modal_open = self.modal_open.clone();
+            let modal_open = self.modal_open;
             ctx.on_event(move |ev| match ev {
                 Event::Keyboard(KeyboardEvent {
                     key: Key::Escape, ..
@@ -69,9 +69,7 @@ fn escape_handling_rich_text_cell_layout_hardware_cursor_and_diff_flush() {
 
     let modal_open = signal(true);
     let mut app = TerminalApp::new(
-        RichCursorApp {
-            modal_open: modal_open.clone(),
-        },
+        RichCursorApp { modal_open },
         20,
         4,
         TerminalColorMode::TrueColor,

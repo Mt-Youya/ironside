@@ -7,7 +7,7 @@ fn interaction_writes_signal_and_updates_widget_tree_and_change_subscribers_on_u
     let builds = Rc::new(Cell::new(0));
 
     let root_id = rt.mount(ClickCounter {
-        count: count.clone(),
+        count,
         builds: Rc::clone(&builds),
     });
 
@@ -69,9 +69,7 @@ fn child_notifies_parent_via_callback_prop_to_update_parent_ui() {
     let mut rt = Runtime::new();
     let total = signal(0);
 
-    let root_id = rt.mount(CallbackParent {
-        total: total.clone(),
-    });
+    let root_id = rt.mount(CallbackParent { total });
     let children = rt.get_widget(root_id).unwrap().children().to_vec();
     let (label_id, button_id) = (children[0], children[1]);
 

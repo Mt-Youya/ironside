@@ -180,9 +180,7 @@ fn rtl_column_mirrors_cross_axis_start_and_end_and_incremental_transform_sync_up
 
     let shifted = signal(false);
     let mut rt = Runtime::new();
-    let root = rt.mount(DynamicBoxApp {
-        shifted: shifted.clone(),
-    });
+    let root = rt.mount(DynamicBoxApp { shifted });
     let child = rt.get_widget(root).unwrap().children()[0];
 
     let mut layout = LayoutTree::new();

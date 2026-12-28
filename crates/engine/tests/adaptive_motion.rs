@@ -393,9 +393,7 @@ fn compositor_layer_animations_skip_relayout_while_layout_properties_mark_layout
 
     let active = Signal::new(false);
     let mut rt = Runtime::new();
-    let root_id = rt.mount(DeclarativeCard {
-        active: active.clone(),
-    });
+    let root_id = rt.mount(DeclarativeCard { active });
     let _ = rt.take_dirty_flags();
 
     // Flip reactive signal to trigger declarative opacity/background_color/transform transitions.

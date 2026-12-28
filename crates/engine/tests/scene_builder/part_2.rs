@@ -12,9 +12,7 @@ fn reactive_signal_update_refreshes_layout_and_render_scene() {
     });
 
     let mut rt = Runtime::new();
-    rt.mount(ReactiveBannerPage {
-        state: state.clone(),
-    });
+    rt.mount(ReactiveBannerPage { state });
 
     let last_changes: Rc<RefCell<Option<WidgetChanges>>> = Rc::new(RefCell::new(None));
     let cb_changes = Rc::clone(&last_changes);
@@ -145,9 +143,7 @@ fn hit_test_event_dispatch_updates_layout_and_rebuilt_render_scene() {
         *changes_sink.borrow_mut() = c.clone();
     });
 
-    rt.mount(ClickableCounterPage {
-        clicks: clicks.clone(),
-    });
+    rt.mount(ClickableCounterPage { clicks });
     let measurer = MonospaceTextMeasurer::fixed(8.0, 16.0);
     let mut layout = LayoutTree::new();
     layout.sync_widget_tree(rt.widget_tree().unwrap());
