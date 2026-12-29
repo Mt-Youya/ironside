@@ -5,7 +5,7 @@
         android:supportsRtl="true"
         android:hardwareAccelerated="true">
         <activity
-            android:name="ai.yundu.ironside.IronsideActivity"
+            android:name="ai.yundu.ironside.demo.IronsideDemoActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden"
             android:windowSoftInputMode="adjustNothing|stateHidden">

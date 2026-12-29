@@ -124,6 +124,9 @@ case "$MODE" in
     ;;
 esac
 
+GRADLE_ABI_PROP="${ABIS[*]}"
+GRADLE_ABI_PROP="${GRADLE_ABI_PROP// /,}"
+
 INSTALLED_TARGETS="$(rustup target list --installed)"
 for t in "${RUST_TARGETS[@]}"; do
   if ! grep -qx "$t" <<< "$INSTALLED_TARGETS"; then
@@ -137,7 +140,9 @@ cd "$ROOT_DIR"
 echo "==> Auditing zero-winit, zero-Web-DOM, and six-platform slice purity for ironside-ui..."
 FORBIDDEN_RE='\b(winit|objc2|objc2-app-kit|crossterm|arboard|rfd|muda|tray-icon|x11rb|wayland-client|windows-sys|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry|ironside-render-embedded|ironside-render-software|ironside-render-terminal|ironside-plugins|ironside-protocol|ironside-devtools|ironside-debug)\b'
 if [[ "$FLAGSHIP" -eq 1 ]]; then
-  ANDROID_FEATURES="${IRONSIDE_ANDROID_FEATURES:-bitmap,mobile-bridge,flagship}"
+  # `IronsideActivity` falls back to `ironside_app_create_todo_kernel()` for the demo
+  # entry; without `todo-app` that mounts `VoidComponent` (an empty, black demo shell).
+  ANDROID_FEATURES="${IRONSIDE_ANDROID_FEATURES:-bitmap,mobile-bridge,flagship,todo-app}"
 else
   ANDROID_FEATURES="${IRONSIDE_ANDROID_FEATURES:-bitmap,mobile-bridge}"
 fi
@@ -195,6 +200,6 @@ if [[ "$BUILD_AAR" -eq 1 ]]; then
 fi
 
 echo "==> Running Gradle ($GRADLE_BIN ${GRADLE_TASKS[*]}) in $ANDROID_DIR ..."
-(cd "$ANDROID_DIR" && "$GRADLE_BIN" "${GRADLE_TASKS[@]}")
+(cd "$ANDROID_DIR" && "$GRADLE_BIN" "-Pironside.android.abis=$GRADLE_ABI_PROP" "${GRADLE_TASKS[@]}")
 
 echo "==> Android build complete! Check $ANDROID_DIR/build/outputs/ for APK/AAR artifacts."

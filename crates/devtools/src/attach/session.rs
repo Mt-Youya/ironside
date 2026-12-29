@@ -307,11 +307,9 @@ impl Drop for DebugModeGuard {
         }
         #[cfg(windows)]
         {
-            // Wake a blocked `ConnectNamedPipe` call cleanly so the server thread exits.
-            let _ = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&self.endpoint);
+            // The Win32 named-pipe listener polls with `PIPE_NOWAIT` every 5ms and observes
+            // `stop_flag` directly, avoiding racy self-connect probes that can wake sibling
+            // instances sharing the per-PID pipe name in parallel tests.
             if let Some(handle) = self.listener_thread.take() {
                 let _ = handle.join();
             }

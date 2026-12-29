@@ -131,3 +131,7 @@ Single-context：根目录 `GLOSSARY.md` + `docs/adr/`。See `docs/agents/domain
 ### Xcode tooling
 
 Apple 平台（iOS / macOS）Xcode Skills 分档适配、Xcode CLI 与 `xcrun mcpbridge` 接入规范。See `docs/agents/xcode-tooling.md`.
+
+### Android tooling
+
+Android 平台（模拟器 / 真机）调试 Skills、ADB/设备驱动 CLI 与 MCP 工具链适配规范。See `docs/agents/android-tooling.md`.

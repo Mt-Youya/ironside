@@ -58,13 +58,14 @@ pub(crate) fn stage_android_aar(
         args.dry_run,
         &mut generated,
     )?;
+    let shell_java = shells_android.join("ironside-shell/src/main/java/ai/yundu/ironside");
     copy_if_present(
-        &shells_android.join("IronsideActivity.kt"),
+        &shell_java.join("IronsideActivity.kt"),
         &stage.join("src/main/java/ai/yundu/ironside/IronsideActivity.kt"),
         args.dry_run,
         &mut generated,
     )?;
-    let a11y_kt = shells_android.join("IronsideAccessibilityProvider.kt");
+    let a11y_kt = shell_java.join("IronsideAccessibilityProvider.kt");
     if a11y_kt.is_file() {
         copy_if_present(
             &a11y_kt,
@@ -296,7 +297,9 @@ fn render_staged_android_cmake(lib_so: &str) -> String {
          add_library(ironside_ui SHARED IMPORTED)\n\
          set_target_properties(\n\
          \x20   ironside_ui\n\
-         \x20   PROPERTIES IMPORTED_LOCATION \"${{IRONSIDE_UI_LIB}}\"\n\
+         \x20   PROPERTIES\n\
+         \x20       IMPORTED_LOCATION \"${{IRONSIDE_UI_LIB}}\"\n\
+         \x20       IMPORTED_NO_SONAME TRUE\n\
          )\n\n\
          add_library(\n\
          \x20   ironside_jni\n\

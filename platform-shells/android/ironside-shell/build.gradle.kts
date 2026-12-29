@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val ironsideAndroidAbis = (providers.gradleProperty("ironside.android.abis").orNull ?: "arm64-v8a,x86_64")
+    .split(",")
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+
 android {
     namespace = "ai.yundu.ironside"
     compileSdk = 35
@@ -11,7 +16,7 @@ android {
         minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += ironsideAndroidAbis
         }
         externalNativeBuild {
             cmake {
@@ -39,7 +44,7 @@ android {
     sourceSets {
         getByName("main") {
             manifest.srcFile("src/main/AndroidManifest.xml")
-            java.srcDirs("src/main/java", "..")
+            java.srcDirs("src/main/java")
             jniLibs.srcDirs("../jniLibs")
         }
     }

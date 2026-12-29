@@ -290,8 +290,10 @@ pub(crate) fn spawn_windows_pipe_server(
     const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
     const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
     const PIPE_WAIT: u32 = 0x0000_0000;
+    const PIPE_NOWAIT: u32 = 0x0000_0001;
     const PIPE_UNLIMITED_INSTANCES: u32 = 255;
     const ERROR_PIPE_CONNECTED: u32 = 535;
+    const ERROR_PIPE_LISTENING: u32 = 536;
     const INVALID_HANDLE_VALUE: isize = -1;
 
     #[allow(unsafe_code)]
@@ -309,6 +311,12 @@ pub(crate) fn spawn_windows_pipe_server(
         ) -> *mut c_void;
         fn ConnectNamedPipe(h_named_pipe: *mut c_void, lp_overlapped: *mut c_void) -> i32;
         fn DisconnectNamedPipe(h_named_pipe: *mut c_void) -> i32;
+        fn SetNamedPipeHandleState(
+            h_named_pipe: *mut c_void,
+            lp_mode: *const u32,
+            lp_max_collection_count: *const u32,
+            lp_collect_data_timeout: *const u32,
+        ) -> i32;
         fn GetLastError() -> u32;
     }
 
@@ -321,7 +329,7 @@ pub(crate) fn spawn_windows_pipe_server(
                 CreateNamedPipeW(
                     wide_name.as_ptr(),
                     PIPE_ACCESS_DUPLEX,
-                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT,
                     PIPE_UNLIMITED_INSTANCES,
                     65_536,
                     65_536,
@@ -332,18 +340,41 @@ pub(crate) fn spawn_windows_pipe_server(
             if pipe.is_null() || (pipe as isize) == INVALID_HANDLE_VALUE {
                 break;
             }
-            #[allow(unsafe_code)]
-            let connected = unsafe {
-                let rc = ConnectNamedPipe(pipe, ptr::null_mut());
-                rc != 0 || GetLastError() == ERROR_PIPE_CONNECTED
-            };
+            let mut connected = false;
+            while !ctx.stop_flag.load(Ordering::SeqCst) {
+                #[allow(unsafe_code)]
+                let rc = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) };
+                if rc != 0 {
+                    connected = true;
+                    break;
+                }
+                #[allow(unsafe_code)]
+                let err = unsafe { GetLastError() };
+                if err == ERROR_PIPE_CONNECTED {
+                    connected = true;
+                    break;
+                }
+                if err == ERROR_PIPE_LISTENING {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                break;
+            }
             if ctx.stop_flag.load(Ordering::SeqCst) || !connected {
                 #[allow(unsafe_code)]
                 unsafe {
-                    let _ = DisconnectNamedPipe(pipe);
+                    if connected {
+                        let _ = DisconnectNamedPipe(pipe);
+                    }
                     drop(File::from_raw_handle(pipe));
                 }
                 break;
+            }
+            // Switch the connected instance back to blocking mode for standard synchronous I/O.
+            let blocking_mode = PIPE_READMODE_BYTE | PIPE_WAIT;
+            #[allow(unsafe_code)]
+            unsafe {
+                let _ = SetNamedPipeHandleState(pipe, &blocking_mode, ptr::null(), ptr::null());
             }
             // SAFETY: `pipe` is a valid, connected named pipe handle owned exclusively here.
             #[allow(unsafe_code)]

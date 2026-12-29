@@ -104,3 +104,15 @@ dependencies.lock
 
 # third_party
 third_party/
+
+# Android build artifacts / local verification evidence
+platform-shells/android/.gradle/
+platform-shells/android/.kotlin/
+platform-shells/android/local.properties
+platform-shells/android/build/
+platform-shells/android/**/build/
+platform-shells/android/**/.cxx/
+platform-shells/android/jniLibs/
+platform-shells/android/**/*.iml
+.scratch/android-acceptance/
+.scratch/daypulse-android/

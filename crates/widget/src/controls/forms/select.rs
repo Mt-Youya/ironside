@@ -16,6 +16,7 @@ use ironside_core::style::{
 };
 use ironside_reactivity::Signal;
 
+use crate::controls::chevron::chevron_icon;
 use crate::theme::current_theme_tokens;
 
 type SelectCallback = Rc<dyn Fn(String)>;
@@ -313,17 +314,14 @@ impl Component for Select {
             .unwrap_or_else(|| self.placeholder.clone());
         let is_open = self.open.get();
         let hi_idx = self.highlighted.get();
-        let chevron = if is_open { "▴" } else { "▾" };
+        let chevron = chevron_icon(is_open, tokens.text_muted, 12.0);
 
         let trigger_row = WidgetNode::container(vec![
             WidgetNode::text(display_label.clone()).with_style(Style {
                 color: Some(tokens.text_primary),
                 ..Style::empty()
             }),
-            WidgetNode::text(chevron).with_style(Style {
-                color: Some(tokens.text_muted),
-                ..Style::empty()
-            }),
+            chevron,
         ])
         .with_style(Style {
             layout: Some(LayoutMode::Flex(FlexLayout {

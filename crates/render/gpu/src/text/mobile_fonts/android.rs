@@ -9,7 +9,8 @@ const ANDROID_PRIMARY_LATIN: &str = "Roboto-Regular.ttf";
 const ANDROID_FALLBACK_PROBES: &[&str] = &[
     "Roboto-Regular.ttf",
     "NotoSansCJK-Regular.ttc",
-    "NotoColorEmoji.ttf",
+    "NotoSansSymbols-Regular-Subsetted.ttf",
+    "NotoSansSymbols-Regular-Subsetted2.ttf",
     "DroidSansFallback.ttf",
 ];
 
@@ -19,9 +20,15 @@ const ANDROID_FALLBACK_PROBES: &[&str] = &[
 /// 1. Primary Latin UI font (`Roboto-Regular.ttf`) if present.
 /// 2. `zh-Hans` / `und-Hans` (then `zh-CN`) fallback fonts declared in `fonts_xml_path` (if given
 ///    and readable), preferring sans-serif entries ahead of `fallbackFor="serif"`.
-/// 3. Standard Android fallback probes (`NotoSansCJK-Regular.ttc`, `NotoColorEmoji.ttf`,
+/// 3. Standard Android fallback probes (`NotoSansCJK-Regular.ttc`, `NotoSansSymbols-*`,
 ///    `DroidSansFallback.ttf`).
-/// 4. Lexicographically sorted extra CJK / Emoji / Roboto / DroidSans font files in `fonts_dir`.
+/// 4. Lexicographically sorted extra CJK / Symbols / Roboto / DroidSans font files in `fonts_dir`.
+///
+/// Android emoji fonts (such as `NotoColorEmoji.ttf`) are intentionally skipped: they are
+/// color-bitmap fonts that Swash rasterizes to an empty 1×0 mask, and cosmic-text picks them
+/// ahead of the outline symbol/CJK fonts for emoji-capable characters such as `↗` (U+2197),
+/// leaving a blank glyph with reserved advance width. Skipping them lets those symbols fall back
+/// to `Noto Sans Symbols` / `Noto Sans CJK`.
 pub fn discover_android_system_font_paths(
     fonts_dir: &Path,
     fonts_xml_path: Option<&Path>,
@@ -62,7 +69,7 @@ fn is_android_extra_font_name(name: &str) -> bool {
     has_font_extension(name)
         && (name.contains("CJK")
             || name.contains("Hans")
-            || name.contains("Emoji")
+            || name.contains("Symbols")
             || name.contains("DroidSans")
             || name.contains("Roboto"))
 }

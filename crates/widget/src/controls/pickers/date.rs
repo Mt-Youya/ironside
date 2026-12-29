@@ -16,6 +16,7 @@ use ironside_core::style::{
 };
 use ironside_reactivity::Signal;
 
+use crate::controls::chevron::chevron_icon;
 use crate::theme::current_theme_tokens;
 
 use super::calendar_grid::{CalendarPopupParams, DateCallback, build_calendar_popup};
@@ -125,16 +126,13 @@ impl Component for DateTrigger {
         });
 
         let tokens = current_theme_tokens();
-        let chevron = if self.is_open { "▴" } else { "▾" };
+        let chevron = chevron_icon(self.is_open, tokens.text_muted, 12.0);
         WidgetNode::container(vec![
             WidgetNode::text(self.display.clone()).with_style(Style {
                 color: Some(tokens.text_primary),
                 ..Style::empty()
             }),
-            WidgetNode::text(chevron).with_style(Style {
-                color: Some(tokens.text_muted),
-                ..Style::empty()
-            }),
+            chevron,
         ])
         .with_style(Style {
             layout: Some(LayoutMode::Flex(FlexLayout {

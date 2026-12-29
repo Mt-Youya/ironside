@@ -952,8 +952,8 @@ for required in \
   platform-shells/ios/Package.swift \
   platform-shells/ios/README.md \
   platform-shells/android/settings.gradle.kts \
-  platform-shells/android/IronsideActivity.kt \
-  platform-shells/android/IronsideAccessibilityProvider.kt \
+  platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideActivity.kt \
+  platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideAccessibilityProvider.kt \
   platform-shells/android/build.gradle.kts \
   platform-shells/android/app/build.gradle.kts \
   platform-shells/android/ironside-shell/build.gradle.kts \
@@ -1143,8 +1143,8 @@ if command -v kotlinc >/dev/null 2>&1 && [[ -n "$ANDROID_SDK_JAR" ]]; then
   KT_TMP="$(mktemp -d)"
   TMP_DIRS+=("$KT_TMP")
   if kotlinc -cp "$ANDROID_SDK_JAR" -d "$KT_TMP" \
-    platform-shells/android/IronsideActivity.kt \
-    platform-shells/android/IronsideAccessibilityProvider.kt >/dev/null 2>&1; then
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideActivity.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideAccessibilityProvider.kt >/dev/null 2>&1; then
     report_pass "Android Kotlin compiler check (IronsideActivity + IronsideAccessibilityProvider)"
   else
     report_fail "Android Kotlin compiler check failed"

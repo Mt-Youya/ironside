@@ -20,6 +20,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.BaseInputConnection
@@ -238,6 +239,7 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
         osCapabilities = IronsideOsCapabilitiesBridge(this)
         appHandle = createAppHandle()

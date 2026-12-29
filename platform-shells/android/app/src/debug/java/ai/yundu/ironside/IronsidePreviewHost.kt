@@ -429,7 +429,7 @@ class IronsidePreviewHost(
                     // Touch control-plane binding to keep preview session synchronized with native bridge.
                     val handle = activity.currentAppHandle()
                     if (handle != 0L) {
-                        IronsideControlPlaneNative.nativeExportNativeControls(handle)
+                        IronsideControlPlaneNative.nativeExportNativeControlsJson(handle)
                     }
                 },
             )

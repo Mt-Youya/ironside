@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val ironsideAndroidAbis = (providers.gradleProperty("ironside.android.abis").orNull ?: "arm64-v8a,x86_64")
+    .split(",")
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+
 android {
     namespace = "ai.yundu.ironside.demo"
     compileSdk = 35
@@ -14,7 +19,7 @@ android {
         versionCode = 1
         versionName = "0.6.0"
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += ironsideAndroidAbis
         }
     }
 

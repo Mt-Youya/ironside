@@ -123,6 +123,7 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
         android_cmake
             .contains("${CMAKE_CURRENT_SOURCE_DIR}/../../../jni/${ANDROID_ABI}/libironside_ui.so")
     );
+    assert!(android_cmake.contains("IMPORTED_NO_SONAME TRUE"));
     assert!(android_report.output_path.join("jni/arm64-v8a").is_dir());
     let manifest = fs::read_to_string(android_report.output_path.join("AndroidManifest.xml"))
         .expect("read AndroidManifest.xml");

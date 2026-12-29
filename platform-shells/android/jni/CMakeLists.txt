@@ -14,7 +14,10 @@ set(IRONSIDE_UI_LIB
 add_library(ironside_ui SHARED IMPORTED)
 set_target_properties(
     ironside_ui
-    PROPERTIES IMPORTED_LOCATION "${IRONSIDE_UI_LIB}"
+    PROPERTIES
+        IMPORTED_LOCATION "${IRONSIDE_UI_LIB}"
+        # The prebuilt Rust cdylib has no SONAME; avoid baking an absolute build path into DT_NEEDED.
+        IMPORTED_NO_SONAME TRUE
 )
 
 # Layer A hot-path JNI + auto-generated Layer B control-plane JNI (`xtask bindgen`, ADR-0030)

@@ -2,6 +2,7 @@
 
 pub mod app_chrome;
 pub mod charts;
+pub(crate) mod chevron;
 pub mod code_editor;
 pub mod data;
 pub mod feedback;

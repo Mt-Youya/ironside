@@ -341,7 +341,7 @@ class IronsideNativeIslandHost(
             }
             is Switch -> {
                 v.setOnCheckedChangeListener { _, isChecked ->
-                    if (entry.programmaticUpdate) return
+                    if (entry.programmaticUpdate) return@setOnCheckedChangeListener
                     entry.lastEmittedRevision += 1L
                     dispatchControlEvent(
                         JSONObject()

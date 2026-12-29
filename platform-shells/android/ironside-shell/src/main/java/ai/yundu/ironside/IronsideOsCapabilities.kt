@@ -459,7 +459,8 @@ class IronsideOsCapabilitiesBridge(private val context: Context) {
 
     // --- 5. Share & Picker (ACTION_SEND / SAF delegate) ---
 
-    private fun handleSharePicker(ctx: Context, op: String, params: JSONObject): String = when (op) {
+    private fun handleSharePicker(ctx: Context, op: String, params: JSONObject): String {
+        return when (op) {
         "share", "share_text", "share_url" -> {
             val title = params.optString("title", "")
             val text = params.optString("text", "")
@@ -494,11 +495,13 @@ class IronsideOsCapabilitiesBridge(private val context: Context) {
             }
         }
         else -> encodeError(IronsideOsErrorCode.UNSUPPORTED, "unknown share_picker op: $op")
+        }
     }
 
     // --- 6. DeepLink (ACTION_VIEW + pending queue) ---
 
-    private fun handleDeepLinks(ctx: Context, op: String, params: JSONObject): String = when (op) {
+    private fun handleDeepLinks(ctx: Context, op: String, params: JSONObject): String {
+        return when (op) {
         "consume_pending" -> {
             val arr = JSONArray()
             synchronized(deepLinkLock) {
@@ -540,6 +543,7 @@ class IronsideOsCapabilitiesBridge(private val context: Context) {
             }
         }
         else -> encodeError(IronsideOsErrorCode.UNSUPPORTED, "unknown deep_links op: $op")
+        }
     }
 
     // --- 7. Clipboard (ClipboardManager) ---
