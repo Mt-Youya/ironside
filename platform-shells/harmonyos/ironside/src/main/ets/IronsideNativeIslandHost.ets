@@ -124,6 +124,7 @@ export class IronsideNativeIslandHost {
   private lastEmittedRevisions: Map<number, number> = new Map();
   private registeredFactories: Set<string> = new Set();
   private focusedId: number | null = null;
+  endInput: (() => void) | null = null;
 
   registerFactory(kind: string): boolean {
     const normalized = kind.trim().toLowerCase();
@@ -210,20 +211,18 @@ export class IronsideNativeIslandHost {
         snap.clip_height !== undefined &&
         snap.clip_height !== null
       ) {
-        clipX = snap.clip_x;
-        clipY = snap.clip_y;
-        clipW = Math.max(0, snap.clip_width);
-        clipH = Math.max(0, snap.clip_height);
-        const ix0 = Math.max(snap.x, clipX);
-        const iy0 = Math.max(snap.y, clipY);
-        const ix1 = Math.min(snap.x + snap.width, clipX + clipW);
-        const iy1 = Math.min(snap.y + snap.height, clipY + clipH);
-        if (ix1 - ix0 < 1 || iy1 - iy0 < 1) {
-          visible = false;
-        }
+        // ArkUI hit-tests the wrapper too. Its bounds must be the intersection,
+        // not the entire scroll viewport surrounding the native editor.
+        clipX = Math.max(snap.x, snap.clip_x);
+        clipY = Math.max(snap.y, snap.clip_y);
+        const right = Math.min(snap.x + snap.width, snap.clip_x + snap.clip_width);
+        const bottom = Math.min(snap.y + snap.height, snap.clip_y + snap.clip_height);
+        clipW = Math.max(0, right - clipX);
+        clipH = Math.max(0, bottom - clipY);
+        visible = visible && clipW >= 1 && clipH >= 1;
       }
       if (!visible && this.focusedId === snap.id) {
-        this.focusedId = null;
+        this.releaseFocus();
       }
 
       const k = snap.descriptor.kind;
@@ -237,7 +236,7 @@ export class IronsideNativeIslandHost {
       const sameIdentity = prev !== undefined && prev.kind === kindTag && prev.returnKey === nextReturnKey;
       if (!sameIdentity) {
         if (this.focusedId === snap.id) {
-          this.focusedId = null;
+          this.releaseFocus();
         }
         this.lastEmittedRevisions.delete(snap.id);
       }
@@ -285,7 +284,7 @@ export class IronsideNativeIslandHost {
     for (const existingId of Array.from(this.controls.keys())) {
       if (!liveIds.has(existingId)) {
         if (this.focusedId === existingId) {
-          this.focusedId = null;
+          this.releaseFocus();
         }
         this.controls.delete(existingId);
         this.lastEmittedRevisions.delete(existingId);
@@ -385,7 +384,7 @@ export class IronsideNativeIslandHost {
     if (focused) {
       this.focusedId = id;
     } else if (this.focusedId === id) {
-      this.focusedId = null;
+      this.releaseFocus();
     }
     return JSON.stringify({
       event: focused ? 'focused' : 'blurred',
@@ -441,7 +440,7 @@ export class IronsideNativeIslandHost {
     const existing = this.entries.get(id);
     if (existing) {
       if (occluded && this.focusedId === id) {
-        this.focusedId = null;
+        this.releaseFocus();
       }
       const visible = existing.mode === 'overlay_host' && !occluded;
       existing.occluded = occluded;
@@ -450,7 +449,7 @@ export class IronsideNativeIslandHost {
     const ctrl = this.controls.get(id);
     if (ctrl) {
       if (occluded && this.focusedId === id) {
-        this.focusedId = null;
+        this.releaseFocus();
       }
       ctrl.visible = !occluded;
     }
@@ -470,14 +469,21 @@ export class IronsideNativeIslandHost {
     return false;
   }
 
+  private releaseFocus(): void {
+    this.focusedId = null;
+    this.endInput = null;
+  }
+
   onGpuSurfaceTouch(): number | null {
     const prev = this.focusedId;
-    this.focusedId = null;
+    const end = this.endInput;
+    this.releaseFocus();
+    end?.();
     return prev;
   }
 
   suspendBackground(): void {
-    this.focusedId = null;
+    this.onGpuSurfaceTouch();
     this.entries.forEach((entry, id) => {
       entry.visible = false;
     });
@@ -488,7 +494,7 @@ export class IronsideNativeIslandHost {
 
   unmount(id: number): void {
     if (this.focusedId === id) {
-      this.focusedId = null;
+      this.releaseFocus();
     }
     this.entries.delete(id);
     this.controls.delete(id);
@@ -496,7 +502,7 @@ export class IronsideNativeIslandHost {
   }
 
   unmountAll(): void {
-    this.focusedId = null;
+    this.releaseFocus();
     this.entries.clear();
     this.controls.clear();
     this.lastEmittedRevisions.clear();

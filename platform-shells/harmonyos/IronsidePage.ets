@@ -1,6 +1,8 @@
 import { common } from '@kit.AbilityKit';
 import { inputMethod } from '@kit.IMEKit';
+import displaySync from '@ohos.graphics.displaySync';
 import ironsideNative from 'libironside_napi.so';
+import { NativeControlOverlayItem } from './ironside/src/main/ets/IronsideHostView';
 import {
   A11yTreeUpdatePayload,
   IronsideAccessibilityBridge,
@@ -86,6 +88,9 @@ export struct IronsidePage {
   private alive: boolean = false;
   private clockStartMs: number = 0;
   private tickTimerId: number = -1;
+  private frameSync: displaySync.DisplaySync | null = null;
+  private frameSyncActive: boolean = false;
+  private pendingFrameRender: boolean = false;
   private lastA11yRevision: number = -1;
   private lastCursorKey: string = '';
   private lastSafeAreaLogical: [number, number, number, number] = [0, 0, 0, 0];
@@ -133,7 +138,7 @@ export struct IronsidePage {
       if (!this.alive) {
         return;
       }
-      this.syncAndRenderWithBridges();
+      this.pendingFrameRender = true;
       this.ensureAnimationTickLoop();
     });
   }
@@ -243,6 +248,9 @@ export struct IronsidePage {
   }
 
   private syncAndRenderWithBridges(): void {
+    // Sync ArkUI overlay geometry before GPU present, then reconcile again in case
+    // `syncAndRender()` mounted/unmounted controls (e.g. tab switch) within the same VSync.
+    this.syncNativeControlsFromEngine();
     ironsideNative.syncAndRender();
     this.syncNativeControlsFromEngine();
     this.syncSoftKeyboardBridge();
@@ -260,7 +268,8 @@ export struct IronsidePage {
   private dispatchNativeControlEvent(eventJson: string): void {
     this.previewControlEventHandler?.(eventJson);
     ironsideNative.dispatchNativeControlEventJson(eventJson);
-    this.syncAndRenderWithBridges();
+    this.pendingFrameRender = true;
+    this.ensureAnimationTickLoop();
   }
 
   private handleXComponentSurfaceLoaded(): void {
@@ -583,178 +592,71 @@ export struct IronsidePage {
   }
 
   private ensureAnimationTickLoop(): void {
-    if (!this.alive || this.tickTimerId !== -1) {
+    if (!this.alive || this.frameSyncActive) {
       return;
     }
-    if (ironsideNative.nextDeadlineMs() < 0) {
+    if (!this.pendingFrameRender && ironsideNative.nextDeadlineMs() < 0) {
       return;
     }
-    this.tickTimerId = setInterval(() => {
-      if (!this.alive) {
-        this.stopAnimationTickLoop();
+    if (this.frameSync === null) {
+      try {
+        const ds = displaySync.create();
+        ds.setExpectedFrameRateRange({ expected: 120, min: 60, max: 120 });
+        ds.on('frame', () => {
+          if (!this.alive) {
+            this.stopAnimationTickLoop();
+            return;
+          }
+          const hadPending = this.pendingFrameRender;
+          this.pendingFrameRender = false;
+          const advanced = ironsideNative.advanceTime(this.currentTimestampMs()) === 1;
+          if (hadPending || advanced) {
+            // Coalesce ArkUI overlay updates + GPU swap_buffers inside the same VSync window.
+            this.syncAndRenderWithBridges();
+          }
+          if (!this.pendingFrameRender && ironsideNative.nextDeadlineMs() < 0) {
+            this.stopAnimationTickLoop();
+          }
+        });
+        this.frameSync = ds;
+      } catch {
+        // Fallback to timer if DisplaySync is unavailable on a preview host.
+        this.tickTimerId = setInterval(() => {
+          if (!this.alive) {
+            this.stopAnimationTickLoop();
+            return;
+          }
+          const hadPending = this.pendingFrameRender;
+          this.pendingFrameRender = false;
+          const advanced = ironsideNative.advanceTime(this.currentTimestampMs()) === 1;
+          if (hadPending || advanced) {
+            this.syncAndRenderWithBridges();
+          }
+          if (!this.pendingFrameRender && ironsideNative.nextDeadlineMs() < 0) {
+            this.stopAnimationTickLoop();
+          }
+        }, 11);
+        this.frameSyncActive = true;
         return;
       }
-      if (ironsideNative.advanceTime(this.currentTimestampMs()) === 1) {
-        this.syncAndRenderWithBridges();
-      }
-      if (ironsideNative.nextDeadlineMs() < 0) {
-        this.stopAnimationTickLoop();
-      }
-    }, 16);
+    }
+    this.frameSyncActive = true;
+    this.frameSync.start();
   }
 
   private stopAnimationTickLoop(): void {
+    this.frameSyncActive = false;
+    this.pendingFrameRender = false;
+    if (this.frameSync !== null) {
+      try {
+        this.frameSync.stop();
+      } catch {
+        // Ignore stop errors during teardown.
+      }
+    }
     if (this.tickTimerId !== -1) {
       clearInterval(this.tickTimerId);
       this.tickTimerId = -1;
-    }
-  }
-
-  private mapArkInputType(keyboard: string): InputType {
-    switch (keyboard) {
-      case 'email':
-        return InputType.Email;
-      case 'number':
-        return InputType.Number;
-      case 'decimal':
-        return InputType.NUMBER_DECIMAL;
-      case 'phone':
-        return InputType.PhoneNumber;
-      case 'password':
-        return InputType.Password;
-      default:
-        return InputType.Normal;
-    }
-  }
-
-  private mapArkEnterKey(returnKey: string): EnterKeyType {
-    switch (returnKey) {
-      case 'go':
-        return EnterKeyType.Go;
-      case 'next':
-        return EnterKeyType.Next;
-      case 'search':
-        return EnterKeyType.Search;
-      case 'send':
-        return EnterKeyType.Send;
-      default:
-        return EnterKeyType.Done;
-    }
-  }
-
-  @Builder
-  private buildNativeControl(ctrl: NativeControlModel) {
-    if (ctrl.kind === 'text_input') {
-      TextInput({ text: ctrl.textValue, placeholder: ctrl.placeholder })
-        .type(this.mapArkInputType(ctrl.keyboard))
-        .enterKeyType(this.mapArkEnterKey(ctrl.returnKey))
-        .enabled(!ctrl.disabled)
-        .borderRadius(ctrl.cornerRadius)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onFocus(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, true));
-        })
-        .onBlur(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, false));
-        })
-        .onChange((val: string) => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildTextChangedEvent(ctrl.id, val));
-        })
-        .onSubmit(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildSubmitEvent(ctrl.id, ctrl.textValue));
-        })
-    } else if (ctrl.kind === 'number_input') {
-      TextInput({ text: ctrl.textValue, placeholder: ctrl.placeholder })
-        .type(ctrl.precision > 0 ? InputType.NUMBER_DECIMAL : InputType.Number)
-        .enabled(!ctrl.disabled)
-        .borderRadius(ctrl.cornerRadius)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onFocus(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, true));
-        })
-        .onBlur(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, false));
-        })
-        .onChange((val: string) => {
-          const ev = this.nativeIslandHost.buildNumberChangedEvent(ctrl.id, val);
-          if (ev) {
-            this.dispatchNativeControlEvent(ev);
-          }
-        })
-    } else if (ctrl.kind === 'text_area') {
-      TextArea({ text: ctrl.textValue, placeholder: ctrl.placeholder })
-        .enabled(!ctrl.disabled)
-        .borderRadius(ctrl.cornerRadius)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onFocus(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, true));
-        })
-        .onBlur(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, false));
-        })
-        .onChange((val: string) => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildTextChangedEvent(ctrl.id, val));
-        })
-    } else if (ctrl.kind === 'date_picker') {
-      DatePicker({
-        selected: new Date(ctrl.year, Math.max(0, ctrl.month - 1), ctrl.day),
-      })
-        .enabled(!ctrl.disabled)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onDateChange((date: Date) => {
-          this.dispatchNativeControlEvent(
-            this.nativeIslandHost.buildDateChangedEvent(
-              ctrl.id,
-              date.getFullYear(),
-              date.getMonth() + 1,
-              date.getDate()
-            )
-          );
-        })
-    } else if (ctrl.kind === 'select') {
-      Select(ctrl.options.map((opt): SelectOption => ({ value: opt.label })))
-        .selected(Math.max(0, ctrl.options.findIndex((opt) => opt.value === ctrl.selectedValue)))
-        .value(
-          ctrl.options.find((opt) => opt.value === ctrl.selectedValue)?.label ??
-          (ctrl.placeholder || 'Select')
-        )
-        .enabled(!ctrl.disabled)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onSelect((index: number) => {
-          const opt = ctrl.options[index];
-          if (opt) {
-            this.dispatchNativeControlEvent(
-              this.nativeIslandHost.buildSelectionChangedEvent(ctrl.id, opt.value)
-            );
-          }
-        })
-    } else if (ctrl.kind === 'switch') {
-      Toggle({ type: ToggleType.Switch, isOn: ctrl.checked })
-        .enabled(!ctrl.disabled)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onChange((isOn: boolean) => {
-          this.dispatchNativeControlEvent(
-            this.nativeIslandHost.buildSwitchToggledEvent(ctrl.id, isOn)
-          );
-        })
     }
   }
 
@@ -791,6 +693,17 @@ export struct IronsidePage {
         })
         .accessibilityText(this.a11ySummary)
         .accessibilityDescription(this.a11yFocusedLabel)
+
+      // SURFACE dispatches to the native callback before ArkUI receives a touch.
+      // Route page gestures through a single ArkUI target beneath the editing controls.
+      Text('')
+        .width('100%')
+        .height('100%')
+        .hitTestBehavior(HitTestMode.Block)
+        .id('ironside_surface')
+        .focusable(true)
+        .focusOnTouch(true)
+        .accessibilityLevel('no')
         .onTouch((event: TouchEvent) => {
           const nowMs = this.currentTimestampMs();
           let dirty = false;
@@ -798,7 +711,9 @@ export struct IronsidePage {
             const touch = event.changedTouches[0] ?? event.touches[0];
             if (touch) {
               if (touch.type === TouchType.Down) {
-                this.nativeIslandHost.onGpuSurfaceTouch();
+                if (this.nativeIslandHost.onGpuSurfaceTouch() !== null) {
+                  this.getUIContext().getFocusController().requestFocus('ironside_surface');
+                }
               }
               dirty = ironsideNative.onTouchAt(
                 touch.type,
@@ -823,18 +738,25 @@ export struct IronsidePage {
             }
           }
           if (dirty) {
-            this.syncAndRenderWithBridges();
+            this.pendingFrameRender = true;
           }
           this.ensureAnimationTickLoop();
         })
 
       // Real ArkUI overlay controls bound 1:1 to Rust `.native()` descriptors (6 control kinds).
+      // Each item uses @ObjectLink so scroll/clip geometry updates every frame without losing IME focus.
       ForEach(
         this.nativeControls,
         (ctrl: NativeControlModel) => {
-          this.buildNativeControl(ctrl);
+          NativeControlOverlayItem({
+            ctrl: ctrl,
+            nativeIslandHost: this.nativeIslandHost,
+            onDispatchEvent: (eventJson: string) => {
+              this.dispatchNativeControlEvent(eventJson);
+            },
+          })
         },
-        (ctrl: NativeControlModel) => `${ctrl.id}_${ctrl.kind}`
+        (ctrl: NativeControlModel) => `${ctrl.id}_${ctrl.kind}_${ctrl.returnKey}`
       )
 
       if (this.previewBannerText.length > 0) {

@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { inputMethod } from '@kit.IMEKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import displaySync from '@ohos.graphics.displaySync';
 import ironsideNative from 'libironside_napi.so';
 import {
   A11yTreeUpdatePayload,
@@ -77,10 +77,12 @@ export interface IronsidePreviewViewportMetrics {
 }
 
 @Component
-struct HarmonyNativeControlItem {
-  @Prop ctrl: NativeControlModel;
+export struct NativeControlOverlayItem {
+  @ObjectLink ctrl: NativeControlModel;
+  private lineController: TextInputController = new TextInputController();
+  private areaController: TextAreaController = new TextAreaController();
+  nativeIslandHost: IronsideNativeIslandHost = new IronsideNativeIslandHost();
   onDispatchEvent: (eventJson: string) => void = (_eventJson: string) => {};
-  host: IronsideNativeIslandHost = new IronsideNativeIslandHost();
 
   private mapArkInputType(keyboard: string): InputType {
     switch (keyboard) {
@@ -114,116 +116,194 @@ struct HarmonyNativeControlItem {
     }
   }
 
+  private fieldBg(): string {
+    return this.ctrl.isDark ? '#262422' : '#FFFFFF';
+  }
+
+  private fieldBorder(): string {
+    return this.ctrl.isDark ? '#3A3632' : '#E5DFD6';
+  }
+
+  private fieldText(): string {
+    return this.ctrl.isDark ? '#F5F2ED' : '#1C1917';
+  }
+
+  private fieldPlaceholder(): string {
+    return this.ctrl.isDark ? '#9E968C' : '#8C857B';
+  }
+
   build() {
-    if (this.ctrl.kind === 'text_input') {
-      TextInput({ text: this.ctrl.textValue, placeholder: this.ctrl.placeholder })
-        .type(this.mapArkInputType(this.ctrl.keyboard))
-        .enterKeyType(this.mapArkEnterKey(this.ctrl.returnKey))
-        .enabled(!this.ctrl.disabled)
-        .fontColor('#111418')
-        .placeholderColor('#64748B')
-        .backgroundColor('#FFFFFF')
-        .borderRadius(Math.max(10, this.ctrl.cornerRadius))
-        .width(this.ctrl.width)
-        .height(this.ctrl.height)
-        .visibility(this.ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onFocus(() => {
-          this.onDispatchEvent(this.host.buildFocusEvent(this.ctrl.id, true));
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.ctrl.kind === 'text_input') {
+        TextInput({
+          text: this.ctrl.textValue,
+          placeholder: this.ctrl.placeholder,
+          controller: this.lineController,
         })
-        .onBlur(() => {
-          this.onDispatchEvent(this.host.buildFocusEvent(this.ctrl.id, false));
+          .type(this.mapArkInputType(this.ctrl.keyboard))
+          .enterKeyType(this.mapArkEnterKey(this.ctrl.returnKey))
+          .enabled(!this.ctrl.disabled)
+          .fontSize(15)
+          .fontColor(this.fieldText())
+          .placeholderColor(this.fieldPlaceholder())
+          .caretColor('#0A59F7')
+          .backgroundColor(this.fieldBg())
+          .border({ width: 1, color: this.fieldBorder() })
+          .borderRadius(this.ctrl.cornerRadius)
+          .padding({ left: 14, right: 14, top: 0, bottom: 0 })
+          .translate({
+            x: this.ctrl.x - this.ctrl.clipX,
+            y: this.ctrl.y - this.ctrl.clipY,
+          })
+          .width(this.ctrl.width)
+          .height(this.ctrl.height)
+          .onFocus(() => {
+            this.nativeIslandHost.endInput = () => this.lineController.stopEditing();
+            this.onDispatchEvent(this.nativeIslandHost.buildFocusEvent(this.ctrl.id, true));
+          })
+          .onBlur(() => {
+            this.onDispatchEvent(this.nativeIslandHost.buildFocusEvent(this.ctrl.id, false));
+          })
+          .onChange((val: string) => {
+            this.onDispatchEvent(this.nativeIslandHost.buildTextChangedEvent(this.ctrl.id, val));
+          })
+          .onSubmit(() => {
+            if (this.ctrl.returnKey === 'search') {
+              this.lineController.stopEditing();
+            }
+            this.onDispatchEvent(
+              this.nativeIslandHost.buildSubmitEvent(this.ctrl.id, this.ctrl.textValue)
+            );
+          })
+      } else if (this.ctrl.kind === 'number_input') {
+        TextInput({ text: this.ctrl.textValue, placeholder: this.ctrl.placeholder })
+          .type(this.ctrl.precision > 0 ? InputType.NUMBER_DECIMAL : InputType.Number)
+          .enabled(!this.ctrl.disabled)
+          .fontSize(15)
+          .fontColor(this.fieldText())
+          .placeholderColor(this.fieldPlaceholder())
+          .caretColor('#0A59F7')
+          .backgroundColor(this.fieldBg())
+          .border({ width: 1, color: this.fieldBorder() })
+          .borderRadius(this.ctrl.cornerRadius)
+          .translate({
+            x: this.ctrl.x - this.ctrl.clipX,
+            y: this.ctrl.y - this.ctrl.clipY,
+          })
+          .width(this.ctrl.width)
+          .height(this.ctrl.height)
+          .onFocus(() => {
+            this.nativeIslandHost.endInput = () => this.lineController.stopEditing();
+            this.onDispatchEvent(this.nativeIslandHost.buildFocusEvent(this.ctrl.id, true));
+          })
+          .onBlur(() => {
+            this.onDispatchEvent(this.nativeIslandHost.buildFocusEvent(this.ctrl.id, false));
+          })
+          .onChange((val: string) => {
+            const ev = this.nativeIslandHost.buildNumberChangedEvent(this.ctrl.id, val);
+            if (ev) {
+              this.onDispatchEvent(ev);
+            }
+          })
+      } else if (this.ctrl.kind === 'text_area') {
+        TextArea({
+          text: this.ctrl.textValue,
+          placeholder: this.ctrl.placeholder,
+          controller: this.areaController,
         })
-        .onChange((val: string) => {
-          this.onDispatchEvent(this.host.buildTextChangedEvent(this.ctrl.id, val));
+          .enabled(!this.ctrl.disabled)
+          .fontSize(15)
+          .fontColor(this.fieldText())
+          .placeholderColor(this.fieldPlaceholder())
+          .caretColor('#0A59F7')
+          .backgroundColor(this.fieldBg())
+          .border({ width: 1, color: this.fieldBorder() })
+          .borderRadius(Math.max(10, this.ctrl.cornerRadius))
+          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .translate({
+            x: this.ctrl.x - this.ctrl.clipX,
+            y: this.ctrl.y - this.ctrl.clipY,
+          })
+          .width(this.ctrl.width)
+          .height(this.ctrl.height)
+          .onFocus(() => {
+            this.nativeIslandHost.endInput = () => this.areaController.stopEditing();
+            this.onDispatchEvent(this.nativeIslandHost.buildFocusEvent(this.ctrl.id, true));
+          })
+          .onBlur(() => {
+            this.onDispatchEvent(this.nativeIslandHost.buildFocusEvent(this.ctrl.id, false));
+          })
+          .onChange((val: string) => {
+            this.onDispatchEvent(this.nativeIslandHost.buildTextChangedEvent(this.ctrl.id, val));
+          })
+      } else if (this.ctrl.kind === 'date_picker') {
+        DatePicker({
+          selected: new Date(this.ctrl.year, Math.max(0, this.ctrl.month - 1), this.ctrl.day),
         })
-        .onSubmit(() => {
-          this.onDispatchEvent(this.host.buildSubmitEvent(this.ctrl.id, this.ctrl.textValue));
-        })
-    } else if (this.ctrl.kind === 'number_input') {
-      TextInput({ text: this.ctrl.textValue, placeholder: this.ctrl.placeholder })
-        .type(this.ctrl.precision > 0 ? InputType.NUMBER_DECIMAL : InputType.Number)
-        .enabled(!this.ctrl.disabled)
-        .fontColor('#111418')
-        .placeholderColor('#64748B')
-        .backgroundColor('#FFFFFF')
-        .borderRadius(Math.max(10, this.ctrl.cornerRadius))
-        .width(this.ctrl.width)
-        .height(this.ctrl.height)
-        .visibility(this.ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onFocus(() => {
-          this.onDispatchEvent(this.host.buildFocusEvent(this.ctrl.id, true));
-        })
-        .onBlur(() => {
-          this.onDispatchEvent(this.host.buildFocusEvent(this.ctrl.id, false));
-        })
-        .onChange((val: string) => {
-          const ev = this.host.buildNumberChangedEvent(this.ctrl.id, val);
-          if (ev) {
-            this.onDispatchEvent(ev);
-          }
-        })
-    } else if (this.ctrl.kind === 'text_area') {
-      TextArea({ text: this.ctrl.textValue, placeholder: this.ctrl.placeholder })
-        .enabled(!this.ctrl.disabled)
-        .fontColor('#111418')
-        .placeholderColor('#64748B')
-        .backgroundColor('#FFFFFF')
-        .borderRadius(Math.max(10, this.ctrl.cornerRadius))
-        .width(this.ctrl.width)
-        .height(this.ctrl.height)
-        .visibility(this.ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onFocus(() => {
-          this.onDispatchEvent(this.host.buildFocusEvent(this.ctrl.id, true));
-        })
-        .onBlur(() => {
-          this.onDispatchEvent(this.host.buildFocusEvent(this.ctrl.id, false));
-        })
-        .onChange((val: string) => {
-          this.onDispatchEvent(this.host.buildTextChangedEvent(this.ctrl.id, val));
-        })
-    } else if (this.ctrl.kind === 'date_picker') {
-      Button(this.ctrl.textValue.length > 0 ? this.ctrl.textValue : 'Select date')
-        .enabled(!this.ctrl.disabled)
-        .borderRadius(Math.max(10, this.ctrl.cornerRadius))
-        .width(this.ctrl.width)
-        .height(this.ctrl.height)
-        .visibility(this.ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onClick(() => {
-          const iso: string = this.ctrl.textValue.length > 0 ? this.ctrl.textValue : '2026-01-01';
-          const parts: string[] = iso.split('-');
-          const y = parts.length === 3 ? Number(parts[0]) : 2026;
-          const m = parts.length === 3 ? Number(parts[1]) : 1;
-          const d = parts.length === 3 ? Number(parts[2]) : 1;
-          this.onDispatchEvent(this.host.buildDateChangedEvent(this.ctrl.id, y, m, d));
-        })
-    } else if (this.ctrl.kind === 'select') {
-      Select(this.ctrl.options.map((opt) => {
-        const item: SelectOption = { value: opt.label };
-        return item;
-      }))
-        .selected(Math.max(0, this.ctrl.options.findIndex((o) => o.value === this.ctrl.selectedValue)))
-        .enabled(!this.ctrl.disabled)
-        .position({ x: this.ctrl.x, y: this.ctrl.y })
-        .width(this.ctrl.width)
-        .height(this.ctrl.height)
-        .visibility(this.ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onSelect((index: number) => {
-          const opt = this.ctrl.options[index];
-          if (opt) {
-            this.onDispatchEvent(this.host.buildSelectionChangedEvent(this.ctrl.id, opt.value));
-          }
-        })
-    } else if (this.ctrl.kind === 'switch') {
-      Toggle({ type: ToggleType.Switch, isOn: this.ctrl.checked })
-        .enabled(!this.ctrl.disabled)
-        .selectedColor('#111418')
-        .width(this.ctrl.width)
-        .height(this.ctrl.height)
-        .visibility(this.ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onChange((isOn: boolean) => {
-          this.onDispatchEvent(this.host.buildSwitchToggledEvent(this.ctrl.id, isOn));
-        })
+          .enabled(!this.ctrl.disabled)
+          .position({
+            x: this.ctrl.x - this.ctrl.clipX,
+            y: this.ctrl.y - this.ctrl.clipY,
+          })
+          .width(this.ctrl.width)
+          .height(this.ctrl.height)
+          .onDateChange((date: Date) => {
+            this.onDispatchEvent(
+              this.nativeIslandHost.buildDateChangedEvent(
+                this.ctrl.id,
+                date.getFullYear(),
+                date.getMonth() + 1,
+                date.getDate()
+              )
+            );
+          })
+      } else if (this.ctrl.kind === 'select') {
+        Select(this.ctrl.options.map((opt): SelectOption => ({ value: opt.label })))
+          .selected(
+            Math.max(0, this.ctrl.options.findIndex((opt) => opt.value === this.ctrl.selectedValue))
+          )
+          .value(
+            this.ctrl.options.find((opt) => opt.value === this.ctrl.selectedValue)?.label ??
+            (this.ctrl.placeholder || 'Select')
+          )
+          .enabled(!this.ctrl.disabled)
+          .position({
+            x: this.ctrl.x - this.ctrl.clipX,
+            y: this.ctrl.y - this.ctrl.clipY,
+          })
+          .width(this.ctrl.width)
+          .height(this.ctrl.height)
+          .onSelect((index: number) => {
+            const opt = this.ctrl.options[index];
+            if (opt) {
+              this.onDispatchEvent(
+                this.nativeIslandHost.buildSelectionChangedEvent(this.ctrl.id, opt.value)
+              );
+            }
+          })
+      } else if (this.ctrl.kind === 'switch') {
+        Toggle({ type: ToggleType.Switch, isOn: this.ctrl.checked })
+          .enabled(!this.ctrl.disabled)
+          .position({
+            x: this.ctrl.x - this.ctrl.clipX,
+            y: this.ctrl.y - this.ctrl.clipY,
+          })
+          .width(this.ctrl.width)
+          .height(this.ctrl.height)
+          .onChange((isOn: boolean) => {
+            this.onDispatchEvent(
+              this.nativeIslandHost.buildSwitchToggledEvent(this.ctrl.id, isOn)
+            );
+          })
+      }
     }
+    .position({ x: this.ctrl.clipX, y: this.ctrl.clipY })
+    .width(Math.max(0, this.ctrl.clipWidth))
+    .height(Math.max(0, this.ctrl.clipHeight))
+    .clip(true)
+    // A drag inside a multi-line field belongs to its own scroller.
+    .hitTestBehavior(HitTestMode.Default)
+    .visibility(this.ctrl.visible ? Visibility.Visible : Visibility.None)
   }
 }
 
@@ -238,6 +318,9 @@ export struct IronsideHostView {
   private alive: boolean = false;
   private clockStartMs: number = 0;
   private tickTimerId: number = -1;
+  private frameSync: displaySync.DisplaySync | null = null;
+  private frameSyncActive: boolean = false;
+  private pendingFrameRender: boolean = false;
   private lastA11yRevision: number = -1;
   private lastCursorKey: string = '';
   private lastSafeAreaLogical: [number, number, number, number] = [0, 0, 0, 0];
@@ -291,7 +374,7 @@ export struct IronsideHostView {
       if (!this.alive) {
         return;
       }
-      this.syncAndRenderWithBridges();
+      this.pendingFrameRender = true;
       this.ensureAnimationTickLoop();
     });
   }
@@ -401,6 +484,9 @@ export struct IronsideHostView {
   }
 
   private syncAndRenderWithBridges(): void {
+    // Sync ArkUI overlay geometry before GPU present, then reconcile again in case
+    // `syncAndRender()` mounted/unmounted controls (e.g. tab switch) within the same VSync.
+    this.syncNativeControlsFromEngine();
     ironsideNative.syncAndRender();
     this.syncNativeControlsFromEngine();
     this.syncSoftKeyboardBridge();
@@ -418,7 +504,8 @@ export struct IronsideHostView {
   private dispatchNativeControlEvent(eventJson: string): void {
     this.previewControlEventHandler?.(eventJson);
     ironsideNative.dispatchNativeControlEventJson(eventJson);
-    this.syncAndRenderWithBridges();
+    this.pendingFrameRender = true;
+    this.ensureAnimationTickLoop();
   }
 
   private handleXComponentSurfaceLoaded(): void {
@@ -779,178 +866,71 @@ export struct IronsideHostView {
   }
 
   private ensureAnimationTickLoop(): void {
-    if (!this.alive || this.tickTimerId !== -1) {
+    if (!this.alive || this.frameSyncActive) {
       return;
     }
-    if (ironsideNative.nextDeadlineMs() < 0) {
+    if (!this.pendingFrameRender && ironsideNative.nextDeadlineMs() < 0) {
       return;
     }
-    this.tickTimerId = setInterval(() => {
-      if (!this.alive) {
-        this.stopAnimationTickLoop();
+    if (this.frameSync === null) {
+      try {
+        const ds = displaySync.create();
+        ds.setExpectedFrameRateRange({ expected: 120, min: 60, max: 120 });
+        ds.on('frame', () => {
+          if (!this.alive) {
+            this.stopAnimationTickLoop();
+            return;
+          }
+          const hadPending = this.pendingFrameRender;
+          this.pendingFrameRender = false;
+          const advanced = ironsideNative.advanceTime(this.currentTimestampMs()) === 1;
+          if (hadPending || advanced) {
+            // Coalesce ArkUI overlay updates + GPU swap_buffers inside the same VSync window.
+            this.syncAndRenderWithBridges();
+          }
+          if (!this.pendingFrameRender && ironsideNative.nextDeadlineMs() < 0) {
+            this.stopAnimationTickLoop();
+          }
+        });
+        this.frameSync = ds;
+      } catch {
+        // Fallback to timer if DisplaySync is unavailable on a preview host.
+        this.tickTimerId = setInterval(() => {
+          if (!this.alive) {
+            this.stopAnimationTickLoop();
+            return;
+          }
+          const hadPending = this.pendingFrameRender;
+          this.pendingFrameRender = false;
+          const advanced = ironsideNative.advanceTime(this.currentTimestampMs()) === 1;
+          if (hadPending || advanced) {
+            this.syncAndRenderWithBridges();
+          }
+          if (!this.pendingFrameRender && ironsideNative.nextDeadlineMs() < 0) {
+            this.stopAnimationTickLoop();
+          }
+        }, 11);
+        this.frameSyncActive = true;
         return;
       }
-      if (ironsideNative.advanceTime(this.currentTimestampMs()) === 1) {
-        this.syncAndRenderWithBridges();
-      }
-      if (ironsideNative.nextDeadlineMs() < 0) {
-        this.stopAnimationTickLoop();
-      }
-    }, 16);
+    }
+    this.frameSyncActive = true;
+    this.frameSync.start();
   }
 
   private stopAnimationTickLoop(): void {
+    this.frameSyncActive = false;
+    this.pendingFrameRender = false;
+    if (this.frameSync !== null) {
+      try {
+        this.frameSync.stop();
+      } catch {
+        // Ignore stop errors during teardown.
+      }
+    }
     if (this.tickTimerId !== -1) {
       clearInterval(this.tickTimerId);
       this.tickTimerId = -1;
-    }
-  }
-
-  private mapArkInputType(keyboard: string): InputType {
-    switch (keyboard) {
-      case 'email':
-        return InputType.Email;
-      case 'number':
-        return InputType.Number;
-      case 'decimal':
-        return InputType.NUMBER_DECIMAL;
-      case 'phone':
-        return InputType.PhoneNumber;
-      case 'password':
-        return InputType.Password;
-      default:
-        return InputType.Normal;
-    }
-  }
-
-  private mapArkEnterKey(returnKey: string): EnterKeyType {
-    switch (returnKey) {
-      case 'go':
-        return EnterKeyType.Go;
-      case 'next':
-        return EnterKeyType.Next;
-      case 'search':
-        return EnterKeyType.Search;
-      case 'send':
-        return EnterKeyType.Send;
-      default:
-        return EnterKeyType.Done;
-    }
-  }
-
-  @Builder
-  private buildNativeControl(ctrl: NativeControlModel) {
-    if (ctrl.kind === 'text_input') {
-      TextInput({ text: ctrl.textValue, placeholder: ctrl.placeholder })
-        .type(this.mapArkInputType(ctrl.keyboard))
-        .enterKeyType(this.mapArkEnterKey(ctrl.returnKey))
-        .enabled(!ctrl.disabled)
-        .borderRadius(ctrl.cornerRadius)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onFocus(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, true));
-        })
-        .onBlur(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, false));
-        })
-        .onChange((val: string) => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildTextChangedEvent(ctrl.id, val));
-        })
-        .onSubmit(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildSubmitEvent(ctrl.id, ctrl.textValue));
-        })
-    } else if (ctrl.kind === 'number_input') {
-      TextInput({ text: ctrl.textValue, placeholder: ctrl.placeholder })
-        .type(ctrl.precision > 0 ? InputType.NUMBER_DECIMAL : InputType.Number)
-        .enabled(!ctrl.disabled)
-        .borderRadius(ctrl.cornerRadius)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onFocus(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, true));
-        })
-        .onBlur(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, false));
-        })
-        .onChange((val: string) => {
-          const ev = this.nativeIslandHost.buildNumberChangedEvent(ctrl.id, val);
-          if (ev) {
-            this.dispatchNativeControlEvent(ev);
-          }
-        })
-    } else if (ctrl.kind === 'text_area') {
-      TextArea({ text: ctrl.textValue, placeholder: ctrl.placeholder })
-        .enabled(!ctrl.disabled)
-        .borderRadius(ctrl.cornerRadius)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onFocus(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, true));
-        })
-        .onBlur(() => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, false));
-        })
-        .onChange((val: string) => {
-          this.dispatchNativeControlEvent(this.nativeIslandHost.buildTextChangedEvent(ctrl.id, val));
-        })
-    } else if (ctrl.kind === 'date_picker') {
-      DatePicker({
-        selected: new Date(ctrl.year, Math.max(0, ctrl.month - 1), ctrl.day),
-      })
-        .enabled(!ctrl.disabled)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onDateChange((date: Date) => {
-          this.dispatchNativeControlEvent(
-            this.nativeIslandHost.buildDateChangedEvent(
-              ctrl.id,
-              date.getFullYear(),
-              date.getMonth() + 1,
-              date.getDate()
-            )
-          );
-        })
-    } else if (ctrl.kind === 'select') {
-      Select(ctrl.options.map((opt): SelectOption => ({ value: opt.label })))
-        .selected(Math.max(0, ctrl.options.findIndex((opt) => opt.value === ctrl.selectedValue)))
-        .value(
-          ctrl.options.find((opt) => opt.value === ctrl.selectedValue)?.label ??
-          (ctrl.placeholder || 'Select')
-        )
-        .enabled(!ctrl.disabled)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onSelect((index: number) => {
-          const opt = ctrl.options[index];
-          if (opt) {
-            this.dispatchNativeControlEvent(
-              this.nativeIslandHost.buildSelectionChangedEvent(ctrl.id, opt.value)
-            );
-          }
-        })
-    } else if (ctrl.kind === 'switch') {
-      Toggle({ type: ToggleType.Switch, isOn: ctrl.checked })
-        .enabled(!ctrl.disabled)
-        .position({ x: ctrl.x, y: ctrl.y })
-        .width(ctrl.width)
-        .height(ctrl.height)
-        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
-        .onChange((isOn: boolean) => {
-          this.dispatchNativeControlEvent(
-            this.nativeIslandHost.buildSwitchToggledEvent(ctrl.id, isOn)
-          );
-        })
     }
   }
 
@@ -988,21 +968,69 @@ export struct IronsideHostView {
         .accessibilityText(this.a11ySummary)
         .accessibilityDescription(this.a11yFocusedLabel)
 
+      // SURFACE dispatches to the native callback before ArkUI receives a touch.
+      // Route page gestures through a single ArkUI target beneath the editing controls.
+      Text('')
+        .width('100%')
+        .height('100%')
+        .hitTestBehavior(HitTestMode.Block)
+        .id('ironside_surface')
+        .focusable(true)
+        .focusOnTouch(true)
+        .accessibilityLevel('no')
+        .onTouch((event: TouchEvent) => {
+          const nowMs = this.currentTimestampMs();
+          let dirty = false;
+          if (event.touches.length <= 1) {
+            const touch = event.changedTouches[0] ?? event.touches[0];
+            if (touch) {
+              if (touch.type === TouchType.Down) {
+                if (this.nativeIslandHost.onGpuSurfaceTouch() !== null) {
+                  this.getUIContext().getFocusController().requestFocus('ironside_surface');
+                }
+              }
+              dirty = ironsideNative.onTouchAt(
+                touch.type,
+                vp2px(touch.x),
+                vp2px(touch.y),
+                nowMs
+              ) === 1;
+            }
+          } else {
+            for (const touch of event.changedTouches) {
+              if (
+                ironsideNative.onMultiTouch(
+                  touch.id,
+                  touch.type,
+                  vp2px(touch.x),
+                  vp2px(touch.y),
+                  nowMs
+                ) === 1
+              ) {
+                dirty = true;
+              }
+            }
+          }
+          if (dirty) {
+            this.pendingFrameRender = true;
+          }
+          this.ensureAnimationTickLoop();
+        })
+
       // Real ArkUI overlay controls bound 1:1 to Rust `.native()` descriptors (6 control kinds).
+      // Each item uses @ObjectLink so scroll/clip geometry updates every frame without losing IME focus.
       ForEach(
         this.nativeControls,
         (ctrl: NativeControlModel) => {
-          HarmonyNativeControlItem({
+          NativeControlOverlayItem({
             ctrl: ctrl,
-            host: this.nativeIslandHost,
+            nativeIslandHost: this.nativeIslandHost,
             onDispatchEvent: (eventJson: string) => {
               this.dispatchNativeControlEvent(eventJson);
             },
           })
-            .position({ x: ctrl.x, y: ctrl.y })
-            .zIndex(10)
         },
-        (ctrl: NativeControlModel) => `${ctrl.id}_${ctrl.kind}_${Math.round(ctrl.x)}_${Math.round(ctrl.y)}`
+        (ctrl: NativeControlModel) => `${ctrl.id}_${ctrl.kind}_${ctrl.returnKey}`
       )
 
       if (this.registeredAppName === '' || this.registeredAppName === 'daypulse') {

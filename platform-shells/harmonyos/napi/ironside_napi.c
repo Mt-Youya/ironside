@@ -89,6 +89,17 @@ char *ironside_napi_read_utf8_arg(napi_env env, napi_value val, size_t *out_len)
     return buf;
 }
 
+static void prime_surface_frame(void) {
+    if (g_state.app == NULL) {
+        return;
+    }
+    uint32_t pw = g_state.surface_width > 0 ? g_state.surface_width : 1u;
+    uint32_t ph = g_state.surface_height > 0 ? g_state.surface_height : 1u;
+    float scale = g_state.scale_factor > 0.01f ? g_state.scale_factor : 1.0f;
+    (void)ironside_app_resize(g_state.app, pw, ph, scale);
+    (void)ironside_app_render_frame(g_state.app);
+}
+
 static void attach_cached_surface_if_ready(void) {
     if (g_state.app == NULL || g_state.native_window == NULL) {
         return;
@@ -101,7 +112,7 @@ static void attach_cached_surface_if_ready(void) {
         ? ironside_app_resume_native_surface(g_state.app, g_state.native_window, pw, ph, scale)
         : ironside_app_attach_native_surface(g_state.app, g_state.native_window, pw, ph, scale);
     if (rc == 0) {
-        (void)ironside_app_render_frame(g_state.app);
+        prime_surface_frame();
     }
 }
 
@@ -405,10 +416,17 @@ static napi_value napi_resume_surface(napi_env env, napi_callback_info info) {
     uint32_t pw = g_state.surface_width > 0 ? g_state.surface_width : 1u;
     uint32_t ph = g_state.surface_height > 0 ? g_state.surface_height : 1u;
     float scale = g_state.scale_factor > 0.01f ? g_state.scale_factor : 1.0f;
-    return ironside_napi_make_int32(
-        env,
-        ironside_app_resume_native_surface(g_state.app, g_state.native_window, pw, ph, scale)
+    int32_t rc = ironside_app_resume_native_surface(
+        g_state.app,
+        g_state.native_window,
+        pw,
+        ph,
+        scale
     );
+    if (rc == 0) {
+        prime_surface_frame();
+    }
+    return ironside_napi_make_int32(env, rc);
 }
 
 static napi_value napi_on_background(napi_env env, napi_callback_info info) {
