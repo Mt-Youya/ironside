@@ -22,7 +22,7 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生七端 Rust-fi
 - **Renderer Independent**：组件模型、语义默认渲染映射面与 `RenderScene` 同具体 Renderer 解耦
 - **GPU First + Native Island**：默认采用 GPU 自绘（`wgpu` + `cosmic-text`），按需通过 Native View Island 混合原生控件
 - **Terminal Is First-class**：独立的 Terminal Cell Renderer 后端（`crossterm` + `CellBuffer`），支持外部异步唤醒同步
-- **清晰分层模块化**：21 包 Cargo Workspace（v0.6.0），提供可发布单包入口 `crates/ironside`，五大渲染后端统一收敛于 `crates/render/`，严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端与 `#![no_std]` `ironside-render-embedded`）
+- **清晰分层模块化**：20 包 Cargo Workspace（v0.6.0），五大渲染后端统一收敛于 `crates/render/`，严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端与 `#![no_std]` `ironside-render-embedded`）
 - **Plugin System**：正式的运行期插件协议、清单模型与统一的默认拒绝 `Capability` 治理
 
 ## 目标平台
@@ -45,7 +45,7 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生七端 Rust-fi
 
 ## 项目结构
 
-按功能域组织的 21 包 Cargo Workspace，五大渲染后端统一收敛于 `crates/render/`（ADR-0045），并提供可发布单包入口 `crates/ironside`，严格执行五层单向依赖（详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
+按功能域组织的 20 包 Cargo Workspace，五大渲染后端统一收敛于 `crates/render/`（ADR-0045），严格执行五层单向依赖（详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
 
 ```text
 crates/
@@ -65,7 +65,6 @@ crates/
 ├── widget-macros/    # 第 4 层 · ironside-widget-macros：声明式界面过程宏（仅编译期依赖）
 ├── plugins/          # 第 4 层 · ironside-plugins：插件协议、清单模型与统一 Capability 运行时
 ├── protocol/         # 第 4 层 · ironside-protocol：JSON Schema Draft 2020-12 校验、JSON-RPC 2.0 / MCP 2026-07-28 适配与无头 CLI
-├── ironside/         # 第 5 层 · ironside（可发布）：单包 60 秒开箱入口（`ironside::prelude::*`、`run_window`、`HeadlessSession`）
 ├── ui/               # 第 5 层 · ironside-ui：工作区旗舰展示门面（DesktopHost / AppController / Daypulse / Gallery / 示例）
 ├── devtools/         # 第 5 层 · ironside-devtools：Debug Mode Sink、Perfetto 导出、TreeDoctor、时间旅行回放与 Unix/Named-Pipe 本地 Inspector
 ├── testing/          # 第 5 层 · ironside-testing：无头 TestHarness、跨后端视觉黄金图、模糊测试与公开基准套件
@@ -75,38 +74,13 @@ crates/
 platform-shells/      # Android / iOS / HarmonyOS / ESP32 MCU（`bridge-esp-hal` & `standalone-esp-idf`）原生薄壳模板
 ```
 
-## 快速开始（60 秒开箱体验）
+## 快速开始
 
-通过可发布单包入口 `ironside`（`crates/ironside/examples/counter.rs`），仅需 **22 行 `rsx!`** 即可启动纯原生 GPU 窗口：
-
-```rust
-use ironside::prelude::*;
-
-struct Counter(Signal<usize>);
-impl Component for Counter {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let count = self.0;
-        rsx! {
-            <Col surface p={20} gap={12}>
-                <Row items-center gap={12}>
-                    <Text title_md>"Count: " {count.get()}</Text>
-                    <Spacer />
-                    <PrimaryButton on_click={count.updater(|n| *n += 1)}>"Increment"</PrimaryButton>
-                </Row>
-                <Text muted>"Pure-native Ironside UI — zero Web DOM / WebView."</Text>
-            </Col>
-        }
-    }
-}
-
-fn main() {
-    run_window("Ironside Counter", 420, 180, Counter(signal(0))).unwrap();
-}
-```
+在仓库根目录启动[桌面计数器](crates/ui/examples/hello-rsx.rs)。点击一次 **Increment**，确认 **Count: 0** 变成 **Count: 1**，然后关闭窗口。
 
 ```bash
-# 1. 运行 22 行纯原生 GPU 计数器（单包入口 crates/ironside）
-cargo run -p ironside --example counter --locked
+# 1. hello-rsx
+cargo run -p ironside-ui --example hello-rsx --locked
 
 # 2. 60 秒一键自动体验 Agent-First 护城河（Semantic Tree + MCP 2026-07-28 + Default-Deny 审批拦截 + NDJSON 回放）
 bash scripts/demo-agent-first.sh
@@ -185,7 +159,7 @@ cargo publish --workspace --dry-run --locked
 
 ## 发布
 
-发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **17 个可发布 crate**（`ironside-reactivity`、`ironside-debug`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-render-embedded`、`ironside-render-gpu`、`ironside-render-pdf`、`ironside-render-software`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`、`ironside-devtools`、`ironside-cli`、`ironside`），4 个工作区内部/门面 crate（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
+发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **16 个可发布 crate**（`ironside-reactivity`、`ironside-debug`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-render-embedded`、`ironside-render-gpu`、`ironside-render-pdf`、`ironside-render-software`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`、`ironside-devtools`、`ironside-cli`），4 个工作区内部/门面 crate（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
 
 ```bash
 # 1. 本地演练（自动改版本、同步 Cargo.lock、跑完全量门禁与打包干跑，结束后自动还原）
@@ -203,7 +177,7 @@ cargo release 0.6.0 --push
 - [docs/AGENT_FIRST_SHOWCASE.md](docs/AGENT_FIRST_SHOWCASE.md)：3 条命令体验 Agent-First 旗舰样板（`workspace-pilot` 与 `daypulse`）
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md)：公开可复现 `--release` 运行时、GPU、内存与包体基准报告
 - [FEATURE_MATRIX.md](FEATURE_MATRIX.md)：七端实证能力矩阵
-- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)：21 包五层架构、依赖分层与编码规范
+- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)：20 包五层架构、依赖分层与编码规范
 - [GLOSSARY.md](GLOSSARY.md)：核心领域术语表（权威定义）/ [docs/glossary.md](docs/glossary.md)（英文速查）
 - [docs/RELEASE.md](docs/RELEASE.md)：发版流程与一键 CLI 使用指南
 - [docs/adr/](docs/adr/)：架构决策记录（ADR-0001 ~ ADR-0046）

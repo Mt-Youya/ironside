@@ -35,6 +35,12 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Verify documented example and workspace metadata
+        run: python3 scripts/check-quickstart.py
+
+      - name: Test native release evidence and device metrics
+        run: python3 -B -m unittest discover -s scripts/native_validation
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 

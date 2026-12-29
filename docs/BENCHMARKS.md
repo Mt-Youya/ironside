@@ -32,7 +32,12 @@ cargo run -p ironside-xtask --locked -- budget
 cargo run -p ironside-xtask --locked -- budget --json
 
 # 3) Release 二进制包体实测（未剥离 & strip 后）
-cargo build --release -p ironside --example counter --locked
+cargo build --release -p ironside-ui --example hello-rsx --locked
+# macOS，使用临时副本测量，保留原始二进制
+sample=$(mktemp)
+strip -o "$sample" target/release/examples/hello-rsx
+wc -c target/release/examples/hello-rsx "$sample"
+rm "$sample"
 cargo build --release -p ironside-cli --bin is --locked
 ```
 
@@ -66,7 +71,7 @@ cargo build --release -p ironside-cli --bin is --locked
 
 | 产物 | 目标 | 未剥离体积 | `strip` 后体积 | 包含能力范围 |
 | :--- | :--- | ---: | ---: | :--- |
-| `ironside` 示例 `counter` | `aarch64-apple-darwin` | `11,351,440 bytes` (`10.83 MiB`) | `8,820,368 bytes` (`8.41 MiB`) | 完整 `wgpu`/Metal GPU 渲染 + `cosmic-text` 排版 + Taffy 布局 + `winit` 原生窗口 + `AgentKernel` |
+| `ironside-ui` 示例 `hello-rsx` | `aarch64-apple-darwin` | `14,068,608 bytes` (`13.42 MiB`) | `10,915,552 bytes` (`10.41 MiB`) | 完整 `wgpu`/Metal GPU 渲染 + `cosmic-text` 排版 + Taffy 布局 + `winit` 原生窗口 + `AgentKernel` |
 | `is` (`ironside-cli`) | `aarch64-apple-darwin` | `14,596,240 bytes` (`13.92 MiB`) | `10,957,696 bytes` (`10.45 MiB`) | `clig.dev` CLI + MCP `2026-07-28`（stdio + `axum`/`tokio` HTTP）+ 22 份 Draft 2020-12 Schema + Devtools |
 
 **编译期 Platform Slice 依赖裁剪（来自 `xtask budget` 实测）**：

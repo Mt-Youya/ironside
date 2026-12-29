@@ -1,5 +1,7 @@
 # Ironside Feature & Platform Capability Matrix (v0.6.0)
 
+Version-specific evidence: [candidate report and device validation](scripts/native_validation/README.md). Historical capability labels do not certify a release candidate.
+
 Status legend:
 
 - **Verified**: Implemented and backed by automated tests or cross-target CI gates in this repository.

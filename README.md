@@ -22,7 +22,7 @@ Ironside is a **Rust-first, zero-Web-runtime, pure-native seven-platform applica
 - **Renderer Independent**: The component/widget model, `Semantic Tree` default surface mapping, and `RenderScene` are decoupled from concrete rendering backends.
 - **GPU First with Native Islands**: Defaults to custom GPU rendering (`wgpu` + `cosmic-text`) with opt-in Native View Islands for platform controls.
 - **Terminal as a First-Class Citizen**: Dedicated `TerminalRenderer` backend (`crossterm` + `CellBuffer`) with external wakeup sync.
-- **Clean Layered Modularity**: 21-crate Cargo workspace (v0.6.0) with a publishable single-crate entry point (`crates/ironside`), all five render backends grouped under `crates/render/`, and strict 5-layer unidirectional dependencies (including pure-Rust CPU `ironside-render-software` automatic fallback).
+- **Clean Layered Modularity**: 20-crate Cargo workspace (v0.6.0) with all five render backends grouped under `crates/render/`, and strict 5-layer unidirectional dependencies (including pure-Rust CPU `ironside-render-software` automatic fallback).
 - **Plugin System**: Formal runtime plugin API, manifest model, and unified Default-Deny `Capability` governance.
 
 ## Target Platforms
@@ -45,7 +45,7 @@ See [FEATURE_MATRIX.md](FEATURE_MATRIX.md) for the full evidence-backed capabili
 
 ## Project Structure
 
-A 21-crate Cargo workspace organized by functional domain—with all five render backends grouped under `crates/render/` (ADR-0045) and a publishable single-crate `ironside` facade—enforcing strict 5-layer unidirectional dependencies (see [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)):
+A 20-crate Cargo workspace organized by functional domain—with all five render backends grouped under `crates/render/` (ADR-0045)—enforcing strict 5-layer unidirectional dependencies (see [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)):
 
 ```text
 crates/
@@ -65,7 +65,6 @@ crates/
 ├── widget-macros/    # Layer 4 · ironside-widget-macros: declarative UI procedural macros (`rsx!` / `ui!`, compile-time only)
 ├── plugins/          # Layer 4 · ironside-plugins: plugin API, manifest model, lazy activation_events, and unified Capability runtime
 ├── protocol/         # Layer 4 · ironside-protocol: JSON Schema Draft 2020-12, JSON-RPC 2.0 / MCP 2026-07-28 adapter, and headless CLI
-├── ironside/         # Layer 5 · ironside (publishable): single-crate 60-second entry point (`ironside::prelude::*`, `run_window`, `HeadlessSession`)
 ├── ui/               # Layer 5 · ironside-ui: workspace showcase facade (DesktopHost, AppController, Daypulse, Gallery, examples)
 ├── devtools/         # Layer 5 · ironside-devtools: Debug Mode sinks, Perfetto export, TreeDoctor, time-travel replay, local Unix/Named-Pipe Inspector
 ├── testing/          # Layer 5 · ironside-testing: headless TestHarness, cross-backend visual goldens, fuzzing & public benchmarks
@@ -75,38 +74,13 @@ crates/
 platform-shells/      # Native host shells for iOS, Android, HarmonyOS, and ESP32 MCU (`bridge-esp-hal` & `standalone-esp-idf`)
 ```
 
-## Quick Start (60-Second Onboarding)
+## Quick Start
 
-Get a pure-native GPU window running in **22 lines of `rsx!`** via the publishable single-crate `ironside` entry point (`crates/ironside/examples/counter.rs`):
-
-```rust
-use ironside::prelude::*;
-
-struct Counter(Signal<usize>);
-impl Component for Counter {
-    fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let count = self.0;
-        rsx! {
-            <Col surface p={20} gap={12}>
-                <Row items-center gap={12}>
-                    <Text title_md>"Count: " {count.get()}</Text>
-                    <Spacer />
-                    <PrimaryButton on_click={count.updater(|n| *n += 1)}>"Increment"</PrimaryButton>
-                </Row>
-                <Text muted>"Pure-native Ironside UI — zero Web DOM / WebView."</Text>
-            </Col>
-        }
-    }
-}
-
-fn main() {
-    run_window("Ironside Counter", 420, 180, Counter(signal(0))).unwrap();
-}
-```
+From the repository root, run the [desktop counter](crates/ui/examples/hello-rsx.rs). Click **Increment** once to change **Count: 0** to **Count: 1**, then close the window.
 
 ```bash
-# 1. Run the 22-line pure-native GPU counter (`crates/ironside`)
-cargo run -p ironside --example counter --locked
+# 1. hello-rsx
+cargo run -p ironside-ui --example hello-rsx --locked
 
 # 2. One-command 60-second Agent-First demo (Semantic Tree + MCP 2026-07-28 + Default-Deny Approval + NDJSON Replay)
 bash scripts/demo-agent-first.sh
@@ -185,7 +159,7 @@ cargo publish --workspace --dry-run --locked
 
 ## Release
 
-Releases are orchestrated via the built-in CLI (`cargo release`, powered by `crates/xtask`) together with GitHub Actions (`.github/workflows/release.yml`). Seventeen publishable crates are published automatically in topological order (`ironside-reactivity`, `ironside-debug`, `ironside-core`, `ironside-kernel`, `ironside-engine`, `ironside-platform`, `ironside-render-embedded`, `ironside-render-gpu`, `ironside-render-pdf`, `ironside-render-software`, `ironside-render-terminal`, `ironside-widget-macros`, `ironside-widget`, `ironside-protocol`, `ironside-devtools`, `ironside-cli`, `ironside`), while four workspace-only crates (`ironside-plugins`, `ironside-testing`, `ironside-ui`, `ironside-xtask`) opt out via `publish = false`.
+Releases are orchestrated via the built-in CLI (`cargo release`, powered by `crates/xtask`) together with GitHub Actions (`.github/workflows/release.yml`). 16 publishable crates are published automatically in topological order (`ironside-reactivity`, `ironside-debug`, `ironside-core`, `ironside-kernel`, `ironside-engine`, `ironside-platform`, `ironside-render-embedded`, `ironside-render-gpu`, `ironside-render-pdf`, `ironside-render-software`, `ironside-render-terminal`, `ironside-widget-macros`, `ironside-widget`, `ironside-protocol`, `ironside-devtools`, `ironside-cli`), while four workspace-only crates (`ironside-plugins`, `ironside-testing`, `ironside-ui`, `ironside-xtask`) opt out via `publish = false`.
 
 ```bash
 # 1. Local dry run (bumps versions, syncs Cargo.lock, runs all gates & publish dry-run, then restores)
@@ -203,7 +177,7 @@ See [docs/RELEASE.md](docs/RELEASE.md) for one-time token/environment setup, pub
 - [docs/AGENT_FIRST_SHOWCASE.md](docs/AGENT_FIRST_SHOWCASE.md): 3-command Agent-First flagship walkthrough (`workspace-pilot` & `daypulse`)
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md): Reproducible `--release` runtime, GPU, memory, and binary-size benchmarks
 - [FEATURE_MATRIX.md](FEATURE_MATRIX.md): Evidence-backed 7-target capability matrix
-- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md): 21-crate five-layer workspace architecture, dependency layers, and coding standards
+- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md): 20-crate five-layer workspace architecture, dependency layers, and coding standards
 - [GLOSSARY.md](GLOSSARY.md): Canonical domain glossary (Chinese) / [docs/glossary.md](docs/glossary.md) (English quick reference)
 - [docs/RELEASE.md](docs/RELEASE.md): Release workflow and `cargo release` CLI guide
 - [docs/adr/](docs/adr/): Architecture Decision Records (ADR-0001 – ADR-0046)
