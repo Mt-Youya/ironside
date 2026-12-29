@@ -26,7 +26,7 @@
 无论使用哪款 Coding Agent（Antigravity、Claude Code、Codex、Cursor 等），开启新会话后按以下顺序建立上下文：
 
 1. **`AGENTS.md`**（本文件）：先遵守语言红线与通用编码行为准则。
-2. **`CONTEXT.md`**：必读，快速获取项目纯原生六端定位、16-crate 五层架构、当前进度与质量门禁。
+2. **`CONTEXT.md`**：必读，快速获取项目纯原生七端定位、21-crate 五层架构、当前进度与质量门禁。
 3. **`.agents/rules/` 与 `.agents/skills/`**：改 Rust 代码读 `.agents/rules/ironside-architecture.md`；改官网文档站读 `.agents/rules/web-architecture.md`；涉及 CLI/MCP/架构任务按需读对应 Skill。
 4. **`docs/`（按需下钻，禁止全量盲读）**：核对术语看 `GLOSSARY.md`，核对平台能力看 `FEATURE_MATRIX.md`，涉及架构设计查 `docs/adr/`（尤其是 `0021`–`0031`），遇到工程坑查 `docs/avoiding-pitfalls-guide/`。
 5. **会话收尾沉淀**：凡产出重要架构决策（新 ADR）、核心功能落地、平台能力状态升级、红线或门禁变化等关键里程碑时，务必在收尾前评估并同步更新 `CONTEXT.md`，确保跨 Session / 跨 Agent 不丢上下文。
@@ -131,6 +131,10 @@ Single-context：根目录 `GLOSSARY.md` + `docs/adr/`。See `docs/agents/domain
 ### Xcode tooling
 
 Apple 平台（iOS / macOS）Xcode Skills 分档适配、Xcode CLI 与 `xcrun mcpbridge` 接入规范。See `docs/agents/xcode-tooling.md`.
+
+### HarmonyOS tooling
+
+HarmonyOS（DevEco / ArkUI / N-API）Skills 分档、`devecocli` / `hdc` / `hvigorw` / `is` CLI 与 `deveco-mcp` / `is mcp` 接入规范。See `docs/agents/harmonyos-tooling.md`.
 
 ### Android tooling
 
