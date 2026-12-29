@@ -18,6 +18,29 @@ def token(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.+-]{1,96}", value)
 
 
+def trace_fields_valid(trace):
+    allowed = {"configuration", "clock", "peak_bytes", "installed_bytes", "idle_frames",
+               "idle_ms", "resume_ms", "launches", "frames"}
+    if trace.keys() - allowed or not token(trace.get("clock")):
+        return False
+    for key, fields in [("frames", {"start_ms", "present_ms", "deadline_ms", "clock"}),
+                        ("launches", {"start_ms", "interactive_ms", "cache", "clock"})]:
+        events = trace.get(key, [])
+        if not isinstance(events, list):
+            return False
+        for event in events:
+            if not isinstance(event, dict) or event.keys() - fields:
+                return False
+            if event.get("clock") != trace["clock"]:
+                return False
+            if key == "launches" and event.get("cache") not in ("cold", "warm"):
+                return False
+            if any(type(event[k]) not in (int, float) for k in event.keys() - {"clock", "cache"}):
+                return False
+    return all(type(trace[k]) in (int, float) for k in trace.keys() -
+               {"configuration", "clock", "launches", "frames"})
+
+
 def proof(root, run):
     filename = run.get("evidence")
     if not token(filename) or not filename.endswith(".json"):
@@ -36,13 +59,22 @@ def proof(root, run):
     if timestamp.tzinfo is None or not isinstance(values, dict) or not values:
         return False
     if run["scenario"] == "performance":
-        return isinstance(values, dict) and values.get("configuration") == run["target"]
-    return all(token(k) and k.lower() not in {"token", "serial", "imei", "udid", "password"}
+        return values if values.get("configuration") == run["target"] and trace_fields_valid(values) else None
+    valid = all(token(k) and k.lower() not in {"token", "serial", "imei", "udid", "password"}
                and type(v) in (float, int, bool) and math.isfinite(v)
                for k, v in values.items())
+    return values if valid else None
 
 
-def scenario_result(root, runs, duplicates, budget):
+def verdict(states):
+    if "fail" in states:
+        return "fail"
+    return "pending" if not states or "pending" in states else "pass"
+
+
+def scenario_result(root, runs, budget):
+    refs = []
+    duplicates = Counter(r.get("id") for r in runs)
     active = {}
     for run in runs:
         key = run.get("id")
@@ -50,15 +82,21 @@ def scenario_result(root, runs, duplicates, budget):
             active[None] = "pending"
             continue
         method = run.get("method")
-        valid = method == "automated" or (method == "manual" and token(run.get("steps")))
+        valid = method == "automated" or (method == "manual" and token(run.get("steps"))
+                and (root / (run["steps"] + ".md")).is_file())
         result = run.get("result")
-        if not valid or result not in ("pass", "fail") or not proof(root, run):
+        evidence = proof(root, run)
+        if not valid or result not in ("pass", "fail") or not evidence:
             active[key] = "pending"
             continue
+        refs.append(key + "/" + run["evidence"])
         if run["scenario"] == "performance" and result == "pass":
-            trace = json.loads((root / run["evidence"]).read_bytes())
+            trace = evidence
             trace.update(budgets=budget or {}, required=list(budget or {}))
             result = analyze(trace)["status"]
+        if result == "pending":
+            active[key] = result
+            continue
         if "replaces" in run:
             prior = run["replaces"]
             if prior not in active or prior is None:
@@ -66,16 +104,13 @@ def scenario_result(root, runs, duplicates, budget):
                 continue
             del active[prior]
         active[key] = result
-    if "fail" in active.values():
-        return "fail"
-    if budget is None or not active or "pending" in active.values():
-        return "pending"
-    return "pass"
+    if budget is None:
+        active[None] = "pending"
+    return verdict(active.values()), refs
 
 
 def render(plan, pin, runs, root):
     targets = plan["targets"]
-    counts = Counter(r.get("id") for r in runs)
     print("## 候选验收", plan["version"], plan["commit"], pin)
     print("\n|配置|场景|结论|运行与证据|\n|---|---|---|---|")
     passed = set()
@@ -102,21 +137,23 @@ def render(plan, pin, runs, root):
             budget = target["budgets"].get(scenario, False)
             if scenario == "performance" and not budget:
                 budget = None
-            status = scenario_result(root, matches, counts, budget)
+            status, refs = scenario_result(root, matches, budget)
             if target["device"] != "physical" or target["mode"] != "release":
                 status = "pending" if status == "pass" else status
             outcomes.append(status)
-            refs = [r["id"] + "/" + r["evidence"] for r in matches
-                    if token(r.get("id")) and proof(root, r)]
             print(f'|{config}|{scenario}@{rev}|{LABEL[status]}|{", ".join(refs) or "缺有效证据"}|')
-        verdict = "fail" if "fail" in outcomes else "pending" if "pending" in outcomes else "pass"
-        if verdict == "pass":
+        if any("fallback." + item not in target["required"] for item in target["degraded"]):
+            outcomes.append("pending")
+        if all(key.startswith("fallback.") for key in target["required"]):
+            outcomes.append("pending")
+        summary = verdict(outcomes)
+        if summary == "pass":
             passed.add(platform)
         degraded = target["degraded"]
         if not all(token(item) for item in degraded):
             raise ValueError("降级项必须使用公开代号")
-        print(f'|{name} 汇总|{target["artifact"]}|{LABEL[verdict]}|降级 {", ".join(degraded) or "无"}|')
-        if verdict != "pass":
+        print(f'|{name} 汇总|{target["artifact"]}|{LABEL[summary]}|降级 {", ".join(degraded) or "无"}|')
+        if summary != "pass":
             complete = False
     print("\n七端完整" if complete and passed == PLATFORMS else "\n七端未完成")
 

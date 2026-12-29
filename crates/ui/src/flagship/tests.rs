@@ -391,30 +391,31 @@ fn daypulse_release_flow_matches_headless_actions() {
         ctrl.render_frame().unwrap();
     }
 
-    let mut harness = TestHarness::mount_kernel_app(
-        DaypulseKernelApp::with_sample_data(),
-        daypulse_default_kernel_config(),
-        Default::default(),
-    )
-    .unwrap();
-    let request = ActionRequest::new(
-        Actor::human("reader"),
-        "daypulse.log_session",
-        json!({"category":"reading","title":"阅读📚","duration_min":55}),
-    );
-    assert!(matches!(
-        harness.dispatch_kernel_action(request).unwrap(),
-        DispatchOutcome::Applied(_)
-    ));
-    let expected = result(
-        &harness
-            .kernel_handle()
-            .unwrap()
-            .snapshot()
-            .wait()
-            .semantic_tree,
-    );
+    let headless = |title: &str, count: usize| {
+        let mut harness = TestHarness::mount_kernel_app(
+            DaypulseKernelApp::with_sample_data(),
+            daypulse_default_kernel_config(),
+            Default::default(),
+        )
+        .unwrap();
+        for _ in 0..count {
+            let request = ActionRequest::new(
+                Actor::human("reader"),
+                "daypulse.log_session",
+                json!({"category":"reading","title":title,"duration_min":55}),
+            );
+            assert!(matches!(
+                harness.dispatch_kernel_action(request).unwrap(),
+                DispatchOutcome::Applied(_)
+            ));
+        }
+        let snapshot = harness.kernel_handle().unwrap().snapshot().wait();
+        result(&snapshot.semantic_tree)
+    };
+    let expected = headless("阅读📚", 1);
     assert_eq!(expected, (570, 10001, "阅读📚 · Reading · 55m".to_string()));
+    assert_ne!(headless("yue阅读📚", 1), expected);
+    assert_ne!(headless("阅读📚", 2), expected);
 
     let app = DaypulseApp::new();
     let handle = app.kernel_handle();
@@ -460,9 +461,23 @@ fn daypulse_release_flow_matches_headless_actions() {
     ctrl.resume_headless_surface(393, 852, 1.).unwrap();
     ctrl.render_frame().unwrap();
     assert_eq!(state.get().history_total_count, 10000);
+    assert_eq!(state.get().total_week_minutes(), 515);
+    assert_eq!(state.get().draft_title, "阅读📚");
+    assert_eq!(state.get().draft_duration_min, 55);
     tap(&mut ctrl, "daypulse/sheet/submit", 3000);
     assert_eq!(result(&handle.snapshot().wait().semantic_tree), expected);
     tap(&mut ctrl, "daypulse/nav/sheet", 4000);
-    assert!(ctrl.collect_native_controls().into_iter().any(|c| c.visible
-        && matches!(c.descriptor.kind,NativeControlKind::TextInput{value,..} if value.is_empty())));
+    let title = ctrl
+        .collect_native_controls()
+        .into_iter()
+        .find_map(|control| {
+            if control.visible
+                && let NativeControlKind::TextInput { value, .. } = control.descriptor.kind
+            {
+                Some(value)
+            } else {
+                None
+            }
+        });
+    assert_eq!(title.as_deref(), Some(""));
 }

@@ -36,11 +36,11 @@ python3 scripts/native_validation/release.py plan.json runs.json --pin "$APPROVE
 }]
 ```
 
-运行按追加次序排列。手工 steps 指向归档的复现步骤，自动执行使用 automated。result 取 pass、fail 或 skip。复测在同一范围用 replaces 指定先前运行 ID。所有运行 ID 全局唯一。附件与运行列表同目录，行为观察使用合成数据和数值或布尔字段，例如 `{"records_added":1,"minutes_added":55,"title_matches":true}`。人工判定与原始记录须一并留存。performance 附件使用[归一化轨迹](METRICS.md)，configuration 等于目标键。性能预算取冻结清单，缺预算不能通过。报告仅列证据代号，勿直接公开输入，附件和代号发布前须脱敏复核。
+运行按追加次序排列。手工 steps 指向同目录的 Markdown 复现步骤（例如 daypulse-04.md，字段省略扩展名），自动执行使用 automated。result 取 pass、fail 或 skip。复测在同一范围用 replaces 指定先前运行 ID。所有运行 ID 全局唯一。附件与运行列表同目录，行为观察使用合成数据和数值或布尔字段，例如 `{"records_added":1,"minutes_added":55,"title_matches":true}`。人工判定与原始记录须一并留存。performance 附件使用[归一化轨迹](METRICS.md)，configuration 等于目标键，仅提交计时、资源、时钟和配置字段，去掉对照元数据、run_id、required 和 budgets。性能预算取冻结清单，缺预算不能通过。报告仅列证据代号，勿直接公开输入，附件和代号发布前须脱敏复核。
 
 ## 候选清单审查
 
 - 对 Android、iOS、HarmonyOS、macOS、Windows、Linux 分别纳入安装、编辑、生命周期、系统读屏及 performance。桌面另测升级、键盘和缩放。Linux 的 session 分 X11 和 Wayland 两个配置。
 - daypulse-04 从重置初态滚动打开面板，取消一次中文预编辑，录入「阅读📚」与 55 分钟。切后台再恢复，提交一次。确认标题、记录数增一、总时长增加 55 分钟、重开草稿标题为空。重置后用读屏复跑并验证焦点、名称、角色、值和激活。
 - MCU 按 ESP32-S3、ESP32-C3 板屏组合分别填写 firmware、display、pixel、bus。记录实板图案、局刷边界、输入、断连恢复与资源预算核验。无光学测量不得报告亮屏耗时。
-- degraded 列出降级能力代号，另设场景验证降级。工具按已批准的 required 归并，无法发现清单外漏报的承诺。Flutter 和 Slint 实验独立归档。
+- degraded 列出降级能力代号，每项须另设 fallback.代号 场景验证降级。工具按已批准的 required 归并，无法发现清单外漏报的承诺。Flutter 和 Slint 实验独立归档。

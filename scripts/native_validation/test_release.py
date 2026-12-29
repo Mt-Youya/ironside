@@ -76,3 +76,25 @@ class ReleaseTest(unittest.TestCase):
         runs = [dict(self.run1, id=k, target=k) for k in targets]
         self.assertIn('七端完整', self.report(*runs))
         self.assertIn('七端未完成', self.report(*runs[:-1]))
+
+    def test_unrelated_run_cannot_hide_failure(self):
+        self.assertIn('失败', self.report(dict(self.run1, result='fail'),
+                                       dict(self.run1, artifact='d'*64)))
+
+    def test_degraded_only_is_not_support(self):
+        self.target['degraded'] = ['edit']
+        self.assertIn('待验', self.report(self.run1))
+
+    def test_performance_evidence(self):
+        from test_metrics import trace
+        sample = trace()
+        self.target.update(required={'performance':'1'}, budgets={'performance':sample.pop('budgets')})
+        sample.pop('required')
+        sample['configuration'] = 'phone'
+        def report():
+            self.proof.write_text(json.dumps(sample))
+            return self.report(dict(self.run1, scenario='performance',
+                                    sha256=hashlib.sha256(self.proof.read_bytes()).hexdigest()))
+        self.assertIn('通过', report())
+        sample['frames'][0]['token'] = 'private'
+        self.assertIn('待验', report())

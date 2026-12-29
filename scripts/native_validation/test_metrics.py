@@ -67,6 +67,9 @@ class MetricsTest(unittest.TestCase):
                                   for i, e in enumerate(item['frames'] * 500)]
                 item['order'] = [1, 2] * 10 if name == 'Ironside' else [2, 1] * 10
             self.assertTrue(compare(a, b)['comparable'])
+            b["optimization"] = "debug"
+            self.assertFalse(compare(a, b)["comparable"])
+            b["optimization"] = "release"
             last = b['frames'].pop()
             self.assertFalse(compare(a, b)['comparable'])
             b['frames'].append(last)

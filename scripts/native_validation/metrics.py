@@ -82,7 +82,7 @@ def compare(a, b):
         reasons.append('configuration')
     for t, report in zip((a, b), reports):
         report.update({k: t.get(k) for k in ('framework', 'version', 'optimization', 'conditions', 'order')})
-        if not t.get('version') or not t.get('optimization'):
+        if not t.get('version') or t.get('optimization') != 'release':
             reasons.append('build')
         if any(not m.startswith(('budget ', 'required budgets')) for m in report['missing']):
             reasons.append('incomplete trace')

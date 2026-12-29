@@ -4,7 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** resolved
+**Status:** ready-for-agent
+
+**Completion:** resolved
 
 关联七端原生版本验收规格，用户故事 1、2。遵循 ADR-0046、ADR-0047。
 

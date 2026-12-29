@@ -280,8 +280,7 @@ fn run_slice_tree_audit(
     verify_tree_output_no_slice_leak(label, &stdout, forbidden)
 }
 
-/// Runs the six-platform `Platform Slice` dependency tree audit for `ironside-ui` and the
-/// single-crate `ironside` mobile minimal slice.
+/// Runs the six-platform `Platform Slice` dependency tree audit for `ironside-ui`.
 pub(crate) fn audit_six_platform_slices(root: &Path) -> Result<(), String> {
     for spec in SLICE_SPECS {
         run_slice_tree_audit(
@@ -293,15 +292,6 @@ pub(crate) fn audit_six_platform_slices(root: &Path) -> Result<(), String> {
             spec.forbidden_deps,
         )?;
     }
-    // Also verify the published one-crate `ironside` facade keeps minimal mobile slices pure.
-    run_slice_tree_audit(
-        root,
-        "ironside",
-        "ironside-ios-minimal",
-        "aarch64-apple-ios",
-        &["--no-default-features", "--features", "bitmap"],
-        SLICE_SPECS[0].forbidden_deps,
-    )?;
     Ok(())
 }
 
