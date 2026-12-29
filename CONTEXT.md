@@ -1,6 +1,6 @@
 # Ironside 项目全局上下文（CONTEXT.md）
 
-> 本文档是 **跨 Agent / 跨 Session 的统一入场上下文**（当前版本：`v0.6.0`，Rust Edition 2024，`rust-version = 1.85`，21-crate 五层单向架构）。
+> 本文档是 **跨 Agent / 跨 Session 的统一入场上下文**（当前版本：`v0.6.0`，Rust Edition 2024，`rust-version = 1.85`，20-crate 五层单向架构）。
 > 任何新开启的 Agent Session 在读完 `AGENTS.md` 后，先读本文件，再按需下钻 `.agents/rules/` 与 `docs/`。
 >
 > **🔁 会话成果沉淀铁律（防失忆规范）**：每次会话只要产出实质性成果（新增/修订 ADR、核心功能或架构重构落地、平台能力状态变化、关键工程缺陷修复、CI/门禁升级或新踩坑结论），**收尾前必须做一次成果沉淀，并主动检查是否需要同步更新本文件（`CONTEXT.md`）**，防止下一次开启新 Session 时遗忘最新架构边界、已修复问题与真实进度。
@@ -20,13 +20,13 @@
 3. **语义优先（Semantic-First）**：
    - 应用状态、JSON Schema Draft 2020-12 类型化 `Action`、`Semantic Tree`（8 大标准语义族）、乐观并发 `Revision`、`EditLease`、Default-Deny `Capability` 与 `Approval` 全部沉淀在无 UI 的 `KernelApp` 中；人类交互与 AI Agent 调用统一收敛到 `Action`。
 4. **工程纪律红线（最高优先级，详见 `AGENTS.md` 与 `.agents/rules/ironside-architecture.md` 第 2 节）**：
-   - 21-crate 五层单向依赖，**第 4 层零横向依赖**（仅 `ironside-widget` -> `ironside-widget-macros` 依 ADR-0015 豁免）。
+   - 20-crate 五层单向依赖，**第 4 层零横向依赖**（仅 `ironside-widget` -> `ironside-widget-macros` 依 ADR-0015 豁免）。
    - `crates/**/src/**/*.rs` 任何手写生产源文件严格 **`<= 500` 行**；零 `A/A.rs`（`module_inception`）；禁重复父目录前缀/后缀；禁同前缀平铺（同职责多文件必须收敛进子目录）；子目录单测统一放 `<module>/tests.rs`，单文件伴生测试放 `<file>_tests.rs`，全仓零 `#[path = "..."]`。
    - 回答语言最高优先级：**全程使用简体中文**（代码注释可用英文）。
 
 ---
 
-## 2. 二十一包五层单向架构速查
+## 2. 二十包五层单向架构速查
 
 | 层级 | Crate | 核心职责与约束 |
 | :--- | :--- | :--- |
@@ -34,15 +34,17 @@
 | **Layer 2** | `ironside-core` | 纯数据结构与协议：逻辑方向 `start`/`end` 样式、几何、`hardware`（`DisplayTarget`/`PixelFormat`/`HardwareInputEvent`/`HardwareDeviceDescriptor`/`HardwareBridgeStatus`）、字形级 `ShapedParagraph` 协议、多模态 `Clipboard`、Unicode CLDR 6 档复数 `i18n` 与轻量/可选 `icu4x` 格式化、8 大 `os_capabilities` 与 `MobileIslandSpec` 纯协议、`AccessibilityPreferences` 与增量 `A11yTreeUpdateDto`、`ViewportClass`、`NativeControlDescriptor`、8 大语义族、`Actor`/`Action`/`Revision`/`EditLease`/`Capability`/`Approval`、`RenderScene`、`Renderer` trait |
 | **Layer 3** | `ironside-kernel`、`ironside-engine` | Sans-I/O 确定性 `AgentKernel`（含 8 大 OS 能力 `Capability`/`Approval`/`ActionLog` 治理融合与 NDJSON/SQLite `Action Log`）；UI `Runtime`（托管局部状态槽、统一 `RuntimeDirtyFlags`、单调纳秒自适应高刷动效引擎与 `prefers-reduced-motion` 降级、`GestureArena`、`ImeSnapshot`）、Taffy 增量与 RTL 镜像布局、视口剔除 `SceneBuilder`、帧间局部脏区差分 `dirty_diff`、Hit Test |
 | **Layer 4** | `ironside-platform`、`ironside-render-gpu`、`ironside-render-software`、`ironside-render-pdf`、`ironside-render-embedded`、`ironside-render-terminal`、`ironside-widget`、`ironside-widget-macros`、`ironside-plugins`、`ironside-protocol` | 彼此零横向依赖（仅 `widget` -> `widget-macros` 豁免）。`platform` 已拆分 `winit-host` 与 `wasm-debug-host`，具备零子进程 8 大桌面 OS 能力、`MobileNativeIslandCoordinator`、6 类 AppKit `.native()` 控件与 `AppUpdater`；`render-gpu` 落地 `CosmicTextLayoutEngine`、`R8`+`RGBA8` 双通道彩色 Emoji 图集与低 DPI 1/4px 子像素、独立渲染线程、`PipelineCache` 与 `ExternalTextureHandle`；`render-software` 为纯 Rust CPU 兜底后端；`render-pdf` 为可选纯 Rust 分页 `RenderScene` 可检索矢量 PDF 1.4 导出与原生打印桥接（仅依赖 `ironside-core`）；`render-embedded` 为纯 Rust `#![no_std]` 第七生产目标嵌入式渲染器与 `BinaryV1` COBS+CRC-32 硬件预览帧协议（零默认依赖，可选 `scene` 本地光栅化，ADR-0044）；`widget` 涵盖流畅 Builder + `ui!` + 基于 `rstml` 的 XML/JSX 风格 `rsx!`、`.native()` 6 控件、`AdaptiveScaffold`/`AdaptiveSheet`、`PinnedVirtualTable`、`StreamingMarkdownView`、`DockWorkspace`；`protocol` 实现 MCP `2026-07-28` 与 22 个核心 Draft 2020-12 Schema |
-| **Layer 5** | `ironside`、`ironside-ui`、`ironside-devtools`、`ironside-testing`、`ironside-cli` (`is`)、`ironside-xtask` | 可发布顶层单包入口 `crates/ironside`（60 秒开箱：`ironside::prelude::*`、`IronsideApp`、`run_window`、`AppBuilder`、`HeadlessSession`）；仓内展示门面 `ironside-ui`（`DesktopHost`、`WindowRegistry` 多窗口协同、`AppController`、58 符号分层 ABI、交互式 `ironside-gallery`、`Daypulse`、`workspace-pilot`、可选 `--features hot-reload` 两级热重载）；Inspector/Perfetto/时间旅行/`WcagAuditor`/Remote & Hardware `Live Preview`；生产隔离的无头 `TestHarness`/视觉黄金/属性模糊/6 项性能预算与公开可复现基准套件；统一 CLI（含 `is new --template six-platform` 切片模板 / `is dev --qr` / `is dev --target esp32` / `is hardware` / `is mcp` 14 个工具）；零外部依赖发版/打包/`bindgen`/`budget`/`audit` 工具链 |
+| **Layer 5** | `ironside-ui`、`ironside-devtools`、`ironside-testing`、`ironside-cli` (`is`)、`ironside-xtask` | 仓内展示门面 `ironside-ui`（`DesktopHost`、`WindowRegistry` 多窗口协同、`AppController`、58 符号分层 ABI、交互式 `ironside-gallery`、`Daypulse`、`workspace-pilot`、可选 `--features hot-reload` 两级热重载）；Inspector/Perfetto/时间旅行/`WcagAuditor`/Remote & Hardware `Live Preview`；生产隔离的无头 `TestHarness`/视觉黄金/属性模糊/6 项性能预算与公开可复现基准套件；统一 CLI（含 `is new --template six-platform` 切片模板 / `is dev --qr` / `is dev --target esp32` / `is hardware` / `is mcp` 14 个工具）；零外部依赖发版/打包/`bindgen`/`budget`/`audit` 工具链 |
 
-> 发布边界：`ironside-ui`、`ironside-plugins`、`ironside-testing`、`ironside-xtask` 为 `publish = false`；其余 17 个可发布核心包（含新可发布顶层单包 `ironside`）均已纳入三档 1.0 SemVer 稳定度契约（详见 `docs/STABILITY.md`），且禁止反向依赖 `ironside-ui`。
+> 发布边界：`ironside-ui`、`ironside-plugins`、`ironside-testing`、`ironside-xtask` 为 `publish = false`；其余 16 个包均已纳入三档 1.0 SemVer 稳定度契约（详见 `docs/STABILITY.md`），且禁止反向依赖 `ironside-ui`。
 >
 > 通信边界：进程内 crate 之间保持 Rust 原生类型、trait 与内存通道（如 `KernelHandle`）直接调用；JSON-RPC 2.0（已于 `ironside-protocol` 落地，用于本机 IPC / CLI / MCP / Debug Mode）与未来的 gRPC 专用于跨进程、跨语言或远程接入边界，后续需要 gRPC 时在 `crates/protocol` 中以独立可选 Cargo feature 扩展。
 
 ---
 
 ## 3. 当前跨端真实进度与最近会话沉淀（详见 `FEATURE_MATRIX.md`）
+
+> **2026-12-29 版本验收决策（已采纳，部分实施）**　[ADR-0046](docs/adr/0046-native-platform-release-evidence.md) 保留能力等级，按候选产物、配置和场景独立判定发布证据。[ADR-0047](docs/adr/0047-installed-app-and-board-validation.md) 以六端安装后的 Daypulse 和 MCU 实板分阶段验收，分开报告微基准与实际呈现。[实施规格](.scratch/native-release-validation/spec.md) 已登记。[验收工具](scripts/native_validation/README.md)已支持固定候选清单、按配置归并证据和归一化轨迹分析。尚未完成七端实测。下方单包入口与发包记录为历史描述，当前 Cargo 元数据中没有 `ironside` 包。
 
 - **已验证（`Verified`）**：
   - Headless / CLI / MCP `2026-07-28`（`is`、`ironside-protocol`）
@@ -104,8 +106,8 @@
       - **crates.io v0.6.0 发包就绪与 60 秒 Agent-First 演示**：补齐全部 17 个可发布 crate 的 `keywords`/`categories` 元数据并通过全工作区 17 包 `cargo package` 离线校验；中英文 `README` 同步至七端 / 58 符号；新增可执行脚本 `scripts/demo-agent-first.sh`（17/17 `[PASS]` 全绿，串联 headless 观测 + MCP `2026-07-28` + Default-Deny 审批拦截 + NDJSON 时间旅行回放）；
       - **iOS 真机宿主加固与物理 iPhone 17 Pro 复测**：补齐 `IronsideAccessibility.swift` `voiceOverStatusDidChangeNotification` 动态监听、`IronsideTextInputBridge.swift` 中文拼音 `selectedRange` UTF-16→UTF-8 光标映射 / 上屏清 preedit / 切后台清 preedit / `cut` & `selectAll`、以及 `IronsideViewController.swift` 前后台恢复管线，经 `iphoneos` SDK Release & `-D DEBUG` 双模式 `swiftc -typecheck -warnings-as-errors` 验过；重编 Release `IronsideCore.xcframework` 并签名部署启动至物理 **iPhone 17 Pro (`00008150-001870C80CA1401C`)**（`14 MB`、零 WebKit，`xctrace Animation Hitches` 4s 实测 **`0` Potential Hangs**，冷启动单帧 8.33 ms 后稳态 `0` Hitches）；新增 `#if DEBUG` 隔离的 `IronsideDeviceSelfTest.swift` 并在物理 iPhone 17 Pro 实跑 **6/6 全绿**（Metal 首帧 + 灵动岛 `62.0 pt` 安全区、120Hz 弹簧展开 Sheet 后 `.native()` UIKit 控件真实挂载 `json_len=1515`、中文拼音 IME 预编辑/上屏/切后台清理、VoiceOver 17 节点语义树导出、真实 Keychain + `NWPathMonitor`/电量 OS 能力往返、切后台 3s→前台恢复 `3 -> 2`）；
       - **GPU 渐变矢量 + 5 档混合 + Impeller 式 PSO 预热 & 全局 F12 Inspector / 鸿蒙真机实机点亮闭环**：`crates/render/gpu` 落地 David Eberly / Mapbox Earcut 孔洞桥接（`holes.rs`，带单/多孔洞复合 SVG 100% GPU MSAA 4x 直绘、`cpu_fallback_hits == 0`）、GPU 原生线性/径向多段渐变（`gradient.rs` + `fs_vector` 192B 动态偏移缓冲）、5 档完整混合模式（`Alpha`/`Multiply`/`Screen`/`Darken`/`Lighten`）与幂等落盘 `GpuRenderer::warm_up_pipelines()`，真实 Metal GPU `gpu_vector_tessellation` **7/7 全绿**；`crates/ui/src/inspector_overlay/` 接入桌面全局 **F12** 快捷键与 `[Bounds]` 全树线框透视 / `[Theme]` / `[Snapshot]` 工具条；`is dev --usb` 补齐 HarmonyOS `hdc rport` 反向端口转发与退出清理；**物理鸿蒙真机 HUAWEI nova 16 (`EMA-AL00U`, OpenHarmony `7.0.0.130`, API 26, `arm64-v8a`, `88Z9K26525025969`) 首次端到端真机点亮实证**：补齐 `main_pages.json`/`EntryAbility.ets`/`pages/Index.ets` 与 `hvigor` 配置、清零全部 44 条真实 ArkTS 编译器错误、根治 `libironside_napi.so` `DT_NEEDED` 宿主机绝对路径泄漏（改为标准 `[libironside_ui.so]` + `-Wl,-soname,libironside_ui.so`）、挂载 `daypulse` 旗舰应用，成功编签 `12 MB` `entry-default-signed.hap`（零 ArkWeb/DOM）并安装运行于物理 nova 16，`1152×2520` 实机截屏与触摸交互验证通过，`FEATURE_MATRIX.md` 鸿蒙正式从 `Scaffold` 晋升为 `Partial`。
-- **Android 真机闭环（2026-12-29，最终包 23:24:27 / 63,055,659 B / SHA256 `F9DAA157…`）**：HONOR 90 GT（MagicOS 10 / Android 16）真机验证 Todo Demo 与 Daypulse 全链路——`IronsideDemoActivity` 无 extra 冷启动默认 Daypulse Today（COLD 693ms、无系统标题栏、`45m` 单行、`AI CO-PILOT`/`Live Action Log` 卡片与 iOS 截图对齐、`Recap ↗` 箭头恢复），滚动 Today、进入 Recap 周报页（`WEEKLY INSIGHT`/`Time by hobby (Ranked)`）、My shelf、10k 历史（`Activity log · 10001 items`、分类筛选、搜索框软键盘输入/退格 `Archive · 1 matched`）、`+` 记录 sheet（软键盘输入标题、返回键收键盘保留 sheet、`Log session` 后周汇总 8h35m→9h20m / Today 3h logged / 新增 `cat` 记录）、HOME 恢复、横竖屏旋转、无障碍树 20 节点（关键控件 clickable）。修复：Android 默认特性缺 `todo-app` 黑屏、CMake `IMPORTED_NO_SONAME TRUE`、`NotoSansSymbols-*` 字体回退（`☾/☀`）、**Emoji 位图字体（`NotoColorEmoji.ttf`/`HnEmoji.ttf`）抢占 U+2197 导致 Swash 1×0 空蒙版使 `Recap ↗` 空白——在 `mobile_fonts/android.rs` 排除 Emoji 字体**；合并上游 b7daf2f（`insights.rs`、8 域 `IronsideOsCapabilities`、6 类原生控件、Debug PreviewHost）并解决 Gradle 8.9 Kotlin 源码目录隐式依赖与 Kotlin 编译错误。已知限制：Daypulse 当前为纯内存态（force-stop 冷启动回到种子数据，源码无持久化实现，iOS 同源）；无障碍仅暴露关键控件，hero 数字与会话行非独立节点；底部 dock Android 为 Rust 文字胶囊 vs iOS 原生玻璃 tab bar+QR；Honor 系统 FPS 浮层遮挡 header 属系统叠加。Android 仍保持 `Scaffold`（完整 TalkBack / `.native()` 控件 / QR 预览真机签收待补）。
-- **Android、HarmonyOS 与 ESP32 板端固件（Experimental / `Scaffold`，Android/HarmonyOS 已有真机实证，ESP32 待外部 SDK/真机晋升 `Verified`）**：
+- **Android 真机闭环（2026-12-29）**：HONOR 90 GT（MagicOS 10 / Android 16）实机验证 Todo Demo 与 Daypulse 全链路（冷启动、滚动、Recap/shelf/10k 搜索、软键盘输入与 Log session、返回键/旋转/HOME 恢复、无障碍树 20 节点关键控件），修复 Android 默认特性、CMake `IMPORTED_NO_SONAME`、Emoji 字体抢占 `↗` 与 Gradle 8.9/Kotlin 编译问题；Android 保持 `Scaffold`（完整 TalkBack、`.native()` 控件与 QR 预览签收待补）。
+- **Android（Scaffold，待真机）、HarmonyOS（Partial，已有真机渲染与触摸记录）、ESP32（Partial，待实板）**：
   - **2026-12-25 下一代架构闭环落地沉淀（ADR-0028 – ADR-0031）**：
     - **ADR-0029（渲染架构代差升级）**：落地 `Arc<RenderScene>` 1-slot 合并邮箱独立渲染线程与后台同步屏障、版本化磁盘 `PipelineCache`（冷/热/损坏自愈）、帧间 `dirty_diff`（≤ 8 合并脏矩形）、独立第 4 层纯 Rust `tiny-skia` **`ironside-render-software`**（脏区局部重绘逐字节一致 + `AppController` 无 GPU/`DeviceLost` 自动降级 + 跨后端 GPU/CPU 像素黄金基线）；
     - **ADR-0030（声明式跨语言 ABI 自动化）**：`IronsideBridge.h` 层 A 热路径补齐 header-only C11 `__counted_by` 注解；`abi_schema.rs` + `cargo run -p ironside-xtask -- bindgen [--check]` 自动生成 Swift / Kotlin-JNI / ArkTS-N-API 层 B 绑定，已清退 33 个重复手写 JNI/N-API 胶水函数并通过 47 原型 + 181 调用点 + `iphoneos` SDK `swiftc -typecheck` 零漂移校验；
@@ -142,7 +144,7 @@
 | `GLOSSARY.md` | 全仓唯一领域术语真源（含 **Native Atom**、**Agent Kernel**、**SemanticKey**、**EditLease** 等） | 设计 API、写 ADR/文档时核对 |
 | `FEATURE_MATRIX.md` | 全平台与子系统实证能力矩阵（`Verified`/`Partial`/`Scaffold`/`Unsupported`） | 评估或更新平台支持状态时必核对 |
 | `docs/STABILITY.md` | 全部 15 个可发布 crate 的 Tier 1–3 1.0 SemVer 稳定度契约与弃用政策 | 评估公共 API 兼容性与发版时核对 |
-| `docs/adr/` | 架构决策记录（`001`–`0045`） | 重点看 `0013`（Agent Kernel）、`0021`–`0023`（GPU/响应式/解耦）、`0024`–`0027`（纯原生六端、iOS 120Hz、零 WebView/Native Atom、OS 原生集成）、`0028`–`0034`（Android/OHOS 真机、独立渲染线程/软件回退、声明式 ABI、零拷贝媒体与自动更新、移动交互保真与手势仲裁、多行文本与虚拟化列表、旗舰吃狗粮与 `is dev` CLI）、`0035`–`0043`（六端 OS 能力与移动 `Native View Island`、字形级排版与高刷动画、无头测试与视觉/性能门禁、高可读 API 与亚秒热重载、自适应导航与企业重组件/多窗打印、全六端 RTL 镜像与动态字号/ICU4X/无障碍合规、统一 `.native()` 原生控件规范与 6+1 模块化 iOS `Platform Embedder`、基于 Remote `RenderScene` 的移动端扫码真机预览 `Live Preview`、六端编译期 `Platform Slice` 裁剪与纯原生运行期按需懒加载、嵌入式 MCU 第七原生生产目标与免烧录硬件实时预览、渲染后端 crate 按 `crates/render/*` 分组） |
+| `docs/adr/` | 架构决策记录（`001`–`0047`） | 重点看 `0013`（Agent Kernel）、`0021`–`0023`（GPU/响应式/解耦）、`0024`–`0027`（纯原生六端、iOS 120Hz、零 WebView/Native Atom、OS 原生集成）、`0028`–`0034`（Android/OHOS 真机、独立渲染线程/软件回退、声明式 ABI、零拷贝媒体与自动更新、移动交互保真与手势仲裁、多行文本与虚拟化列表、旗舰吃狗粮与 `is dev` CLI）、`0035`–`0043`（六端 OS 能力与移动 `Native View Island`、字形级排版与高刷动画、无头测试与视觉/性能门禁、高可读 API 与亚秒热重载、自适应导航与企业重组件/多窗打印、全六端 RTL 镜像与动态字号/ICU4X/无障碍合规、统一 `.native()` 原生控件规范与 6+1 模块化 iOS `Platform Embedder`、基于 Remote `RenderScene` 的移动端扫码真机预览 `Live Preview`、六端编译期 `Platform Slice` 裁剪与纯原生运行期按需懒加载、嵌入式 MCU 第七原生生产目标与免烧录硬件实时预览、渲染后端 crate 按 `crates/render/*` 分组） |
 | `docs/avoiding-pitfalls-guide/` | 历史踩坑与避坑指南（CI、依赖、Agent 工作流、内核契约） | 遇到构建/发布/契约坑时先查 |
 | `docs/agents/` & `.scratch/<feature>/` | 本地 Markdown Issue Tracker、Spec、Triage 标签与 Xcode 工具链适配清单（`docs/agents/xcode-tooling.md`） | 拆解多步骤需求或进行 iOS/macOS Xcode 调试与验收时查阅 |
 | `platform-shells/` | iOS / Android / HarmonyOS 原生薄壳、47 符号 C-FFI 头文件与检查/构建脚本 | 移动端/鸿蒙开发必读 |
