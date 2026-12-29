@@ -332,3 +332,137 @@ fn daypulse_carousel_spring_pumps_recursively_across_advance_time_ticks() {
         state_sig.get().shelf_carousel.position()
     );
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn daypulse_release_flow_matches_headless_actions() {
+    use crate::app_controller::{AppController, TouchPhase};
+    use ironside_core::native_control::NativeControlKind;
+    use ironside_core::semantic::{SemanticKey, SemanticTree};
+    use ironside_testing::TestHarness;
+    use std::time::Duration;
+
+    fn result(tree: &SemanticTree) -> (u32, usize, String) {
+        let node = |key| tree.get_by_key(&SemanticKey::new(key).unwrap()).unwrap();
+        (
+            node("daypulse/header/summary")
+                .value
+                .as_ref()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            node("daypulse/history")
+                .value
+                .as_ref()
+                .unwrap()
+                .split_once(':')
+                .unwrap()
+                .0
+                .parse()
+                .unwrap(),
+            node("daypulse/session/8").label.clone().unwrap(),
+        )
+    }
+    fn tap(ctrl: &mut AppController, key: &str, ms: u64) {
+        let app = ctrl.app().unwrap();
+        let tree = app.runtime().widget_tree().unwrap();
+        let mut stack = vec![tree.root_id()];
+        let rect = loop {
+            let id = stack.pop().unwrap_or_else(|| panic!("missing {key}"));
+            let widget = tree.get(id).unwrap();
+            if widget.semantics().is_some_and(|s| s.key.as_str() == key)
+                || widget.semantic_key().is_some_and(|s| s.as_str() == key)
+            {
+                break app.layout().geometry(id).unwrap().rect;
+            }
+            stack.extend_from_slice(widget.children());
+        };
+        for (phase, dt) in [(TouchPhase::Down, 0), (TouchPhase::Up, 10)] {
+            ctrl.on_touch_at(
+                phase,
+                rect.x + rect.width / 2.,
+                rect.y + rect.height / 2.,
+                Duration::from_millis(ms + dt),
+            );
+        }
+        for step in 1..=60 {
+            ctrl.advance_time(Duration::from_millis(ms + step * 16));
+        }
+        ctrl.render_frame().unwrap();
+    }
+
+    let mut harness = TestHarness::mount_kernel_app(
+        DaypulseKernelApp::with_sample_data(),
+        daypulse_default_kernel_config(),
+        Default::default(),
+    )
+    .unwrap();
+    let request = ActionRequest::new(
+        Actor::human("reader"),
+        "daypulse.log_session",
+        json!({"category":"reading","title":"阅读📚","duration_min":55}),
+    );
+    assert!(matches!(
+        harness.dispatch_kernel_action(request).unwrap(),
+        DispatchOutcome::Applied(_)
+    ));
+    let expected = result(
+        &harness
+            .kernel_handle()
+            .unwrap()
+            .snapshot()
+            .wait()
+            .semantic_tree,
+    );
+    assert_eq!(expected, (570, 10001, "阅读📚 · Reading · 55m".to_string()));
+
+    let app = DaypulseApp::new();
+    let handle = app.kernel_handle();
+    let state = app.state_signal();
+    let mut ctrl = AppController::new();
+    ctrl.start(app);
+    ctrl.attach_headless_surface(393, 852, 1.).unwrap();
+    ctrl.render_frame().unwrap();
+    for (phase, y, ms) in [
+        (TouchPhase::Down, 450., 20),
+        (TouchPhase::Move, 350., 60),
+        (TouchPhase::Up, 350., 100),
+    ] {
+        ctrl.on_touch_at(phase, 200., y, Duration::from_millis(ms));
+    }
+    ctrl.advance_time(Duration::from_millis(500));
+    ctrl.render_frame().unwrap();
+    tap(&mut ctrl, "daypulse/nav/sheet", 1000);
+    tap(&mut ctrl, "daypulse/sheet/title", 2000);
+    // Native text controls own composition. Only committed values cross the host boundary.
+    let mut editor = ironside_core::text::TextEditorModel::new();
+    editor.set_preedit("yue", Some((3, 3)));
+    assert_eq!(editor.display_text_with_preedit(), "yue");
+    editor.cancel_preedit();
+    assert_eq!(editor.display_text_with_preedit(), "");
+    editor.commit_preedit(Some("阅读📚"), 2_970);
+    assert_eq!(state.get().draft_title, "");
+    for (kind, event, value) in [
+        ("text_input", "text_changed", json!(editor.text())),
+        ("number_input", "number_changed", json!(55.0)),
+    ] {
+        let id = ctrl
+            .collect_native_controls()
+            .into_iter()
+            .find(|c| c.visible && c.descriptor.kind.discriminant_name() == kind)
+            .unwrap()
+            .id;
+        assert!(ctrl.dispatch_native_control_event_json(
+            &json!({"event":event,"widget_id":id,"value":value,"revision":1}).to_string()
+        ));
+    }
+    ctrl.on_background();
+    ctrl.resume_headless_surface(393, 852, 1.).unwrap();
+    ctrl.render_frame().unwrap();
+    assert_eq!(state.get().history_total_count, 10000);
+    tap(&mut ctrl, "daypulse/sheet/submit", 3000);
+    assert_eq!(result(&handle.snapshot().wait().semantic_tree), expected);
+    tap(&mut ctrl, "daypulse/nav/sheet", 4000);
+    assert!(ctrl.collect_native_controls().into_iter().any(|c| c.visible
+        && matches!(c.descriptor.kind,NativeControlKind::TextInput{value,..} if value.is_empty())));
+}
