@@ -414,7 +414,7 @@ impl Component for TextInput {
                 },
                 style: BorderStyle::Solid,
             }),
-            corner_radius: Some(4.0),
+            corner_radius: Some(10.0),
             overflow: Some(overflow),
             cursor: Some(CursorShape::Text),
             ..Style::default()

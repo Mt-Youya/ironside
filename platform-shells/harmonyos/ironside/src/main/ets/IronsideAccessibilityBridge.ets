@@ -77,4 +77,22 @@ export class IronsideAccessibilityBridge {
   liveNodeCount(): number {
     return this.nodes.size;
   }
+
+  summaryText(): string {
+    const labels: string[] = [];
+    this.nodes.forEach((node) => {
+      if (node.label && node.label.length > 0) {
+        labels.push(node.label);
+      }
+    });
+    return labels.length > 0 ? labels.join(', ') : 'Ironside Surface';
+  }
+
+  focusedDescription(focusId?: number | null): string {
+    if (focusId === undefined || focusId === null) {
+      return '';
+    }
+    const node = this.nodes.get(focusId);
+    return node?.label ?? node?.description ?? '';
+  }
 }

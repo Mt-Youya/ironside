@@ -67,7 +67,8 @@ impl DesktopApp {
 
 const MAX_FRAME_SAMPLES: usize = 30;
 
-/// Per-window runtime diagnostic overlay toggled via F12 or [`super::DesktopApp::toggle_debug_overlay`].
+/// Per-window runtime diagnostic overlay toggled via Shift+F12 or
+/// [`super::DesktopApp::toggle_debug_overlay`].
 #[derive(Debug, Default)]
 pub struct DebugOverlayState {
     enabled: bool,

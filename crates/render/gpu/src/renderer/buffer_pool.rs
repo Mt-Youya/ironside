@@ -93,6 +93,7 @@ pub(super) struct InstanceBufferPool {
     pub(super) glyphs: DynamicVertexBuffer,
     pub(super) images: DynamicVertexBuffer,
     pub(super) yuv_images: DynamicVertexBuffer,
+    pub(super) vectors: DynamicVertexBuffer,
     pub(super) layers: DynamicVertexBuffer,
 }
 
@@ -103,6 +104,7 @@ impl InstanceBufferPool {
             glyphs: DynamicVertexBuffer::new("ironside-glyph-pool"),
             images: DynamicVertexBuffer::new("ironside-image-pool"),
             yuv_images: DynamicVertexBuffer::new("ironside-yuv-image-pool"),
+            vectors: DynamicVertexBuffer::new("ironside-vector-pool"),
             layers: DynamicVertexBuffer::new("ironside-layer-pool"),
         }
     }
@@ -112,6 +114,7 @@ impl InstanceBufferPool {
         self.glyphs.begin_frame();
         self.images.begin_frame();
         self.yuv_images.begin_frame();
+        self.vectors.begin_frame();
         self.layers.begin_frame();
     }
 
@@ -120,6 +123,7 @@ impl InstanceBufferPool {
             + self.glyphs.alloc_count()
             + self.images.alloc_count()
             + self.yuv_images.alloc_count()
+            + self.vectors.alloc_count()
             + self.layers.alloc_count()
     }
 }

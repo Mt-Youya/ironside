@@ -8,13 +8,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use ironside_core::agent::{ActionRequest, Actor};
+use ironside_core::agent::{ActionRequest, Actor, ApprovalDecision, ApprovalId, ApprovalRecord};
 use ironside_engine::runtime::schedule_unowned_timer;
 use ironside_kernel::{KernelHandle, KernelSubscription};
 use ironside_reactivity::{Signal, Subscription};
 use serde_json::Value;
 
+use super::audit::{ActionLogSummary, summarize_action_log};
 use super::model::DaypulseState;
+
+const AUDIT_FEED_LIMIT: usize = 8;
 
 static NEXT_APP_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -57,6 +60,8 @@ pub(super) struct DaypulseContext {
     pub(super) anim_tick: Signal<u64>,
     pub(super) latest_revision: Arc<AtomicU64>,
     pub(super) mirror_state: Signal<DaypulseState>,
+    pub(super) audit_summary: Signal<ActionLogSummary>,
+    pub(super) pending_approvals: Signal<Vec<ApprovalRecord>>,
     syncing_mirror: Rc<Cell<bool>>,
     anim_pump_pending: Rc<Cell<bool>>,
 }
@@ -66,7 +71,16 @@ impl DaypulseContext {
         kernel: KernelHandle,
         shared_state: Arc<RwLock<DaypulseState>>,
     ) -> (Self, KernelSubscription, Subscription, SyncHookGuard) {
-        let initial_rev = kernel.snapshot().wait().revision.value();
+        let initial_kernel_snap = kernel.snapshot().wait();
+        let initial_rev = initial_kernel_snap.revision.value();
+        let initial_pending = initial_kernel_snap.pending_approvals;
+        let initial_entries = kernel.action_log().wait().unwrap_or_default();
+        let initial_audit = summarize_action_log(
+            &initial_entries,
+            initial_rev,
+            initial_pending.len(),
+            AUDIT_FEED_LIMIT,
+        );
         let initial_snap = shared_state
             .read()
             .expect("daypulse state rwlock poisoned")
@@ -76,6 +90,8 @@ impl DaypulseContext {
         let anim_tick = Signal::new(0_u64);
         let latest_revision = Arc::new(AtomicU64::new(initial_rev));
         let mirror_state = Signal::new(initial_snap);
+        let audit_summary = Signal::new(initial_audit);
+        let pending_approvals = Signal::new(initial_pending);
         let syncing_mirror = Rc::new(Cell::new(false));
         let anim_pump_pending = Rc::new(Cell::new(false));
 
@@ -86,6 +102,8 @@ impl DaypulseContext {
             anim_tick,
             latest_revision: Arc::clone(&latest_revision),
             mirror_state,
+            audit_summary,
+            pending_approvals,
             syncing_mirror: Rc::clone(&syncing_mirror),
             anim_pump_pending,
         };
@@ -130,9 +148,55 @@ impl DaypulseContext {
     fn apply_synced_revision(&self, rev: u64) {
         let snap = self.snapshot();
         self.sync_mirror(snap);
+        self.refresh_audit_signals(rev);
         if !self.revision.is_disposed() && self.revision.get_untracked() != rev {
             self.revision.set(rev);
         }
+    }
+
+    fn refresh_audit_signals(&self, rev: u64) {
+        let kernel_snap = self.kernel.snapshot().wait();
+        let effective_rev = rev.max(kernel_snap.revision.value());
+        let pending = kernel_snap.pending_approvals;
+        let entries = self.kernel.action_log().wait().unwrap_or_default();
+        let summary =
+            summarize_action_log(&entries, effective_rev, pending.len(), AUDIT_FEED_LIMIT);
+        if !self.pending_approvals.is_disposed()
+            && self.pending_approvals.get_untracked() != pending
+        {
+            self.pending_approvals.set(pending);
+        }
+        if !self.audit_summary.is_disposed() && self.audit_summary.get_untracked() != summary {
+            self.audit_summary.set(summary);
+        }
+    }
+
+    pub(super) fn action_log_summary(&self, max_recent: usize) -> ActionLogSummary {
+        let kernel_snap = self.kernel.snapshot().wait();
+        let entries = self.kernel.action_log().wait().unwrap_or_default();
+        summarize_action_log(
+            &entries,
+            kernel_snap.revision.value(),
+            kernel_snap.pending_approvals.len(),
+            max_recent,
+        )
+    }
+
+    pub(super) fn decide_approval(&self, id: ApprovalId, approve: bool) {
+        let decision = if approve {
+            ApprovalDecision::Approve {
+                reason: Some("Approved by human in Daypulse UI".to_string()),
+            }
+        } else {
+            ApprovalDecision::Reject {
+                reason: "Rejected by human in Daypulse UI".to_string(),
+            }
+        };
+        let _ = self
+            .kernel
+            .decide_approval(id, Actor::human("daypulse-ui"), decision)
+            .wait();
+        self.sync_from_kernel();
     }
 
     fn sync_mirror(&self, snap: DaypulseState) {

@@ -2,16 +2,36 @@ use ironside_core::scene::{DrawCall, RenderScene};
 
 use super::GpuRenderer;
 use super::batch::{
-    ClipEntry, apply_point_transform, decompose_rect_transform, encode_solid_rect, flip_uv,
-    is_valid_positive_rect, push_glyph_batches, push_image_quad, push_rect_batch, push_rect_range,
-    push_yuv_quad, resolve_radii,
+    ClipEntry, decompose_rect_transform, encode_solid_rect, flip_uv, is_valid_positive_rect,
+    push_image_quad, push_rect_range, push_yuv_quad, resolve_radii,
 };
 use super::clip::ClipUniform;
-use super::color::color_to_f32_with_opacity;
 use super::pass::{LayerFrame, PendingDraws, TargetRef, TargetState, flush_pending};
-use super::pipeline::{RECT_MODE_SOLID, RectInstance, ScissorRect};
+use super::pipeline::{BlendMode, ScissorRect, VectorGradient};
 
 impl GpuRenderer {
+    fn push_blended_rect_range(
+        &mut self,
+        pending: &mut PendingDraws,
+        clip: ClipEntry,
+        blend: BlendMode,
+        start: u32,
+        added: usize,
+    ) {
+        if added > 0 {
+            self.blended_pipelines.ensure_rect(
+                blend,
+                &self.device,
+                &self.shader,
+                self.clip_pool.bind_group_layout(),
+                self.target_format,
+                self.sample_count,
+                self.pipeline_cache_session.wgpu_cache(),
+            );
+            push_rect_range(pending, clip.scissor, clip.clip_slot, blend, start, added);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn encode_scene(
         &mut self,
@@ -22,6 +42,32 @@ impl GpuRenderer {
         target_w: u32,
         target_h: u32,
         scale: f32,
+    ) {
+        self.encode_scene_with_overrides(
+            encoder,
+            main_view,
+            main_texture,
+            scene,
+            target_w,
+            target_h,
+            scale,
+            &[],
+            &[],
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn encode_scene_with_overrides(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        main_view: &wgpu::TextureView,
+        main_texture: Option<&wgpu::Texture>,
+        scene: &RenderScene,
+        target_w: u32,
+        target_h: u32,
+        scale: f32,
+        call_blends: &[(usize, BlendMode)],
+        path_gradients: &[(usize, VectorGradient)],
     ) {
         #[cfg(feature = "debug")]
         let _debug_span = ironside_debug::debug_span!(
@@ -37,6 +83,7 @@ impl GpuRenderer {
         self.frame_external_guards.clear();
         self.text_state.begin_frame();
         self.clip_pool.begin_frame();
+        self.vector_grad_pool.begin_frame();
         self.buffer_pool.begin_frame();
         self.layer_state.begin_frame();
         self.layer_state
@@ -63,6 +110,7 @@ impl GpuRenderer {
             let active_clip = clip_stack.last().copied().flatten();
             let opacity = scene.opacity_for(call_idx);
             let transform = scene.draw_transform_for(call_idx);
+            let blend = BlendMode::for_call(call_blends, call_idx);
 
             match call {
                 DrawCall::PushClip(clip) => {
@@ -98,6 +146,7 @@ impl GpuRenderer {
                     backdrop_blur,
                     corner_radius,
                 } => {
+                    self.text_state.flush_atlas_uploads(&self.queue);
                     self.push_layer_call(
                         encoder,
                         main_view,
@@ -123,6 +172,7 @@ impl GpuRenderer {
                 }
                 DrawCall::PopLayer => {
                     if let Some(frame) = layer_stack.pop() {
+                        self.text_state.flush_atlas_uploads(&self.queue);
                         self.finish_layer_frame(
                             encoder,
                             main_view,
@@ -153,7 +203,7 @@ impl GpuRenderer {
                         scale,
                         viewport,
                     );
-                    push_rect_range(&mut pending, clip.scissor, clip.clip_slot, start, added);
+                    self.push_blended_rect_range(&mut pending, clip, blend, start, added);
                 }
                 DrawCall::InsetShadow {
                     rect,
@@ -174,7 +224,7 @@ impl GpuRenderer {
                         scale,
                         viewport,
                     );
-                    push_rect_range(&mut pending, clip.scissor, clip.clip_slot, start, added);
+                    self.push_blended_rect_range(&mut pending, clip, blend, start, added);
                 }
                 DrawCall::GradientRect {
                     rect,
@@ -195,7 +245,7 @@ impl GpuRenderer {
                         scale,
                         viewport,
                     );
-                    push_rect_range(&mut pending, clip.scissor, clip.clip_slot, start, added);
+                    self.push_blended_rect_range(&mut pending, clip, blend, start, added);
                 }
                 DrawCall::RadialGradientRect {
                     rect,
@@ -216,7 +266,7 @@ impl GpuRenderer {
                         scale,
                         viewport,
                     );
-                    push_rect_range(&mut pending, clip.scissor, clip.clip_slot, start, added);
+                    self.push_blended_rect_range(&mut pending, clip, blend, start, added);
                 }
                 DrawCall::Rectangle {
                     rect,
@@ -226,6 +276,15 @@ impl GpuRenderer {
                 } => {
                     let Some(clip) = active_clip else { continue };
                     let tr = decompose_rect_transform(*rect, transform);
+                    self.blended_pipelines.ensure_rect(
+                        blend,
+                        &self.device,
+                        &self.shader,
+                        self.clip_pool.bind_group_layout(),
+                        self.target_format,
+                        self.sample_count,
+                        self.pipeline_cache_session.wgpu_cache(),
+                    );
                     encode_solid_rect(
                         &mut pending,
                         scene,
@@ -236,6 +295,7 @@ impl GpuRenderer {
                         *border,
                         opacity,
                         clip,
+                        blend,
                         is_srgb,
                         scale,
                         viewport,
@@ -248,56 +308,44 @@ impl GpuRenderer {
                     font_size,
                 } => {
                     let Some(clip) = active_clip else { continue };
-                    let pos = apply_point_transform(*position, transform);
-                    if !pos.x.is_finite() || !pos.y.is_finite() {
-                        continue;
-                    }
-                    let text_style = scene.text_style_for(call_idx);
-                    // Preserve Taffy's computed box_width when present so partially clipped cards
-                    // (e.g. Coverflow edges) are clipped by hardware scissor instead of re-wrapped
-                    // to single characters.
-                    let wrap_max = text_style
-                        .and_then(|s| s.box_width)
-                        .filter(|w| w.is_finite() && *w > 0.0)
-                        .or_else(|| {
-                            let clip_right_logical =
-                                (clip.scissor.x + clip.scissor.width) as f32 / scale;
-                            (clip_stack.len() > 1).then(|| (clip_right_logical - pos.x).max(1.0))
-                        });
-                    let prepared = self.text_state.prepare_text_styled(
-                        &self.device,
-                        &self.queue,
-                        pos,
+                    self.encode_text_call(
+                        &mut pending,
+                        scene,
+                        call_idx,
+                        *position,
                         text,
                         *color,
                         *font_size,
-                        scene.text_modifiers_for(call_idx),
-                        text_style,
                         opacity,
+                        transform,
+                        clip,
+                        clip_stack.len(),
                         scale,
                         viewport,
-                        wrap_max,
                     );
-                    push_glyph_batches(
-                        &mut pending.batches,
-                        &mut pending.glyphs,
-                        clip.scissor,
-                        clip.clip_slot,
-                        prepared.glyphs,
+                }
+                DrawCall::RichText {
+                    position,
+                    spans,
+                    default_color,
+                    font_size,
+                } => {
+                    let Some(clip) = active_clip else { continue };
+                    self.encode_rich_text_call(
+                        &mut pending,
+                        scene,
+                        call_idx,
+                        *position,
+                        spans,
+                        *default_color,
+                        *font_size,
+                        opacity,
+                        transform,
+                        clip,
+                        clip_stack.len(),
+                        scale,
+                        viewport,
                     );
-                    let deco_color = color_to_f32_with_opacity(*color, opacity, is_srgb);
-                    for bar in prepared.decorations {
-                        let start = pending.rects.len() as u32;
-                        pending.rects.push(RectInstance {
-                            rect: [bar.x, bar.y, bar.width, bar.height],
-                            fill_color: deco_color,
-                            border_color: [0.0; 4],
-                            radii: [0.0; 4],
-                            params: [0.0, RECT_MODE_SOLID, viewport[0], viewport[1]],
-                            extra: [0.0; 4],
-                        });
-                        push_rect_batch(&mut pending.batches, clip.scissor, clip.clip_slot, start);
-                    }
                 }
                 DrawCall::Image { rect, image_id, .. } => {
                     let Some(clip) = active_clip else { continue };
@@ -358,40 +406,25 @@ impl GpuRenderer {
                     #[cfg(feature = "vector")]
                     {
                         let fill_color = scene.path_fill_for(call_idx);
-                        if let Some((logical_rect, image_id)) =
-                            self.vector_rasterizer.get_or_rasterize_path(
-                                &self.device,
-                                &self.queue,
-                                &mut self.image_state,
-                                path,
-                                fill_color,
-                                *color,
-                                *stroke_width,
-                                scale,
-                            )
-                        {
-                            let tr = decompose_rect_transform(logical_rect, transform);
-                            if !is_valid_positive_rect(tr.rect) || opacity <= 0.0 {
-                                continue;
-                            }
-                            push_image_quad(
-                                &mut pending.batches,
-                                &mut pending.images,
-                                clip.scissor,
-                                clip.clip_slot,
-                                tr.rect,
-                                image_id,
-                                flip_uv([0.0, 0.0, 1.0, 1.0], tr.flip_x, tr.flip_y),
-                                opacity,
-                                true,
-                                is_srgb,
-                                scale,
-                                viewport,
-                            );
-                        }
+                        let fill_gradient = VectorGradient::for_call(path_gradients, call_idx);
+                        self.encode_path_call(
+                            &mut pending,
+                            path,
+                            fill_color,
+                            fill_gradient,
+                            *color,
+                            *stroke_width,
+                            transform,
+                            opacity,
+                            clip,
+                            blend,
+                            is_srgb,
+                            scale,
+                            viewport,
+                        );
                     }
                     #[cfg(not(feature = "vector"))]
-                    let _ = (clip, path, color, stroke_width);
+                    let _ = (clip, blend, path, color, stroke_width, path_gradients);
                 }
                 DrawCall::VectorGraphic {
                     rect,
@@ -412,6 +445,7 @@ impl GpuRenderer {
                             *current_color,
                             opacity,
                             clip,
+                            blend,
                             is_srgb,
                             scale,
                             target_w,
@@ -420,11 +454,12 @@ impl GpuRenderer {
                         );
                     }
                     #[cfg(not(feature = "vector"))]
-                    let _ = (clip, rect, data, current_color);
+                    let _ = (clip, blend, rect, data, current_color);
                 }
             }
         }
 
+        self.text_state.flush_atlas_uploads(&self.queue);
         while let Some(frame) = layer_stack.pop() {
             self.finish_layer_frame(
                 encoder,
@@ -441,9 +476,10 @@ impl GpuRenderer {
         flush_pending(
             &self.device,
             &self.queue,
-            &self.rect_pipeline,
+            &self.blended_pipelines,
             &mut self.buffer_pool,
             &mut self.clip_pool,
+            &mut self.vector_grad_pool,
             &self.text_state,
             &self.image_state,
             &self.yuv_state,

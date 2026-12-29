@@ -8,12 +8,27 @@ use super::super::{
     NativeCustomViewState, NativeIslandCapability, NativeIslandEvent, NativeViewHost,
     NativeViewKind,
 };
-use super::{FakeMacOsBackend, FakeMacOsOp, MacOsHostCore, logical_to_cocoa_rect};
+use super::{
+    FakeMacOsBackend, FakeMacOsOp, MacOsHostCore, logical_to_cocoa_rect, logical_to_view_rect,
+};
 
 #[test]
 fn logical_to_cocoa_rect_flips_y_axis_cleanly() {
     let (x, y, w, h) = logical_to_cocoa_rect(Rect::new(20.0, 50.0, 200.0, 36.0), 400.0);
     assert_eq!((x, y, w, h), (20.0, 314.0, 200.0, 36.0));
+}
+
+#[test]
+fn logical_to_view_rect_preserves_top_left_for_flipped_parents_like_winit_view() {
+    let rect = Rect::new(20.0, 50.0, 200.0, 36.0);
+    assert_eq!(
+        logical_to_view_rect(rect, 400.0, true),
+        (20.0, 50.0, 200.0, 36.0)
+    );
+    assert_eq!(
+        logical_to_view_rect(rect, 400.0, false),
+        (20.0, 314.0, 200.0, 36.0)
+    );
 }
 
 #[test]
@@ -209,6 +224,11 @@ fn real_macos_delegate_registers_appkit_control_text_editing_selectors() {
     assert!(cls.responds_to(sel!(controlTextDidBeginEditing:)));
     assert!(cls.responds_to(sel!(controlTextDidChange:)));
     assert!(cls.responds_to(sel!(controlTextDidEndEditing:)));
+
+    let observer_cls = super::delegate::MacOsControlObserver::class();
+    assert!(observer_cls.responds_to(sel!(controlTextDidChange:)));
+    assert!(observer_cls.responds_to(sel!(textDidChange:)));
+    assert!(observer_cls.responds_to(sel!(onControlAction:)));
 }
 
 #[cfg(target_os = "macos")]

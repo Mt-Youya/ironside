@@ -77,6 +77,9 @@ pub use window_registry::{
 #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
 pub use winit_host::{MultiWindowContext, WinitHost};
 
+use crate::inspector_overlay::{
+    InspectorOverlay, InspectorSnapshot, take_inspector_overlay_request,
+};
 use a11y::DesktopA11yBridge;
 pub use debug_overlay::DebugOverlayState;
 
@@ -104,6 +107,7 @@ pub struct DesktopApp {
     bitmap_registry: BitmapTextureRegistry,
     bitmap_sync: BitmapSyncState,
     debug_overlay: DebugOverlayState,
+    inspector_overlay: InspectorOverlay,
     #[cfg(not(any(
         target_arch = "wasm32",
         target_os = "ios",
@@ -168,6 +172,7 @@ impl DesktopApp {
             bitmap_registry: BitmapTextureRegistry::new(),
             bitmap_sync: BitmapSyncState::new(),
             debug_overlay: DebugOverlayState::new(),
+            inspector_overlay: InspectorOverlay::new(),
             #[cfg(not(any(
                 target_arch = "wasm32",
                 target_os = "ios",
@@ -192,6 +197,9 @@ impl DesktopApp {
                 self.layout
                     .compute(self.effective_layout_size(), &self.measurer);
                 self.layout_compute_count = self.layout_compute_count.saturating_add(1);
+                if self.runtime.clamp_scroll_offsets(&self.layout) {
+                    let _ = self.runtime.take_dirty_flags();
+                }
             }
             self.mark_needs_redraw();
         }
@@ -258,6 +266,9 @@ impl DesktopApp {
                 self.layout
                     .compute(self.effective_layout_size(), &self.measurer);
                 self.layout_compute_count = self.layout_compute_count.saturating_add(1);
+                if self.runtime.clamp_scroll_offsets(&self.layout) {
+                    let _ = self.runtime.take_dirty_flags();
+                }
             }
         }
         self.mark_needs_redraw();
@@ -283,7 +294,49 @@ impl DesktopApp {
         self.fill_safe_area_backdrop(&mut scene);
         self.debug_overlay
             .append_to_scene(&self.runtime, &self.layout, &mut scene);
+        self.inspector_overlay.append_to_scene(
+            &self.runtime,
+            &self.layout,
+            self.logical_size,
+            &mut scene,
+        );
         Some(scene)
+    }
+
+    pub fn toggle_inspector_overlay(&mut self) -> bool {
+        let enabled = self.inspector_overlay.toggle();
+        self.mark_needs_redraw();
+        enabled
+    }
+
+    pub fn set_inspector_overlay_enabled(&mut self, enabled: bool) {
+        if self.inspector_overlay.is_enabled() != enabled {
+            self.inspector_overlay.set_enabled(enabled);
+            self.mark_needs_redraw();
+        }
+    }
+
+    pub fn inspector_overlay_enabled(&self) -> bool {
+        self.inspector_overlay.is_enabled()
+    }
+
+    pub fn inspector_overlay(&self) -> &InspectorOverlay {
+        &self.inspector_overlay
+    }
+
+    pub fn inspector_overlay_mut(&mut self) -> &mut InspectorOverlay {
+        &mut self.inspector_overlay
+    }
+
+    pub fn inspector_snapshot(&self) -> InspectorSnapshot {
+        let base_calls = SceneBuilder::build_for_runtime_with_measurer(
+            &self.runtime,
+            &self.layout,
+            &self.measurer,
+        )
+        .map_or(0, |s| s.draw_calls.len());
+        self.inspector_overlay
+            .snapshot(&self.runtime, &self.layout, base_calls)
     }
 
     /// Builds a `RenderScene` and clears the redraw flag, or `None` when clean.
@@ -386,10 +439,19 @@ impl DesktopApp {
             self.layout
                 .compute(self.effective_layout_size(), &self.measurer);
             self.layout_compute_count = self.layout_compute_count.saturating_add(1);
+            if self.runtime.clamp_scroll_offsets(&self.layout) {
+                let _ = self.runtime.take_dirty_flags();
+            }
         } else if motion_dirty.is_compositor_only() {
             self.compositor_only_redraw_count = self.compositor_only_redraw_count.saturating_add(1);
         }
-        let redraw = needs_layout || !dirty.is_empty() || motion_dirty.any();
+        let mut redraw = needs_layout || !dirty.is_empty() || motion_dirty.any();
+        if let Some(requested) = take_inspector_overlay_request()
+            && self.inspector_overlay.is_enabled() != requested
+        {
+            self.inspector_overlay.set_enabled(requested);
+            redraw = true;
+        }
         if redraw {
             self.mark_needs_redraw();
         }

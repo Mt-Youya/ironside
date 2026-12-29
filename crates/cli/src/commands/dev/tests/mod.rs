@@ -1,5 +1,6 @@
 mod live_loop;
 mod session_replay;
+mod usb_forward;
 
 use std::path::Path;
 use std::time::Duration;

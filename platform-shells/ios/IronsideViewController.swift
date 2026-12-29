@@ -20,10 +20,14 @@ public final class IronsideViewController: UIViewController {
     private var platformViewHost: IronsidePlatformViewHost?
     private var accessibilityBridge: IronsideAccessibilityBridge?
     private var systemCapabilities: IronsideSystemCapabilities?
+    public private(set) var osCapabilitiesBridge: IronsideOsCapabilitiesHost?
+    private var pendingIncomingUrls: [URL] = []
     private var glassTabBar: IronsideGlassTabBar?
     private var tabBarRevision: UInt64 = 0
+    private var needsRender: Bool = false
     #if DEBUG
     private var previewHost: IronsidePreviewHost?
+    private var deviceSelfTest: IronsideDeviceSelfTest?
     #endif
 
     public init(registeredAppName: String? = nil) { self.registeredAppName = registeredAppName; super.init(nibName: nil, bundle: nil) }
@@ -36,36 +40,49 @@ public final class IronsideViewController: UIViewController {
 
         textInputBridge.frame = view.bounds
         textInputBridge.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        textInputBridge.onDidMutate = { [weak self] in self?.renderFrameAndSync() }
+        textInputBridge.onDidMutate = { [weak self] in self?.scheduleRender() }
         view.addSubview(textInputBridge)
         textInputBridge.installEditMenu(on: view)
 
         let a11y = IronsideAccessibilityBridge(hostView: view)
-        a11y.onDidDispatchAction = { [weak self] in self?.renderFrameAndSync() }
+        a11y.onDidDispatchAction = { [weak self] in self?.scheduleRender() }
         accessibilityBridge = a11y
         let caps = IronsideSystemCapabilities(
-            onNeedsRedraw: { [weak self] in self?.renderFrameAndSync() },
+            onNeedsRedraw: { [weak self] in self?.scheduleRender() },
             onStatusBarStyleChanged: { [weak self] in self?.setNeedsStatusBarAppearanceUpdate() }
         )
         systemCapabilities = caps
+        if osCapabilitiesBridge == nil {
+            osCapabilitiesBridge = IronsideSystemCapabilities.makeDefaultOsCapabilitiesHost(viewController: self)
+        } else {
+            osCapabilitiesBridge?.attachViewController(self)
+        }
+        if let bridge = osCapabilitiesBridge, !pendingIncomingUrls.isEmpty {
+            let queued = pendingIncomingUrls
+            pendingIncomingUrls.removeAll(keepingCapacity: false)
+            for url in queued {
+                bridge.handleIncomingUrl(url)
+            }
+        }
         let pvHost = IronsidePlatformViewHost(
             hostView: view,
-            onDidDispatchEvent: { [weak self] in self?.renderFrameAndSync() },
+            onDidDispatchEvent: { [weak self] in self?.scheduleRender() },
             onNativeFocusChanged: { [weak self] focused in if focused { self?.textInputBridge.syncFirstResponder(nativeControlFocused: true) } }
         )
         platformViewHost = pvHost
         keyboardAnimator = IronsideKeyboardInsetAnimator(hostView: view) { [weak self] height in
             guard let self, let handle = self.appHandle else { return }
             _ = ironside_app_set_soft_keyboard_height(handle, Float(height))
-            self.renderFrameAndSync()
+            self.scheduleRender()
         }
         appHandle = createAppHandle()
         textInputBridge.appHandle = appHandle; a11y.attach(handle: appHandle); pvHost.attach(handle: appHandle)
         caps.attach(handle: appHandle, traitCollection: traitCollection)
         if let handle = appHandle {
+            registerOsCapabilityHandler(handle: handle)
             caps.installEngineCallbacks(handle: handle) { [weak self] in
                 guard let self, let h = self.appHandle, ironside_app_state(h) == 2 else { return }
-                if ironside_app_sync_kernel(h) == 1 { self.renderFrameAndSync() }
+                if ironside_app_sync_kernel(h) == 1 { self.scheduleRender() }
             }
         }
 
@@ -76,7 +93,7 @@ public final class IronsideViewController: UIViewController {
                 self.tabBarRevision &+= 1
                 let json = "{\"event\":\"selection_changed\",\"widget_id\":0,\"value\":\"\(tabValue)\",\"revision\":\(self.tabBarRevision)}"
                 _ = IronsideControlPlane.dispatchNativeControlEventJson(handle, eventJson: json)
-                self.renderFrameAndSync()
+                self.scheduleRender()
             }
         }
         observeLifecycleNotifications()
@@ -86,7 +103,69 @@ public final class IronsideViewController: UIViewController {
         #endif
     }
 
-    public override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); metalView.ensureDisplayLinkRunning() }
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        metalView.ensureDisplayLinkRunning()
+        #if DEBUG
+        deviceSelfTest?.runIfRequested()
+        #endif
+    }
+
+    /// Explicitly attaches an `IronsideOsCapabilitiesHost` (e.g. `IronsideOsCapabilitiesBridge`)
+    /// bound to this view controller and drains any early inbound Deep Links.
+    public func attachOsCapabilitiesBridge(_ bridge: IronsideOsCapabilitiesHost) {
+        bridge.attachViewController(self)
+        osCapabilitiesBridge = bridge
+        if !pendingIncomingUrls.isEmpty {
+            let queued = pendingIncomingUrls
+            pendingIncomingUrls.removeAll(keepingCapacity: false)
+            for url in queued {
+                bridge.handleIncomingUrl(url)
+            }
+        }
+    }
+
+    /// Deep Link / Universal Link intake hook called by `AppDelegate` / `SceneDelegate`.
+    public func handleIncomingUrl(_ url: URL) {
+        if let bridge = osCapabilitiesBridge {
+            bridge.handleIncomingUrl(url)
+        } else {
+            pendingIncomingUrls.append(url)
+        }
+        renderFrameAndSync()
+    }
+
+    /// Native 8-domain OS capability callback entry invoked synchronously by Rust `AppController`.
+    public func executeNativeOsCapabilityJson(_ requestJson: String) -> String {
+        guard let bridge = osCapabilitiesBridge else {
+            return "{\"ok\":false,\"code\":\"unsupported\",\"error\":\"os capabilities bridge not attached\"}"
+        }
+        return bridge.executeNativeRequestJson(requestJson)
+    }
+
+    private func registerOsCapabilityHandler(handle: OpaquePointer) {
+        let userData = Unmanaged.passUnretained(self).toOpaque()
+        _ = ironside_app_set_os_capability_handler(
+            handle,
+            { reqPtr, reqLen, ud in
+                guard let ud else { return nil }
+                let vc = Unmanaged<IronsideViewController>.fromOpaque(ud).takeUnretainedValue()
+                let requestJson: String
+                if let reqPtr, reqLen > 0 {
+                    let bytes = UnsafeBufferPointer(start: reqPtr, count: reqLen)
+                    requestJson = String(decoding: bytes, as: UTF8.self)
+                } else {
+                    requestJson = ""
+                }
+                let responseJson = vc.executeNativeOsCapabilityJson(requestJson)
+                return strdup(responseJson)
+            },
+            { ptr in
+                if let ptr { free(ptr) }
+            },
+            userData
+        )
+    }
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -152,7 +231,13 @@ public final class IronsideViewController: UIViewController {
                 if ironside_app_on_multi_touch(handle, ptrId, phase, px, py, nowMs) == 1 { dirty = true }
             }
         }
-        if dirty { renderFrameAndSync() }
+        if dirty { scheduleRender() }
+    }
+
+    /// Coalesces multiple UIKit input/tab/kernel mutations within a single VSync interval into
+    /// one Metal frame submission on the next `CADisplayLink` tick.
+    private func scheduleRender() {
+        needsRender = true
     }
 
     private func handleDisplayLinkTick() {
@@ -166,7 +251,10 @@ public final class IronsideViewController: UIViewController {
         let nowMs = UInt64(max(0.0, (CACurrentMediaTime() - clockStart) * 1000.0))
         let advanced = ironside_app_advance_time(handle, nowMs) == 1
         let synced = ironside_app_sync_if_dirty(handle) == 1
-        if advanced || synced { renderFrameAndSync() }
+        if advanced || synced || needsRender {
+            needsRender = false
+            renderFrameAndSync()
+        }
     }
 
     private func renderFrameAndSync() {
@@ -193,9 +281,23 @@ public final class IronsideViewController: UIViewController {
     }
 
     @objc private func onResignActive() { metalView.setPaused(true) }
-    @objc private func onBecomeActive() { guard let h = appHandle, ironside_app_state(h) == 2 else { return }; metalView.setPaused(false); renderFrameAndSync() }
-    @objc private func onEnterBackground() { if let h = appHandle { metalView.enterBackground(handle: h) } }
-    @objc private func onEnterForeground() { if let h = appHandle { metalView.resumeSurface(handle: h); renderFrameAndSync() } }
+    @objc private func onBecomeActive() {
+        guard let h = appHandle, ironside_app_state(h) == 2 else { return }
+        metalView.ensureDisplayLinkRunning()
+        scheduleRender()
+        renderFrameAndSync()
+    }
+    @objc private func onEnterBackground() {
+        textInputBridge.cancelMarkedTextForBackground()
+        if let h = appHandle { metalView.enterBackground(handle: h) }
+    }
+    @objc private func onEnterForeground() {
+        if let h = appHandle {
+            metalView.resumeSurface(handle: h)
+            scheduleRender()
+            renderFrameAndSync()
+        }
+    }
     deinit {
         #if DEBUG
         previewHost?.disconnect()
@@ -204,6 +306,7 @@ public final class IronsideViewController: UIViewController {
         metalView.invalidate()
         platformViewHost?.destroyAll()
         if let handle = appHandle {
+            _ = ironside_app_set_os_capability_handler(handle, nil, nil, nil)
             _ = ironside_app_set_redraw_callback(handle, nil, nil, nil)
             _ = ironside_app_set_haptic_callback(handle, nil, nil, nil)
             ironside_app_destroy(handle)
@@ -224,12 +327,30 @@ public final class IronsideViewController: UIViewController {
         if let envUri = ProcessInfo.processInfo.environment["IRONSIDE_PREVIEW_URI"], !envUri.isEmpty {
             client.connect(uriString: envUri)
         }
+        deviceSelfTest = IronsideDeviceSelfTest(hooks: .init(
+            appHandle: { [weak self] in self?.appHandle },
+            renderFrameAndSync: { [weak self] in self?.renderFrameAndSync() },
+            selectTab: { [weak self] tabValue in
+                guard let self, let handle = self.appHandle else { return }
+                self.tabBarRevision &+= 1
+                let json = "{\"event\":\"selection_changed\",\"widget_id\":0,\"value\":\"\(tabValue)\",\"revision\":\(self.tabBarRevision)}"
+                _ = IronsideControlPlane.dispatchNativeControlEventJson(handle, eventJson: json)
+            },
+            hasVisibleNativeControls: { [weak self] in self?.platformViewHost?.hasVisibleControls ?? false },
+            textInputBridge: { [weak self] in self?.textInputBridge ?? IronsideTextInputBridge(frame: .zero) },
+            enterBackground: { [weak self] in self?.onEnterBackground() },
+            enterForeground: { [weak self] in self?.onEnterForeground() },
+            becomeActive: { [weak self] in self?.onBecomeActive() },
+            executeOsCapability: { [weak self] req in self?.executeNativeOsCapabilityJson(req) ?? "" },
+            safeAreaTop: { [weak self] in self?.view.safeAreaInsets.top ?? 0 }
+        ))
     }
 
     private func handlePreviewAsset(keyObj: [String: Any], payload: [String: Any]) {
         guard let payloadKind = payload["payload_kind"] as? String else { return }
         switch payloadKind {
         case "vector_graphic":
+            #if IRONSIDE_PREVIEW_CLIENT
             guard let hash = (keyObj["content_hash"] as? NSNumber)?.uint64Value,
                   let dataObj = payload["data"],
                   let jsonData = try? JSONSerialization.data(withJSONObject: dataObj),
@@ -239,7 +360,11 @@ public final class IronsideViewController: UIViewController {
                 guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
                 _ = ironside_preview_register_vector_json(hash, ptr, jsonData.count)
             }
+            #else
+            _ = keyObj
+            #endif
         case "image_rgba":
+            #if IRONSIDE_PREVIEW_CLIENT
             guard let handle = appHandle,
                   let imageId = (keyObj["id"] as? NSNumber)?.uint64Value,
                   let width = (payload["width"] as? NSNumber)?.uint32Value,
@@ -252,6 +377,9 @@ public final class IronsideViewController: UIViewController {
                 guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
                 _ = ironside_preview_upload_image_rgba(handle, imageId, width, height, ptr, rgba.count)
             }
+            #else
+            _ = keyObj
+            #endif
         default:
             break
         }
@@ -265,10 +393,15 @@ public final class IronsideViewController: UIViewController {
             "vector_refs": frame.vectorRefs,
         ]
         guard let payload = try? JSONSerialization.data(withJSONObject: wrapped), !payload.isEmpty else { return }
+        #if IRONSIDE_PREVIEW_CLIENT
         let rc: Int32 = payload.withUnsafeBytes { raw in
             guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
             return ironside_preview_render_scene_json(handle, ptr, payload.count)
         }
+        #else
+        let rc: Int32 = 0
+        _ = handle
+        #endif
         if rc == 0, let client = previewHost {
             platformViewHost?.syncFromRemoteControls(frame.nativeControls, syncGuard: client.nativeSyncGuard)
             glassTabBar?.setDrawerHidden(platformViewHost?.hasVisibleControls ?? false)

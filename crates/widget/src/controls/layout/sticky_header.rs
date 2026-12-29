@@ -224,3 +224,30 @@ impl Component for StickyHeaderList {
         })
     }
 }
+
+/// Pins a header above an independently scrolling viewport that fills the remaining space.
+/// The header scrolls internally when it exceeds the given percentage of the host height.
+pub fn pinned_header(
+    header: WidgetNode,
+    scroll_viewport: WidgetNode,
+    max_header_percent: f32,
+) -> WidgetNode {
+    let header = header.merge_style(Style {
+        flex_shrink: Some(0.0),
+        max_height_percent: Some(max_header_percent.clamp(0.0, 100.0)),
+        overflow_y: Some(Overflow::Auto),
+        ..Style::empty()
+    });
+    WidgetNode::container(vec![header, scroll_viewport]).with_style(Style {
+        layout: Some(LayoutMode::Flex(FlexLayout {
+            direction: FlexDirection::Column,
+            cross_align: FlexAlign::Stretch,
+            ..Default::default()
+        })),
+        flex_grow: Some(1.0),
+        min_height: Some(0.0),
+        width_percent: Some(100.0),
+        height_percent: Some(100.0),
+        ..Style::empty()
+    })
+}

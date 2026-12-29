@@ -82,10 +82,11 @@ pub fn detect_lan_ip() -> String {
     }
 }
 
-/// Formats wired USB port-forwarding hints for iOS (`iproxy`) and Android (`adb reverse`).
+/// Formats wired USB port-forwarding hints for iOS (`iproxy`), Android (`adb reverse`), and
+/// HarmonyOS (`hdc rport`).
 pub fn format_usb_forwarding_hints(port: u16) -> String {
     format!(
-        "USB Wired Forwarding:\n  iOS:     iproxy {port} {port}\n  Android: adb reverse tcp:{port} tcp:{port}\n"
+        "USB Wired Forwarding:\n  iOS:       iproxy {port} {port}\n  Android:   adb reverse tcp:{port} tcp:{port}\n  HarmonyOS: hdc rport tcp:{port} tcp:{port}\n"
     )
 }
 

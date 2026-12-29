@@ -33,11 +33,11 @@ fn parses_workspace_abi_schema_and_enforces_zero_modified_utf8_in_generated_jni(
     let src = fs::read_to_string(root.join(SCHEMA_REL_PATH)).expect("read abi_schema.rs");
     let doc = parse_abi_schema(&src).expect("parse abi_schema.rs");
 
-    assert_eq!(doc.layer_a_symbols.len(), 25);
+    assert_eq!(doc.layer_a_symbols.len(), 26);
     assert_eq!(doc.enums.len(), 8);
     assert_eq!(doc.structs.len(), 11);
     assert_eq!(doc.methods.len(), 32);
-    assert_eq!(doc.layer_a_symbols.len() + doc.methods.len(), 57);
+    assert_eq!(doc.layer_a_symbols.len() + doc.methods.len(), 58);
 
     let outputs = render_all_bindings(&root).expect("render all bindings");
     assert_eq!(outputs.len(), 6);

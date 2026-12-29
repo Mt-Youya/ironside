@@ -1,69 +1,29 @@
-use std::sync::Arc;
-
 use serde::{Deserialize, Serialize};
 
-use crate::geometry::{Point, Rect, Transform};
-use crate::semantic::VectorGraphicData;
-use crate::style::{
-    Border, BoxShadow, CaretShape, Color, CornerRadii, FontWeight, LinearGradient, RadialGradient,
-    TextModifiers,
-};
-use crate::text::TextAlign;
+use crate::geometry::{Point, Transform};
+use crate::rich_text::TextSpan;
+use crate::style::{Color, CornerRadii, TextModifiers};
 
-/// Hardware text-caret placement emitted into a [`RenderScene`] for focused inputs.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct SceneCursor {
-    pub position: Point<f32>,
-    pub shape: CaretShape,
-}
+use super::draw_call::{Clip, DrawCall, PathOp, TransformOp};
+use super::meta::{DrawMeta, NO_DRAW_META, SceneCursor, SceneTextStyle};
 
-/// Optional rich font & spacing metadata attached to a [`DrawCall::Text`] entry.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct SceneTextStyle {
-    pub font_family: Option<String>,
-    pub font_weight: Option<FontWeight>,
-    pub line_height: Option<f32>,
-    pub letter_spacing: Option<f32>,
-    pub text_align: Option<TextAlign>,
-    pub box_width: Option<f32>,
-}
-
-impl SceneTextStyle {
-    pub fn is_default(&self) -> bool {
-        self.font_family.is_none()
-            && self.font_weight.is_none()
-            && self.line_height.is_none()
-            && self.letter_spacing.is_none()
-            && self.text_align.is_none()
-            && self.box_width.is_none()
-    }
-}
+const DEFAULT_IMAGE_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RenderScene {
     pub draw_calls: Vec<DrawCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clips: Vec<Clip>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transforms: Vec<TransformOp>,
-    /// Sparse per-draw-call text modifiers indexed by `draw_calls` position (sorted by index).
-    pub text_modifiers: Vec<(usize, TextModifiers)>,
-    /// Sparse per-draw-call font family / line-height / letter-spacing metadata.
-    pub text_styles: Vec<(usize, SceneTextStyle)>,
-    /// Sparse per-draw-call independent 4-corner radii (`top_left`, `top_right`, `bottom_right`, `bottom_left`).
-    pub corner_radii: Vec<(usize, CornerRadii)>,
-    /// Sparse per-draw-call effective opacity (`[0.0, 1.0]`). Absent entries default to `1.0`.
-    pub opacities: Vec<(usize, f32)>,
-    /// Sparse per-draw-call 2D affine transforms applied to draw call geometry.
-    pub draw_transforms: Vec<(usize, Transform)>,
-    /// Sparse per-draw-call image UV subrects `[u0, v0, u1, v1]`.
-    pub image_uvs: Vec<(usize, [f32; 4])>,
-    /// Sparse per-draw-call multi-stop linear gradient stops `(offset ∈ [0,1], color)`.
-    pub gradient_stops: Vec<(usize, Vec<(f32, Color)>)>,
-    /// Sparse per-draw-call optional fill color for [`DrawCall::Path`] entries.
-    pub path_fills: Vec<(usize, Color)>,
-    /// Sparse per-draw-call flag marking directional [`DrawCall::VectorGraphic`] entries
-    /// that are automatically horizontally flipped when rendered in RTL layout direction.
-    pub rtl_flipped_draws: Vec<(usize, bool)>,
+    /// Dense O(1) per-draw-call index into `draw_meta` (`u32::MAX` means default metadata).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draw_meta_index: Vec<u32>,
+    /// Compact pool of non-default per-draw-call metadata slots addressed by `draw_meta_index`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draw_meta: Vec<DrawMeta>,
     /// Active hardware text-caret placement for terminal and IME hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<SceneCursor>,
 }
 
@@ -74,8 +34,79 @@ impl RenderScene {
 
     pub fn add_draw_call(&mut self, call: DrawCall) -> usize {
         let idx = self.draw_calls.len();
+        if self.draw_meta_index.len() < idx {
+            self.draw_meta_index.resize(idx, NO_DRAW_META);
+        }
         self.draw_calls.push(call);
+        if self.draw_meta_index.len() == idx {
+            self.draw_meta_index.push(NO_DRAW_META);
+        } else {
+            self.draw_meta_index[idx] = NO_DRAW_META;
+        }
         idx
+    }
+
+    /// Pops the trailing draw call and releases any associated [`DrawMeta`] slot.
+    pub fn pop_draw_call(&mut self) -> Option<DrawCall> {
+        let call = self.draw_calls.pop()?;
+        let idx = self.draw_calls.len();
+        if idx < self.draw_meta_index.len() {
+            self.free_meta_slot(idx);
+            self.draw_meta_index.truncate(idx);
+        }
+        Some(call)
+    }
+
+    /// Returns the attached [`DrawMeta`] for `index` in O(1), or `None` when default.
+    #[inline]
+    pub fn draw_meta_for(&self, index: usize) -> Option<&DrawMeta> {
+        let &meta_idx = self.draw_meta_index.get(index)?;
+        if meta_idx == NO_DRAW_META {
+            None
+        } else {
+            self.draw_meta.get(meta_idx as usize)
+        }
+    }
+
+    /// Returns mutable access to the existing [`DrawMeta`] slot for `index`, if allocated.
+    #[inline]
+    pub fn draw_meta_mut(&mut self, index: usize) -> Option<&mut DrawMeta> {
+        let &meta_idx = self.draw_meta_index.get(index)?;
+        if meta_idx == NO_DRAW_META {
+            None
+        } else {
+            self.draw_meta.get_mut(meta_idx as usize)
+        }
+    }
+
+    /// Iterates all `(draw_call_index, Transform)` pairs with non-identity draw transforms.
+    pub fn iter_draw_transforms(&self) -> impl Iterator<Item = (usize, Transform)> + '_ {
+        self.draw_meta_index
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &meta_idx)| {
+                if meta_idx == NO_DRAW_META {
+                    return None;
+                }
+                self.draw_meta
+                    .get(meta_idx as usize)
+                    .and_then(|m| m.draw_transform)
+                    .map(|t| (idx, t))
+            })
+    }
+
+    /// Iterates mutable references to all allocated [`SceneTextStyle`] entries.
+    pub fn iter_text_styles_mut(&mut self) -> impl Iterator<Item = &mut SceneTextStyle> + '_ {
+        self.draw_meta
+            .iter_mut()
+            .filter_map(|m| m.text_style.as_mut())
+    }
+
+    /// Iterates mutable references to all allocated [`TextModifiers`] entries.
+    pub fn iter_text_modifiers_mut(&mut self) -> impl Iterator<Item = &mut TextModifiers> + '_ {
+        self.draw_meta
+            .iter_mut()
+            .filter_map(|m| m.text_modifiers.as_mut())
     }
 
     /// Appends a [`DrawCall::Text`] together with optional typographic [`TextModifiers`].
@@ -87,15 +118,14 @@ impl RenderScene {
         font_size: f32,
         modifiers: TextModifiers,
     ) -> usize {
-        let index = self.draw_calls.len();
-        self.draw_calls.push(DrawCall::Text {
+        let index = self.add_draw_call(DrawCall::Text {
             position,
             text: text.into(),
             color,
             font_size,
         });
         if !modifiers.is_empty() {
-            self.text_modifiers.push((index, modifiers));
+            self.set_text_modifiers(index, modifiers);
         }
         index
     }
@@ -112,17 +142,71 @@ impl RenderScene {
     ) -> usize {
         let index = self.add_styled_text(position, text, color, font_size, modifiers);
         if !text_style.is_default() {
-            self.text_styles.push((index, text_style));
+            self.set_text_style(index, text_style);
         }
         index
     }
 
+    /// Appends a native multi-style [`DrawCall::RichText`] paragraph.
+    pub fn add_rich_text(
+        &mut self,
+        position: Point<f32>,
+        spans: Vec<TextSpan>,
+        default_color: Color,
+        font_size: f32,
+    ) -> usize {
+        self.add_draw_call(DrawCall::RichText {
+            position,
+            spans,
+            default_color,
+            font_size,
+        })
+    }
+
+    /// Appends a native [`DrawCall::RichText`] with base [`TextModifiers`] and [`SceneTextStyle`].
+    pub fn add_styled_rich_text(
+        &mut self,
+        position: Point<f32>,
+        spans: Vec<TextSpan>,
+        default_color: Color,
+        font_size: f32,
+        modifiers: TextModifiers,
+        text_style: SceneTextStyle,
+    ) -> usize {
+        let index = self.add_rich_text(position, spans, default_color, font_size);
+        if !modifiers.is_empty() {
+            self.set_text_modifiers(index, modifiers);
+        }
+        if !text_style.is_default() {
+            self.set_text_style(index, text_style);
+        }
+        index
+    }
+
+    pub fn set_text_modifiers(&mut self, index: usize, modifiers: TextModifiers) {
+        if !modifiers.is_empty() {
+            self.ensure_meta_mut(index).text_modifiers = Some(modifiers);
+        } else if let Some(meta) = self.draw_meta_mut(index) {
+            meta.text_modifiers = None;
+            self.compact_meta_if_default(index);
+        }
+    }
+
+    pub fn set_text_style(&mut self, index: usize, style: SceneTextStyle) {
+        if !style.is_default() {
+            self.ensure_meta_mut(index).text_style = Some(style);
+        } else if let Some(meta) = self.draw_meta_mut(index) {
+            meta.text_style = None;
+            self.compact_meta_if_default(index);
+        }
+    }
+
     pub fn set_corner_radii(&mut self, index: usize, radii: CornerRadii) {
-        upsert_sparse(&mut self.corner_radii, index, radii);
+        self.ensure_meta_mut(index).corner_radii = Some(radii);
     }
 
     pub fn corner_radii_for(&self, index: usize) -> Option<CornerRadii> {
-        lookup_sparse(&self.corner_radii, index).copied()
+        self.draw_meta_for(index).and_then(|m| m.corner_radii)
     }
 
     pub fn set_opacity(&mut self, index: usize, opacity: f32) {
@@ -132,72 +216,87 @@ impl RenderScene {
             1.0
         };
         if (clamped - 1.0).abs() > f32::EPSILON {
-            upsert_sparse(&mut self.opacities, index, clamped);
+            self.ensure_meta_mut(index).opacity = Some(clamped);
+        } else if let Some(meta) = self.draw_meta_mut(index) {
+            meta.opacity = None;
+            self.compact_meta_if_default(index);
         }
     }
 
     pub fn opacity_for(&self, index: usize) -> f32 {
-        lookup_sparse(&self.opacities, index)
-            .copied()
+        self.draw_meta_for(index)
+            .and_then(|m| m.opacity)
             .unwrap_or(1.0)
     }
 
     pub fn set_draw_transform(&mut self, index: usize, transform: Transform) {
         if transform != Transform::identity() {
-            upsert_sparse(&mut self.draw_transforms, index, transform);
+            self.ensure_meta_mut(index).draw_transform = Some(transform);
+        } else if let Some(meta) = self.draw_meta_mut(index) {
+            meta.draw_transform = None;
+            self.compact_meta_if_default(index);
         }
     }
 
     pub fn draw_transform_for(&self, index: usize) -> Option<Transform> {
-        lookup_sparse(&self.draw_transforms, index).copied()
+        self.draw_meta_for(index).and_then(|m| m.draw_transform)
     }
 
     pub fn set_image_uv(&mut self, index: usize, uv: [f32; 4]) {
-        upsert_sparse(&mut self.image_uvs, index, uv);
+        if uv != DEFAULT_IMAGE_UV {
+            self.ensure_meta_mut(index).image_uv = Some(uv);
+        } else if let Some(meta) = self.draw_meta_mut(index) {
+            meta.image_uv = None;
+            self.compact_meta_if_default(index);
+        }
     }
 
     pub fn image_uv_for(&self, index: usize) -> [f32; 4] {
-        lookup_sparse(&self.image_uvs, index)
-            .copied()
-            .unwrap_or([0.0, 0.0, 1.0, 1.0])
+        self.draw_meta_for(index)
+            .and_then(|m| m.image_uv)
+            .unwrap_or(DEFAULT_IMAGE_UV)
     }
 
     pub fn set_gradient_stops(&mut self, index: usize, stops: Vec<(f32, Color)>) {
         if !stops.is_empty() {
-            upsert_sparse(&mut self.gradient_stops, index, stops);
+            self.ensure_meta_mut(index).gradient_stops = Some(stops);
+        } else if let Some(meta) = self.draw_meta_mut(index) {
+            meta.gradient_stops = None;
+            self.compact_meta_if_default(index);
         }
     }
 
     pub fn gradient_stops_for(&self, index: usize) -> Option<&[(f32, Color)]> {
-        lookup_sparse(&self.gradient_stops, index).map(Vec::as_slice)
+        self.draw_meta_for(index)
+            .and_then(|m| m.gradient_stops.as_deref())
     }
 
     pub fn set_path_fill(&mut self, index: usize, color: Color) {
         if color.a > 0 {
-            upsert_sparse(&mut self.path_fills, index, color);
-        } else {
-            remove_sparse(&mut self.path_fills, index);
+            self.ensure_meta_mut(index).path_fill = Some(color);
+        } else if let Some(meta) = self.draw_meta_mut(index) {
+            meta.path_fill = None;
+            self.compact_meta_if_default(index);
         }
     }
 
     pub fn path_fill_for(&self, index: usize) -> Option<Color> {
-        lookup_sparse(&self.path_fills, index).copied()
+        self.draw_meta_for(index).and_then(|m| m.path_fill)
     }
 
     /// Records whether the draw call at `index` is horizontally auto-flipped for RTL.
     pub fn set_auto_flip_rtl(&mut self, index: usize, flip: bool) {
         if flip {
-            upsert_sparse(&mut self.rtl_flipped_draws, index, true);
-        } else {
-            remove_sparse(&mut self.rtl_flipped_draws, index);
+            self.ensure_meta_mut(index).auto_flip_rtl = true;
+        } else if let Some(meta) = self.draw_meta_mut(index) {
+            meta.auto_flip_rtl = false;
+            self.compact_meta_if_default(index);
         }
     }
 
     /// Returns `true` when the draw call at `index` is marked as auto-flipped for RTL.
     pub fn auto_flip_rtl_for(&self, index: usize) -> bool {
-        lookup_sparse(&self.rtl_flipped_draws, index)
-            .copied()
-            .unwrap_or(false)
+        self.draw_meta_for(index).is_some_and(|m| m.auto_flip_rtl)
     }
 
     /// Appends a [`DrawCall::Path`] with an optional fill color and stroke parameters.
@@ -220,161 +319,69 @@ impl RenderScene {
     }
 
     pub fn text_style_for(&self, index: usize) -> Option<&SceneTextStyle> {
-        lookup_sparse(&self.text_styles, index)
+        self.draw_meta_for(index)
+            .and_then(|m| m.text_style.as_ref())
     }
 
     /// Looks up [`TextModifiers`] attached to the draw call at `index`, returning
     /// [`TextModifiers::NONE`] when absent.
     pub fn text_modifiers_for(&self, index: usize) -> TextModifiers {
-        lookup_sparse(&self.text_modifiers, index)
-            .copied()
+        self.draw_meta_for(index)
+            .and_then(|m| m.text_modifiers)
             .unwrap_or(TextModifiers::NONE)
     }
 
     pub fn set_cursor(&mut self, cursor: SceneCursor) {
         self.cursor = Some(cursor);
     }
-}
 
-fn upsert_sparse<T>(entries: &mut Vec<(usize, T)>, index: usize, value: T) {
-    match entries.binary_search_by_key(&index, |&(i, _)| i) {
-        Ok(pos) => entries[pos].1 = value,
-        Err(pos) => entries.insert(pos, (index, value)),
-    }
-}
-
-fn remove_sparse<T>(entries: &mut Vec<(usize, T)>, index: usize) {
-    if let Ok(pos) = entries.binary_search_by_key(&index, |&(i, _)| i) {
-        entries.remove(pos);
-    }
-}
-
-fn lookup_sparse<T>(entries: &[(usize, T)], index: usize) -> Option<&T> {
-    if entries.is_empty() {
-        return None;
-    }
-    entries
-        .binary_search_by_key(&index, |&(i, _)| i)
-        .ok()
-        .map(|pos| &entries[pos].1)
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum DrawCall {
-    Rectangle {
-        rect: Rect<f32>,
-        color: Color,
-        corner_radius: f32,
-        border: Option<Border>,
-    },
-    BoxShadow {
-        rect: Rect<f32>,
-        shadow: BoxShadow,
-        corner_radius: f32,
-    },
-    GradientRect {
-        rect: Rect<f32>,
-        gradient: LinearGradient,
-        corner_radius: f32,
-    },
-    RadialGradientRect {
-        rect: Rect<f32>,
-        gradient: RadialGradient,
-        corner_radius: f32,
-    },
-    InsetShadow {
-        rect: Rect<f32>,
-        shadow: BoxShadow,
-        corner_radius: f32,
-    },
-    PushLayer {
-        rect: Rect<f32>,
-        opacity: f32,
-        backdrop_blur: f32,
-        corner_radius: f32,
-    },
-    PopLayer,
-    Text {
-        position: Point<f32>,
-        text: String,
-        color: Color,
-        font_size: f32,
-    },
-    Image {
-        rect: Rect<f32>,
-        image_id: ImageId,
-        alt_text: Option<String>,
-    },
-    Path {
-        path: Vec<PathOp>,
-        color: Color,
-        stroke_width: f32,
-    },
-    VectorGraphic {
-        rect: Rect<f32>,
-        #[serde(with = "arc_vector_graphic_serde")]
-        data: Arc<VectorGraphicData>,
-        current_color: Color,
-    },
-    PushClip(Clip),
-    PopClip,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ImageId(pub u64);
-
-impl ImageId {
-    pub fn new(id: u64) -> Self {
-        Self(id)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Clip {
-    pub rect: Rect<f32>,
-    pub corner_radius: f32,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum TransformOp {
-    Translate { x: f32, y: f32 },
-    Scale { scale_x: f32, scale_y: f32 },
-    Rotate { angle: f32, center: Point<f32> },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum PathOp {
-    MoveTo(Point<f32>),
-    LineTo(Point<f32>),
-    QuadraticCurveTo {
-        control: Point<f32>,
-        end: Point<f32>,
-    },
-    CubicCurveTo {
-        control1: Point<f32>,
-        control2: Point<f32>,
-        end: Point<f32>,
-    },
-    ClosePath,
-}
-
-mod arc_vector_graphic_serde {
-    use std::sync::Arc;
-
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    use crate::semantic::VectorGraphicData;
-
-    pub fn serialize<S: Serializer>(
-        value: &Arc<VectorGraphicData>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        value.as_ref().serialize(serializer)
+    fn ensure_meta_mut(&mut self, index: usize) -> &mut DrawMeta {
+        if self.draw_meta_index.len() <= index {
+            self.draw_meta_index.resize(index + 1, NO_DRAW_META);
+        }
+        let meta_idx = self.draw_meta_index[index];
+        if meta_idx == NO_DRAW_META || (meta_idx as usize) >= self.draw_meta.len() {
+            let new_idx = u32::try_from(self.draw_meta.len())
+                .expect("RenderScene draw_meta count exceeded u32::MAX - 1");
+            debug_assert_ne!(new_idx, NO_DRAW_META);
+            self.draw_meta.push(DrawMeta::default());
+            self.draw_meta_index[index] = new_idx;
+            &mut self.draw_meta[new_idx as usize]
+        } else {
+            &mut self.draw_meta[meta_idx as usize]
+        }
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Arc<VectorGraphicData>, D::Error> {
-        VectorGraphicData::deserialize(deserializer).map(Arc::new)
+    fn compact_meta_if_default(&mut self, index: usize) {
+        if self.draw_meta_for(index).is_some_and(DrawMeta::is_default) {
+            self.free_meta_slot(index);
+        }
+    }
+
+    fn free_meta_slot(&mut self, index: usize) {
+        let Some(&meta_idx) = self.draw_meta_index.get(index) else {
+            return;
+        };
+        if meta_idx == NO_DRAW_META {
+            return;
+        }
+        self.draw_meta_index[index] = NO_DRAW_META;
+        let slot = meta_idx as usize;
+        if slot >= self.draw_meta.len() {
+            return;
+        }
+        let last_slot = self.draw_meta.len() - 1;
+        if slot == last_slot {
+            self.draw_meta.pop();
+        } else {
+            self.draw_meta.swap_remove(slot);
+            let old_last = last_slot as u32;
+            for entry in &mut self.draw_meta_index {
+                if *entry == old_last {
+                    *entry = meta_idx;
+                    break;
+                }
+            }
+        }
     }
 }

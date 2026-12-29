@@ -365,6 +365,7 @@ fn gpu_lru_eviction_renders_recycled_page_without_stale_pixel_artifacts() {
         uv: new_reg.uv,
         color: [1.0, 0.0, 0.0, 1.0], // red foreground must NOT tint color glyph
         params: [dim as f32, dim as f32, 0.0, 0.0],
+        affine: [1.0, 0.0, 0.0, 1.0],
     };
     let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("eviction-test-vbuf"),
@@ -485,6 +486,7 @@ fn subpixel_bin_policy_caches_four_bins_below_2x_and_collapses_at_hidpi() {
                 scale,
                 viewport,
                 None,
+                crate::text::TextAffine::IDENTITY,
             );
         }
         let (_, _, mask_glyphs, _) = state.atlas_channel_stats();

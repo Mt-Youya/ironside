@@ -38,7 +38,7 @@ pub fn logical_to_x11_rect(rect: Rect<f32>, scale_factor: f32) -> (i16, i16, u16
     )
 }
 
-/// Normalized keyboard editing operations handled by the X11 child-window text buffer.
+/// Normalized keyboard editing and navigation operations handled by X11 child-window controls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum X11KeyInput {
     Text(String),
@@ -46,17 +46,23 @@ pub enum X11KeyInput {
     Delete,
     Left,
     Right,
+    Up,
+    Down,
+    Return,
     Home,
     End,
 }
 
-/// Maps an X11 keysym into an [`X11KeyInput`] editing operation.
+/// Maps an X11 keysym into an [`X11KeyInput`] editing/navigation operation.
 pub fn map_keysym_to_input(keysym: u32) -> Option<X11KeyInput> {
     match keysym {
         0xff08 => Some(X11KeyInput::Backspace),
         0xffff => Some(X11KeyInput::Delete),
         0xff51 => Some(X11KeyInput::Left),
+        0xff52 => Some(X11KeyInput::Up),
         0xff53 => Some(X11KeyInput::Right),
+        0xff54 => Some(X11KeyInput::Down),
+        0xff0d | 0xff8d => Some(X11KeyInput::Return),
         0xff50 => Some(X11KeyInput::Home),
         0xff57 => Some(X11KeyInput::End),
         0x0020..=0x007e | 0x00a0..=0x00ff => {
@@ -132,10 +138,10 @@ pub fn apply_key_input(text: &mut String, caret: &mut usize, input: &X11KeyInput
             false
         }
         X11KeyInput::Right => {
-            if *caret < text.len() {
-                if let Some(ch) = text[*caret..].chars().next() {
-                    *caret += ch.len_utf8();
-                }
+            if *caret < text.len()
+                && let Some(ch) = text[*caret..].chars().next()
+            {
+                *caret += ch.len_utf8();
             }
             false
         }
@@ -147,6 +153,7 @@ pub fn apply_key_input(text: &mut String, caret: &mut usize, input: &X11KeyInput
             *caret = text.len();
             false
         }
+        X11KeyInput::Up | X11KeyInput::Down | X11KeyInput::Return => false,
     }
 }
 

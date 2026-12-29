@@ -9,7 +9,10 @@ use crate::text::{GlyphInstance, TextPipelineState};
 use super::buffer_pool::InstanceBufferPool;
 use super::clip::ClipUniformPool;
 use super::layer::{LayerInstance, LayerPipelineState};
-use super::pipeline::{DrawBatch, RectInstance, ScissorRect};
+use super::pipeline::{
+    BlendMode, BlendedPipelines, DrawBatch, RectInstance, ScissorRect, VectorGradientPool,
+    VectorVertex,
+};
 
 pub(super) enum LayerFrame {
     Skipped,
@@ -39,6 +42,7 @@ pub(super) struct PendingDraws {
     pub(super) glyphs: Vec<GlyphInstance>,
     pub(super) images: Vec<ImageInstance>,
     pub(super) yuv_images: Vec<YuvInstance>,
+    pub(super) vector_vertices: Vec<VectorVertex>,
     pub(super) batches: Vec<DrawBatch>,
     pub(super) viewport: [f32; 2],
 }
@@ -50,6 +54,7 @@ impl PendingDraws {
             glyphs: Vec::new(),
             images: Vec::new(),
             yuv_images: Vec::new(),
+            vector_vertices: Vec::new(),
             batches: Vec::new(),
             viewport: [1.0, 1.0],
         }
@@ -60,6 +65,7 @@ impl PendingDraws {
         self.glyphs.clear();
         self.images.clear();
         self.yuv_images.clear();
+        self.vector_vertices.clear();
         self.batches.clear();
     }
 }
@@ -86,11 +92,12 @@ pub(super) fn resolve_views<'a>(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BoundPipeline {
-    Rects,
+    Rects(BlendMode),
     GlyphMask,
     GlyphColor,
     Images,
     YuvImages,
+    Vectors(BlendMode),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,15 +105,17 @@ enum BoundGroup1 {
     GlyphPage(crate::text::AtlasPageRef),
     Image(ImageId),
     YuvImage(ImageId),
+    VectorGradient(u32),
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn flush_pending(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    rect_pipeline: &wgpu::RenderPipeline,
+    blended_pipelines: &BlendedPipelines,
     buffer_pool: &mut InstanceBufferPool,
     clip_pool: &mut ClipUniformPool,
+    vector_grad_pool: &mut VectorGradientPool,
     text_state: &TextPipelineState,
     image_state: &ImagePipelineState,
     yuv_state: &YuvPipelineState,
@@ -122,6 +131,7 @@ pub(super) fn flush_pending(
     }
 
     clip_pool.upload(device, queue);
+    vector_grad_pool.upload(device, queue);
     let rect_range = buffer_pool
         .rects
         .write(device, queue, &pending.rects)
@@ -138,11 +148,16 @@ pub(super) fn flush_pending(
         .yuv_images
         .write(device, queue, &pending.yuv_images)
         .map(|(_, off, len)| off..(off + len));
+    let vector_range = buffer_pool
+        .vectors
+        .write(device, queue, &pending.vector_vertices)
+        .map(|(_, off, len)| off..(off + len));
 
     let rect_buf = buffer_pool.rects.buffer();
     let glyph_buf = buffer_pool.glyphs.buffer();
     let image_buf = buffer_pool.images.buffer();
     let yuv_buf = buffer_pool.yuv_images.buffer();
+    let vector_buf = buffer_pool.vectors.buffer();
 
     let load_op = if target.cleared {
         wgpu::LoadOp::Load
@@ -172,6 +187,7 @@ pub(super) fn flush_pending(
     }
 
     let clip_bg = clip_pool.bind_group();
+    let grad_bg = vector_grad_pool.bind_group();
     let mut cur_pipeline: Option<BoundPipeline> = None;
     let mut cur_clip_slot: Option<u32> = None;
     let mut cur_group1: Option<BoundGroup1> = None;
@@ -182,14 +198,15 @@ pub(super) fn flush_pending(
             DrawBatch::Rects {
                 scissor,
                 clip_slot,
+                blend,
                 start,
                 count,
             } => {
                 if let (Some(buf), Some(range)) = (rect_buf, rect_range.clone()) {
-                    if cur_pipeline != Some(BoundPipeline::Rects) {
-                        pass.set_pipeline(rect_pipeline);
+                    if cur_pipeline != Some(BoundPipeline::Rects(blend)) {
+                        pass.set_pipeline(blended_pipelines.rect_pipeline(blend));
                         pass.set_vertex_buffer(0, buf.slice(range));
-                        cur_pipeline = Some(BoundPipeline::Rects);
+                        cur_pipeline = Some(BoundPipeline::Rects(blend));
                         cur_group1 = None;
                     }
                     if cur_clip_slot != Some(clip_slot) {
@@ -302,6 +319,40 @@ pub(super) fn flush_pending(
                         cur_scissor = Some(scissor);
                     }
                     pass.draw(0..6, start..(start + count));
+                }
+            }
+            DrawBatch::Vectors {
+                scissor,
+                clip_slot,
+                blend,
+                gradient_slot,
+                start,
+                count,
+            } => {
+                if let (Some(buf), Some(range)) = (vector_buf, vector_range.clone()) {
+                    if cur_pipeline != Some(BoundPipeline::Vectors(blend)) {
+                        pass.set_pipeline(blended_pipelines.vector_pipeline(blend));
+                        pass.set_vertex_buffer(0, buf.slice(range));
+                        cur_pipeline = Some(BoundPipeline::Vectors(blend));
+                        cur_group1 = None;
+                    }
+                    if cur_clip_slot != Some(clip_slot) {
+                        pass.set_bind_group(0, clip_bg, &[clip_pool.dynamic_offset(clip_slot)]);
+                        cur_clip_slot = Some(clip_slot);
+                    }
+                    if cur_group1 != Some(BoundGroup1::VectorGradient(gradient_slot)) {
+                        pass.set_bind_group(
+                            1,
+                            grad_bg,
+                            &[vector_grad_pool.dynamic_offset(gradient_slot)],
+                        );
+                        cur_group1 = Some(BoundGroup1::VectorGradient(gradient_slot));
+                    }
+                    if cur_scissor != Some(scissor) {
+                        pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+                        cur_scissor = Some(scissor);
+                    }
+                    pass.draw(start..(start + count), 0..1);
                 }
             }
         }

@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 readme = "README.md"
+keywords = ["gui", "layout", "taffy", "scene-graph", "ironside"]
+categories = ["gui", "rendering"]
 
 [features]
 default = []

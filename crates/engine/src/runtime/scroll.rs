@@ -73,6 +73,63 @@ impl Runtime {
         self.mark_dirty(RuntimeDirtyFlags::SCROLL);
     }
 
+    /// Clamps all stored scroll offsets against each container's current `[0, max_scroll]` bounds
+    /// computed from `layout`, removing entries whose widget disappeared, is no longer scrollable,
+    /// or collapses back to `(0, 0)`. Returns `true` when any offset changed.
+    pub fn clamp_scroll_offsets(&mut self, layout: &LayoutTree) -> bool {
+        if self.scroll_offsets.is_empty() {
+            return false;
+        }
+        let Some(tree) = self.widget_tree.as_ref() else {
+            self.scroll_offsets.clear();
+            self.mark_dirty(RuntimeDirtyFlags::SCROLL);
+            return true;
+        };
+
+        let mut updates: Vec<(WidgetId, Option<ScrollOffset>)> = Vec::new();
+        for (&id, &prev) in &self.scroll_offsets {
+            let Some(widget) = tree.get(id) else {
+                updates.push((id, None));
+                continue;
+            };
+            let (can_x, can_y) = scrollable_axes(widget);
+            if !can_x && !can_y {
+                updates.push((id, None));
+                continue;
+            }
+            let Some((max_x, max_y)) = max_scroll_bounds(tree, layout, id) else {
+                continue;
+            };
+            let next = ScrollOffset {
+                x: if can_x { prev.x.clamp(0.0, max_x) } else { 0.0 },
+                y: if can_y { prev.y.clamp(0.0, max_y) } else { 0.0 },
+            };
+            if (next.x - prev.x).abs() > 1e-4 || (next.y - prev.y).abs() > 1e-4 {
+                if next.x <= 1e-4 && next.y <= 1e-4 {
+                    updates.push((id, None));
+                } else {
+                    updates.push((id, Some(next)));
+                }
+            }
+        }
+
+        if updates.is_empty() {
+            return false;
+        }
+        for (id, next) in updates {
+            match next {
+                Some(offset) => {
+                    self.scroll_offsets.insert(id, offset);
+                }
+                None => {
+                    self.scroll_offsets.remove(&id);
+                }
+            }
+        }
+        self.mark_dirty(RuntimeDirtyFlags::SCROLL);
+        true
+    }
+
     /// Handles pointer interactions (thumb drag & track jump) on vertical or horizontal scrollbars.
     ///
     /// Returns `true` when the pointer event was consumed by a scrollbar.
@@ -396,7 +453,7 @@ fn collect_descendant_extents(
     }
 }
 
-fn max_scroll_bounds(
+pub(crate) fn max_scroll_bounds(
     tree: &WidgetTree,
     layout: &LayoutTree,
     container_id: WidgetId,
@@ -418,7 +475,7 @@ fn scrollable_axes(widget: &Widget) -> (bool, bool) {
         .unwrap_or((false, false))
 }
 
-fn is_scrollable(widget: &Widget) -> bool {
+pub(super) fn is_scrollable(widget: &Widget) -> bool {
     let (can_x, can_y) = scrollable_axes(widget);
     can_x || can_y
 }

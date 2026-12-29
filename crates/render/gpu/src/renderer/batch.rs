@@ -10,7 +10,7 @@ use crate::text::GlyphInstance;
 use super::clip::ClipUniform;
 use super::color::color_to_f32_with_opacity;
 use super::pass::PendingDraws;
-use super::pipeline::{DrawBatch, RECT_MODE_SOLID, RectInstance, ScissorRect};
+use super::pipeline::{BlendMode, DrawBatch, RECT_MODE_SOLID, RectInstance, ScissorRect};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ClipEntry {
@@ -135,13 +135,6 @@ pub(super) fn apply_rect_transform(
     (tr.rect, tr.rot)
 }
 
-pub(super) fn apply_point_transform(pos: Point<f32>, transform: Option<Transform>) -> Point<f32> {
-    let Some(t) = transform else {
-        return pos;
-    };
-    Point::new(pos.x + t.e, pos.y + t.f)
-}
-
 pub(super) fn is_valid_positive_rect(rect: Rect<f32>) -> bool {
     rect.x.is_finite()
         && rect.y.is_finite()
@@ -155,16 +148,19 @@ pub(super) fn push_rect_batch(
     batches: &mut Vec<DrawBatch>,
     scissor: ScissorRect,
     clip_slot: u32,
+    blend: BlendMode,
     start: u32,
 ) {
     if let Some(DrawBatch::Rects {
         scissor: prev,
         clip_slot: prev_clip,
+        blend: prev_blend,
         count,
         ..
     }) = batches.last_mut()
         && *prev == scissor
         && *prev_clip == clip_slot
+        && *prev_blend == blend
     {
         *count += 1;
         return;
@@ -172,6 +168,7 @@ pub(super) fn push_rect_batch(
     batches.push(DrawBatch::Rects {
         scissor,
         clip_slot,
+        blend,
         start,
         count: 1,
     });
@@ -331,11 +328,18 @@ pub(super) fn push_rect_range(
     pending: &mut PendingDraws,
     scissor: ScissorRect,
     clip_slot: u32,
+    blend: BlendMode,
     start: u32,
     added: usize,
 ) {
     for offset in 0..added as u32 {
-        push_rect_batch(&mut pending.batches, scissor, clip_slot, start + offset);
+        push_rect_batch(
+            &mut pending.batches,
+            scissor,
+            clip_slot,
+            blend,
+            start + offset,
+        );
     }
 }
 
@@ -350,6 +354,7 @@ pub(super) fn encode_solid_rect(
     border: Option<Border>,
     opacity: f32,
     clip: ClipEntry,
+    blend: BlendMode,
     is_srgb: bool,
     scale: f32,
     viewport: [f32; 2],
@@ -393,95 +398,11 @@ pub(super) fn encode_solid_rect(
         params: [border_width, RECT_MODE_SOLID, viewport[0], viewport[1]],
         extra: [border_style, scale, 0.0, tr.rot],
     });
-    push_rect_batch(&mut pending.batches, clip.scissor, clip.clip_slot, start);
-}
-
-#[cfg(feature = "vector")]
-impl super::GpuRenderer {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn encode_vector_graphic(
-        &mut self,
-        pending: &mut PendingDraws,
-        tr: RectTransform,
-        data: &ironside_core::semantic::VectorGraphicData,
-        current_color: Color,
-        opacity: f32,
-        clip: ClipEntry,
-        is_srgb: bool,
-        scale: f32,
-        target_w: u32,
-        target_h: u32,
-        viewport: [f32; 2],
-    ) {
-        use crate::vector::rasterize::{VectorSegment, ViewBoxMapping, split_vector_segments};
-        use ironside_core::style::TextModifiers;
-
-        let Some(mapping) = ViewBoxMapping::compute(data.view_box, tr.rect, scale) else {
-            return;
-        };
-        let Some(vg_scissor) =
-            ScissorRect::from_logical(mapping.fitted_logical_rect, scale, target_w, target_h)
-                .and_then(|r| clip.scissor.intersect(r))
-        else {
-            return;
-        };
-        let uv = flip_uv([0.0, 0.0, 1.0, 1.0], tr.flip_x, tr.flip_y);
-        for segment in split_vector_segments(data, &mapping, current_color) {
-            match segment {
-                VectorSegment::Raster { primitives } => {
-                    if let Some(image_id) = self.vector_rasterizer.get_or_rasterize_segment(
-                        &self.device,
-                        &self.queue,
-                        &mut self.image_state,
-                        primitives,
-                        &mapping,
-                        current_color,
-                    ) {
-                        push_image_quad(
-                            &mut pending.batches,
-                            &mut pending.images,
-                            vg_scissor,
-                            clip.clip_slot,
-                            mapping.fitted_logical_rect,
-                            image_id,
-                            uv,
-                            opacity,
-                            true,
-                            is_srgb,
-                            scale,
-                            viewport,
-                        );
-                    }
-                }
-                VectorSegment::Text {
-                    position,
-                    content,
-                    color,
-                    font_size,
-                } => {
-                    let prepared = self.text_state.prepare_text_styled(
-                        &self.device,
-                        &self.queue,
-                        position,
-                        content,
-                        color,
-                        font_size,
-                        TextModifiers::NONE,
-                        None,
-                        opacity,
-                        scale,
-                        viewport,
-                        None,
-                    );
-                    push_glyph_batches(
-                        &mut pending.batches,
-                        &mut pending.glyphs,
-                        vg_scissor,
-                        clip.clip_slot,
-                        prepared.glyphs,
-                    );
-                }
-            }
-        }
-    }
+    push_rect_batch(
+        &mut pending.batches,
+        clip.scissor,
+        clip.clip_slot,
+        blend,
+        start,
+    );
 }

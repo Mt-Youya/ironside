@@ -5,23 +5,27 @@
 mod blit;
 mod cache;
 mod measurer;
+mod rich;
 #[cfg(test)]
 mod tests;
 
 use std::sync::Arc;
 
 use cosmic_text::{
-    Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style as FontStyle, SubpixelBin,
-    SwashCache, SwashContent, Weight, Wrap,
+    Align, Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style as FontStyle,
+    SubpixelBin, SwashCache, SwashContent, Weight, Wrap,
 };
 use ironside_core::geometry::Rect;
 use ironside_core::scene::SceneTextStyle;
 use ironside_core::style::{Color, FontWeight, TextModifiers};
-use ironside_core::text::DEFAULT_LINE_HEIGHT_RATIO;
+use ironside_core::text::{DEFAULT_LINE_HEIGHT_RATIO, TextAlign};
 use tiny_skia::{Mask, Pixmap, Transform as SkTransform};
 
 use crate::clip_layer::{fill_solid_rect, to_skia_color};
-use blit::{blit_color_rgba8, blit_mask_r8};
+use blit::{
+    blit_color_rgba8, blit_color_rgba8_transformed, blit_mask_r8, blit_mask_r8_transformed,
+    glyph_affine_transform, is_pure_scale_translate,
+};
 use cache::{
     CachedColorGlyph, CachedMaskGlyph, ChannelLruCache, DEFAULT_COLOR_CACHE_CAPACITY,
     DEFAULT_MASK_CACHE_CAPACITY,
@@ -43,12 +47,30 @@ pub fn quantize_horizontal_subpixel_quarter(x_px: f32, scale_factor: f32) -> (i3
     (quarters.div_euclid(4) as i32, quarters.rem_euclid(4) as u8)
 }
 
-fn quarter_bin_to_cosmic(bin: u8) -> SubpixelBin {
+pub(super) fn quarter_bin_to_cosmic(bin: u8) -> SubpixelBin {
     match bin & 3 {
         0 => SubpixelBin::Zero,
         1 => SubpixelBin::One,
         2 => SubpixelBin::Two,
         _ => SubpixelBin::Three,
+    }
+}
+
+pub(super) fn map_family(fam: &str) -> Family<'_> {
+    match fam {
+        "serif" => Family::Serif,
+        "monospace" => Family::Monospace,
+        "sans-serif" => Family::SansSerif,
+        other => Family::Name(other),
+    }
+}
+
+pub(super) fn map_align(align: TextAlign) -> Option<Align> {
+    match align {
+        TextAlign::Left => Some(Align::Left),
+        TextAlign::Center => Some(Align::Center),
+        TextAlign::Right => Some(Align::Right),
+        TextAlign::Justify => Some(Align::Justified),
     }
 }
 
@@ -131,12 +153,7 @@ impl SoftwareTextEngine {
         let mut attrs = Attrs::new();
         if let Some(style) = text_style {
             if let Some(fam) = style.font_family.as_deref() {
-                attrs = attrs.family(match fam {
-                    "serif" => Family::Serif,
-                    "monospace" => Family::Monospace,
-                    "sans-serif" => Family::SansSerif,
-                    other => Family::Name(other),
-                });
+                attrs = attrs.family(map_family(fam));
             }
             if let Some(weight) = style.font_weight {
                 attrs = attrs.weight(map_weight(weight));
@@ -170,6 +187,7 @@ impl SoftwareTextEngine {
         );
         buf.shape_until_scroll(&mut self.font_system, false);
 
+        let pure_translate = is_pure_scale_translate(transform, scale);
         let mut origin = tiny_skia::Point::from_xy(bounds.x, bounds.y);
         transform.map_point(&mut origin);
         let ox = origin.x;
@@ -180,41 +198,21 @@ impl SoftwareTextEngine {
         for run in buf.layout_runs() {
             let baseline_y = oy + run.line_y;
             for glyph in run.glyphs.iter() {
-                let physical = glyph.physical((ox, baseline_y), 1.0);
-                let phys_x = ox + glyph.x + glyph.font_size * glyph.x_offset;
-                let (whole_x, quarter_bin) = quantize_horizontal_subpixel_quarter(phys_x, scale);
-                let mut key = physical.cache_key;
-                key.x_bin = quarter_bin_to_cosmic(quarter_bin);
-                if scale >= 2.0 {
-                    key.y_bin = SubpixelBin::Zero;
-                }
-
-                self.ensure_glyph_cached(key);
-                if let Some(cg) = self.color_cache.get_and_touch(&key) {
+                if self.blit_layout_glyph(
+                    pixmap,
+                    glyph,
+                    run.line_y,
+                    bounds,
+                    ox,
+                    baseline_y,
+                    color,
+                    alpha_scale,
+                    scale,
+                    pure_translate,
+                    transform,
+                    mask,
+                ) {
                     drew_any = true;
-                    blit_color_rgba8(
-                        pixmap,
-                        whole_x + cg.left,
-                        physical.y - cg.top,
-                        cg.width,
-                        cg.height,
-                        &cg.rgba8,
-                        alpha_scale,
-                        mask,
-                    );
-                } else if let Some(Some(mg)) = self.mask_cache.get_and_touch(&key) {
-                    drew_any = true;
-                    blit_mask_r8(
-                        pixmap,
-                        whole_x + mg.left,
-                        physical.y - mg.top,
-                        mg.width,
-                        mg.height,
-                        &mg.alpha_r8,
-                        color,
-                        alpha_scale,
-                        mask,
-                    );
                 }
             }
             if modifiers.underline && run.line_w > 0.0 {
@@ -274,7 +272,116 @@ impl SoftwareTextEngine {
         }
     }
 
-    fn ensure_glyph_cached(&mut self, key: CacheKey) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn blit_layout_glyph(
+        &mut self,
+        pixmap: &mut Pixmap,
+        glyph: &cosmic_text::LayoutGlyph,
+        run_line_y: f32,
+        bounds: Rect<f32>,
+        ox: f32,
+        baseline_y: f32,
+        color: Color,
+        alpha_scale: f32,
+        scale: f32,
+        pure_translate: bool,
+        transform: SkTransform,
+        mask: Option<&Mask>,
+    ) -> bool {
+        if pure_translate {
+            let physical = glyph.physical((ox, baseline_y), 1.0);
+            let phys_x = ox + glyph.x + glyph.font_size * glyph.x_offset;
+            let (whole_x, quarter_bin) = quantize_horizontal_subpixel_quarter(phys_x, scale);
+            let mut key = physical.cache_key;
+            key.x_bin = quarter_bin_to_cosmic(quarter_bin);
+            if scale >= 2.0 {
+                key.y_bin = SubpixelBin::Zero;
+            }
+            self.ensure_glyph_cached(key);
+            if let Some(cg) = self.color_cache.get_and_touch(&key) {
+                blit_color_rgba8(
+                    pixmap,
+                    whole_x + cg.left,
+                    physical.y - cg.top,
+                    cg.width,
+                    cg.height,
+                    &cg.rgba8,
+                    alpha_scale,
+                    mask,
+                );
+                return true;
+            } else if let Some(Some(mg)) = self.mask_cache.get_and_touch(&key) {
+                blit_mask_r8(
+                    pixmap,
+                    whole_x + mg.left,
+                    physical.y - mg.top,
+                    mg.width,
+                    mg.height,
+                    &mg.alpha_r8,
+                    color,
+                    alpha_scale,
+                    mask,
+                );
+                return true;
+            }
+            return false;
+        }
+
+        let rel_x_px = glyph.x + glyph.font_size * glyph.x_offset;
+        let physical = glyph.physical((0.0, run_line_y), 1.0);
+        let mut key = physical.cache_key;
+        key.x_bin = SubpixelBin::Zero;
+        key.y_bin = SubpixelBin::Zero;
+        self.ensure_glyph_cached(key);
+        if let Some(cg) = self.color_cache.get_and_touch(&key) {
+            let xform = glyph_affine_transform(
+                transform,
+                scale,
+                bounds.x,
+                bounds.y,
+                rel_x_px,
+                physical.y as f32,
+                cg.left,
+                cg.top,
+            );
+            blit_color_rgba8_transformed(
+                pixmap,
+                cg.width,
+                cg.height,
+                &cg.rgba8,
+                alpha_scale,
+                xform,
+                mask,
+            );
+            true
+        } else if let Some(Some(mg)) = self.mask_cache.get_and_touch(&key) {
+            let xform = glyph_affine_transform(
+                transform,
+                scale,
+                bounds.x,
+                bounds.y,
+                rel_x_px,
+                physical.y as f32,
+                mg.left,
+                mg.top,
+            );
+            blit_mask_r8_transformed(
+                pixmap,
+                mg.width,
+                mg.height,
+                &mg.alpha_r8,
+                color,
+                alpha_scale,
+                xform,
+                mask,
+            );
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn ensure_glyph_cached(&mut self, key: CacheKey) {
         if self.color_cache.contains_key(&key) || self.mask_cache.contains_key(&key) {
             return;
         }
@@ -335,7 +442,7 @@ impl SoftwareTextEngine {
     }
 }
 
-fn map_weight(w: FontWeight) -> Weight {
+pub(super) fn map_weight(w: FontWeight) -> Weight {
     match w {
         FontWeight::Thin => Weight::THIN,
         FontWeight::ExtraLight => Weight::EXTRA_LIGHT,

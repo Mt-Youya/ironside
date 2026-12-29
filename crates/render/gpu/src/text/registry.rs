@@ -148,9 +148,46 @@ pub(crate) fn create_font_system() -> FontSystem {
         load_harmonyos_system_fonts(&mut db);
         FontSystem::new_with_locale_and_db("zh-Hans".to_string(), db)
     }
-    #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+    #[cfg(target_os = "macos")]
+    {
+        let mut fs = FontSystem::new();
+        select_preferred_macos_families(fs.db_mut());
+        fs
+    }
+    #[cfg(not(any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android",
+        target_env = "ohos"
+    )))]
     {
         FontSystem::new()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn select_preferred_macos_families(db: &mut cosmic_text::fontdb::Database) {
+    let mut preferred_sans: Option<String> = None;
+    let mut fallback_sans: Option<String> = None;
+    let mut mono_family: Option<String> = None;
+    for face in db.faces() {
+        for (name, _) in &face.families {
+            if preferred_sans.is_none() && name == "Helvetica Neue" {
+                preferred_sans = Some(name.clone());
+            }
+            if fallback_sans.is_none() && (name == "Helvetica" || name == "Arial") {
+                fallback_sans = Some(name.clone());
+            }
+            if mono_family.is_none() && (name == "Menlo" || name == "SF Mono") {
+                mono_family = Some(name.clone());
+            }
+        }
+    }
+    if let Some(sans) = preferred_sans.or(fallback_sans) {
+        db.set_sans_serif_family(sans);
+    }
+    if let Some(mono) = mono_family {
+        db.set_monospace_family(mono);
     }
 }
 

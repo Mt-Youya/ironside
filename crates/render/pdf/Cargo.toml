@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 readme = "README.md"
+keywords = ["pdf", "vector", "printing", "rendering", "ironside"]
+categories = ["rendering", "graphics"]
 
 [dependencies]
 ironside-core.workspace = true

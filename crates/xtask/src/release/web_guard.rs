@@ -187,6 +187,12 @@ pub(crate) fn verify_mobile_zero_winit(root: &Path) -> Result<(), String> {
         &["--no-default-features", "--features", "bitmap"],
         MOBILE_FORBIDDEN_CRATES,
     )?;
+    verify_package_no_forbidden_deps(
+        root,
+        "ironside",
+        &["--no-default-features", "--features", "bitmap"],
+        MOBILE_FORBIDDEN_CRATES,
+    )?;
     Ok(())
 }
 
@@ -195,6 +201,7 @@ pub(crate) fn verify_mobile_zero_winit(root: &Path) -> Result<(), String> {
 /// (ADR-0024 §1, ADR-0026 §2).
 pub(crate) fn verify_workspace_no_web_dom_deps(root: &Path) -> Result<(), String> {
     const CHECKS: &[(&str, &[&str])] = &[
+        ("ironside", &[]),
         ("ironside-reactivity", &[]),
         ("ironside-core", &[]),
         ("ironside-kernel", &[]),

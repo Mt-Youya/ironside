@@ -1,11 +1,18 @@
 //! Six-metric performance & binary-size budget audit command (`cargo xtask budget`, ADR-0037 §4).
 
+mod slice;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::package::workspace_root;
+
+use slice::{
+    MinimalSliceDepAudit, format_minimal_slice_json, measure_minimal_slice_deps,
+    report_minimal_slice_deps,
+};
 
 /// Target stripped arm64 minimal native core staticlib size budget (`<= 8 MB`).
 pub(crate) const ARM64_STATICLIB_BUDGET_BYTES: u64 = 8 * 1024 * 1024;
@@ -118,6 +125,7 @@ pub(crate) fn run_budget(args: &[String]) -> Result<(), String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let metrics = parse_budget_metrics(&stdout);
+    let slice_deps = measure_minimal_slice_deps(&root);
     let staticlib = evaluate_staticlib_audit(
         find_arm64_staticlib(&root),
         ARM64_STATICLIB_BUDGET_BYTES,
@@ -135,7 +143,7 @@ pub(crate) fn run_budget(args: &[String]) -> Result<(), String> {
         if opts.json_mode {
             println!(
                 "{}",
-                format_budget_json(false, profile, false, &metrics, &staticlib)
+                format_budget_json(false, profile, false, &metrics, &staticlib, &slice_deps)
             );
         }
         return Err(format!(
@@ -148,11 +156,12 @@ pub(crate) fn run_budget(args: &[String]) -> Result<(), String> {
     if opts.json_mode {
         println!(
             "{}",
-            format_budget_json(ok, profile, true, &metrics, &staticlib)
+            format_budget_json(ok, profile, true, &metrics, &staticlib, &slice_deps)
         );
     } else {
         println!("[OK] 确定性 5 项运行时性能预算测试全部通过 (profile={profile})");
         report_metrics(&metrics);
+        report_minimal_slice_deps(&slice_deps);
         report_arm64_size(&root, &staticlib);
     }
 
@@ -348,11 +357,13 @@ fn format_budget_json(
     perf_budgets_passed: bool,
     metrics: &ParsedMetrics,
     staticlib: &StaticlibAudit,
+    slice_deps: &MinimalSliceDepAudit,
 ) -> String {
     format!(
-        "{{\"ok\":{ok},\"profile\":{},\"perf_budgets_passed\":{perf_budgets_passed},\"metrics\":{},\"arm64_staticlib\":{}}}",
+        "{{\"ok\":{ok},\"profile\":{},\"perf_budgets_passed\":{perf_budgets_passed},\"metrics\":{},\"minimal_slice_deps\":{},\"arm64_staticlib\":{}}}",
         json_escape(profile),
         format_metrics_json(metrics),
+        format_minimal_slice_json(slice_deps),
         format_staticlib_json(staticlib)
     )
 }
@@ -376,17 +387,26 @@ fn report_arm64_size(root: &Path, audit: &StaticlibAudit) {
         (Some(path), Some(bytes)) => {
             let rel = path.strip_prefix(root).unwrap_or(path);
             let mb = bytes as f64 / (1024.0 * 1024.0);
+            let budget_mb = audit.budget_bytes as f64 / (1024.0 * 1024.0);
             let tag = match audit.within_budget {
                 Some(true) => "PASS",
                 Some(false) if !audit.failed_gate() => "WARN",
                 _ => "FAIL",
             };
-            println!(
-                "[{tag}] arm64 静态库 `{}` = {:.2} MB ({} bytes, 目标 <= 8.00 MB)",
-                rel.display(),
-                mb,
-                bytes
-            );
+            if audit.within_budget == Some(false) {
+                let over_mb = mb - budget_mb;
+                println!(
+                    "[{tag}] [OVER-BUDGET +{over_mb:.2} MB] arm64 静态库 `{}` = {mb:.2} MB ({bytes} bytes, 目标 <= {budget_mb:.2} MB, status={}, kind={})",
+                    rel.display(),
+                    audit.status,
+                    audit.artifact_kind,
+                );
+            } else {
+                println!(
+                    "[{tag}] arm64 静态库 `{}` = {mb:.2} MB ({bytes} bytes, 目标 <= {budget_mb:.2} MB)",
+                    rel.display(),
+                );
+            }
         }
         _ => {
             println!(

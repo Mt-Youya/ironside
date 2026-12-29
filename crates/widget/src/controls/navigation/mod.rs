@@ -10,5 +10,8 @@ pub use adaptive::{
     current_viewport_environment, set_viewport_environment, set_viewport_size_and_modality,
     viewport_environment_signal,
 };
-pub use router::{LazyRoute, NavigationStack, RouteEntry, RouterView, UnmountPolicy};
+pub use router::{
+    LazyRoute, LazyRouteMetrics, LazyRouteMetricsHandle, LazyRouteRegistry, NavigationStack,
+    RouteEntry, RouterView, UnmountPolicy,
+};
 pub use tabs::{TabItem, Tabs};

@@ -11,6 +11,7 @@ use ironside_core::types::WidgetId;
 pub use ironside_kernel;
 pub use serde_json;
 
+pub mod assets;
 pub mod bitmap;
 pub mod dirty_diff;
 pub mod layout;
@@ -22,6 +23,12 @@ pub mod runtime;
 #[cfg(feature = "svg")]
 pub mod vector;
 
+pub use assets::{
+    AssetBudgetConfig, AssetCacheMetrics, AssetKind, AssetLoadJob, AssetPackDescriptor,
+    AssetPackError, AssetPackStatus, AssetPayload, AssetSpec, AssetState,
+    DEFAULT_MAX_RESIDENT_ASSET_BYTES, EvictionReport, LazyAssetId, LazyAssetManager,
+    MemoryAssetPackProvider, OnDemandAssetPackProvider, PollCompletedReport,
+};
 pub use dirty_diff::{DEFAULT_MAX_DIRTY_RECTS, DirtyRegions, diff_render_scenes};
 
 #[derive(Default)]

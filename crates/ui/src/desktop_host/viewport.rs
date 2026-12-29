@@ -61,6 +61,9 @@ impl DesktopApp {
             {
                 self.layout.compute(layout_size, &self.measurer);
                 self.layout_compute_count = self.layout_compute_count.saturating_add(1);
+                if self.runtime.clamp_scroll_offsets(&self.layout) {
+                    let _ = self.runtime.take_dirty_flags();
+                }
             }
             self.mark_needs_redraw();
         }

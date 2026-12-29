@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 readme = "README.md"
+keywords = ["wgpu", "gpu", "rendering", "gui", "ironside"]
+categories = ["rendering", "rendering::graphics-api", "gui"]
 
 [features]
 default = ["vector", "svg"]
@@ -26,6 +28,11 @@ svgtypes = { version = "0.15", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = "1.0"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+metal = "0.32"
+objc = "0.2"
+wgpu-hal = "26"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 wgpu = { version = "26", features = ["webgpu", "webgl"] }

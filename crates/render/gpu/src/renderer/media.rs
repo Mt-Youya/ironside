@@ -97,6 +97,45 @@ impl GpuRenderer {
         }
     }
 
+    /// Imports an external hardware texture (zero-copy Metal `IOSurface` on macOS/iOS, Vulkan
+    /// `DMA-BUF` / `AHardwareBuffer` on Linux/Android, or DX12/DXGI on Windows when supported,
+    /// falling back to `fallback_rgba` otherwise).
+    pub fn import_external_texture(
+        &mut self,
+        id: ImageId,
+        handle: ExternalTextureHandle,
+        fallback_rgba: Option<&[u8]>,
+    ) -> Result<ExternalTextureImportMode, Error> {
+        self.import_external_rgba_texture(id, handle, fallback_rgba)
+    }
+
+    /// Imports a dual-plane `NV12` / `P010` hardware video surface (zero-copy HAL when available,
+    /// falling back to `fallback_planes` CPU upload otherwise).
+    pub fn import_external_yuv_texture(
+        &mut self,
+        id: ImageId,
+        descriptor: YuvFrameDescriptor,
+        handle: ExternalTextureHandle,
+        fallback_planes: Option<(&[u8], &[u8])>,
+    ) -> Result<ExternalTextureImportMode, Error> {
+        if (id.0 & VECTOR_CACHE_ID_BIT) != 0 {
+            drop(handle);
+            return Err(Error::RenderError(format!(
+                "ImageId({}) uses reserved high-bit vector cache namespace",
+                id.0
+            )));
+        }
+        self.image_state.remove(id);
+        self.yuv_state.import_external_frame(
+            &self.device,
+            &self.queue,
+            id,
+            descriptor,
+            handle,
+            fallback_planes,
+        )
+    }
+
     /// Imports an external hardware RGBA texture handle, seamlessly falling back to `fallback_rgba`
     /// when native zero-copy HAL import is unavailable on the current adapter/platform.
     ///

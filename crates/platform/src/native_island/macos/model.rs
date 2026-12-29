@@ -11,7 +11,9 @@ use super::super::{
     NativeViewHost, NativeViewKind,
 };
 use super::backend::{EchoSuppressionGuard, sanitize_height};
-pub use super::backend::{MacOsBackend, MacOsRawEvent, logical_to_cocoa_rect};
+pub use super::backend::{
+    MacOsBackend, MacOsRawEvent, logical_to_cocoa_rect, logical_to_view_rect,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MacOsViewSlot {
@@ -96,11 +98,12 @@ impl<B: MacOsBackend> MacOsHostCore<B> {
         }
         self.content_height = next;
 
+        let flipped = self.backend.is_parent_flipped();
         let mut field_ids: Vec<WidgetId> = self.fields.keys().copied().collect();
         field_ids.sort_by_key(|id| id.as_u64());
         for id in field_ids {
             if let Some(rec) = self.fields.get(&id) {
-                let rect = logical_to_cocoa_rect(rec.frame, self.content_height);
+                let rect = logical_to_view_rect(rec.frame, self.content_height, flipped);
                 self.backend.set_frame(rec.handle, rect);
             }
         }
@@ -109,7 +112,7 @@ impl<B: MacOsBackend> MacOsHostCore<B> {
         custom_ids.sort_by_key(|id| id.as_u64());
         for id in custom_ids {
             if let Some(rec) = self.custom_views.get(&id) {
-                let rect = logical_to_cocoa_rect(rec.frame, self.content_height);
+                let rect = logical_to_view_rect(rec.frame, self.content_height, flipped);
                 self.backend.set_frame(rec.handle, rect);
             }
         }
@@ -205,7 +208,8 @@ impl<B: MacOsBackend> NativeViewHost for MacOsHostCore<B> {
         if self.fields.contains_key(&id) {
             self.destroy(id);
         }
-        let rect = logical_to_cocoa_rect(frame, self.content_height);
+        let rect =
+            logical_to_view_rect(frame, self.content_height, self.backend.is_parent_flipped());
         let created = {
             let mut guard = EchoSuppressionGuard::new(&mut self.backend);
             guard
@@ -228,15 +232,16 @@ impl<B: MacOsBackend> NativeViewHost for MacOsHostCore<B> {
     }
 
     fn update_frame(&mut self, id: WidgetId, frame: Rect<f32>) {
+        let flipped = self.backend.is_parent_flipped();
         if let Some(rec) = self.fields.get_mut(&id) {
             rec.frame = frame;
-            let rect = logical_to_cocoa_rect(frame, self.content_height);
+            let rect = logical_to_view_rect(frame, self.content_height, flipped);
             self.backend.set_frame(rec.handle, rect);
             return;
         }
         if let Some(rec) = self.custom_views.get_mut(&id) {
             rec.frame = frame;
-            let rect = logical_to_cocoa_rect(frame, self.content_height);
+            let rect = logical_to_view_rect(frame, self.content_height, flipped);
             self.backend.set_frame(rec.handle, rect);
         }
     }
@@ -305,7 +310,11 @@ impl<B: MacOsBackend> NativeViewHost for MacOsHostCore<B> {
         if self.custom_views.contains_key(&state.id) {
             self.destroy_custom_view(state.id);
         }
-        let rect = logical_to_cocoa_rect(state.frame, self.content_height);
+        let rect = logical_to_view_rect(
+            state.frame,
+            self.content_height,
+            self.backend.is_parent_flipped(),
+        );
         let handle = self
             .backend
             .create_custom_view(rect, state.visible, &state.kind)?;
@@ -325,12 +334,13 @@ impl<B: MacOsBackend> NativeViewHost for MacOsHostCore<B> {
     }
 
     fn update_custom_view(&mut self, id: WidgetId, frame: Rect<f32>, visible: bool) {
+        let flipped = self.backend.is_parent_flipped();
         let Some(rec) = self.custom_views.get_mut(&id) else {
             return;
         };
         if rec.frame != frame {
             rec.frame = frame;
-            let rect = logical_to_cocoa_rect(frame, self.content_height);
+            let rect = logical_to_view_rect(frame, self.content_height, flipped);
             self.backend.set_frame(rec.handle, rect);
         }
         if rec.visible != visible {

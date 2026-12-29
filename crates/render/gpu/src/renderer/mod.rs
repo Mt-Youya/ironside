@@ -13,6 +13,10 @@ pub(crate) mod pipeline;
 mod present;
 mod readback;
 mod targets;
+mod text;
+mod vector;
+
+pub use vector::VectorRenderStats;
 
 use ironside_core::geometry::Size;
 use ironside_core::render::Renderer;
@@ -36,7 +40,8 @@ use pipeline::cache::{
     combined_wgsl_hash,
 };
 use pipeline::{
-    MAIN_WGSL_SOURCE, create_rect_pipeline, create_shader_module, request_adapter, request_device,
+    BlendedPipelines, MAIN_WGSL_SOURCE, VectorGradientPool, create_shader_module, request_adapter,
+    request_device,
 };
 
 struct ActiveSurface {
@@ -52,16 +57,20 @@ pub struct GpuRenderer {
     target_format: wgpu::TextureFormat,
     sample_count: u32,
     clip_pool: ClipUniformPool,
+    vector_grad_pool: VectorGradientPool,
     buffer_pool: InstanceBufferPool,
     pending_draws: PendingDraws,
-    rect_pipeline: wgpu::RenderPipeline,
+    shader: wgpu::ShaderModule,
+    blended_pipelines: BlendedPipelines,
     text_state: TextPipelineState,
     image_state: ImagePipelineState,
     yuv_state: YuvPipelineState,
     layer_state: LayerPipelineState,
     #[cfg(feature = "vector")]
     vector_rasterizer: VectorRasterizer,
+    vector_stats: VectorRenderStats,
     frame_external_guards: Vec<ExternalTextureReleaseGuard>,
+    pipeline_cache_session: PipelineCacheSession,
     pipeline_cache_metrics: PipelineCacheMetrics,
     surface: Option<ActiveSurface>,
     lifecycle: SurfaceLifecycle,
@@ -323,17 +332,20 @@ impl GpuRenderer {
             wgsl_hash,
             cache_config.driver_override.as_deref(),
         );
-        let cache_session =
+        let mut cache_session =
             PipelineCacheSession::open(&device, hw_cache_supported, cache_key, cache_config);
         let wgpu_cache = cache_session.wgpu_cache();
 
         let clip_pool = ClipUniformPool::new(&device);
         let clip_bgl = clip_pool.bind_group_layout();
+        let vector_grad_pool = VectorGradientPool::new(&device);
+        let grad_bgl = vector_grad_pool.bind_group_layout();
         let shader = create_shader_module(&device);
-        let rect_pipeline = create_rect_pipeline(
+        let blended_pipelines = BlendedPipelines::new(
             &device,
             &shader,
             clip_bgl,
+            grad_bgl,
             target_format,
             sample_count,
             wgpu_cache,
@@ -364,7 +376,7 @@ impl GpuRenderer {
             sample_count,
             wgpu_cache,
         );
-        let pipeline_cache_metrics = cache_session.finish_and_persist();
+        let pipeline_cache_metrics = cache_session.persist_snapshot();
 
         Self {
             device,
@@ -372,16 +384,20 @@ impl GpuRenderer {
             target_format,
             sample_count,
             clip_pool,
+            vector_grad_pool,
             buffer_pool: InstanceBufferPool::new(),
             pending_draws: PendingDraws::new(),
-            rect_pipeline,
+            shader,
+            blended_pipelines,
             text_state,
             image_state,
             yuv_state,
             layer_state,
             #[cfg(feature = "vector")]
             vector_rasterizer: VectorRasterizer::new(),
+            vector_stats: VectorRenderStats::default(),
             frame_external_guards: Vec::new(),
+            pipeline_cache_session: cache_session,
             pipeline_cache_metrics,
             surface,
             lifecycle,
@@ -420,6 +436,11 @@ impl GpuRenderer {
     pub fn texture_format(&self) -> wgpu::TextureFormat {
         self.target_format
     }
+
+    /// Returns the number of lazily compiled extended blend pipelines (`Multiply` / `Screen`).
+    pub fn extended_blend_pipeline_count(&self) -> usize {
+        self.blended_pipelines.compiled_extended_count()
+    }
 }
 
 impl Renderer for GpuRenderer {
@@ -447,11 +468,14 @@ impl Renderer for GpuRenderer {
                 | "backdrop_blur"
                 | "opacity_group"
                 | "msaa"
+                | "blend_mode"
                 | "pipeline_cache"
+                | "pipeline_warmup"
                 | "external_texture"
                 | "yuv_nv12"
                 | "yuv_p010"
                 | "render_thread"
-        ) || (cfg!(feature = "vector") && matches!(feature, "path" | "vector_graphic"))
+        ) || (cfg!(feature = "vector")
+            && matches!(feature, "path" | "vector_graphic" | "vector_gradient"))
     }
 }

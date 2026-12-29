@@ -3,6 +3,7 @@
 //! (ADR-0021 §3, ADR-0036 §2).
 
 mod packer;
+mod page;
 #[cfg(test)]
 mod tests;
 
@@ -10,8 +11,9 @@ use std::collections::HashMap;
 
 use cosmic_text::{CacheKey, FontSystem, SwashCache, SwashContent};
 
-use packer::{ATLAS_SIZE, MAX_RETAINED_PAGES, PagedPool, pack_with_zero_border};
+use packer::{ATLAS_SIZE, MAX_RETAINED_PAGES, PagedPool};
 pub use packer::{AtlasPageRef, GlyphChannel};
+use page::GpuAtlasPage;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct AtlasRegion {
@@ -21,11 +23,6 @@ pub(super) struct AtlasRegion {
     pub(super) height: u32,
     pub(super) left: i32,
     pub(super) top: i32,
-}
-
-struct GpuAtlasPage {
-    texture: wgpu::Texture,
-    bind_group: wgpu::BindGroup,
 }
 
 /// Dual-channel GPU glyph atlas with physically isolated `R8Unorm` mask and `RGBA8` color pools.
@@ -139,6 +136,23 @@ impl GlyphAtlas {
         self.fallback_cache.clear();
         self.mask_pool.clear(self.frame_index);
         self.color_pool.clear(self.frame_index);
+        for page in self.mask_pool.payloads_mut() {
+            page.clear_backing();
+        }
+        for page in self.color_pool.payloads_mut() {
+            page.clear_backing();
+        }
+    }
+
+    /// Uploads all newly staged glyphs across both channel pools in at most one
+    /// `queue.write_texture` call per dirty atlas page.
+    pub(super) fn flush_uploads(&mut self, queue: &wgpu::Queue) {
+        for page in self.mask_pool.payloads_mut() {
+            page.flush_dirty(queue);
+        }
+        for page in self.color_pool.payloads_mut() {
+            page.flush_dirty(queue);
+        }
     }
 
     /// Advances frame counter and performs independent LRU reclamation on both channel pools.
@@ -299,7 +313,7 @@ impl GlyphAtlas {
     fn upload_channel(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        _queue: &wgpu::Queue,
         channel: GlyphChannel,
         width: u32,
         height: u32,
@@ -325,7 +339,7 @@ impl GlyphAtlas {
                 let alloc = self
                     .mask_pool
                     .allocate_slot(width, height, frame_index, || {
-                        create_atlas_page(device, layout, sampler, format, size, label)
+                        GpuAtlasPage::create(device, layout, sampler, format, size, bpp, label)
                     })?;
                 (alloc, size)
             }
@@ -334,7 +348,7 @@ impl GlyphAtlas {
                 let alloc = self
                     .color_pool
                     .allocate_slot(width, height, frame_index, || {
-                        create_atlas_page(device, layout, sampler, format, size, label)
+                        GpuAtlasPage::create(device, layout, sampler, format, size, bpp, label)
                     })?;
                 (alloc, size)
             }
@@ -342,39 +356,20 @@ impl GlyphAtlas {
 
         if let Some(victim) = alloc.evicted_page {
             self.purge_channel_page(channel, victim);
+            let recycled = match channel {
+                GlyphChannel::Mask => self.mask_pool.get_mut(victim),
+                GlyphChannel::Color => self.color_pool.get_mut(victim),
+            };
+            if let Some(p) = recycled {
+                p.clear_backing();
+            }
         }
 
         let page = match channel {
-            GlyphChannel::Mask => self.mask_pool.get(alloc.page_index)?,
-            GlyphChannel::Color => self.color_pool.get(alloc.page_index)?,
+            GlyphChannel::Mask => self.mask_pool.get_mut(alloc.page_index)?,
+            GlyphChannel::Color => self.color_pool.get_mut(alloc.page_index)?,
         };
-
-        let padded = pack_with_zero_border(width, height, bpp, bytes);
-        let padded_w = width + 2;
-        let padded_h = height + 2;
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &page.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: alloc.x,
-                    y: alloc.y,
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &padded,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded_w * (bpp as u32)),
-                rows_per_image: Some(padded_h),
-            },
-            wgpu::Extent3d {
-                width: padded_w,
-                height: padded_h,
-                depth_or_array_layers: 1,
-            },
-        );
+        page.stage_glyph(alloc.x, alloc.y, width, height, bytes);
 
         let inv = 1.0 / (page_size as f32);
         let gx = alloc.x + 1;
@@ -427,50 +422,8 @@ impl GlyphAtlas {
             height as i32,
             bytes,
         )?;
+        self.flush_uploads(queue);
         self.glyph_cache.insert(key, Some(region));
         Some(region)
-    }
-}
-
-fn create_atlas_page(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    sampler: &wgpu::Sampler,
-    format: wgpu::TextureFormat,
-    size: u32,
-    label: &str,
-) -> GpuAtlasPage {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(label),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-        ],
-    });
-    GpuAtlasPage {
-        texture,
-        bind_group,
     }
 }

@@ -12,11 +12,14 @@ mod inner {
     use std::sync::{Arc, Mutex};
 
     use ironside_core::component::{Clipboard, ClipboardText};
+    use ironside_core::geometry::Size;
+    use ironside_core::scene::DrawCall;
     use ironside_kernel::KernelHandle;
     use ironside_platform::{WindowConfig, WindowHandle};
     use ironside_ui::desktop_host::{
-        CloseAction, DesktopEventProxy, HostExtensionHooks, WinitHost,
+        CloseAction, DesktopApp, DesktopEventProxy, HostExtensionHooks, WinitHost,
     };
+    use ironside_ui::is_headless_environment;
     use ironside_widget::ThemeMode;
 
     use crate::scanner::{FileEntry, ScanSnapshot, SearchMatch, scan_workspace, search_workspace};
@@ -218,9 +221,32 @@ mod inner {
         };
 
         let root_view = PilotRoot {
-            state,
+            state: Rc::clone(&state),
             table_height: 620.0,
         };
+        if is_headless_environment() {
+            let mut app = DesktopApp::new(root_view, Size::new(1320.0, 820.0), 1.0);
+            match app.take_scene_if_needed() {
+                Some(scene) => {
+                    let rich_count = scene
+                        .draw_calls
+                        .iter()
+                        .filter(|c| matches!(c, DrawCall::RichText { .. }))
+                        .count();
+                    let rev = handle.snapshot().wait().revision.value();
+                    println!(
+                        "Ironside Workspace Pilot (headless GPU smoke verified: {} draw calls, {} RichText calls, rev #{rev})",
+                        scene.draw_calls.len(),
+                        rich_count
+                    );
+                    return ExitCode::SUCCESS;
+                }
+                None => {
+                    eprintln!("workspace-pilot headless verification error: empty scene");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         let cfg = WindowConfig::new("Ironside Workspace Pilot", 1320, 820).with_min_size(980, 620);
         let result = WinitHost::run_with_extensions(cfg, root_view, None, hooks);
         drop(kernel_sub);

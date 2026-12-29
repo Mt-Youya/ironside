@@ -88,6 +88,21 @@ typedef void (*IronsideHapticCallback)(int32_t kind_code, void *user_data);
  */
 typedef void (*IronsideUserDataRelease)(void *user_data);
 
+/*
+ * Synchronous native OS capability callback invoked with a UTF-8 JSON envelope
+ * (`{"domain":"...","op":"...","params":{...}}`) and returning a host-allocated
+ * NUL-terminated UTF-8 JSON response string (released via `IronsideHostStringFreeFn`),
+ * or NULL when unhandled (ADR-0035).
+ */
+typedef char *(*IronsideOsCapabilityHandlerFn)(
+    const uint8_t *IRONSIDE_COUNTED_BY(request_json_len) request_json_ptr,
+    size_t request_json_len,
+    void *user_data
+);
+
+/* Frees a non-NULL C string returned by `IronsideOsCapabilityHandlerFn`. */
+typedef void (*IronsideHostStringFreeFn)(char *ptr);
+
 /* TouchPhase: 0=Down, 1=Move, 2=Up, 3=Cancel */
 /* SpecialKey: 1=Enter, 2=Backspace, 3=Tab, 4=Escape */
 /* LifecycleState: -1=Null, 0=Uninitialized, 1=StartedNoSurface, 2=Active, 3=Paused */
@@ -193,6 +208,12 @@ int32_t ironside_app_set_haptic_callback(
     IronsideHapticCallback callback,
     void *user_data,
     IronsideUserDataRelease release_fn
+);
+int32_t ironside_app_set_os_capability_handler(
+    IronsideAppHandle *handle,
+    IronsideOsCapabilityHandlerFn handler,
+    IronsideHostStringFreeFn free_fn,
+    void *user_data
 );
 
 /* Frees a NUL-terminated UTF-8 string returned by Ironside FFI (NULL is a safe no-op). */

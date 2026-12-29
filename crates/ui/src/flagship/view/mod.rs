@@ -4,6 +4,7 @@
 //! and AI Agent / MCP `2026-07-28` tool calls.
 
 mod history;
+mod insights;
 mod recap;
 mod shelf;
 mod today;
@@ -21,12 +22,14 @@ use ironside_widget::ergonomics::{block, container};
 use ironside_widget::{StyledNode, col, stack};
 use serde_json::json;
 
+use super::audit::ActionLogSummary;
 use super::bridge::{DaypulseContext, SyncHookGuard};
 use super::chrome::build_floating_bottom_bar;
 use super::kernel_app::{DaypulseKernelApp, daypulse_default_kernel_config};
 use super::model::{DaypulseState, DaypulseTab};
 use super::sheet::build_log_session_sheet;
 use history::build_history_archive;
+use insights::{build_action_log_feed, build_agent_insight_card};
 use recap::build_weekly_recap;
 use shelf::build_shelf_carousel;
 use today::{build_daily_log_strip, build_hero_summary_card, build_today_sessions};
@@ -99,6 +102,12 @@ impl DaypulseApp {
     pub fn state_signal(&self) -> Signal<DaypulseState> {
         self.ctx.mirror_state
     }
+
+    /// Returns a live structured [`ActionLogSummary`] covering recent Human & AI Agent actions,
+    /// revision transitions, and approval decisions.
+    pub fn action_log_summary(&self, max_recent: usize) -> ActionLogSummary {
+        self.ctx.action_log_summary(max_recent)
+    }
 }
 
 impl Component for DaypulseApp {
@@ -155,9 +164,11 @@ impl Component for DaypulseApp {
             )
         };
 
-        // Subscribe to Kernel revision and ephemeral 120Hz animation tick.
+        // Subscribe to Kernel revision, audit/approval signals, and ephemeral 120Hz animation tick.
         let _rev = self.ctx.revision.get();
         let _tick = self.ctx.anim_tick.get();
+        let audit_summary = self.ctx.audit_summary.get();
+        let pending_approvals = self.ctx.pending_approvals.get();
         let snapshot = self.ctx.snapshot();
         if snapshot.has_active_animation() {
             self.ctx.pump_animations();
@@ -167,11 +178,29 @@ impl Component for DaypulseApp {
         match snapshot.active_tab {
             DaypulseTab::Today => {
                 content_children.push(build_hero_summary_card(&snapshot, self.ctx.clone()));
+                content_children.push(build_agent_insight_card(
+                    &snapshot,
+                    &audit_summary,
+                    is_dark,
+                    card_muted,
+                    ink,
+                    sub_ink,
+                ));
                 content_children.push(build_daily_log_strip(
                     &snapshot,
                     ink,
                     sub_ink,
                     card_muted,
+                    self.ctx.clone(),
+                ));
+                content_children.push(build_action_log_feed(
+                    &audit_summary,
+                    &pending_approvals,
+                    is_dark,
+                    card_muted,
+                    ink,
+                    sub_ink,
+                    3,
                     self.ctx.clone(),
                 ));
                 content_children.push(build_today_sessions(&snapshot, ink, sub_ink, card_muted));
@@ -187,7 +216,16 @@ impl Component for DaypulseApp {
                 ));
             }
             DaypulseTab::WeeklyRecap => {
-                content_children.push(build_weekly_recap(&snapshot, ink, sub_ink, card_muted));
+                content_children.push(build_weekly_recap(
+                    &snapshot,
+                    &audit_summary,
+                    &pending_approvals,
+                    is_dark,
+                    ink,
+                    sub_ink,
+                    card_muted,
+                    self.ctx.clone(),
+                ));
             }
             DaypulseTab::History => {
                 content_children.push(build_history_archive(
@@ -238,7 +276,11 @@ impl Component for DaypulseApp {
                 pill_fg,
                 self.ctx.clone(),
             ));
-        } else if ironside_core::viewport::current_target_platform().is_ios() {
+        } else if matches!(
+            ironside_core::viewport::current_target_platform(),
+            ironside_core::viewport::TargetPlatform::Ios
+                | ironside_core::viewport::TargetPlatform::HarmonyOS
+        ) {
             // iOS hosts the native Liquid Glass / UIVisualEffectView TabBar (`IronsideGlassTabBar`);
             // keep a zero-height Position::Absolute sentinel so edge-to-edge bottom bleed stays active.
             root_layers.push(block().absolute().right(0.0).bottom(0.0).left(0.0).h(0.0));

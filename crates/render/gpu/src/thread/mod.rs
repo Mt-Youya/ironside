@@ -14,11 +14,20 @@ mod tests;
 use std::sync::Arc;
 
 use ironside_core::geometry::Size;
-use ironside_core::scene::RenderScene;
+use ironside_core::scene::{ImageId, RenderScene};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::RenderThreadHost;
 pub use mailbox::ConflatingMailbox;
+
+/// Decoded RGBA8 bitmap payload queued for upload on the dedicated render thread.
+#[derive(Debug, Clone)]
+pub struct RgbaTextureUpload {
+    pub id: ImageId,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
 
 /// Immutable frame payload delivered from the UI thread to the dedicated render thread.
 #[derive(Debug, Clone)]

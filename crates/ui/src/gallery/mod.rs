@@ -135,11 +135,34 @@ impl GalleryApp {
                 }),
         );
 
-        row([dark_btn, rtl_btn, scale_btn, hc_btn, rm_btn, vp_btn])
-            .items_center()
-            .gap(8.0)
-            .p(8.0)
-            .panel()
+        let st_insp = self.state.clone();
+        let inspector_btn = comp(
+            Button::new(if self.state.inspector_enabled.get() {
+                "Inspector: On"
+            } else {
+                "Inspector"
+            })
+            .semantic_key(SemanticKey::new("gallery/toggle_inspector").unwrap())
+            .on_click(move || {
+                let next = !st_insp.inspector_enabled.get();
+                st_insp.inspector_enabled.set(next);
+                crate::inspector_overlay::request_inspector_overlay(next);
+            }),
+        );
+
+        row([
+            dark_btn,
+            rtl_btn,
+            scale_btn,
+            hc_btn,
+            rm_btn,
+            vp_btn,
+            inspector_btn,
+        ])
+        .items_center()
+        .gap(8.0)
+        .p(8.0)
+        .panel()
     }
 }
 

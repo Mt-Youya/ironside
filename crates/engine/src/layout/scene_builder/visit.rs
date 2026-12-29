@@ -13,7 +13,7 @@ use super::super::hit_test::children_ordered_by_z;
 use super::super::text::{TextMeasurer, truncate_with_ellipsis};
 use super::super::tree::LayoutTree;
 use super::helpers::{
-    compose_transforms, emit_rect_if_visible, emit_rich_text_wrapped, plan_container_layer,
+    compose_transforms, emit_rect_if_visible, emit_rich_text, plan_container_layer,
     record_caret_if_present, resolve_scene_text_style, resolve_text_modifiers,
     sanitize_corner_radius, sanitize_font_size, text_align_offset_x,
 };
@@ -243,15 +243,35 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     let prev_offset = self.scroll_offset;
                     if is_scrollable {
                         let (sx, sy) = (self.scroll_for)(widget.id());
-                        let eff_sx = if overflow_x.is_scrollable() { sx } else { 0.0 };
-                        let eff_sy = if overflow_y.is_scrollable() { sy } else { 0.0 };
+                        let (eff_sx, eff_sy) = if sx != 0.0 || sy != 0.0 {
+                            let (max_x, max_y) = crate::runtime::scroll::max_scroll_bounds(
+                                self.tree,
+                                self.layout,
+                                widget.id(),
+                            )
+                            .unwrap_or((f32::INFINITY, f32::INFINITY));
+                            (
+                                if overflow_x.is_scrollable() {
+                                    sx.clamp(0.0, max_x)
+                                } else {
+                                    0.0
+                                },
+                                if overflow_y.is_scrollable() {
+                                    sy.clamp(0.0, max_y)
+                                } else {
+                                    0.0
+                                },
+                            )
+                        } else {
+                            (0.0, 0.0)
+                        };
                         self.scroll_offset = (prev_offset.0 + eff_sx, prev_offset.1 + eff_sy);
                     }
                     self.visit_children(widget);
                     self.scroll_offset = prev_offset;
                     self.clip_stack.pop();
                     if self.scene.draw_calls.len() == len_before + 1 {
-                        self.scene.draw_calls.pop();
+                        self.scene.pop_draw_call();
                     } else {
                         self.scene.add_draw_call(DrawCall::PopClip);
                     }
@@ -284,14 +304,17 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 if let Some(leaf) = self.prepare_leaf(widget) {
                     let style = leaf.style.as_deref();
                     record_caret_if_present(self.scene, leaf.rect, style, &self.clip_stack);
-                    emit_rich_text_wrapped(
+                    let font_scale = self
+                        .runtime
+                        .map(|rt| rt.accessibility_preferences().clamped_font_scale())
+                        .unwrap_or(1.0);
+                    emit_rich_text(
                         self.scene,
                         spans,
                         leaf.rect,
                         style,
                         leaf.direction,
-                        self.measurer,
-                        self.is_cell_grid,
+                        font_scale,
                         leaf.opacity,
                         leaf.transform,
                     );

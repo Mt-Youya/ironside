@@ -71,8 +71,8 @@ pub fn build_inspector(st: &Rc<PilotState>) -> WidgetNode {
     rsx! {
         <Col
             gap={8}
-            w={340}
-            p={10}
+            grow={1}
+            p={8}
             bg={t.surface_panel}
             rounded={8}
             border={(1, t.border_normal)}

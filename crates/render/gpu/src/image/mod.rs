@@ -1,7 +1,23 @@
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android_ahb;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod apple_surface;
 mod cache;
 pub(crate) mod external;
+#[cfg(any(
+    all(
+        target_os = "linux",
+        not(any(target_os = "android", target_env = "ohos"))
+    ),
+    test
+))]
+pub(crate) mod linux_dmabuf;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod metal_iosurface;
 #[cfg(test)]
 mod tests;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod windows_dxgi;
 pub(crate) mod yuv;
 
 use bytemuck::{Pod, Zeroable};
@@ -59,12 +75,13 @@ pub(crate) fn validate_rgba8(width: u32, height: u32, rgba: &[u8]) -> Result<usi
     Ok(rgba.len())
 }
 
+// Field order ensures `bind_group` and `texture` drop before `release_guard` runs.
 struct GpuTextureEntry {
     width: u32,
     height: u32,
     premultiplied: bool,
-    texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
+    texture: wgpu::Texture,
     release_guard: Option<ExternalTextureReleaseGuard>,
 }
 
@@ -205,9 +222,10 @@ impl ImagePipelineState {
     ) -> Result<ExternalTextureImportMode, Error> {
         let (platform, width, height, native_id, premultiplied, release_guard) =
             handle.into_parts();
+        let use_srgb = self.is_srgb && !premultiplied;
 
         if let Some(texture) =
-            external::try_import_zero_copy_hal(device, platform, native_id, width, height)
+            external::try_import_zero_copy_hal(device, platform, native_id, width, height, use_srgb)
         {
             let byte_size = (width as usize)
                 .saturating_mul(height as usize)
@@ -219,8 +237,8 @@ impl ImagePipelineState {
                     width,
                     height,
                     premultiplied,
-                    texture,
                     bind_group,
+                    texture,
                     release_guard: Some(release_guard),
                 },
                 byte_size,
@@ -272,6 +290,10 @@ impl ImagePipelineState {
             && existing.width == width
             && existing.height == height
             && existing.premultiplied == premultiplied
+            && existing
+                .texture
+                .usage()
+                .contains(wgpu::TextureUsages::COPY_DST)
         {
             write_rgba_texture(queue, &existing.texture, width, height, rgba);
             existing.release_guard = release_guard;

@@ -1,9 +1,10 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use ironside_core::component::{Clipboard, Component, Event};
+use ironside_core::semantic::SemanticKey;
 use ironside_core::types::{Error, IdGenerator, WidgetId};
 use ironside_core::widget::{Widget, WidgetTree};
 
@@ -36,6 +37,7 @@ pub struct Runtime {
     pub(super) clipboard: Arc<dyn Clipboard>,
     pub(super) keymap: Keymap,
     pub(super) scroll_offsets: WidgetMap<ScrollOffset>,
+    saved_scroll_offsets: HashMap<SemanticKey, ScrollOffset>,
     pub(super) scrollbar_drag: Option<ScrollbarDragState>,
     pub(super) viewport_offset: (f32, f32),
     pub(super) transitions: TransitionManager,
@@ -63,6 +65,7 @@ impl Runtime {
             clipboard: Arc::new(MemoryClipboard::new()),
             keymap: Keymap::default(),
             scroll_offsets: WidgetMap::default(),
+            saved_scroll_offsets: HashMap::new(),
             scrollbar_drag: None,
             viewport_offset: (0.0, 0.0),
             transitions: TransitionManager::with_deferred_timers(Rc::clone(&deferred_timers)),
@@ -153,6 +156,7 @@ impl Runtime {
         self.clock.clear();
         self.deferred_timers.borrow_mut().clear();
         self.scroll_offsets.clear();
+        self.saved_scroll_offsets.clear();
         self.scrollbar_drag = None;
         self.viewport_offset = (0.0, 0.0);
         self.transitions.clear();
@@ -208,7 +212,18 @@ impl Runtime {
         self.pointer.remove_widget(id);
         self.clear_drag_on_detach(id);
         self.cancel_deferred_timers_for_widget(id);
-        self.scroll_offsets.remove(&id);
+        let scroll_meta = self.get_widget(id).and_then(|widget| {
+            let key = widget.semantic_key()?.clone();
+            Some((key, super::scroll::is_scrollable(widget)))
+        });
+        let removed_offset = self.scroll_offsets.remove(&id);
+        if let Some((key, scrollable)) = scroll_meta {
+            if let Some(offset) = removed_offset {
+                self.saved_scroll_offsets.insert(key, offset);
+            } else if scrollable {
+                self.saved_scroll_offsets.remove(&key);
+            }
+        }
         self.transitions.remove_widget(id);
         if self.focused_widget == Some(id) {
             self.focused_widget = None;
@@ -421,6 +436,19 @@ impl Runtime {
         if let Some(tree) = self.widget_tree.as_mut() {
             for widget in plan.nodes.into_values() {
                 tree.insert(widget);
+            }
+        }
+        if !self.saved_scroll_offsets.is_empty()
+            && let Some(tree) = self.widget_tree.as_ref()
+        {
+            for &added_id in &plan.added_ids {
+                if let Some(widget) = tree.get(added_id)
+                    && super::scroll::is_scrollable(widget)
+                    && let Some(key) = widget.semantic_key()
+                    && let Some(&saved) = self.saved_scroll_offsets.get(key)
+                {
+                    self.scroll_offsets.insert(added_id, saved);
+                }
             }
         }
 

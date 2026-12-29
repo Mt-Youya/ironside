@@ -1,16 +1,18 @@
-//! Workspace Pilot — Real codebase volume analyzer, >500-line health auditor, full-text search
-//! workbench, and Agent-First governance console built on Ironside.
+//! Workspace Pilot — Flagship Agent-First native desktop workbench, >500-line health auditor,
+//! `DockWorkspace` + `StreamingMarkdownView` approval studio, and deterministic replay console.
 //!
 //! Run modes:
-//! - default: Multi-window GPU desktop workbench (`--root <dir>`, `--max-lines <n>`)
-//! - `--terminal`: Terminal TUI surface attached to the same `AgentKernel`
-//! - `--mcp-stdio`: Standard MCP (`2025-03-26`) JSON-RPC 2.0 server over stdio
+//! - `--gpu` (default): Pure native GPU desktop workbench (`IRONSIDE_HEADLESS=1` auto smoke pass)
+//! - `--terminal`: Synchronized Terminal TUI surface attached to the same `AgentKernel`
+//! - `--mcp-stdio`: Standard MCP `2026-07-28` JSON-RPC 2.0 server over stdio
+//! - `--replay <ndjson>`: Deterministic time-travel replay from NDJSON file (`<path>` / `@<path>` / `-`)
 //! - `--http <addr>` (requires `--features http`): HTTP/OpenAPI/SSE gateway co-hosted with UI
-//! - `--json observe` / `--json actions` / `--json act ...`: Headless CLI contract
+//! - `--json observe` / `--json actions` / `--json invoke ...`: Headless CLI contract
 
 mod desktop;
 mod headless;
 mod kernel_app;
+mod plan;
 mod scanner;
 mod state;
 mod theme;
@@ -34,8 +36,10 @@ use state::load_saved_max_lines;
 struct CliOpts {
     root: Option<PathBuf>,
     max_lines: Option<usize>,
+    gpu: bool,
     terminal: bool,
     mcp_stdio: bool,
+    replay: Option<String>,
     http_addr: Option<String>,
     pass_through: Vec<String>,
 }
@@ -67,8 +71,16 @@ fn parse_args(args: &[String]) -> Result<CliOpts, String> {
                 opts.max_lines = Some(parsed.clamp(50, 5000));
                 i += 1;
             }
+            "--gpu" => opts.gpu = true,
             "--terminal" => opts.terminal = true,
             "--mcp-stdio" => opts.mcp_stdio = true,
+            "--replay" => {
+                let val = args.get(i + 1).ok_or_else(|| {
+                    "--replay requires an NDJSON path, `-`, or inline JSON".to_string()
+                })?;
+                opts.replay = Some(val.clone());
+                i += 1;
+            }
             "--http" => {
                 let val = args
                     .get(i + 1)
@@ -79,6 +91,9 @@ fn parse_args(args: &[String]) -> Result<CliOpts, String> {
             other => opts.pass_through.push(other.to_string()),
         }
         i += 1;
+    }
+    if opts.gpu && opts.terminal {
+        return Err("--gpu and --terminal cannot be combined".to_string());
     }
     Ok(opts)
 }
@@ -135,6 +150,10 @@ fn main() -> ExitCode {
     )
     .expect("mount WorkspacePilotKernelApp");
     let handle = KernelHandle::spawn(kernel);
+
+    if let Some(ref replay_spec) = opts.replay {
+        return headless::run_replay(replay_spec, snapshot, max_lines);
+    }
 
     if opts.mcp_stdio {
         return headless::run_mcp_stdio(handle);

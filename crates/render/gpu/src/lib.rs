@@ -18,11 +18,14 @@ pub use image::{
 };
 #[cfg(feature = "svg")]
 pub use ironside_engine::vector as svg;
-pub use renderer::GpuRenderer;
 pub use renderer::pipeline::cache::{
     PipelineCacheConfig, PipelineCacheKey, PipelineCacheMetrics, PipelineCacheStatus,
     default_pipeline_cache_dir,
 };
+pub use renderer::pipeline::{
+    BlendMode, GradientSpread, GradientStop, PipelineWarmupReport, VectorGradient,
+};
+pub use renderer::{GpuRenderer, VectorRenderStats};
 pub use surface::{SurfaceLifecycle, SurfaceState};
 #[cfg(any(target_os = "android", test))]
 pub use text::discover_android_system_font_paths;
@@ -34,7 +37,10 @@ pub use text::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use thread::RenderThreadHost;
-pub use thread::{ConflatingMailbox, RenderFrameSnapshot, RenderThreadStats, RenderThreadStatus};
+pub use thread::{
+    ConflatingMailbox, RenderFrameSnapshot, RenderThreadStats, RenderThreadStatus,
+    RgbaTextureUpload,
+};
 pub use wgpu::{SurfaceTarget, SurfaceTargetUnsafe};
 
 #[cfg(test)]

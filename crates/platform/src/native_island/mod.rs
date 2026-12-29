@@ -6,15 +6,39 @@ use ironside_core::geometry::{Rect, Size};
 use ironside_core::types::WidgetId;
 
 pub mod control_binding;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod desktop;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod linux;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod macos;
 pub mod mobile;
 pub mod types;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod windows;
 
 pub use control_binding::NativeControlState;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub use desktop::DesktopNativeViewHost;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub use linux::LinuxDisplayServer;
 pub use mobile::MobileNativeIslandCoordinator;
 pub use types::{

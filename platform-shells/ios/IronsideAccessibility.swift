@@ -133,6 +133,21 @@ final class IronsideAccessibilityBridge {
     init(hostView: UIView) {
         self.hostView = hostView
         hostView.isAccessibilityElement = false
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleVoiceOverStatusDidChange),
+            name: UIAccessibility.voiceOverStatusDidChangeNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleVoiceOverStatusDidChange() {
+        refresh(handle: appHandle)
+        onDidDispatchAction?()
     }
 
     func attach(handle: OpaquePointer?) {

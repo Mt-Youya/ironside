@@ -36,8 +36,19 @@ final class IronsideSceneDelegate: UIResponder, UIWindowSceneDelegate {
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = IronsideViewController(registeredAppName: "daypulse")
+        let rootVC = IronsideViewController(registeredAppName: "daypulse")
+        for urlContext in connectionOptions.urlContexts {
+            rootVC.handleIncomingUrl(urlContext.url)
+        }
+        window.rootViewController = rootVC
         window.makeKeyAndVisible()
         self.window = window
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        guard let rootVC = window?.rootViewController as? IronsideViewController else { return }
+        for urlContext in URLContexts {
+            rootVC.handleIncomingUrl(urlContext.url)
+        }
     }
 }

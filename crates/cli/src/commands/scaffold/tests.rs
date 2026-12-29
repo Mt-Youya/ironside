@@ -40,5 +40,19 @@ fn scaffolds_all_three_templates_with_files_strictly_under_500_lines() {
 
     assert!(tmp.join("app_six/ironside.platforms.json").exists());
     assert!(tmp.join("app_six/assets/shared/theme.tokens.json").exists());
+    for rel in [
+        "src/app/mod.rs",
+        "src/app/state.rs",
+        "src/app/view.rs",
+        "src/platform/mod.rs",
+        "src/platform/ios.rs",
+        "src/platform/android.rs",
+        "src/platform/harmonyos.rs",
+        "src/platform/desktop.rs",
+    ] {
+        let p = tmp.join("app_six").join(rel);
+        assert!(p.exists(), "missing six-platform slice file {rel}");
+        assert!(fs::read_to_string(&p).unwrap().lines().count() <= 500);
+    }
     let _ = fs::remove_dir_all(&tmp);
 }

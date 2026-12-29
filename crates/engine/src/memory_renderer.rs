@@ -221,6 +221,26 @@ impl Renderer for MemoryRenderer {
                         active_clip,
                     );
                 }
+                DrawCall::RichText {
+                    position,
+                    spans,
+                    default_color,
+                    ..
+                } => {
+                    let color = spans
+                        .iter()
+                        .find(|s| !s.text.is_empty())
+                        .and_then(|s| s.style.color)
+                        .unwrap_or(*default_color);
+                    self.fill_rect_clipped(
+                        position.x,
+                        position.y,
+                        10.0,
+                        15.0,
+                        [color.r, color.g, color.b, color.a],
+                        active_clip,
+                    );
+                }
                 DrawCall::Image { rect, .. } => {
                     self.fill_rect_clipped(
                         rect.x,

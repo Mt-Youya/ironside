@@ -1,4 +1,5 @@
 use ironside_core::geometry::{Point, Rect, Transform};
+use ironside_core::rich_text::{TextSpan, rich_text_plain};
 use ironside_core::scene::{PathOp, SceneTextStyle};
 use ironside_core::style::BoxShadow;
 
@@ -89,16 +90,56 @@ pub(super) fn shadow_aabb(r: Rect<f32>, s: BoxShadow, tr: Option<Transform>) -> 
     }
 }
 
-pub(super) fn text_aabb(
+fn is_pure_translation(t: Transform) -> bool {
+    (t.a - 1.0).abs() <= 1e-6 && t.b.abs() <= 1e-6 && t.c.abs() <= 1e-6 && (t.d - 1.0).abs() <= 1e-6
+}
+
+/// Maps all four corners of `r` through exact canvas-space 2D affine `t.transform_point`.
+pub(super) fn affine_rect_aabb(r: Rect<f32>, tr: Option<Transform>) -> Option<Rect<f32>> {
+    let ok = r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite();
+    if !ok || r.width <= 0.0 || r.height <= 0.0 {
+        return None;
+    }
+    let Some(t) = tr else {
+        return Some(r);
+    };
+    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for (cx, cy) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+        let p = t.transform_point(Point::new(cx, cy));
+        if !p.x.is_finite() || !p.y.is_finite() {
+            return None;
+        }
+        (min_x, min_y, max_x, max_y) = (
+            min_x.min(p.x),
+            min_y.min(p.y),
+            max_x.max(p.x),
+            max_y.max(p.y),
+        );
+    }
+    Some(Rect::new(
+        min_x,
+        min_y,
+        (max_x - min_x).max(1.0),
+        (max_y - min_y).max(1.0),
+    ))
+}
+
+fn local_text_aabb(
     pos: Point<f32>,
     text: &str,
     font_size: f32,
     st: Option<&SceneTextStyle>,
     tr: Option<Transform>,
     clip: Option<Rect<f32>>,
+    extra_pad: f32,
 ) -> Option<Rect<f32>> {
-    let p = tr.map_or(pos, |t| Point::new(pos.x + t.e, pos.y + t.f));
-    if text.is_empty() || !p.x.is_finite() || !p.y.is_finite() {
+    if text.is_empty() || !pos.x.is_finite() || !pos.y.is_finite() {
         return None;
     }
     let fs = if font_size.is_finite() && font_size > 0.0 {
@@ -115,11 +156,18 @@ pub(super) fn text_aabb(
         .filter(|v| v.is_finite())
         .unwrap_or(0.0)
         .max(0.0);
-    let wrap = clip.map(|c| (c.x + c.width - p.x).max(1.0));
-    let mut mw = st
+    let box_w = st
         .and_then(|s| s.box_width)
-        .filter(|w| w.is_finite() && *w > 0.0)
-        .unwrap_or(0.0);
+        .filter(|w| w.is_finite() && *w > 0.0);
+    let wrap = box_w.or_else(|| {
+        let shifted_x = match tr {
+            None => pos.x,
+            Some(t) if is_pure_translation(t) => pos.x + t.e,
+            Some(_) => return None,
+        };
+        clip.map(|c| (c.x + c.width - shifted_x).max(1.0))
+    });
+    let mut mw = box_w.unwrap_or(0.0);
     let mut lines = 0usize;
     for line in text.split('\n') {
         let w: f32 = line
@@ -138,12 +186,54 @@ pub(super) fn text_aabb(
             .max(1);
     }
     let h = (lines as f32) * (fs * lh).ceil() + fs * 1.1;
-    Some(Rect::new(
-        p.x - fs * 0.35,
-        p.y - fs * 0.4,
-        mw + fs * 0.95,
-        h,
-    ))
+    let local = Rect::new(
+        pos.x - fs * 0.35 - extra_pad,
+        pos.y - fs * 0.4 - extra_pad,
+        mw + fs * 0.95 + extra_pad * 2.0,
+        h + extra_pad * 2.0,
+    );
+    affine_rect_aabb(local, tr)
+}
+
+pub(super) fn text_aabb(
+    pos: Point<f32>,
+    text: &str,
+    font_size: f32,
+    st: Option<&SceneTextStyle>,
+    tr: Option<Transform>,
+    clip: Option<Rect<f32>>,
+) -> Option<Rect<f32>> {
+    local_text_aabb(pos, text, font_size, st, tr, clip, 0.0)
+}
+
+pub(super) fn rich_text_aabb(
+    pos: Point<f32>,
+    spans: &[TextSpan],
+    default_font_size: f32,
+    st: Option<&SceneTextStyle>,
+    tr: Option<Transform>,
+    clip: Option<Rect<f32>>,
+) -> Option<Rect<f32>> {
+    let plain = rich_text_plain(spans);
+    if plain.is_empty() {
+        return None;
+    }
+    let base_fs = if default_font_size.is_finite() && default_font_size > 0.0 {
+        default_font_size
+    } else {
+        14.0
+    };
+    let max_fs = spans
+        .iter()
+        .filter_map(|s| s.style.font_size)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(base_fs, f32::max);
+    let extra_pad = if spans.iter().any(|s| s.style.background_color.is_some()) {
+        2.0
+    } else {
+        0.0
+    };
+    local_text_aabb(pos, &plain, max_fs, st, tr, clip, extra_pad)
 }
 
 pub(super) fn path_aabb(

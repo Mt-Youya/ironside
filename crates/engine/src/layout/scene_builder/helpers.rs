@@ -282,168 +282,56 @@ pub(super) fn emit_rect_if_visible(
     }
 }
 
-/// Emits multi-span [`WidgetKind::RichText`] with line wrapping inside `rect`.
+/// Emits a native multi-span [`DrawCall::RichText`] preserving base style, box width, opacity,
+/// and 2D affine transform so backends can perform unified cross-span shaping & line wrapping.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_rich_text_wrapped(
+pub(super) fn emit_rich_text(
     scene: &mut RenderScene,
     spans: &[TextSpan],
     rect: Rect<f32>,
     style: Option<&Style>,
     direction: LayoutDirection,
-    measurer: &dyn TextMeasurer,
-    is_cell_grid: bool,
+    font_scale: f32,
     opacity: f32,
     transform: Transform,
 ) {
-    if opacity <= 0.0 {
+    if opacity <= 0.0 || !spans.iter().any(|s| !s.text.is_empty()) {
         return;
     }
     let base_color = style.and_then(|s| s.color).unwrap_or(Color::black());
-    let base_font_size = sanitize_font_size(style);
+    let base_font_size = sanitize_font_size(style) * font_scale;
     let base_modifiers = resolve_text_modifiers(style);
-    let base_text_style = resolve_scene_text_style(style, None, direction);
     let padding = style.and_then(|s| s.resolved_padding(direction));
     let left_x = rect.x + padding.map_or(0.0, |p| p.left);
+    let top_y = rect.y + padding.map_or(0.0, |p| p.top);
     let inner_w = (rect.width - padding.map_or(0.0, |p| p.left + p.right)).max(0.0);
-    let max_x = if inner_w > 0.0 {
-        left_x + inner_w
-    } else {
-        f32::INFINITY
-    };
-    let line_height_ratio = base_text_style.line_height.unwrap_or(1.4);
+    let text_style = resolve_scene_text_style(style, (inner_w > 0.0).then_some(inner_w), direction);
 
-    let mut cursor_x = left_x;
-    let mut cursor_y = rect.y + padding.map_or(0.0, |p| p.top);
-    let mut line_h = if is_cell_grid {
-        1.0
-    } else {
-        (base_font_size * line_height_ratio).max(base_font_size)
-    };
-
-    for span in spans {
-        if span.text.is_empty() {
-            continue;
-        }
-        let font_size = span
-            .style
-            .font_size
-            .filter(|s| s.is_finite() && *s > 0.0)
-            .unwrap_or(base_font_size);
-        let color = span.style.color.unwrap_or(base_color);
-        let mut span_style = Style {
-            font_size: Some(font_size),
-            font_family: if span.style.monospace {
-                Some("monospace".to_string())
-            } else {
-                base_text_style.font_family.clone()
-            },
-            ..Style::default()
-        };
-        if span.style.bold {
-            span_style.text_modifiers = Some(TextModifiers::BOLD);
-        }
-        let modifiers = base_modifiers.union(span.style.modifiers());
-        let mut text_style = base_text_style.clone();
-        if span.style.monospace {
-            text_style.font_family = Some("monospace".to_string());
-        }
-
-        for (seg_idx, raw_line) in span.text.split('\n').enumerate() {
-            if seg_idx > 0 {
-                cursor_x = left_x;
-                cursor_y += line_h;
-                line_h = if is_cell_grid {
-                    1.0
-                } else {
-                    (font_size * line_height_ratio).max(font_size)
-                };
+    let scaled_spans: Vec<TextSpan> = spans
+        .iter()
+        .filter(|s| !s.text.is_empty())
+        .map(|s| {
+            let mut cloned = s.clone();
+            if (font_scale - 1.0).abs() > f32::EPSILON
+                && let Some(fs) = cloned.style.font_size.filter(|v| v.is_finite() && *v > 0.0)
+            {
+                cloned.style.font_size = Some(fs * font_scale);
             }
-            if raw_line.is_empty() {
-                continue;
-            }
-            let mut rest = raw_line;
-            while !rest.is_empty() {
-                let measured = measurer.measure(rest, Some(&span_style), None);
-                let chunk_len = if cursor_x + measured.width <= max_x + 0.5 || !max_x.is_finite() {
-                    rest.len()
-                } else if cursor_x > left_x + 0.5 {
-                    cursor_x = left_x;
-                    cursor_y += line_h;
-                    continue;
-                } else {
-                    split_fit_prefix(rest, max_x - cursor_x, &span_style, measurer)
-                };
-                let chunk = &rest[..chunk_len];
-                let chunk_size = measurer.measure(chunk, Some(&span_style), None);
-                line_h = line_h.max(chunk_size.height.max(if is_cell_grid {
-                    1.0
-                } else {
-                    font_size * line_height_ratio
-                }));
-                if let Some(bg) = span.style.background_color
-                    && bg.a > 0
-                {
-                    let bg_idx = scene.add_draw_call(DrawCall::Rectangle {
-                        rect: Rect::new(cursor_x, cursor_y, chunk_size.width, chunk_size.height),
-                        color: bg,
-                        corner_radius: if is_cell_grid { 0.0 } else { 2.0 },
-                        border: None,
-                    });
-                    scene.set_opacity(bg_idx, opacity);
-                    scene.set_draw_transform(bg_idx, transform);
-                }
-                let text_idx = scene.add_rich_styled_text(
-                    Point::new(cursor_x, cursor_y),
-                    chunk,
-                    color,
-                    font_size,
-                    modifiers,
-                    text_style.clone(),
-                );
-                scene.set_opacity(text_idx, opacity);
-                scene.set_draw_transform(text_idx, transform);
+            cloned
+        })
+        .collect();
+    if scaled_spans.is_empty() {
+        return;
+    }
 
-                cursor_x += chunk_size.width;
-                rest = &rest[chunk_len..];
-                if !rest.is_empty() {
-                    cursor_x = left_x;
-                    cursor_y += line_h;
-                }
-            }
-        }
-    }
-}
-
-fn split_fit_prefix(text: &str, avail_w: f32, style: &Style, measurer: &dyn TextMeasurer) -> usize {
-    let first_len = text.chars().next().map_or(0, char::len_utf8);
-    if avail_w <= 0.0 || text.len() <= first_len {
-        return first_len;
-    }
-    let mut bounds: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-    bounds.push(text.len());
-    let (mut lo, mut hi, mut best) = (1usize, bounds.len() - 1, first_len);
-    while lo <= hi {
-        let mid = lo + (hi - lo) / 2;
-        let end = bounds[mid];
-        if measurer.measure(&text[..end], Some(style), None).width <= avail_w {
-            best = end;
-            lo = mid + 1;
-        } else {
-            if mid <= 1 {
-                break;
-            }
-            hi = mid - 1;
-        }
-    }
-    if best < text.len()
-        && let Some((ws_idx, ws_ch)) = text[..best]
-            .char_indices()
-            .rfind(|(_, c)| c.is_whitespace())
-    {
-        let after_ws = ws_idx + ws_ch.len_utf8();
-        if after_ws > 0 {
-            return after_ws;
-        }
-    }
-    best.max(first_len)
+    let idx = scene.add_styled_rich_text(
+        Point::new(left_x, top_y),
+        scaled_spans,
+        base_color,
+        base_font_size,
+        base_modifiers,
+        text_style,
+    );
+    scene.set_opacity(idx, opacity);
+    scene.set_draw_transform(idx, transform);
 }

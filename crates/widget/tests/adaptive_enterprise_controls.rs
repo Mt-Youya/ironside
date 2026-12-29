@@ -635,52 +635,45 @@ fn streaming_markdown_renders_inline_bold_italic_code_and_strikethrough_spans() 
         );
     }
 
-    // Verify RenderScene carries Bold/Italic modifiers and Monospace font_family + code bg rect.
+    // Verify RenderScene emits native DrawCall::RichText carrying Bold/Italic/Strikethrough/Monospace + code bg.
     let mut layout = LayoutTree::new();
     layout.sync_widget_tree(tree);
     let measurer = MonospaceTextMeasurer::default();
     layout.compute(Constraints::bounded(500.0, 600.0), &measurer);
     let scene = SceneBuilder::build(tree, &layout);
 
-    let find_text_idx = |needle: &str| {
-        scene
-            .draw_calls
-            .iter()
-            .position(|dc| matches!(dc, DrawCall::Text { text, .. } if text == needle))
-    };
-    let bold_idx = find_text_idx("bold").expect("bold draw call");
-    let italic_idx = find_text_idx("italic").expect("italic draw call");
-    let code_idx = find_text_idx("code_fn()").expect("code draw call");
-    let strike_idx = find_text_idx("old").expect("strike draw call");
-
+    let scene_spans: Vec<_> = scene
+        .draw_calls
+        .iter()
+        .filter_map(|dc| match dc {
+            DrawCall::RichText { spans, .. } => Some(spans.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
     assert!(
-        scene
-            .text_modifiers
-            .iter()
-            .any(|(i, m)| *i == bold_idx && m.bold)
+        scene_spans.iter().any(|s| s.text == "bold" && s.style.bold),
+        "bold rich span missing in DrawCall::RichText"
     );
     assert!(
-        scene
-            .text_modifiers
+        scene_spans
             .iter()
-            .any(|(i, m)| *i == italic_idx && m.italic)
+            .any(|s| s.text == "italic" && s.style.italic),
+        "italic rich span missing in DrawCall::RichText"
     );
     assert!(
-        scene
-            .text_modifiers
+        scene_spans
             .iter()
-            .any(|(i, m)| *i == strike_idx && m.strikethrough)
+            .any(|s| s.text == "old" && s.style.strikethrough),
+        "strikethrough rich span missing in DrawCall::RichText"
     );
     assert!(
-        scene
-            .text_styles
-            .iter()
-            .any(|(i, st)| { *i == code_idx && st.font_family.as_deref() == Some("monospace") })
-    );
-    // Code span emits a background Rectangle immediately before its Text draw call.
-    assert!(
-        code_idx > 0 && matches!(scene.draw_calls[code_idx - 1], DrawCall::Rectangle { .. }),
-        "inline code span must paint background rectangle"
+        scene_spans.iter().any(|s| {
+            s.text == "code_fn()"
+                && s.style.monospace
+                && s.style.background_color.is_some_and(|c| c.a > 0)
+        }),
+        "inline code rich span must carry monospace and visible background_color"
     );
 }
 

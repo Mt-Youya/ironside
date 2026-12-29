@@ -314,6 +314,18 @@ impl KernelApp for WorkspacePilotKernelApp {
                 )),
         )?;
 
+        b.add_child(
+            summary,
+            draft("pilot/summary/governance", SemanticRole::Status)?
+                .with_label("治理状态")
+                .with_value(format!(
+                    "queued:{} · executed:{} · max_lines:{}",
+                    self.cleanup_queue.len(),
+                    self.executed_cleanups.len(),
+                    self.max_lines
+                )),
+        )?;
+
         let filters = b.add_child(root, draft("pilot/filters", SemanticRole::Section)?)?;
         b.add_child(
             filters,

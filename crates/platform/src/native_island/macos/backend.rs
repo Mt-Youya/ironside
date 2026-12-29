@@ -25,6 +25,28 @@ pub fn logical_to_cocoa_rect(rect: Rect<f32>, content_height: f32) -> (f64, f64,
     (x, y, w, h)
 }
 
+/// Converts a top-left logical rectangle into the parent `NSView`'s coordinate space.
+///
+/// Flipped parents (such as `winit`'s `WinitView`, where `isFlipped == true`) already use a
+/// top-left origin and require no Y-axis inversion; non-flipped Cocoa views invert Y against
+/// `content_height`.
+pub fn logical_to_view_rect(
+    rect: Rect<f32>,
+    content_height: f32,
+    parent_is_flipped: bool,
+) -> (f64, f64, f64, f64) {
+    if parent_is_flipped {
+        (
+            f64::from(rect.x.max(0.0)),
+            f64::from(rect.y.max(0.0)),
+            f64::from(rect.width.max(0.0)),
+            f64::from(rect.height.max(0.0)),
+        )
+    } else {
+        logical_to_cocoa_rect(rect, content_height)
+    }
+}
+
 /// Inbound notifications delivered by AppKit text-editing delegates (`NSControlTextEditingDelegate`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MacOsRawEvent<H> {
@@ -73,6 +95,11 @@ pub trait MacOsBackend {
     fn set_visible(&mut self, handle: Self::Handle, visible: bool);
     fn destroy_view(&mut self, handle: Self::Handle);
     fn drain_delegate_events(&mut self) -> Vec<MacOsRawEvent<Self::Handle>>;
+
+    /// Returns whether the parent `NSView` uses flipped (top-left origin) coordinates.
+    fn is_parent_flipped(&self) -> bool {
+        false
+    }
 
     /// Toggles echo suppression while Rust programmatically writes `NSTextField::setStringValue`.
     fn set_echo_suppressed(&mut self, _suppressed: bool) {}

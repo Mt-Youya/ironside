@@ -282,16 +282,21 @@ impl TestHarness {
         })
     }
 
-    /// Collects all visible `DrawCall::Text` strings in painter's order.
+    /// Collects all visible `DrawCall::Text` and `DrawCall::RichText` strings in painter's order.
     pub fn rendered_texts(&self) -> Vec<String> {
-        self.scene()
-            .draw_calls
-            .into_iter()
-            .filter_map(|dc| match dc {
-                DrawCall::Text { text, .. } => Some(text),
-                _ => None,
-            })
-            .collect()
+        let mut out = Vec::new();
+        for dc in self.scene().draw_calls {
+            match dc {
+                DrawCall::Text { text, .. } => out.push(text),
+                DrawCall::RichText { spans, .. } => {
+                    for span in spans {
+                        out.push(span.text);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Captures a deterministic multi-track digest across kernel, semantic tree, focus, a11y,

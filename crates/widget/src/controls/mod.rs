@@ -7,6 +7,7 @@ pub mod data;
 pub mod feedback;
 pub mod forms;
 pub mod layout;
+pub mod native_slots;
 pub mod navigation;
 pub mod overlay;
 pub mod pickers;
@@ -42,8 +43,9 @@ pub use layout::{
     DockLayoutState, DockNode, DockPanelSpec, DockSplitAxis, DockWorkspace, DockWorkspaceApp, Form,
     FormRow, FormSection, LazyGrid, PagingAxis, PagingFeed, SelectableText, Sheet, SheetDetent,
     SplitDirection, SplitPane, StickyHeaderList, StickySection, StretchyHeader, SwipeDirection,
-    TextSelectionState, card_stack_transform, next_page_after_drag,
+    TextSelectionState, card_stack_transform, next_page_after_drag, pinned_header,
 };
+pub use native_slots::{MediaKind, MediaPicker, NativeAdSlot, SearchBar};
 pub use navigation::{
     AdaptiveDestination, AdaptiveNavForm, AdaptiveScaffold, AdaptiveSheet, AdaptiveSheetMode,
     LazyRoute, NavigationStack, RouteEntry, RouterView, TabItem, Tabs, UnmountPolicy,

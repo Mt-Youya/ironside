@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use ironside_core::types::Error;
 
+use super::yuv::YuvFrameDescriptor;
+
 /// Native platform external hardware buffer transport backing an [`ExternalTextureHandle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExternalTexturePlatform {
@@ -67,6 +69,63 @@ impl ExternalTexturePlatform {
         {
             Self::HeadlessSimulated
         }
+    }
+
+    /// Allocates and fills a real Apple `IOSurface` (`'BGRA'`), returning its retained raw
+    /// `IOSurfaceRef` as `u64`. Call [`Self::release_macos_iosurface`] exact-once (typically inside
+    /// [`ExternalTextureReleaseGuard`]) to release the CoreFoundation reference.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn create_macos_iosurface_bgra8(
+        width: u32,
+        height: u32,
+        bgra: &[u8],
+    ) -> Result<u64, Error> {
+        super::metal_iosurface::apple_iosurface::create_raw_bgra8(width, height, bgra)
+    }
+
+    /// Allocates and fills a real Apple `IOSurface` (`'RGBA'`), returning its retained raw
+    /// `IOSurfaceRef` as `u64`.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn create_macos_iosurface_rgba8(
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<u64, Error> {
+        super::metal_iosurface::apple_iosurface::create_raw_rgba8(width, height, rgba)
+    }
+
+    /// Allocates and fills a real bi-planar Apple `NV12` `IOSurface` (`'420v'` / `'420f'`).
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn create_macos_iosurface_nv12(
+        width: u32,
+        height: u32,
+        full_range: bool,
+        y_plane: &[u8],
+        uv_plane: &[u8],
+    ) -> Result<u64, Error> {
+        super::metal_iosurface::apple_iosurface::create_raw_nv12(
+            width, height, full_range, y_plane, uv_plane,
+        )
+    }
+
+    /// Allocates and fills a real bi-planar Apple `P010` `IOSurface` (`'x420'` / `'xf20'`).
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn create_macos_iosurface_p010(
+        width: u32,
+        height: u32,
+        full_range: bool,
+        y_plane: &[u8],
+        uv_plane: &[u8],
+    ) -> Result<u64, Error> {
+        super::metal_iosurface::apple_iosurface::create_raw_p010(
+            width, height, full_range, y_plane, uv_plane,
+        )
+    }
+
+    /// Releases a CoreFoundation-retained Apple `IOSurfaceRef` handle (`0` is a safe no-op).
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn release_macos_iosurface(native_handle: u64) {
+        super::metal_iosurface::apple_iosurface::release_raw(native_handle);
     }
 }
 
@@ -203,6 +262,18 @@ impl ExternalTextureHandle {
         })
     }
 
+    /// Creates an external texture handle wrapping a native OS hardware surface pointer/handle
+    /// (such as a macOS/iOS `IOSurfaceRef` cast to `u64`).
+    pub fn from_native(
+        platform: ExternalTexturePlatform,
+        width: u32,
+        height: u32,
+        native_handle: u64,
+        release_guard: ExternalTextureReleaseGuard,
+    ) -> Result<Self, Error> {
+        Self::new(platform, width, height, native_handle, release_guard)
+    }
+
     /// Creates a headless simulated handle intended for offline verification and RGBA8 fallback.
     pub fn headless_simulated(
         width: u32,
@@ -240,6 +311,11 @@ impl ExternalTextureHandle {
         self.native_id
     }
 
+    /// Returns the raw native OS hardware surface handle (`0` when simulated/unbound).
+    pub fn native_handle(&self) -> u64 {
+        self.native_id
+    }
+
     pub fn is_premultiplied(&self) -> bool {
         self.premultiplied
     }
@@ -265,7 +341,7 @@ impl ExternalTextureHandle {
     }
 }
 
-/// Internal zero-copy `wgpu::hal` import boundary.
+/// Internal zero-copy `wgpu::hal` RGBA/BGRA import boundary.
 ///
 /// Real OS hardware handles (`IOSurface`, DXGI `NT HANDLE`, `DMA-BUF`, `AHardwareBuffer`,
 /// `OH_NativeBuffer`) are bridged here via `wgpu::Device::create_texture_from_hal` when the
@@ -273,57 +349,88 @@ impl ExternalTextureHandle {
 /// adapters lacking external-memory import support, returns `None` so callers automatically fall
 /// back to standard RGBA8 upload.
 pub(crate) fn try_import_zero_copy_hal(
-    _device: &wgpu::Device,
+    device: &wgpu::Device,
     platform: ExternalTexturePlatform,
     native_id: u64,
-    _width: u32,
-    _height: u32,
+    width: u32,
+    height: u32,
+    use_srgb: bool,
 ) -> Option<wgpu::Texture> {
     if matches!(platform, ExternalTexturePlatform::HeadlessSimulated) || native_id == 0 {
         return None;
     }
-    // Native HAL external-memory import requires an active OS decoder handle bound to the
-    // matching backend extension; when unavailable, callers seamlessly fall back to RGBA8.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if platform == ExternalTexturePlatform::MacOsIosSurface {
+        return super::metal_iosurface::import_rgba_or_bgra_iosurface(
+            device, native_id, width, height, use_srgb,
+        );
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_os = "android", target_env = "ohos"))
+    ))]
+    if platform == ExternalTexturePlatform::LinuxDmaBuf {
+        return super::linux_dmabuf::import_dmabuf_rgba(device, native_id, width, height, use_srgb);
+    }
+    #[cfg(target_os = "windows")]
+    if platform == ExternalTexturePlatform::WindowsDxgiShared {
+        return super::windows_dxgi::import_dxgi_rgba(device, native_id, width, height, use_srgb);
+    }
+    #[cfg(target_os = "android")]
+    if platform == ExternalTexturePlatform::AndroidHardwareBuffer {
+        return super::android_ahb::import_ahb_rgba(device, native_id, width, height, use_srgb);
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android"
+    )))]
+    let _ = (device, width, height, use_srgb);
+    #[cfg(target_env = "ohos")]
+    let _ = (device, width, height, use_srgb);
     None
 }
 
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use super::*;
-
-    #[test]
-    fn release_guard_fires_exact_once_across_shared_gpu_tokens_and_explicit_release() {
-        let count = Arc::new(AtomicUsize::new(0));
-        let c = Arc::clone(&count);
-        let guard = ExternalTextureReleaseGuard::from_arc(Arc::new(move || {
-            c.fetch_add(1, Ordering::SeqCst);
-        }));
-
-        let gpu_token = guard.share_for_gpu_submission();
-        drop(guard);
-        // Platform handle remains retained while GPU submission holds its token.
-        assert_eq!(count.load(Ordering::SeqCst), 0);
-
-        gpu_token.release_now();
-        assert_eq!(count.load(Ordering::SeqCst), 1);
-        assert!(gpu_token.is_released());
-
-        // Subsequent explicit release and Drop must not double-release.
-        gpu_token.release_now();
-        drop(gpu_token);
-        assert_eq!(count.load(Ordering::SeqCst), 1);
+/// Internal zero-copy `wgpu::hal` dual-plane YUV (`NV12` / `P010`) import boundary.
+pub(crate) fn try_import_zero_copy_yuv_hal(
+    device: &wgpu::Device,
+    platform: ExternalTexturePlatform,
+    native_id: u64,
+    descriptor: YuvFrameDescriptor,
+) -> Option<(wgpu::Texture, wgpu::Texture)> {
+    if matches!(platform, ExternalTexturePlatform::HeadlessSimulated) || native_id == 0 {
+        return None;
     }
-
-    #[test]
-    fn invalid_handle_dimensions_still_fire_release_guard_exact_once() {
-        let count = Arc::new(AtomicUsize::new(0));
-        let c = Arc::clone(&count);
-        let guard = ExternalTextureReleaseGuard::new(move || {
-            c.fetch_add(1, Ordering::SeqCst);
-        });
-        assert!(ExternalTextureHandle::headless_simulated(0, 16, guard).is_err());
-        assert_eq!(count.load(Ordering::SeqCst), 1);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if platform == ExternalTexturePlatform::MacOsIosSurface {
+        return super::metal_iosurface::import_yuv_iosurface(device, native_id, descriptor);
     }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_os = "android", target_env = "ohos"))
+    ))]
+    if platform == ExternalTexturePlatform::LinuxDmaBuf {
+        return super::linux_dmabuf::import_dmabuf_yuv(device, native_id, descriptor);
+    }
+    #[cfg(target_os = "windows")]
+    if platform == ExternalTexturePlatform::WindowsDxgiShared {
+        return super::windows_dxgi::import_dxgi_yuv(device, native_id, descriptor);
+    }
+    #[cfg(target_os = "android")]
+    if platform == ExternalTexturePlatform::AndroidHardwareBuffer {
+        return super::android_ahb::import_ahb_yuv(device, native_id, descriptor);
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android"
+    )))]
+    let _ = (device, descriptor);
+    #[cfg(target_env = "ohos")]
+    let _ = (device, descriptor);
+    None
 }

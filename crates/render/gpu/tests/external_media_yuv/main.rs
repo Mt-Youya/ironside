@@ -9,6 +9,8 @@ use ironside_render_gpu::{
     ExternalTextureReleaseGuard, GpuRenderer, YuvColorRange, YuvColorSpace, YuvFrameDescriptor,
 };
 
+#[cfg(target_os = "macos")]
+mod metal_iosurface;
 mod part_1;
 mod part_2;
 

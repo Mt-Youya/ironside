@@ -416,6 +416,7 @@ static napi_value napi_cp_export_native_controls_json(napi_env env, napi_callbac
     if (app == NULL) {
         return null_val;
     }
+    (void)ironside_app_sync_if_dirty(app);
     char *json = ironside_app_export_native_controls_json(app);
     if (json == NULL) {
         return null_val;

@@ -138,6 +138,15 @@ impl DesktopNativeViewHost {
                 (host, cap)
             }
             Err(NativeIslandError::UnsupportedOnWayland { .. }) => {
+                #[cfg(target_os = "linux")]
+                let host = Self::Linux(Box::new(
+                    super::linux::LinuxNativeViewHost::from_handles_or_fallback(
+                        window_handle,
+                        display_handle,
+                        scale_factor,
+                    ),
+                ));
+                #[cfg(not(target_os = "linux"))]
                 let host = Self::Fallback(FallbackNativeViewHost::new(
                     NativeIslandUnsupportedReason::WaylandNoForeignChildEmbed,
                 ));
@@ -330,7 +339,19 @@ impl NativeViewHost for DesktopNativeViewHost {
             Self::Win32(host) => host.upsert_native_control(state),
             #[cfg(target_os = "linux")]
             Self::Linux(host) => host.upsert_native_control(state),
-            Self::Fallback(host) => host.upsert_native_control(state),
+            Self::Fallback(host) => {
+                if host.capability().unsupported_reason
+                    == Some(NativeIslandUnsupportedReason::WaylandNoForeignChildEmbed)
+                {
+                    return Err(NativeIslandError::UnsupportedOnWayland {
+                        detail: format!(
+                            "Wayland does not support foreign native child control `{}`; keep GPU fallback rendering",
+                            state.descriptor.kind.discriminant_name()
+                        ),
+                    });
+                }
+                host.upsert_native_control(state)
+            }
         }
     }
 
@@ -404,12 +425,13 @@ mod tests {
 
         #[cfg(target_os = "linux")]
         {
+            use ironside_core::native_control::{NativeControlDescriptor, NativeControlKind};
             let wl = RawWindowHandle::Wayland(WaylandWindowHandle::new(NonNull::dangling()));
             assert!(matches!(
                 DesktopNativeViewHost::attach_raw(wl, None, Size::new(640.0, 360.0), 1.0),
                 Err(NativeIslandError::UnsupportedOnWayland { .. })
             ));
-            let (_wl_host, wl_cap) = DesktopNativeViewHost::attach_raw_or_fallback(
+            let (mut wl_host, wl_cap) = DesktopNativeViewHost::attach_raw_or_fallback(
                 wl,
                 None,
                 Size::new(640.0, 360.0),
@@ -419,6 +441,19 @@ mod tests {
                 wl_cap.unsupported_reason,
                 Some(NativeIslandUnsupportedReason::WaylandNoForeignChildEmbed)
             );
+            let sw = NativeControlState::new(
+                WidgetId::new(9),
+                Rect::new(0.0, 0.0, 48.0, 28.0),
+                NativeControlDescriptor::new(NativeControlKind::Switch {
+                    checked: true,
+                    label: "wl".into(),
+                    disabled: false,
+                }),
+            );
+            assert!(matches!(
+                wl_host.upsert_native_control(&sw),
+                Err(NativeIslandError::UnsupportedOnWayland { .. })
+            ));
         }
 
         #[cfg(not(target_os = "linux"))]

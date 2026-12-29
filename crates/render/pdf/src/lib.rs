@@ -7,5 +7,11 @@
 pub mod encoder;
 pub mod print;
 
-pub use encoder::{PdfDocumentBytes, PdfDocumentMeta, PdfPageSpec, PdfRenderer};
-pub use print::{MockPrintBridge, NativePrintBridge, PrintJobSpec, PrintOutcome};
+pub use encoder::{
+    MemoryImageProvider, PdfDocumentBytes, PdfDocumentMeta, PdfImageData, PdfImageEncoding,
+    PdfImageProvider, PdfPageSpec, PdfRenderer,
+};
+pub use print::{
+    MockPrintBridge, NativePrintBridge, PrintJobSpec, PrintMediaSize, PrintOutcome,
+    SystemPrintBridge,
+};

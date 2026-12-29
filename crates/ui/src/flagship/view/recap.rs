@@ -1,6 +1,7 @@
 //! `Weekly recap` view for Daypulse consuming live [`AnimatedReorderState`] FLIP spring offsets
 //! as `Transform::translate(0.0, dy)` on every ranked category card.
 
+use ironside_core::agent::ApprovalRecord;
 use ironside_core::component::WidgetNode;
 use ironside_core::geometry::Transform;
 use ironside_core::semantic::{SemanticKey, SemanticRole};
@@ -8,19 +9,28 @@ use ironside_core::style::Color;
 use ironside_widget::ergonomics::block;
 use ironside_widget::{StyledNode, col, text};
 
+use super::super::audit::ActionLogSummary;
+use super::super::bridge::DaypulseContext;
 use super::super::model::DaypulseState;
+use super::insights::{build_action_log_feed, build_weekly_recap_insight_card};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_weekly_recap(
     state: &DaypulseState,
+    summary: &ActionLogSummary,
+    pending_approvals: &[ApprovalRecord],
+    is_dark: bool,
     ink: Color,
     sub_ink: Color,
     card_muted: Color,
+    ctx: DaypulseContext,
 ) -> WidgetNode {
     let mut rows = vec![
         text("Time by hobby (FLIP Ranked)")
             .color(ink)
             .text_size(20.0)
             .bold(),
+        build_weekly_recap_insight_card(state, summary, is_dark, card_muted, ink, sub_ink),
     ];
     let ranked = state.category_totals_ranked();
     let max_m = ranked.first().map_or(1, |r| r.1.max(1));
@@ -59,6 +69,17 @@ pub(super) fn build_weekly_recap(
 
         rows.push(card);
     }
+
+    rows.push(build_action_log_feed(
+        summary,
+        pending_approvals,
+        is_dark,
+        card_muted,
+        ink,
+        sub_ink,
+        3,
+        ctx,
+    ));
 
     col(rows).gap(10.0).shrink(0.0)
 }

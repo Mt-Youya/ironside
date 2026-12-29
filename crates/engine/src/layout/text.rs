@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ironside_core::geometry::Size;
+use ironside_core::rich_text::{TextSpan, rich_text_plain};
 use ironside_core::style::Style;
 pub use ironside_core::text::{
     FallbackTextLayoutEngine, FixedCellTextLayoutEngine, ParagraphLayout, ParagraphSpec,
@@ -12,6 +13,17 @@ pub use ironside_core::text::{
 /// Measures text in logical coordinates, decoupling layout from concrete font or terminal backends.
 pub trait TextMeasurer {
     fn measure(&self, text: &str, style: Option<&Style>, max_width: Option<f32>) -> Size<f32>;
+
+    /// Measures a multi-style inline rich text paragraph with per-span bold/italic/monospace/size
+    /// attributes so Taffy layout matches multi-span shaping & line-wrapping height 1:1.
+    fn measure_rich_text(
+        &self,
+        spans: &[TextSpan],
+        style: Option<&Style>,
+        max_width: Option<f32>,
+    ) -> Size<f32> {
+        self.measure(&rich_text_plain(spans), style, max_width)
+    }
 
     /// Optional metrics fingerprint used by `LayoutTree` to retain or invalidate cached text
     /// measurements across computes. Defaults to `None` (remeasure every pass).

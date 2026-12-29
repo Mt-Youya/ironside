@@ -6,12 +6,14 @@ use ironside_core::agent::{
     ActionRequest, Actor, ApprovalDecision, ApprovalStatus, DispatchOutcome,
 };
 use ironside_core::geometry::Size;
+use ironside_core::scene::DrawCall;
 use ironside_core::text::TextEditor;
 use ironside_kernel::{AgentKernel, KernelHandle, replay_action_log_ndjson};
 use ironside_widget::UiTestHarness;
 use serde_json::json;
 
 use crate::kernel_app::{WorkspacePilotKernelApp, pilot_default_kernel_config};
+use crate::parse_args;
 use crate::scanner::{build_markdown_report, read_file_preview, scan_workspace, search_workspace};
 use crate::state::{PilotState, PilotTab};
 use crate::view::PilotRoot;
@@ -189,6 +191,86 @@ fn ui_harness_renders_workbench_tabs_search_and_approval_flow() {
     state.report_modal_open.set(true);
     harness.update();
     assert!(harness.runtime().has_modal_overlay());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn flagship_dock_streaming_markdown_rich_text_edit_lease_and_replay_work_end_to_end() {
+    let root = make_temp_workspace("flagship");
+    let snap = scan_workspace(&root, false);
+    let kernel = AgentKernel::mount_with_config(
+        WorkspacePilotKernelApp::new(snap.clone(), 500),
+        pilot_default_kernel_config(),
+    )
+    .expect("mount");
+    let handle = KernelHandle::local(kernel);
+    let state = PilotState::new(root.clone(), snap, 500, handle, None);
+
+    let mut harness = UiTestHarness::mount(
+        PilotRoot {
+            state: std::rc::Rc::clone(&state),
+            table_height: 600.0,
+        },
+        Size::new(1320.0, 820.0),
+    );
+
+    // 1. StreamingMarkdownView & governance status bar emit real native DrawCall::RichText spans.
+    let scene = harness.scene();
+    let rich_spans: Vec<_> = scene
+        .draw_calls
+        .iter()
+        .filter_map(|c| match c {
+            DrawCall::RichText { spans, .. } => Some(spans),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(rich_spans.iter().any(|s| s.style.bold));
+    assert!(rich_spans.iter().any(|s| s.style.italic));
+    assert!(rich_spans.iter().any(|s| s.style.strikethrough));
+    assert!(rich_spans.iter().any(|s| s.style.monospace));
+
+    // 2. Human toggles EditLease lock on `pilot/cleanup` and sees live status update.
+    state.toggle_cleanup_lease();
+    harness.update();
+    assert_eq!(state.active_leases.get().len(), 1);
+    assert!(
+        harness
+            .rendered_texts()
+            .iter()
+            .any(|t| t.contains("EditLease: pilot/cleanup"))
+    );
+    state.toggle_cleanup_lease();
+    harness.update();
+    assert!(state.active_leases.get().is_empty());
+
+    // 3. Agent cleanup proposal -> inline approval -> approve -> verify deterministic replay.
+    state.request_agent_cleanup_approval();
+    harness.update();
+    let pending_id = state
+        .approvals
+        .get()
+        .iter()
+        .find(|a| a.status == ApprovalStatus::Pending)
+        .expect("pending approval")
+        .id;
+    state.decide_approval(pending_id, true);
+    state.verify_time_travel_replay();
+    harness.update();
+    assert!(state.last_replay_status.get().contains("100% 一致"));
+    assert!(!state.last_exported_ndjson.get().is_empty());
+
+    // 4. CLI mode flags parse cleanly.
+    let opts = parse_args(&[
+        "workspace-pilot".into(),
+        "--gpu".into(),
+        "--replay".into(),
+        "demo.ndjson".into(),
+    ])
+    .expect("parse args");
+    assert!(opts.gpu);
+    assert_eq!(opts.replay.as_deref(), Some("demo.ndjson"));
 
     let _ = fs::remove_dir_all(&root);
 }

@@ -300,13 +300,13 @@ impl PipelineCacheSession {
         self.wgpu_cache.as_ref()
     }
 
-    pub(crate) fn finish_and_persist(self) -> PipelineCacheMetrics {
+    pub(crate) fn persist_snapshot(&mut self) -> PipelineCacheMetrics {
         if !self.can_persist {
             return PipelineCacheMetrics {
                 status: self.status,
                 hardware_cache_supported: self.hardware_supported,
-                cache_path: self.cache_path,
-                key: self.key,
+                cache_path: self.cache_path.clone(),
+                key: self.key.clone(),
                 loaded_bytes: self.loaded_bytes,
                 persisted_bytes: 0,
                 persisted_write: false,
@@ -334,14 +334,15 @@ impl PipelineCacheSession {
             if atomic_write_file(path, &encoded).is_ok() {
                 persisted_bytes = encoded.len();
                 persisted_write = true;
+                self.loaded_payload = Some(payload);
             }
         }
 
         PipelineCacheMetrics {
             status: self.status,
             hardware_cache_supported: self.hardware_supported,
-            cache_path: self.cache_path,
-            key: self.key,
+            cache_path: self.cache_path.clone(),
+            key: self.key.clone(),
             loaded_bytes: self.loaded_bytes,
             persisted_bytes,
             persisted_write,

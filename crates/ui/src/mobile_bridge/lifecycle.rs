@@ -395,16 +395,17 @@ pub unsafe extern "C" fn ironside_app_attach_native_surface(
     };
     // SAFETY: Caller guarantees exclusive UI-thread access and native handle lifetime.
     let handle = unsafe { &mut *handle };
-    match unsafe {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         handle.controller.attach_surface_unsafe(
             target,
             physical_width,
             physical_height,
             scale_factor,
         )
-    } {
-        Ok(()) => 0,
-        Err(_) => -2,
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(_)) | Err(_) => -2,
     }
 }
 

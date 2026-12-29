@@ -1,4 +1,13 @@
+pub(crate) mod blend;
 pub(crate) mod cache;
+pub(crate) mod gradient;
+pub(crate) mod warmup;
+
+pub use blend::BlendMode;
+pub(crate) use blend::BlendedPipelines;
+pub(crate) use gradient::VectorGradientPool;
+pub use gradient::{GradientSpread, GradientStop, VectorGradient};
+pub use warmup::PipelineWarmupReport;
 
 use bytemuck::{Pod, Zeroable};
 use ironside_core::geometry::Rect;
@@ -10,6 +19,7 @@ pub(super) const RECT_MODE_GRADIENT: f32 = 1.0;
 pub(super) const RECT_MODE_SHADOW: f32 = 2.0;
 pub(super) const RECT_MODE_RADIAL: f32 = 3.0;
 pub(super) const RECT_MODE_INSET_SHADOW: f32 = 4.0;
+pub(super) const RECT_MODE_AFFINE_SOLID: f32 = 5.0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -35,6 +45,29 @@ impl RectInstance {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<RectInstance>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &ATTRS,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub(crate) struct VectorVertex {
+    pub(crate) ndc_pos: [f32; 2],
+    pub(crate) color: [f32; 4],
+    pub(crate) local_pos: [f32; 2],
+}
+
+impl VectorVertex {
+    pub(super) fn layout() -> wgpu::VertexBufferLayout<'static> {
+        const ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+            0 => Float32x2,
+            1 => Float32x4,
+            2 => Float32x2,
+        ];
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<VectorVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &ATTRS,
         }
     }
@@ -116,6 +149,7 @@ pub(super) enum DrawBatch {
     Rects {
         scissor: ScissorRect,
         clip_slot: u32,
+        blend: BlendMode,
         start: u32,
         count: u32,
     },
@@ -137,6 +171,14 @@ pub(super) enum DrawBatch {
         scissor: ScissorRect,
         clip_slot: u32,
         image_id: ImageId,
+        start: u32,
+        count: u32,
+    },
+    Vectors {
+        scissor: ScissorRect,
+        clip_slot: u32,
+        blend: BlendMode,
+        gradient_slot: u32,
         start: u32,
         count: u32,
     },
@@ -203,6 +245,7 @@ pub(super) fn create_rect_pipeline(
     clip_bgl: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
     sample_count: u32,
+    blend: BlendMode,
     pipeline_cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -210,9 +253,10 @@ pub(super) fn create_rect_pipeline(
         bind_group_layouts: &[clip_bgl],
         push_constant_ranges: &[],
     });
+    let label = format!("ironside-rect-pipeline-{}", blend.label_suffix());
 
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("ironside-rect-pipeline"),
+        label: Some(&label),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: shader,
@@ -225,13 +269,65 @@ pub(super) fn create_rect_pipeline(
             entry_point: Some("fs_rect"),
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(blend.wgpu_blend_state()),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         }),
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState {
+            count: sample_count,
+            ..Default::default()
+        },
+        multiview: None,
+        cache: pipeline_cache,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn create_vector_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    clip_bgl: &wgpu::BindGroupLayout,
+    grad_bgl: &wgpu::BindGroupLayout,
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    blend: BlendMode,
+    pipeline_cache: Option<&wgpu::PipelineCache>,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("ironside-vector-pipeline-layout"),
+        bind_group_layouts: &[clip_bgl, grad_bgl],
+        push_constant_ranges: &[],
+    });
+    let label = format!("ironside-vector-pipeline-{}", blend.label_suffix());
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(&label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_vector"),
+            buffers: &[VectorVertex::layout()],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_vector"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: target_format,
+                blend: Some(blend.wgpu_blend_state()),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None,
             ..Default::default()
         },
         depth_stencil: None,

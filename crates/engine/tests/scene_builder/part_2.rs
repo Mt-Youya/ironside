@@ -302,7 +302,7 @@ fn debug_probes_emit_otel_spans_fields_and_counters_across_engine_pipeline() {
     }
 
     let mut runtime = Runtime::new();
-    runtime.mount(ProbeApp(count.clone()));
+    runtime.mount(ProbeApp(count));
     count.set(1);
     runtime.update();
 

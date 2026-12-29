@@ -1,17 +1,19 @@
-//! Explicit Wayland fallback host declaring unsupported foreign child-window embedding (ADR-0011).
+//! Explicit Wayland fallback host declaring unsupported foreign child-window embedding
+//! (ADR-0011 / ADR-0041).
 
 use ironside_core::geometry::Rect;
 use ironside_core::types::WidgetId;
 
 use super::super::{
-    NativeCustomViewState, NativeIslandCapability, NativeIslandError,
+    NativeControlState, NativeCustomViewState, NativeIslandCapability, NativeIslandError,
     NativeIslandUnsupportedReason, NativeViewHost,
 };
 
 /// Explicit Wayland fallback host declaring [`NativeIslandUnsupportedReason::WaylandNoForeignChildEmbed`].
 ///
-/// All host calls are safe idempotent no-ops and focus is never claimed, ensuring keyboard input
-/// stays routed to GPU fallback controls (`ADR-0011`).
+/// Never claims native keyboard focus and returns structured [`NativeIslandError::UnsupportedOnWayland`]
+/// receipts on custom view and `.native()` control upserts so callers observe degradation cleanly
+/// and keep GPU fallback rendering active (`ADR-0011`, `ADR-0041`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WaylandFallbackHost;
 
@@ -45,6 +47,18 @@ impl NativeViewHost for WaylandFallbackHost {
     ) -> Result<(), NativeIslandError> {
         Err(NativeIslandError::UnsupportedOnWayland {
             detail: "Wayland does not support cross-client foreign native custom child views; keep GPU fallback controls".into(),
+        })
+    }
+
+    fn upsert_native_control(
+        &mut self,
+        state: &NativeControlState,
+    ) -> Result<(), NativeIslandError> {
+        Err(NativeIslandError::UnsupportedOnWayland {
+            detail: format!(
+                "Wayland does not support foreign native child control `{}`; keep GPU fallback rendering",
+                state.descriptor.kind.discriminant_name()
+            ),
         })
     }
 

@@ -272,6 +272,7 @@ pub fn build_approvals_view(st: &Rc<PilotState>) -> WidgetNode {
     let log = st.action_log.get();
     let s_sim = Rc::clone(st);
     let s_ref = Rc::clone(st);
+    let s_rep = Rc::clone(st);
 
     let approval_nodes: Vec<WidgetNode> = if approvals.is_empty() {
         vec![muted(
@@ -376,7 +377,11 @@ pub fn build_approvals_view(st: &Rc<PilotState>) -> WidgetNode {
                 {subtle_button("刷新内核状态", "pilot/approvals/refresh", move || {
                     s_ref.refresh_kernel_views();
                 })}
+                {subtle_button("校验 NDJSON 回放", "pilot/approvals/replay", move || {
+                    s_rep.verify_time_travel_replay();
+                })}
             </Row>
+            {muted(format!("时间旅行回放状态：{}", st.last_replay_status.get()))}
             {approvals_card}
             {logs_card}
         </Col>

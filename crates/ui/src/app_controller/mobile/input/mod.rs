@@ -54,6 +54,7 @@ pub type SoftKeyboardCallback = Arc<dyn Fn(bool) + Send + Sync>;
 #[derive(Default)]
 pub(in crate::app_controller) struct MobileInputState {
     pub(in crate::app_controller) safe_area: SafeAreaInsets,
+    pub(in crate::app_controller) edge_to_edge_top: bool,
     pub(in crate::app_controller) soft_keyboard_height: f32,
     pub(in crate::app_controller) soft_keyboard_visible: bool,
     pub(in crate::app_controller) soft_keyboard_callback: Option<SoftKeyboardCallback>,
@@ -117,10 +118,26 @@ impl AppController {
         }
     }
 
+    /// Opts into full edge-to-edge vertical content flow under the top status bar / notch so
+    /// scroll content transparently passes beneath system status chrome while the app reserves
+    /// top inset padding inside its scrollable content.
+    pub fn set_edge_to_edge_top(&mut self, enabled: bool) {
+        if self.mobile.edge_to_edge_top != enabled {
+            self.mobile.edge_to_edge_top = enabled;
+            let insets = self.mobile.safe_area;
+            self.set_safe_area_insets(insets);
+        }
+    }
+
     /// Updates safe-area insets (notch, home indicator, status bar) in logical pixels and applies
     /// the resulting viewport offset to `Runtime`.
     pub fn set_safe_area_insets(&mut self, insets: SafeAreaInsets) {
         self.mobile.safe_area = insets.sanitized();
+        let layout_top = if self.mobile.edge_to_edge_top {
+            0.0
+        } else {
+            self.mobile.safe_area.top
+        };
         let layout_bottom = if self.has_fixed_chrome() {
             // Modern edge-to-edge apps with floating chrome bleed their scroll canvas all the
             // way down into the hardware rounded corners (no stark white bottom strip).
@@ -130,7 +147,7 @@ impl AppController {
         };
         if let Some(app) = self.app.as_mut() {
             app.set_safe_area_insets(ironside_core::geometry::Insets::new(
-                self.mobile.safe_area.top,
+                layout_top,
                 self.mobile.safe_area.right,
                 layout_bottom,
                 self.mobile.safe_area.left,
@@ -170,10 +187,12 @@ impl AppController {
     pub(in crate::app_controller) fn apply_mobile_viewport_offset(&mut self) -> f32 {
         let avoidance = self.keyboard_avoidance_offset();
         let (ox, oy) = self.mobile.physics.overscroll_offset();
-        let offset = (
-            self.mobile.safe_area.left + ox,
-            self.mobile.safe_area.top - avoidance + oy,
-        );
+        let top_offset = if self.mobile.edge_to_edge_top {
+            0.0
+        } else {
+            self.mobile.safe_area.top
+        };
+        let offset = (self.mobile.safe_area.left + ox, top_offset - avoidance + oy);
         if let Some(app) = self.app.as_mut() {
             if app.runtime().viewport_offset() != offset {
                 app.runtime_mut().set_viewport_offset(offset);

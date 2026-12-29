@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use std::hash::Hash;
 
 use ironside_core::geometry::Rect;
+use ironside_core::native_control::DatePickerMode;
 
 use super::super::{NativeIslandError, NativeViewKind};
 
@@ -94,12 +95,50 @@ impl Win32ControlIdAllocator {
     }
 }
 
+/// Concrete Win32 child control class mapped from the 6 unified `.native()` controls (ADR-0041).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Win32ControlClass {
+    /// Win32 `EDIT` single-line control (optionally with `ES_PASSWORD`).
+    SingleLineEdit { password: bool },
+    /// Win32 `EDIT` multi-line control (`ES_MULTILINE | WS_VSCROLL`).
+    MultiLineEdit,
+    /// Win32 `SysDateTimePick32` common control.
+    DateTimePicker { mode: DatePickerMode },
+    /// Win32 `COMBOBOX` (`CBS_DROPDOWNLIST`) control.
+    ComboBox,
+    /// Win32 `BUTTON` (`BS_AUTOCHECKBOX`) control.
+    CheckBox,
+}
+
 /// Raw inbound events captured by the parent `HWND` subclass procedure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Win32RawEvent<H> {
-    TextChanged { handle: H },
-    Focused { handle: H },
-    Blurred { handle: H },
+    TextChanged {
+        handle: H,
+    },
+    Focused {
+        handle: H,
+    },
+    Blurred {
+        handle: H,
+    },
+    /// Raw `WM_COMMAND` notification (`EN_*`, `CBN_*`, `BN_*`) routed by control class.
+    Command {
+        handle: H,
+        notify_code: u32,
+    },
+    /// Parsed `WM_NOTIFY` (`DTN_DATETIMECHANGE`) date update from `SysDateTimePick32`.
+    DateTimeChanged {
+        handle: H,
+        year: i32,
+        month: u8,
+        day: u8,
+    },
+    /// Parsed `WM_NOTIFY` (`NM_SETFOCUS` / `NM_KILLFOCUS`) focus change.
+    NotifyFocus {
+        handle: H,
+        focused: bool,
+    },
     ParentDestroyed,
 }
 
@@ -131,6 +170,41 @@ pub trait Win32Backend {
         })
     }
 
+    /// Creates one of the 6 standard Win32 native controls (`EDIT`, `SysDateTimePick32`,
+    /// `COMBOBOX`, `BUTTON` checkbox).
+    fn create_control(
+        &mut self,
+        _control_id: u16,
+        _rect: (i32, i32, i32, i32),
+        _visible: bool,
+        _class: Win32ControlClass,
+    ) -> Result<Self::Handle, NativeIslandError> {
+        Err(NativeIslandError::HostCreationFailed {
+            detail: "unified Win32 native controls are unsupported by this backend".into(),
+        })
+    }
+
+    fn set_control_enabled(&mut self, _handle: Self::Handle, _enabled: bool) {}
+    fn set_control_placeholder(&mut self, _handle: Self::Handle, _placeholder_utf16: &[u16]) {}
+    fn set_combo_items(
+        &mut self,
+        _handle: Self::Handle,
+        _items_utf16: &[Vec<u16>],
+        _selected_index: Option<usize>,
+    ) {
+    }
+    fn get_combo_selection(&self, _handle: Self::Handle) -> Option<usize> {
+        None
+    }
+    fn set_checkbox_checked(&mut self, _handle: Self::Handle, _checked: bool) {}
+    fn get_checkbox_checked(&self, _handle: Self::Handle) -> bool {
+        false
+    }
+    fn set_date_time(&mut self, _handle: Self::Handle, _year: i32, _month: u8, _day: u8) {}
+    fn get_date_time(&self, _handle: Self::Handle) -> Option<(i32, u8, u8)> {
+        None
+    }
+
     fn move_edit(&mut self, handle: Self::Handle, rect: (i32, i32, i32, i32));
     fn set_edit_text(&mut self, handle: Self::Handle, value_utf16: &[u16]);
     fn get_edit_text(&self, handle: Self::Handle) -> Vec<u16>;
@@ -140,7 +214,7 @@ pub trait Win32Backend {
     fn destroy_edit(&mut self, handle: Self::Handle);
     fn drain_raw_events(&mut self) -> Vec<Win32RawEvent<Self::Handle>>;
 
-    /// Toggles synchronous `EN_CHANGE` echo suppression while writing text from Rust.
+    /// Toggles synchronous `WM_COMMAND`/`WM_NOTIFY` echo suppression while writing state from Rust.
     fn set_echo_suppressed(&mut self, _suppressed: bool) {}
 
     /// Reports whether the parent `HWND` is still alive (false after `WM_NCDESTROY`).

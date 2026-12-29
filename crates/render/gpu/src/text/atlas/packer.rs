@@ -139,6 +139,7 @@ impl SkylinePacker {
 /// Copies a `width x height` tightly packed bitmap (`bpp` bytes per pixel) into a
 /// `(width + 2) x (height + 2)` buffer whose 1px perimeter is strictly zeroed, preventing
 /// bilinear edge bleeding from neighbors or recycled LRU pages.
+#[cfg(test)]
 pub(super) fn pack_with_zero_border(width: u32, height: u32, bpp: usize, src: &[u8]) -> Vec<u8> {
     let padded_w = (width as usize) + 2;
     let padded_h = (height as usize) + 2;
@@ -211,6 +212,14 @@ impl<T> PagedPool<T> {
 
     pub(super) fn get(&self, index: usize) -> Option<&T> {
         self.pages.get(index).map(|p| &p.payload)
+    }
+
+    pub(super) fn get_mut(&mut self, index: usize) -> Option<&mut T> {
+        self.pages.get_mut(index).map(|p| &mut p.payload)
+    }
+
+    pub(super) fn payloads_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.pages.iter_mut().map(|p| &mut p.payload)
     }
 
     pub(super) fn touch(&mut self, index: usize, frame_index: u64) {

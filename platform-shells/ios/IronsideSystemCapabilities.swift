@@ -4,10 +4,28 @@ import UIKit
 import CIronsideBridge
 #endif
 
+/// Runtime-discoverable bridge contract for the 8-domain native iOS OS capabilities executor
+/// (`IronsideOsCapabilitiesBridge`). Declared here so `IronsideViewController` stays decoupled
+/// from optional packaging targets while binding directly to the real native implementation.
+@objc public protocol IronsideOsCapabilitiesHost: AnyObject {
+    @objc func attachViewController(_ viewController: UIViewController?)
+    @objc func handleIncomingUrl(_ url: URL)
+    @objc func executeNativeRequestJson(_ requestJson: String) -> String
+}
+
 /// Bridges iOS system-level capabilities into the Rust engine via declarative Layer B bindings:
 /// Dynamic Type scaling, Reduce Motion, dark/light color scheme, low-memory warning eviction,
 /// dynamic status-bar foreground style, native haptics, and system CJK/Latin font registration.
 final class IronsideSystemCapabilities: NSObject {
+    static func makeDefaultOsCapabilitiesHost(
+        viewController: UIViewController
+    ) -> IronsideOsCapabilitiesHost? {
+        guard let cls = NSClassFromString("IronsideOsCapabilitiesBridge") as? NSObject.Type,
+              let host = cls.init() as? IronsideOsCapabilitiesHost
+        else { return nil }
+        host.attachViewController(viewController)
+        return host
+    }
     private var appHandle: OpaquePointer?
     private let onNeedsRedraw: () -> Void
     private let onStatusBarStyleChanged: () -> Void

@@ -20,4 +20,6 @@ pub use appkit::MacOsNativeViewHost;
 pub use fake::{
     FakeMacOsBackend, FakeMacOsCustomView, FakeMacOsField, FakeMacOsOp, FakeMacOsState,
 };
-pub use model::{MacOsBackend, MacOsHostCore, MacOsRawEvent, logical_to_cocoa_rect};
+pub use model::{
+    MacOsBackend, MacOsHostCore, MacOsRawEvent, logical_to_cocoa_rect, logical_to_view_rect,
+};

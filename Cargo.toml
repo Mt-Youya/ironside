@@ -46,6 +46,7 @@ ironside-engine = { path = "crates/engine", version = "0.6.0" }
 ironside-platform = { path = "crates/platform", version = "0.6.0" }
 ironside-render-gpu = { path = "crates/render/gpu", version = "0.6.0" }
 ironside-render-embedded = { path = "crates/render/embedded", version = "0.6.0" }
+ironside-render-pdf = { path = "crates/render/pdf", version = "0.6.0" }
 ironside-render-software = { path = "crates/render/software", version = "0.6.0" }
 ironside-render-terminal = { path = "crates/render/terminal", version = "0.6.0" }
 ironside-widget = { path = "crates/widget", version = "0.6.0" }

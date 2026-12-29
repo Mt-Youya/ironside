@@ -20,6 +20,7 @@ const LAYER_4_CRATES: &[(&str, &str)] = &[
 ];
 
 const LAYER_5_CRATES: &[&str] = &[
+    "ironside",
     "ironside-ui",
     "ironside-devtools",
     "ironside-cli",

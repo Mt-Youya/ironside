@@ -3,7 +3,116 @@
 //! - `blit_color_rgba8`: preserves native `RGBA8` emoji/symbol colors without tinting.
 
 use ironside_core::style::Color;
-use tiny_skia::{Mask, Pixmap};
+use tiny_skia::{BlendMode, FilterQuality, Mask, Pixmap, PixmapPaint, Transform as SkTransform};
+
+pub(super) fn is_pure_scale_translate(t: SkTransform, scale: f32) -> bool {
+    (t.sx - scale).abs() <= 1e-5
+        && (t.sy - scale).abs() <= 1e-5
+        && t.kx.abs() <= 1e-5
+        && t.ky.abs() <= 1e-5
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn glyph_affine_transform(
+    transform: SkTransform,
+    scale: f32,
+    bounds_x: f32,
+    bounds_y: f32,
+    rel_x_px: f32,
+    rel_y_px: f32,
+    left: i32,
+    top: i32,
+) -> SkTransform {
+    let inv_scale = 1.0 / scale.max(1e-4);
+    let gx_logical = bounds_x + (rel_x_px + left as f32) * inv_scale;
+    let gy_logical = bounds_y + (rel_y_px - top as f32) * inv_scale;
+    transform.pre_concat(SkTransform::from_row(
+        inv_scale, 0.0, 0.0, inv_scale, gx_logical, gy_logical,
+    ))
+}
+
+/// Blits an `R8` coverage glyph through an arbitrary 2D affine `tiny-skia` transform.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn blit_mask_r8_transformed(
+    pixmap: &mut Pixmap,
+    gw: u32,
+    gh: u32,
+    alpha_r8: &[u8],
+    color: Color,
+    alpha_scale: f32,
+    glyph_xform: SkTransform,
+    mask: Option<&Mask>,
+) {
+    if gw == 0 || gh == 0 || alpha_scale <= 0.0 {
+        return;
+    }
+    let Some(mut src) = Pixmap::new(gw, gh) else {
+        return;
+    };
+    let dst = src.data_mut();
+    let count = (gw as usize)
+        .saturating_mul(gh as usize)
+        .min(alpha_r8.len());
+    for (i, &cov) in alpha_r8.iter().enumerate().take(count) {
+        let a_f = (f32::from(cov) / 255.0) * alpha_scale;
+        let a = (a_f * 255.0).round().clamp(0.0, 255.0) as u8;
+        if a == 0 {
+            continue;
+        }
+        let off = i * 4;
+        dst[off] = ((f32::from(color.r) * a_f).round().clamp(0.0, 255.0) as u8).min(a);
+        dst[off + 1] = ((f32::from(color.g) * a_f).round().clamp(0.0, 255.0) as u8).min(a);
+        dst[off + 2] = ((f32::from(color.b) * a_f).round().clamp(0.0, 255.0) as u8).min(a);
+        dst[off + 3] = a;
+    }
+    let paint = PixmapPaint {
+        opacity: 1.0,
+        blend_mode: BlendMode::SourceOver,
+        quality: FilterQuality::Bilinear,
+    };
+    pixmap.draw_pixmap(0, 0, src.as_ref(), &paint, glyph_xform, mask);
+}
+
+/// Blits an `RGBA8` full-color glyph through an arbitrary 2D affine `tiny-skia` transform.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn blit_color_rgba8_transformed(
+    pixmap: &mut Pixmap,
+    gw: u32,
+    gh: u32,
+    rgba8: &[u8],
+    alpha_scale: f32,
+    glyph_xform: SkTransform,
+    mask: Option<&Mask>,
+) {
+    if gw == 0 || gh == 0 || alpha_scale <= 0.0 {
+        return;
+    }
+    let Some(mut src) = Pixmap::new(gw, gh) else {
+        return;
+    };
+    let dst = src.data_mut();
+    let count = (gw as usize)
+        .saturating_mul(gh as usize)
+        .min(rgba8.len() / 4);
+    for i in 0..count {
+        let off = i * 4;
+        let a_f = (f32::from(rgba8[off + 3]) / 255.0) * alpha_scale;
+        let a = (a_f * 255.0).round().clamp(0.0, 255.0) as u8;
+        if a == 0 {
+            continue;
+        }
+        dst[off] = ((f32::from(rgba8[off]) * a_f).round().clamp(0.0, 255.0) as u8).min(a);
+        dst[off + 1] = ((f32::from(rgba8[off + 1]) * a_f).round().clamp(0.0, 255.0) as u8).min(a);
+        dst[off + 2] = ((f32::from(rgba8[off + 2]) * a_f).round().clamp(0.0, 255.0) as u8).min(a);
+        dst[off + 3] = a;
+    }
+    let paint = PixmapPaint {
+        opacity: 1.0,
+        blend_mode: BlendMode::SourceOver,
+        quality: FilterQuality::Bilinear,
+    };
+    pixmap.draw_pixmap(0, 0, src.as_ref(), &paint, glyph_xform, mask);
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn blit_mask_r8(

@@ -1,5 +1,15 @@
+import { common } from '@kit.AbilityKit';
 import { inputMethod } from '@kit.IMEKit';
 import ironsideNative from 'libironside_napi.so';
+import {
+  A11yTreeUpdatePayload,
+  IronsideAccessibilityBridge,
+} from './ironside/src/main/ets/IronsideAccessibilityBridge';
+import {
+  IronsideNativeIslandHost,
+  NativeControlModel,
+} from './ironside/src/main/ets/IronsideNativeIslandHost';
+import { IronsideOsCapabilitiesBridge } from './ironside/src/main/ets/IronsideOsCapabilities';
 
 interface IronsideA11yNode {
   id: number;
@@ -53,22 +63,42 @@ interface IronsideImeContext {
   composing_utf16_end?: number | null;
 }
 
+export interface IronsidePreviewViewportMetrics {
+  logical_width: number;
+  logical_height: number;
+  scale_factor: number;
+  safe_area: [number, number, number, number];
+  platform: string;
+  dark_mode: boolean;
+  font_scale: number;
+  reduce_motion: boolean;
+}
+
 @Entry
 @Component
-struct IronsidePage {
+export struct IronsidePage {
   private xComponentController: XComponentController = new XComponentController();
   private imeController: inputMethod.InputMethodController = inputMethod.getController();
+  private osCapabilities: IronsideOsCapabilitiesBridge = new IronsideOsCapabilitiesBridge();
+  private nativeIslandHost: IronsideNativeIslandHost = new IronsideNativeIslandHost();
+  private a11yBridge: IronsideAccessibilityBridge = new IronsideAccessibilityBridge();
   private imeAttached: boolean = false;
   private alive: boolean = false;
   private clockStartMs: number = 0;
   private tickTimerId: number = -1;
   private lastA11yRevision: number = -1;
   private lastCursorKey: string = '';
+  private lastSafeAreaLogical: [number, number, number, number] = [0, 0, 0, 0];
+  private previewUriHandler: ((uri: string) => void) | null = null;
+  private previewDisconnectHandler: (() => void) | null = null;
+  private previewControlEventHandler: ((eventJson: string) => void) | null = null;
   registeredAppName: string = '';
 
   @State a11ySummary: string = 'Ironside Surface';
   @State a11yFocusedLabel: string = '';
   @State imeProxyText: string = '';
+  @State nativeControls: NativeControlModel[] = [];
+  @State previewBannerText: string = '';
   @StorageProp('currentColorMode') @Watch('onColorModeChange') currentColorMode: number = 1;
 
   private createAppWithFallback(): void {
@@ -87,6 +117,12 @@ struct IronsidePage {
   aboutToAppear(): void {
     this.alive = true;
     this.clockStartMs = Date.now();
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      this.osCapabilities.attachContext(ctx);
+    } catch {
+      // Context optional during headless preview.
+    }
     ironsideNative.setDisplayScale(vp2px(1));
     this.createAppWithFallback();
     this.syncColorScheme();
@@ -111,18 +147,87 @@ struct IronsidePage {
   onPageHide(): void {
     this.stopAnimationTickLoop();
     this.detachIme();
+    this.nativeIslandHost.suspendBackground();
+    this.nativeControls = this.nativeIslandHost.controlModels();
     // Clears focus, releases active EditLeases, and drops GPU surface while keeping KernelHandle alive.
     ironsideNative.onBackground();
   }
 
   aboutToDisappear(): void {
     this.alive = false;
+    this.previewDisconnectHandler?.();
     this.stopAnimationTickLoop();
     this.unregisterImeListeners();
     this.detachIme();
+    this.nativeIslandHost.unmountAll();
+    this.nativeControls = [];
     ironsideNative.clearRedrawCallback();
     ironsideNative.clearHapticCallback();
     ironsideNative.destroy();
+  }
+
+  /** Deep Link / App Linking intake hook invoked from `EntryAbility.onCreate` / `onNewWant`. */
+  handleIncomingUri(uri: string): void {
+    if (uri.startsWith('ironside-dev://')) {
+      this.previewUriHandler?.(uri);
+      return;
+    }
+    this.osCapabilities.enqueueIncomingUri(uri);
+    if (this.alive) {
+      this.syncAndRenderWithBridges();
+    }
+  }
+
+  /** Registers optional debug-only live preview callbacks (zero Debug class references in Release). */
+  registerPreviewHooks(
+    onPreviewUri: (uri: string) => void,
+    onDisconnect: () => void,
+    onControlEvent: (eventJson: string) => void,
+  ): void {
+    this.previewUriHandler = onPreviewUri;
+    this.previewDisconnectHandler = onDisconnect;
+    this.previewControlEventHandler = onControlEvent;
+  }
+
+  /** Captures current viewport metrics for Debug Live Preview `hello` / `viewport_changed`. */
+  capturePreviewViewport(): IronsidePreviewViewportMetrics {
+    const scale = Math.max(1, vp2px(1));
+    return {
+      logical_width: 390,
+      logical_height: 844,
+      scale_factor: scale,
+      safe_area: this.lastSafeAreaLogical,
+      platform: 'harmonyos',
+      dark_mode: this.currentColorMode === 0,
+      font_scale: 1.0,
+      reduce_motion: false,
+    };
+  }
+
+  /** Applies a remote preview `RenderScene` frame notification and triggers a bridge sync. */
+  applyPreviewSceneJson(wrappedSceneJson: string): void {
+    if (!this.alive || wrappedSceneJson.length === 0) {
+      return;
+    }
+    this.syncAndRenderWithBridges();
+  }
+
+  /** Applies filtered remote `.native()` controls JSON from Debug Live Preview. */
+  applyPreviewNativeControls(controlsJson: string): void {
+    if (!this.alive || controlsJson.length === 0) {
+      return;
+    }
+    this.nativeControls = this.nativeIslandHost.syncFromEngineJson(controlsJson);
+  }
+
+  /** Updates optional Debug Live Preview rebuilding banner text (empty hides the capsule). */
+  setPreviewRebuildingBanner(reason: string | null): void {
+    this.previewBannerText = reason ? reason.trim() : '';
+  }
+
+  /** Native 8-domain OS capability callback entry ready for N-API host binding. */
+  executeNativeOsCapabilityJson(requestJson: string): string {
+    return this.osCapabilities.executeNativeRequestJson(requestJson);
   }
 
   onColorModeChange(): void {
@@ -139,9 +244,23 @@ struct IronsidePage {
 
   private syncAndRenderWithBridges(): void {
     ironsideNative.syncAndRender();
+    this.syncNativeControlsFromEngine();
     this.syncSoftKeyboardBridge();
     this.syncImeCursorInfo();
     this.syncAccessibilitySnapshot();
+  }
+
+  private syncNativeControlsFromEngine(): void {
+    const raw = ironsideNative.exportNativeControlsJson();
+    if (raw !== null && raw !== undefined) {
+      this.nativeControls = this.nativeIslandHost.syncFromEngineJson(raw);
+    }
+  }
+
+  private dispatchNativeControlEvent(eventJson: string): void {
+    this.previewControlEventHandler?.(eventJson);
+    ironsideNative.dispatchNativeControlEventJson(eventJson);
+    this.syncAndRenderWithBridges();
   }
 
   private handleXComponentSurfaceLoaded(): void {
@@ -162,6 +281,8 @@ struct IronsidePage {
     this.stopAnimationTickLoop();
     this.lastCursorKey = '';
     this.detachIme();
+    this.nativeIslandHost.suspendBackground();
+    this.nativeControls = this.nativeIslandHost.controlModels();
     ironsideNative.onBackground();
   }
 
@@ -353,6 +474,7 @@ struct IronsidePage {
   }
 
   updateSafeAreaInsets(top: number, right: number, bottom: number, left: number): void {
+    this.lastSafeAreaLogical = [top, right, bottom, left];
     ironsideNative.setSafeAreaInsets(top, right, bottom, left);
     this.syncAndRenderWithBridges();
   }
@@ -363,7 +485,7 @@ struct IronsidePage {
   }
 
   commitImeText(text: string): void {
-    ironsideNative.onTextInput(text);
+    ironsideNative.textInput(text);
     this.syncAndRenderWithBridges();
   }
 
@@ -373,12 +495,12 @@ struct IronsidePage {
   }
 
   dispatchBackspace(): void {
-    ironsideNative.onBackspace();
+    ironsideNative.backspace();
     this.syncAndRenderWithBridges();
   }
 
   dispatchSubmit(): void {
-    ironsideNative.onSubmit();
+    ironsideNative.submit();
     this.syncAndRenderWithBridges();
   }
 
@@ -406,6 +528,20 @@ struct IronsidePage {
   }
 
   private syncAccessibilitySnapshot(): void {
+    if (this.a11yBridge.isScreenReaderActive()) {
+      const patchRaw = ironsideNative.exportA11yUpdateJson();
+      if (patchRaw) {
+        try {
+          const patch = JSON.parse(patchRaw) as A11yTreeUpdatePayload;
+          this.a11yBridge.applyUpdate(patch);
+          this.a11ySummary = this.a11yBridge.summaryText();
+          this.a11yFocusedLabel = this.a11yBridge.focusedDescription(patch.focus_id);
+          return;
+        } catch {
+          // Fall through to full snapshot.
+        }
+      }
+    }
     const rawJson = this.exportA11ySnapshotJson();
     if (!rawJson) {
       return;
@@ -474,8 +610,156 @@ struct IronsidePage {
     }
   }
 
+  private mapArkInputType(keyboard: string): InputType {
+    switch (keyboard) {
+      case 'email':
+        return InputType.Email;
+      case 'number':
+        return InputType.Number;
+      case 'decimal':
+        return InputType.NUMBER_DECIMAL;
+      case 'phone':
+        return InputType.PhoneNumber;
+      case 'password':
+        return InputType.Password;
+      default:
+        return InputType.Normal;
+    }
+  }
+
+  private mapArkEnterKey(returnKey: string): EnterKeyType {
+    switch (returnKey) {
+      case 'go':
+        return EnterKeyType.Go;
+      case 'next':
+        return EnterKeyType.Next;
+      case 'search':
+        return EnterKeyType.Search;
+      case 'send':
+        return EnterKeyType.Send;
+      default:
+        return EnterKeyType.Done;
+    }
+  }
+
+  @Builder
+  private buildNativeControl(ctrl: NativeControlModel) {
+    if (ctrl.kind === 'text_input') {
+      TextInput({ text: ctrl.textValue, placeholder: ctrl.placeholder })
+        .type(this.mapArkInputType(ctrl.keyboard))
+        .enterKeyType(this.mapArkEnterKey(ctrl.returnKey))
+        .enabled(!ctrl.disabled)
+        .borderRadius(ctrl.cornerRadius)
+        .position({ x: ctrl.x, y: ctrl.y })
+        .width(ctrl.width)
+        .height(ctrl.height)
+        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
+        .onFocus(() => {
+          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, true));
+        })
+        .onBlur(() => {
+          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, false));
+        })
+        .onChange((val: string) => {
+          this.dispatchNativeControlEvent(this.nativeIslandHost.buildTextChangedEvent(ctrl.id, val));
+        })
+        .onSubmit(() => {
+          this.dispatchNativeControlEvent(this.nativeIslandHost.buildSubmitEvent(ctrl.id, ctrl.textValue));
+        })
+    } else if (ctrl.kind === 'number_input') {
+      TextInput({ text: ctrl.textValue, placeholder: ctrl.placeholder })
+        .type(ctrl.precision > 0 ? InputType.NUMBER_DECIMAL : InputType.Number)
+        .enabled(!ctrl.disabled)
+        .borderRadius(ctrl.cornerRadius)
+        .position({ x: ctrl.x, y: ctrl.y })
+        .width(ctrl.width)
+        .height(ctrl.height)
+        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
+        .onFocus(() => {
+          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, true));
+        })
+        .onBlur(() => {
+          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, false));
+        })
+        .onChange((val: string) => {
+          const ev = this.nativeIslandHost.buildNumberChangedEvent(ctrl.id, val);
+          if (ev) {
+            this.dispatchNativeControlEvent(ev);
+          }
+        })
+    } else if (ctrl.kind === 'text_area') {
+      TextArea({ text: ctrl.textValue, placeholder: ctrl.placeholder })
+        .enabled(!ctrl.disabled)
+        .borderRadius(ctrl.cornerRadius)
+        .position({ x: ctrl.x, y: ctrl.y })
+        .width(ctrl.width)
+        .height(ctrl.height)
+        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
+        .onFocus(() => {
+          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, true));
+        })
+        .onBlur(() => {
+          this.dispatchNativeControlEvent(this.nativeIslandHost.buildFocusEvent(ctrl.id, false));
+        })
+        .onChange((val: string) => {
+          this.dispatchNativeControlEvent(this.nativeIslandHost.buildTextChangedEvent(ctrl.id, val));
+        })
+    } else if (ctrl.kind === 'date_picker') {
+      DatePicker({
+        selected: new Date(ctrl.year, Math.max(0, ctrl.month - 1), ctrl.day),
+      })
+        .enabled(!ctrl.disabled)
+        .position({ x: ctrl.x, y: ctrl.y })
+        .width(ctrl.width)
+        .height(ctrl.height)
+        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
+        .onDateChange((date: Date) => {
+          this.dispatchNativeControlEvent(
+            this.nativeIslandHost.buildDateChangedEvent(
+              ctrl.id,
+              date.getFullYear(),
+              date.getMonth() + 1,
+              date.getDate()
+            )
+          );
+        })
+    } else if (ctrl.kind === 'select') {
+      Select(ctrl.options.map((opt): SelectOption => ({ value: opt.label })))
+        .selected(Math.max(0, ctrl.options.findIndex((opt) => opt.value === ctrl.selectedValue)))
+        .value(
+          ctrl.options.find((opt) => opt.value === ctrl.selectedValue)?.label ??
+          (ctrl.placeholder || 'Select')
+        )
+        .enabled(!ctrl.disabled)
+        .position({ x: ctrl.x, y: ctrl.y })
+        .width(ctrl.width)
+        .height(ctrl.height)
+        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
+        .onSelect((index: number) => {
+          const opt = ctrl.options[index];
+          if (opt) {
+            this.dispatchNativeControlEvent(
+              this.nativeIslandHost.buildSelectionChangedEvent(ctrl.id, opt.value)
+            );
+          }
+        })
+    } else if (ctrl.kind === 'switch') {
+      Toggle({ type: ToggleType.Switch, isOn: ctrl.checked })
+        .enabled(!ctrl.disabled)
+        .position({ x: ctrl.x, y: ctrl.y })
+        .width(ctrl.width)
+        .height(ctrl.height)
+        .visibility(ctrl.visible ? Visibility.Visible : Visibility.None)
+        .onChange((isOn: boolean) => {
+          this.dispatchNativeControlEvent(
+            this.nativeIslandHost.buildSwitchToggledEvent(ctrl.id, isOn)
+          );
+        })
+    }
+  }
+
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.TopStart }) {
       // Zero-size ArkUI TextInput fallback hook for system IME & screen-reader focus interop.
       TextInput({ text: this.imeProxyText })
         .width(0)
@@ -513,6 +797,9 @@ struct IronsidePage {
           if (event.touches.length <= 1) {
             const touch = event.changedTouches[0] ?? event.touches[0];
             if (touch) {
+              if (touch.type === TouchType.Down) {
+                this.nativeIslandHost.onGpuSurfaceTouch();
+              }
               dirty = ironsideNative.onTouchAt(
                 touch.type,
                 vp2px(touch.x),
@@ -540,6 +827,25 @@ struct IronsidePage {
           }
           this.ensureAnimationTickLoop();
         })
+
+      // Real ArkUI overlay controls bound 1:1 to Rust `.native()` descriptors (6 control kinds).
+      ForEach(
+        this.nativeControls,
+        (ctrl: NativeControlModel) => {
+          this.buildNativeControl(ctrl);
+        },
+        (ctrl: NativeControlModel) => `${ctrl.id}_${ctrl.kind}`
+      )
+
+      if (this.previewBannerText.length > 0) {
+        Text(this.previewBannerText)
+          .fontSize(12)
+          .fontColor('#FFFFFF')
+          .backgroundColor('#CC000000')
+          .borderRadius(14)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .margin({ top: 8, left: 12 })
+      }
     }
     .width('100%')
     .height('100%')

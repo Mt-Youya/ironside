@@ -1,15 +1,17 @@
-//! Pure-Rust X11 editing and custom child-container window state machine.
+//! Pure-Rust X11 editing, custom child-container, and 6-class `.native()` control state machine.
 
 use std::collections::HashMap;
 
 use ironside_core::geometry::{Rect, Size};
+use ironside_core::native_control::NativeControlEvent;
 use ironside_core::types::WidgetId;
 
 use super::super::{
-    NativeCustomViewState, NativeIslandCapability, NativeIslandError, NativeIslandEvent,
-    NativeViewHost, NativeViewKind,
+    NativeControlState, NativeCustomViewState, NativeIslandCapability, NativeIslandError,
+    NativeIslandEvent, NativeViewHost, NativeViewKind,
 };
 pub use super::backend::{X11Backend, X11RawEvent};
+use super::controls::X11ControlRegistry;
 use super::input::sanitize_scale;
 pub use super::input::{
     X11KeyInput, apply_key_input, encode_x11_char2b_pairs, logical_to_x11_rect, map_keysym_to_input,
@@ -20,6 +22,7 @@ pub use super::wayland::WaylandFallbackHost;
 pub(super) enum X11WindowSlot {
     TextField(WidgetId),
     CustomView(WidgetId),
+    Control(WidgetId),
 }
 
 #[derive(Debug, Clone)]
@@ -46,10 +49,11 @@ pub(super) struct X11CustomViewRecord<W> {
 /// Pure-Rust X11 native view island state machine driving any [`X11Backend`].
 pub struct X11HostCore<B: X11Backend> {
     pub(super) backend: B,
-    scale_factor: f32,
+    pub(super) scale_factor: f32,
     pub(super) parent_alive: bool,
     pub(super) fields: HashMap<WidgetId, X11FieldRecord<B::WindowId>>,
     pub(super) custom_views: HashMap<WidgetId, X11CustomViewRecord<B::WindowId>>,
+    pub(super) controls: X11ControlRegistry<B::WindowId>,
     pub(super) window_to_slot: HashMap<B::WindowId, X11WindowSlot>,
     pub(super) pending_events: Vec<X11RawEvent<B::WindowId>>,
     pub(super) pending_outbound: Vec<NativeIslandEvent>,
@@ -63,6 +67,7 @@ impl<B: X11Backend> X11HostCore<B> {
             parent_alive: true,
             fields: HashMap::new(),
             custom_views: HashMap::new(),
+            controls: X11ControlRegistry::default(),
             window_to_slot: HashMap::new(),
             pending_events: Vec::new(),
             pending_outbound: Vec::new(),
@@ -141,6 +146,8 @@ impl<B: X11Backend> X11HostCore<B> {
             }
         }
 
+        dirty |= self.reflow_controls();
+
         if dirty {
             self.backend.flush();
         }
@@ -149,6 +156,7 @@ impl<B: X11Backend> X11HostCore<B> {
     pub(super) fn clear_all_maps(&mut self) {
         self.fields.clear();
         self.custom_views.clear();
+        self.controls.records.clear();
         self.window_to_slot.clear();
     }
 
@@ -172,64 +180,11 @@ impl<B: X11Backend> X11HostCore<B> {
                     outbound.push(NativeIslandEvent::Blurred { id });
                 }
             }
+            Some(X11WindowSlot::Control(id)) => {
+                self.handle_control_destroyed(id);
+            }
             None => {}
         }
-    }
-
-    fn poll_destruction_events(&mut self) {
-        let polled = self.backend.poll_raw_events();
-        let mut blurred = Vec::new();
-        for ev in polled {
-            match ev {
-                X11RawEvent::ParentDestroyed => {
-                    self.parent_alive = false;
-                    self.clear_all_maps();
-                }
-                X11RawEvent::DestroyNotify { window } => {
-                    self.remove_destroyed_window(window, &mut blurred);
-                }
-                other => self.pending_events.push(other),
-            }
-        }
-        self.pending_outbound.extend(blurred);
-    }
-
-    fn cleanup_all(&mut self) {
-        self.poll_destruction_events();
-        self.pending_events.clear();
-        self.pending_outbound.clear();
-        if !self.parent_alive || (self.fields.is_empty() && self.custom_views.is_empty()) {
-            self.clear_all_maps();
-            return;
-        }
-        let mut field_ids: Vec<WidgetId> = self.fields.keys().copied().collect();
-        field_ids.sort_by_key(|id| id.as_u64());
-        let mut custom_ids: Vec<WidgetId> = self.custom_views.keys().copied().collect();
-        custom_ids.sort_by_key(|id| id.as_u64());
-
-        let any_focused = field_ids
-            .iter()
-            .any(|id| self.fields.get(id).is_some_and(|rec| rec.focused))
-            || custom_ids
-                .iter()
-                .any(|id| self.custom_views.get(id).is_some_and(|rec| rec.focused));
-        if any_focused {
-            self.backend.focus_parent();
-        }
-
-        for id in field_ids {
-            if let Some(rec) = self.fields.remove(&id) {
-                self.window_to_slot.remove(&rec.window);
-                self.backend.destroy_window(rec.window);
-            }
-        }
-        for id in custom_ids {
-            if let Some(rec) = self.custom_views.remove(&id) {
-                self.window_to_slot.remove(&rec.window);
-                self.backend.destroy_window(rec.window);
-            }
-        }
-        self.backend.flush();
     }
 }
 
@@ -336,13 +291,15 @@ impl<B: X11Backend> NativeViewHost for X11HostCore<B> {
             }
             return;
         }
-        if let Some(rec) = self.custom_views.get_mut(&id)
-            && rec.focused
-        {
-            rec.focused = false;
-            self.backend.focus_parent();
-            self.backend.flush();
+        if let Some(rec) = self.custom_views.get_mut(&id) {
+            if rec.focused {
+                rec.focused = false;
+                self.backend.focus_parent();
+                self.backend.flush();
+            }
+            return;
         }
+        let _ = self.blur_control(id);
     }
 
     fn set_visible(&mut self, id: WidgetId, visible: bool) {
@@ -473,7 +430,24 @@ impl<B: X11Backend> NativeViewHost for X11HostCore<B> {
     }
 
     fn drain_events(&mut self) -> Vec<NativeIslandEvent> {
-        self.drain_events_inner()
+        self.pump_raw_events();
+        std::mem::take(&mut self.pending_outbound)
+    }
+
+    fn upsert_native_control(
+        &mut self,
+        state: &NativeControlState,
+    ) -> Result<(), NativeIslandError> {
+        self.upsert_native_control_inner(state)
+    }
+
+    fn destroy_native_control(&mut self, id: WidgetId) {
+        self.destroy_native_control_inner(id);
+    }
+
+    fn drain_control_events(&mut self) -> Vec<NativeControlEvent> {
+        self.pump_raw_events();
+        std::mem::take(&mut self.controls.pending_events)
     }
 
     fn capability(&self) -> NativeIslandCapability {

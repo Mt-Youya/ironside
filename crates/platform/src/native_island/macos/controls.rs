@@ -1,11 +1,13 @@
 //! macOS AppKit host registry for all 6 unified `.native()` controls (ADR-0041):
-//! `NSTextField`/`NSSecureTextField`, numeric `NSTextField`, `NSTextView`, `NSDatePicker`,
-//! `NSPopUpButton`, and `NSSwitch`.
+//! `NSTextField`/`NSSecureTextField`, numeric `NSTextField`, `NSScrollView`+`NSTextView`,
+//! `NSDatePicker`, `NSPopUpButton`, and `NSSwitch`.
 
 #![allow(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::rc::Rc;
 
 use ironside_core::native_control::{KeyboardKind, NativeControlEvent, NativeControlKind};
 use ironside_core::types::WidgetId;
@@ -18,13 +20,16 @@ use super::super::{NativeControlState, NativeIslandError};
 use super::control_views::{
     HostedAppKitView, LiveControlEntry, create_appkit_view, to_ns_rect, update_control_props,
 };
-use super::model::logical_to_cocoa_rect;
+use super::delegate::{MacOsControlObserver, WakeSlot, read_field_text};
+use super::model::logical_to_view_rect;
 
 /// Manages real AppKit subviews for unified `.native()` controls attached to a parent `NSView`.
 pub(super) struct AppKitControlRegistry {
     parent_view_ptr: *mut c_void,
     content_height: f32,
     controls: HashMap<WidgetId, LiveControlEntry>,
+    wake: WakeSlot,
+    observer: Option<Retained<MacOsControlObserver>>,
 }
 
 impl AppKitControlRegistry {
@@ -33,7 +38,23 @@ impl AppKitControlRegistry {
             parent_view_ptr,
             content_height: content_height.max(0.0),
             controls: HashMap::new(),
+            wake: Rc::new(RefCell::new(None)),
+            observer: None,
         }
+    }
+
+    pub(super) fn set_wake_callback(&mut self, callback: Rc<dyn Fn()>) {
+        *self.wake.borrow_mut() = Some(callback);
+    }
+
+    fn ensure_observer(&mut self, mtm: MainThreadMarker) -> Retained<MacOsControlObserver> {
+        self.observer
+            .get_or_insert_with(|| MacOsControlObserver::new(mtm, Rc::clone(&self.wake)))
+            .clone()
+    }
+
+    fn parent_is_flipped(&self) -> bool {
+        self.parent_view().is_ok_and(NSView::isFlipped)
     }
 
     pub(super) fn set_content_height(&mut self, height: f32) {
@@ -41,12 +62,17 @@ impl AppKitControlRegistry {
         if MainThreadMarker::new().is_none() {
             return;
         }
+        let flipped = self.parent_is_flipped();
+        if flipped {
+            return;
+        }
         for entry in self.controls.values() {
-            let cocoa_rect = to_ns_rect(logical_to_cocoa_rect(
+            let view_rect = to_ns_rect(logical_to_view_rect(
                 entry.logical_frame,
                 self.content_height,
+                false,
             ));
-            entry.view.as_ns_view().setFrame(cocoa_rect);
+            entry.view.as_ns_view().setFrame(view_rect);
         }
     }
 
@@ -73,8 +99,13 @@ impl AppKitControlRegistry {
                 detail: "parent NSView pointer is null".into(),
             });
         }
+        let flipped = self.parent_is_flipped();
         let kind_tag = state.descriptor.kind.discriminant_name();
-        let cocoa_rect = to_ns_rect(logical_to_cocoa_rect(state.frame, self.content_height));
+        let view_rect = to_ns_rect(logical_to_view_rect(
+            state.frame,
+            self.content_height,
+            flipped,
+        ));
 
         let needs_recreate = self.controls.get(&state.id).is_some_and(|e| {
             e.kind_tag != kind_tag
@@ -97,15 +128,26 @@ impl AppKitControlRegistry {
                 }
                 entry.last_focused = false;
             }
-            entry.logical_frame = state.frame;
+            if entry.logical_frame != state.frame {
+                entry.logical_frame = state.frame;
+                entry.view.as_ns_view().setFrame(view_rect);
+            }
             let ns_view = entry.view.as_ns_view();
-            ns_view.setFrame(cocoa_rect);
-            ns_view.setHidden(!state.visible);
+            if ns_view.isHidden() == state.visible {
+                ns_view.setHidden(!state.visible);
+            }
             update_control_props(entry, state);
             return Ok(());
         }
 
-        let created = create_appkit_view(mtm, cocoa_rect, &state.descriptor.kind);
+        let observer = self.ensure_observer(mtm);
+        let created = create_appkit_view(
+            mtm,
+            view_rect,
+            &state.descriptor.kind,
+            state.descriptor.is_dark,
+            &observer,
+        );
         let ns_view = created.as_ns_view();
         ns_view.setHidden(!state.visible);
         let parent = self.parent_view()?;
@@ -116,6 +158,7 @@ impl AppKitControlRegistry {
                 kind_tag,
                 view: created,
                 logical_frame: state.frame,
+                is_dark: state.descriptor.is_dark,
                 revision: state.descriptor.sync_revision,
                 last_focused: false,
             },
@@ -129,6 +172,7 @@ impl AppKitControlRegistry {
             return;
         }
         if let Some(entry) = self.controls.remove(&id) {
+            entry.view.detach_observer();
             if is_control_focused(&entry.view)
                 && let Some(window) = entry.view.as_ns_view().window()
             {
@@ -163,7 +207,7 @@ impl AppKitControlRegistry {
                 HostedAppKitView::TextField {
                     view, last_value, ..
                 } => {
-                    let cur = view.stringValue().to_string();
+                    let cur = read_field_text(view);
                     if cur != *last_value {
                         *last_value = cur.clone();
                         entry.revision = entry.revision.saturating_add(1);
@@ -181,7 +225,7 @@ impl AppKitControlRegistry {
                     last_value,
                     ..
                 } => {
-                    if let Ok(parsed) = view.stringValue().to_string().trim().parse::<f64>()
+                    if let Ok(parsed) = read_field_text(view).trim().parse::<f64>()
                         && parsed.is_finite()
                     {
                         let clamped = parsed.clamp(*min, *max);
@@ -196,7 +240,9 @@ impl AppKitControlRegistry {
                         }
                     }
                 }
-                HostedAppKitView::TextArea { view, last_value } => {
+                HostedAppKitView::TextArea {
+                    view, last_value, ..
+                } => {
                     let cur = view.string().to_string();
                     if cur != *last_value {
                         *last_value = cur.clone();
@@ -293,6 +339,7 @@ impl Drop for AppKitControlRegistry {
             return;
         }
         for (_, entry) in self.controls.drain() {
+            entry.view.detach_observer();
             if is_control_focused(&entry.view)
                 && let Some(window) = entry.view.as_ns_view().window()
             {

@@ -14,6 +14,7 @@ typedef struct IronsideOhosState {
     uint32_t surface_width;
     uint32_t surface_height;
     float scale_factor;
+    napi_threadsafe_function redraw_tsfn;
 } IronsideOhosState;
 
 static IronsideOhosState g_state = {
@@ -22,6 +23,7 @@ static IronsideOhosState g_state = {
     .surface_width = 0,
     .surface_height = 0,
     .scale_factor = 1.0f,
+    .redraw_tsfn = NULL,
 };
 
 static int32_t map_harmony_touch_type(int32_t touch_type) {
@@ -252,6 +254,9 @@ static void dispatch_touch_event_cb(OH_NativeXComponent *component, void *window
     }
     if (dirty) {
         (void)ironside_app_render_frame(g_state.app);
+        if (g_state.redraw_tsfn != NULL) {
+            (void)napi_call_threadsafe_function(g_state.redraw_tsfn, NULL, napi_tsfn_nonblocking);
+        }
     }
 }
 
@@ -314,12 +319,15 @@ static napi_value napi_register_redraw_callback(napi_env env, napi_callback_info
     );
     if (rc != 0) {
         (void)napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+    } else {
+        g_state.redraw_tsfn = tsfn;
     }
     return ironside_napi_make_int32(env, rc);
 }
 
 static napi_value napi_clear_redraw_callback(napi_env env, napi_callback_info info) {
     (void)info;
+    g_state.redraw_tsfn = NULL;
     if (g_state.app == NULL) {
         return ironside_napi_make_int32(env, -1);
     }

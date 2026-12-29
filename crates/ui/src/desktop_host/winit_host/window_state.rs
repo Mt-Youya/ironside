@@ -16,12 +16,12 @@ use ironside_platform::{
 };
 use ironside_render_gpu::GpuRenderer;
 use ironside_widget::semantic_surface::KernelSurfaceSync;
-use ironside_widget::set_system_color_scheme;
+use ironside_widget::{ThemeMode, set_system_color_scheme, theme_signal};
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event_loop::ActiveEventLoop;
 #[cfg(feature = "a11y-accesskit")]
 use winit::event_loop::EventLoopProxy;
-use winit::window::{Window, WindowId};
+use winit::window::{Theme, Window, WindowId};
 
 use super::render_backend::WindowRenderer;
 use super::{BoxedRoot, build_window_attributes, map_winit_theme};
@@ -228,6 +228,7 @@ pub(super) struct HostWindow {
     pub(super) controller: WinitWindowController,
     pub(super) app: DesktopApp,
     pub(super) cursor_pos: (f64, f64),
+    applied_window_theme: Option<Option<Theme>>,
     #[cfg(feature = "a11y-accesskit")]
     pub(super) a11y_adapter: Option<WinitAccessKitAdapter>,
 }
@@ -264,15 +265,10 @@ impl HostWindow {
             }
             None => DesktopApp::new(BoxedRoot(params.root), logical, scale),
         };
-        let has_shared_bitmaps = params.shared_bitmaps.is_some();
         if let Some(registry) = params.shared_bitmaps {
             app.set_bitmap_registry(registry);
         }
-        let require_direct_textures = has_shared_bitmaps
-            || app.has_pending_bitmap_sync()
-            || !app.bitmap_registry().is_empty();
-        let renderer =
-            WindowRenderer::try_new_prefer_threaded(gpu_renderer, require_direct_textures)?;
+        let renderer = WindowRenderer::try_new_prefer_threaded(gpu_renderer, false)?;
         let wake_proxy = params.proxy.clone();
         let wake_ui_tasks: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let _ = wake_proxy.wake_ui_tasks();
@@ -299,7 +295,7 @@ impl HostWindow {
 
         let controller = WinitWindowController::new(Arc::clone(&window));
 
-        Ok(Self {
+        let mut host_window = Self {
             handle: params.handle,
             is_primary: params.is_primary,
             native_islands: None,
@@ -309,9 +305,24 @@ impl HostWindow {
             renderer,
             app,
             cursor_pos: (0.0, 0.0),
+            applied_window_theme: None,
             #[cfg(feature = "a11y-accesskit")]
             a11y_adapter,
-        })
+        };
+        host_window.sync_window_theme();
+        Ok(host_window)
+    }
+
+    pub(super) fn sync_window_theme(&mut self) {
+        let desired = match theme_signal().get_untracked().mode {
+            ThemeMode::Light => Some(Theme::Light),
+            ThemeMode::Dark => Some(Theme::Dark),
+            ThemeMode::System => None,
+        };
+        if self.applied_window_theme != Some(desired) {
+            self.applied_window_theme = Some(desired);
+            self.window.set_theme(desired);
+        }
     }
 
     pub(super) fn sync_ime(&self) {
@@ -380,15 +391,18 @@ impl HostWindow {
     /// any `.native()` widget (or once `native_islands` is attached), and routes inbound OS
     /// control events back into [`DesktopApp`].
     pub(super) fn sync_native_controls_auto(&mut self) -> bool {
-        let has_controls = !self.app.collect_native_controls().is_empty();
-        if !has_controls && self.native_islands.is_none() {
+        let snapshots = self.app.collect_native_controls();
+        if snapshots.is_empty() && self.native_islands.is_none() {
             return false;
         }
         let _ = self.attach_native_islands();
         let Some(manager) = self.native_islands.as_mut() else {
             return false;
         };
-        !self.app.sync_native_controls(manager).is_empty()
+        !self
+            .app
+            .sync_native_control_snapshots(manager, snapshots)
+            .is_empty()
     }
 
     pub(super) fn flush_and_request_redraw(&mut self) -> bool {
@@ -408,6 +422,7 @@ impl HostWindow {
     }
 
     pub(super) fn render_if_needed(&mut self) {
+        self.sync_window_theme();
         self.renderer.render_if_needed(&mut self.app);
         self.sync_a11y_if_active();
     }

@@ -42,14 +42,72 @@ fn clean_initial_cursor_and_sparse_metadata_diffs() {
     assert_eq!(diff(Some(&base), &op, 400.0, 300.0).rects().len(), 1);
 
     let mut styled = base.clone();
-    styled.text_styles.push((
+    styled.set_text_style(
         txt,
         SceneTextStyle {
             font_weight: Some(FontWeight::Bold),
             ..Default::default()
         },
-    ));
+    );
     assert_eq!(diff(Some(&base), &styled, 400.0, 300.0).rects().len(), 1);
+}
+
+#[test]
+fn rich_text_and_affine_transformed_text_compute_accurate_dirty_bounds() {
+    use ironside_core::geometry::Transform;
+    use ironside_core::rich_text::TextSpan;
+
+    let mut prev = RenderScene::new();
+    let rt_idx = prev.add_rich_text(
+        Point::new(20.0, 40.0),
+        vec![
+            TextSpan::plain("Hello "),
+            TextSpan::plain("world")
+                .bold()
+                .color(Color::rgb(0, 200, 120)),
+        ],
+        Color::white(),
+        16.0,
+    );
+    let mut next = prev.clone();
+    if let DrawCall::RichText { spans, .. } = &mut next.draw_calls[rt_idx] {
+        spans[1] = TextSpan::plain("world")
+            .bold()
+            .color(Color::rgb(255, 80, 40))
+            .background(Color::rgba(255, 80, 40, 60));
+    }
+    let rich_dirty = diff(Some(&prev), &next, 400.0, 300.0);
+    assert_eq!(rich_dirty.rects().len(), 1);
+    let r = rich_dirty.rects()[0];
+    assert!(r.x <= 20.0 && r.y <= 40.0 && r.width > 40.0 && r.height > 16.0);
+
+    // 90-degree rotated text around (100, 100) dirty region extends vertically downward.
+    let mut rot_a = RenderScene::new();
+    let t_idx = rot_a.add_styled_text(
+        Point::new(100.0, 100.0),
+        "RotatedLabel",
+        Color::white(),
+        16.0,
+        TextModifiers::NONE,
+    );
+    let rot_about_100 = Transform {
+        a: 0.0,
+        b: 1.0,
+        c: -1.0,
+        d: 0.0,
+        e: 200.0,
+        f: 0.0,
+    };
+    rot_a.set_draw_transform(t_idx, rot_about_100);
+    let mut rot_b = rot_a.clone();
+    rot_b.set_opacity(t_idx, 0.5);
+    let rot_dirty = diff(Some(&rot_a), &rot_b, 400.0, 400.0);
+    assert_eq!(rot_dirty.rects().len(), 1);
+    let rr = rot_dirty.rects()[0];
+    assert!(
+        rr.height > rr.width,
+        "90-deg rotated horizontal text should have taller-than-wide dirty AABB: {rr:?}"
+    );
 }
 
 #[test]

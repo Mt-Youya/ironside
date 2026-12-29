@@ -1,18 +1,34 @@
 //! Rich text span types for inline mixed styling (bold, color, monospace) (issue 34).
 
+use serde::{Deserialize, Serialize};
+
 use crate::style::{Color, TextModifiers};
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 /// Inline style overrides for a single [`TextSpan`].
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TextSpanStyle {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<Color>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<Color>,
+    #[serde(skip_serializing_if = "is_false")]
     pub bold: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub dim: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub italic: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub underline: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub strikethrough: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub monospace: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
 }
 
@@ -27,12 +43,25 @@ impl TextSpanStyle {
             reverse: false,
         }
     }
+
+    pub fn is_default(&self) -> bool {
+        self.color.is_none()
+            && self.background_color.is_none()
+            && !self.bold
+            && !self.dim
+            && !self.italic
+            && !self.underline
+            && !self.strikethrough
+            && !self.monospace
+            && self.font_size.is_none()
+    }
 }
 
 /// A styled segment inside a rich text paragraph.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextSpan {
     pub text: String,
+    #[serde(default, skip_serializing_if = "TextSpanStyle::is_default")]
     pub style: TextSpanStyle,
 }
 

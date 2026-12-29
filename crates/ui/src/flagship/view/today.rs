@@ -240,7 +240,8 @@ pub(super) fn build_today_sessions(
         let dur = text(DaypulseState::format_duration(entry.duration_min))
             .color(ink)
             .text_size(14.0)
-            .bold();
+            .bold()
+            .shrink(0.0);
 
         rows.push(
             row([swatch, body, dur])

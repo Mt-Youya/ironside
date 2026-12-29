@@ -82,10 +82,19 @@ fn text_input_supports_navigation_selection_clipboard_undo_redo_and_ime() {
     layout.sync_widget_tree(rt.widget_tree().unwrap());
     layout.compute(Size::new(300.0, 100.0), &MonospaceTextMeasurer::default());
     let scene = SceneBuilder::build_for_runtime(&rt, &layout).unwrap();
-    assert!(scene.draw_calls.iter().enumerate().any(|(idx, dc)| {
-        matches!(dc, DrawCall::Text { text, .. } if text == "ni")
-            && scene.text_modifiers_for(idx).underline
-    }));
+    assert!(
+        scene
+            .draw_calls
+            .iter()
+            .enumerate()
+            .any(|(idx, dc)| match dc {
+                DrawCall::Text { text, .. } =>
+                    text == "ni" && scene.text_modifiers_for(idx).underline,
+                DrawCall::RichText { spans, .. } =>
+                    spans.iter().any(|s| s.text == "ni" && s.style.underline),
+                _ => false,
+            })
+    );
 
     rt.dispatch_event(Event::Ime(ImeEvent {
         widget_id: root_id,

@@ -24,12 +24,15 @@ let package = Package(
                 "IronsideMetalView.swift",
                 "IronsideKeyboardInsetAnimator.swift",
                 "IronsideSystemCapabilities.swift",
+                "IronsideOsCapabilities.swift",
                 "IronsideTextInputBridge.swift",
                 "IronsidePlatformViewDtos.swift",
                 "IronsidePlatformViewHost.swift",
+                "IronsideNativeIslandHost.swift",
                 "IronsideGlassTabBar.swift",
                 "IronsideAccessibility.swift",
                 "IronsidePreviewHost.swift",
+                "IronsideDeviceSelfTest.swift",
                 "IronsideViewController.swift",
             ]
         )

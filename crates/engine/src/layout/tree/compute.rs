@@ -157,7 +157,11 @@ impl LayoutTree {
                             (None, None, taffy::AvailableSpace::MaxContent) => None,
                         };
 
-                        let measured = measurer.measure(&ctx.text, ctx.style.as_ref(), max_width);
+                        let measured = if let Some(spans) = ctx.rich_spans.as_deref() {
+                            measurer.measure_rich_text(spans, ctx.style.as_ref(), max_width)
+                        } else {
+                            measurer.measure(&ctx.text, ctx.style.as_ref(), max_width)
+                        };
                         taffy::Size {
                             width: known_dimensions.width.unwrap_or(measured.width),
                             height: known_dimensions.height.unwrap_or(measured.height),

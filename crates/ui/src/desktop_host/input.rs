@@ -40,6 +40,38 @@ impl DesktopApp {
         modifiers: KeyModifiers,
     ) -> bool {
         let logical = self.logical_content_point(physical_x, physical_y);
+        let mut inspector_changed = false;
+        if self.inspector_overlay.is_enabled() {
+            match kind {
+                PointerEventKind::Down => {
+                    let prev_selected = self.inspector_overlay.selected_widget();
+                    let consumed = self.inspector_overlay.handle_pointer_down(
+                        &self.runtime,
+                        &self.layout,
+                        self.logical_size,
+                        logical,
+                    );
+                    if consumed {
+                        self.mark_needs_redraw();
+                        return true;
+                    }
+                    inspector_changed = self.inspector_overlay.selected_widget() != prev_selected;
+                }
+                PointerEventKind::Move => {
+                    inspector_changed = self.inspector_overlay.handle_pointer_move(
+                        &self.runtime,
+                        &self.layout,
+                        self.logical_size,
+                        logical,
+                    );
+                }
+                PointerEventKind::Leave if self.inspector_overlay.hovered_widget().is_some() => {
+                    self.inspector_overlay.set_hovered_widget(None);
+                    inspector_changed = true;
+                }
+                _ => {}
+            }
+        }
         if kind == PointerEventKind::Down
             && self
                 .runtime
@@ -78,7 +110,9 @@ impl DesktopApp {
             .runtime
             .dispatch_pointer_with_layout(&self.layout, hit, ev);
         let dirty = self.flush_changes();
-        if prev_debug_hover.is_some_and(|p| self.runtime.hovered_widgets().last().copied() != p) {
+        if inspector_changed
+            || prev_debug_hover.is_some_and(|p| self.runtime.hovered_widgets().last().copied() != p)
+        {
             self.mark_needs_redraw();
             return true;
         }
@@ -137,6 +171,7 @@ impl DesktopApp {
 
     pub fn advance_time(&mut self, now: Duration) -> bool {
         self.debug_overlay.record_frame_timestamp(now);
+        self.inspector_overlay.record_frame_timestamp(now);
         let _ = self.runtime.advance_time(now);
         self.flush_changes()
     }
@@ -146,9 +181,15 @@ impl DesktopApp {
     }
 
     pub fn handle_keyboard(&mut self, key: Key, modifiers: KeyModifiers) -> bool {
-        if key == Key::F(12) && modifiers == KeyModifiers::default() {
-            self.toggle_debug_overlay();
-            return true;
+        if key == Key::F(12) {
+            if modifiers == KeyModifiers::default() {
+                self.toggle_inspector_overlay();
+                return true;
+            }
+            if modifiers.shift && !modifiers.ctrl && !modifiers.alt && !modifiers.meta {
+                self.toggle_debug_overlay();
+                return true;
+            }
         }
         let _ = self
             .runtime

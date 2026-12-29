@@ -84,6 +84,7 @@ pub struct GalleryState {
     pub markdown: Signal<StreamingMarkdownState>,
     pub last_copied_code: Signal<String>,
     pub inline_approved: Signal<bool>,
+    pub inspector_enabled: Signal<bool>,
 }
 
 impl Default for GalleryState {
@@ -148,6 +149,7 @@ impl GalleryState {
             markdown: signal(md),
             last_copied_code: signal(String::new()),
             inline_approved: signal(false),
+            inspector_enabled: signal(false),
         }
     }
 

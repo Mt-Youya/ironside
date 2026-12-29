@@ -157,6 +157,13 @@ pub(crate) fn verify_ui_production_no_preview_deps(root: &Path) -> Result<(), St
         &["--no-default-features", "--features", "bitmap"],
         FORBIDDEN_PREVIEW_CRATES,
     )?;
+    verify_package_no_forbidden_deps(root, "ironside", &[], FORBIDDEN_PREVIEW_CRATES)?;
+    verify_package_no_forbidden_deps(
+        root,
+        "ironside",
+        &["--no-default-features", "--features", "bitmap"],
+        FORBIDDEN_PREVIEW_CRATES,
+    )?;
     Ok(())
 }
 

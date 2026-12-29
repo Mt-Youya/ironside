@@ -1,7 +1,11 @@
 //! Cross-platform declarative navigation stack and [`RouterView`].
 
+mod lazy;
+#[cfg(test)]
+mod tests;
+
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use ironside_core::component::{BuildContext, Component, Event, EventPropagation, Key, WidgetNode};
@@ -11,9 +15,17 @@ use ironside_core::style::{
 };
 use ironside_reactivity::{Scope, Signal};
 
+use crate::controls::forms::basic::Button;
 use crate::theme::current_theme_tokens;
 
-use crate::controls::forms::basic::Button;
+pub use lazy::{
+    LazyRoute, LazyRouteMetrics, LazyRouteMetricsHandle, LazyRouteRegistry, UnmountPolicy,
+};
+
+use lazy::{LazyRoutePool, ResolvedRoute};
+
+pub(super) type RouteRenderer =
+    Rc<dyn Fn(&RouteEntry, &NavigationStack, &mut BuildContext) -> WidgetNode>;
 
 /// Single route entry on a [`NavigationStack`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,135 +111,6 @@ impl NavigationStack {
     }
 }
 
-type RouteRenderer = Rc<dyn Fn(&RouteEntry, &NavigationStack, &mut BuildContext) -> WidgetNode>;
-type LazyRouteFactory = Rc<dyn Fn(&RouteEntry, &NavigationStack, &Scope) -> Box<dyn Component>>;
-
-/// Lifecycle policy controlling what happens to a [`LazyRoute`]'s reactive [`Scope`] and
-/// component instance when navigation leaves the route (ADR-0043 / Ticket 10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum UnmountPolicy {
-    /// Immediately disposes the route's [`Scope`] (running `on_cleanup` hooks) and drops its
-    /// component state as soon as the route is no longer active.
-    #[default]
-    DestroyOnPop,
-    /// Retains the route's [`Scope`] and component instance across tab/route switches so form
-    /// drafts and scroll positions survive without rebuild.
-    KeepAlive,
-}
-
-/// Declarative lazy route definition registered on [`RouterView::lazy`].
-///
-/// The factory closure is never invoked until the route is first visited.
-#[derive(Clone)]
-pub struct LazyRoute {
-    pub path: String,
-    pub unmount_policy: UnmountPolicy,
-    factory: LazyRouteFactory,
-}
-
-impl LazyRoute {
-    /// Registers a lazy route for `path` with the default [`UnmountPolicy::DestroyOnPop`].
-    pub fn new<C: Component + 'static>(
-        path: impl Into<String>,
-        factory: impl Fn(&RouteEntry, &NavigationStack, &Scope) -> C + 'static,
-    ) -> Self {
-        Self {
-            path: path.into(),
-            unmount_policy: UnmountPolicy::DestroyOnPop,
-            factory: Rc::new(move |entry, nav, scope| Box::new(factory(entry, nav, scope))),
-        }
-    }
-
-    pub fn with_unmount_policy(mut self, policy: UnmountPolicy) -> Self {
-        self.unmount_policy = policy;
-        self
-    }
-
-    pub fn keep_alive(mut self) -> Self {
-        self.unmount_policy = UnmountPolicy::KeepAlive;
-        self
-    }
-
-    pub fn destroy_on_pop(mut self) -> Self {
-        self.unmount_policy = UnmountPolicy::DestroyOnPop;
-        self
-    }
-}
-
-struct MountedLazyRoute {
-    scope: Scope,
-    unmount_policy: UnmountPolicy,
-    component: Rc<dyn Component>,
-}
-
-struct LazyRoutePool {
-    routes: Vec<LazyRoute>,
-    mounted: HashMap<String, MountedLazyRoute>,
-    active_path: Option<String>,
-    fallback: Option<RouteRenderer>,
-}
-
-impl LazyRoutePool {
-    fn resolve_active(
-        &mut self,
-        entry: &RouteEntry,
-        stack: &NavigationStack,
-        ctx: &mut BuildContext,
-    ) -> WidgetNode {
-        if let Some(prev) = self.active_path.as_deref()
-            && prev != entry.path
-        {
-            let should_destroy = self
-                .mounted
-                .get(prev)
-                .is_some_and(|m| m.unmount_policy == UnmountPolicy::DestroyOnPop);
-            if should_destroy && let Some(removed) = self.mounted.remove(prev) {
-                removed.scope.dispose();
-            }
-        }
-        self.active_path = Some(entry.path.clone());
-
-        if !self.mounted.contains_key(&entry.path)
-            && let Some(def) = self.routes.iter().find(|r| r.path == entry.path)
-        {
-            let scope = Scope::new();
-            let factory = Rc::clone(&def.factory);
-            let boxed = scope.run(|| factory(entry, stack, &scope));
-            self.mounted.insert(
-                entry.path.clone(),
-                MountedLazyRoute {
-                    scope,
-                    unmount_policy: def.unmount_policy,
-                    component: Rc::from(boxed),
-                },
-            );
-        }
-
-        if let Some(mounted) = self.mounted.get(&entry.path) {
-            mounted.component.build(ctx)
-        } else if let Some(fb) = &self.fallback {
-            fb(entry, stack, ctx)
-        } else {
-            WidgetNode::text(format!("Route not found: {}", entry.path))
-        }
-    }
-
-    fn evict(&mut self, path: &str) -> bool {
-        if let Some(removed) = self.mounted.remove(path) {
-            removed.scope.dispose();
-            true
-        } else {
-            false
-        }
-    }
-
-    fn clear_all(&mut self) {
-        for (_, mounted) in self.mounted.drain() {
-            mounted.scope.dispose();
-        }
-    }
-}
-
 enum RouterMode {
     Eager(RouteRenderer),
     Lazy(Rc<RefCell<LazyRoutePool>>),
@@ -258,23 +141,55 @@ impl RouterView {
     pub fn lazy(stack: NavigationStack, routes: Vec<LazyRoute>) -> Self {
         Self {
             stack,
-            mode: RouterMode::Lazy(Rc::new(RefCell::new(LazyRoutePool {
-                routes,
-                mounted: HashMap::new(),
-                active_path: None,
-                fallback: None,
-            }))),
+            mode: RouterMode::Lazy(Rc::new(RefCell::new(LazyRoutePool::new(routes)))),
             show_header: true,
         }
     }
 
-    /// Sets an optional fallback renderer for unmatched paths in [`RouterView::lazy`].
+    /// Creates an empty lazy [`RouterView`] intended for chained [`RouterView::lazy_route`] calls.
+    pub fn lazy_empty(stack: NavigationStack) -> Self {
+        Self::lazy(stack, Vec::new())
+    }
+
+    /// Creates a lazy [`RouterView`] backed by a pre-configured [`LazyRouteRegistry`].
+    pub fn from_registry(stack: NavigationStack, registry: LazyRouteRegistry) -> Self {
+        Self {
+            stack,
+            mode: RouterMode::Lazy(Rc::new(RefCell::new(registry.into_pool()))),
+            show_header: true,
+        }
+    }
+
+    /// Registers a single lazy route with explicit [`UnmountPolicy`] and lightweight factory.
+    ///
+    /// If called on an eager [`RouterView`], transitions the router to lazy mode while keeping
+    /// the original eager renderer as fallback for unmatched paths.
+    pub fn lazy_route<C: Component + 'static>(
+        mut self,
+        path: impl Into<String>,
+        policy: UnmountPolicy,
+        factory: impl Fn(&RouteEntry, &NavigationStack, &Scope) -> C + 'static,
+    ) -> Self {
+        let route = LazyRoute::with_policy(path, policy, factory);
+        match &self.mode {
+            RouterMode::Lazy(pool) => {
+                pool.borrow_mut().register_route(route);
+            }
+            RouterMode::Eager(fallback) => {
+                let pool = LazyRoutePool::with_fallback(vec![route], Some(Rc::clone(fallback)));
+                self.mode = RouterMode::Lazy(Rc::new(RefCell::new(pool)));
+            }
+        }
+        self
+    }
+
+    /// Sets an optional fallback renderer for unmatched paths in lazy mode.
     pub fn with_fallback(
         self,
         fallback: impl Fn(&RouteEntry, &NavigationStack, &mut BuildContext) -> WidgetNode + 'static,
     ) -> Self {
         if let RouterMode::Lazy(pool) = &self.mode {
-            pool.borrow_mut().fallback = Some(Rc::new(fallback));
+            pool.borrow_mut().set_fallback(Rc::new(fallback));
         }
         self
     }
@@ -297,8 +212,24 @@ impl RouterView {
     /// Returns the number of currently mounted lazy route instances (zero for eager mode).
     pub fn mounted_route_count(&self) -> usize {
         match &self.mode {
-            RouterMode::Lazy(pool) => pool.borrow().mounted.len(),
+            RouterMode::Lazy(pool) => pool.borrow().mounted_len(),
             RouterMode::Eager(_) => 0,
+        }
+    }
+
+    /// Returns a snapshot of lazy route mount/disposal counters (zeroed in eager mode).
+    pub fn lazy_metrics(&self) -> LazyRouteMetrics {
+        match &self.mode {
+            RouterMode::Lazy(pool) => pool.borrow().metrics(),
+            RouterMode::Eager(_) => LazyRouteMetrics::default(),
+        }
+    }
+
+    /// Returns a non-owning handle to observe [`LazyRouteMetrics`] after mounting the router.
+    pub fn metrics_handle(&self) -> LazyRouteMetricsHandle {
+        match &self.mode {
+            RouterMode::Lazy(pool) => LazyRouteMetricsHandle::from_pool(pool),
+            RouterMode::Eager(_) => LazyRouteMetricsHandle::empty(),
         }
     }
 
@@ -364,7 +295,16 @@ impl Component for RouterView {
 
         let active_body = match &self.mode {
             RouterMode::Eager(render_route) => render_route(&current, &self.stack, ctx),
-            RouterMode::Lazy(pool) => pool.borrow_mut().resolve_active(&current, &self.stack, ctx),
+            RouterMode::Lazy(pool) => {
+                let resolved = pool.borrow_mut().resolve_active(&current, &self.stack);
+                match resolved {
+                    ResolvedRoute::Mounted(component) => component.build(ctx),
+                    ResolvedRoute::Fallback(fb) => fb(&current, &self.stack, ctx),
+                    ResolvedRoute::NotFound(path) => {
+                        WidgetNode::text(format!("Route not found: {path}"))
+                    }
+                }
+            }
         };
         children.push(active_body);
         WidgetNode::container(children).with_style(Style {

@@ -465,6 +465,7 @@ impl KernelApp for DaypulseKernelApp {
             root,
             draft("daypulse/export", SemanticRole::Button)?
                 .with_label("Export Archive")
+                .with_value(state.export_count.to_string())
                 .with_action(ActionBinding::new("daypulse.export_archive")),
         )?;
 

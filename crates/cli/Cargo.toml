@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 readme = "README.md"
+keywords = ["cli", "mcp", "agent", "devtools", "ironside"]
+categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
 name = "is"

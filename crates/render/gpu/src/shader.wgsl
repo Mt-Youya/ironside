@@ -123,7 +123,13 @@ fn vs_rect(
     let rel = local - inst.rect.zw * 0.5;
     let angle = inst.extra.w;
     var px: vec2<f32>;
-    if abs(angle) > 1e-5 {
+    if inst.params.y > 4.5 {
+        let raw_px = inst.rect.xy + local;
+        px = vec2<f32>(
+            inst.border_color.x * raw_px.x + inst.border_color.z * raw_px.y + inst.extra.x,
+            inst.border_color.y * raw_px.x + inst.border_color.w * raw_px.y + inst.extra.y,
+        );
+    } else if abs(angle) > 1e-5 {
         let c = cos(angle);
         let s = sin(angle);
         px = center + vec2<f32>(rel.x * c - rel.y * s, rel.x * s + rel.y * c);
@@ -152,6 +158,17 @@ fn fs_rect(in: RectVertexOutput) -> @location(0) vec4<f32> {
     let half_size = in.size * 0.5;
     let p = in.local_pos - half_size;
     let mode = in.params.y;
+
+    // Mode 5: Arbitrary 2D-affine solid rounded rectangle (text decorations & span backgrounds).
+    if mode > 4.5 {
+        let d = sd_rounded_box_4(p, half_size, in.radii);
+        let outer_alpha = clamp(0.5 - d, 0.0, 1.0);
+        let final_alpha = in.fill_color.a * outer_alpha * clip_a;
+        if final_alpha <= 0.0 {
+            discard;
+        }
+        return vec4<f32>(in.fill_color.rgb, final_alpha);
+    }
 
     // Mode 4: Analytical Gaussian SDF inward/inset shadow clipped strictly inside the 4-corner box.
     if mode > 3.5 {
@@ -292,7 +309,8 @@ struct GlyphInstance {
     @location(0) rect: vec4<f32>,   // physical pixels: x, y, width, height
     @location(1) uv: vec4<f32>,     // normalized atlas UVs: u0, v0, u1, v1
     @location(2) color: vec4<f32>,
-    @location(3) params: vec4<f32>, // viewport_w, viewport_h, reserved, reserved
+    @location(3) params: vec4<f32>, // viewport_w, viewport_h, tx_phys, ty_phys
+    @location(4) affine: vec4<f32>, // 2x2 affine linear matrix: a, b, c, d
 }
 
 struct GlyphVertexOutput {
@@ -307,7 +325,11 @@ fn vs_glyph(
     inst: GlyphInstance,
 ) -> GlyphVertexOutput {
     let unit = quad_corner(vertex_index);
-    let px = inst.rect.xy + unit * inst.rect.zw;
+    let local_px = inst.rect.xy + unit * inst.rect.zw;
+    let px = vec2<f32>(
+        inst.affine.x * local_px.x + inst.affine.z * local_px.y + inst.params.z,
+        inst.affine.y * local_px.x + inst.affine.w * local_px.y + inst.params.w,
+    );
 
     var out: GlyphVertexOutput;
     out.clip_position = px_to_ndc(px, inst.params.xy);
@@ -510,4 +532,119 @@ fn fs_backdrop(in: LayerVertexOutput) -> @location(0) vec4<f32> {
     let orig = textureSample(backdrop_orig_tex, layer_sampler, sample_uv);
     let blurred = textureSample(layer_tex, layer_sampler, sample_uv);
     return mix(orig, blurred, mask);
+}
+
+// Native GPU-tessellated vector triangle pipeline (solid + 2..=8 stop linear/radial gradients,
+// MSAA-compatible, clipped by group 0 rounded-rect stack).
+const MAX_VECTOR_GRADIENT_STOPS: u32 = 8u;
+
+struct VectorGradientUniform {
+    // .x = mode (0=solid, 1=linear, 2=radial), .y = stop_count (2..=8), .z = spread (0=clamp, 1=repeat, 2=reflect)
+    header: vec4<u32>,
+    // linear: (start_x, start_y, end_x, end_y) physical px; radial: (center_x, center_y, radius_px, 0)
+    geom: vec4<f32>,
+    stop_colors: array<vec4<f32>, 8>,
+    stop_offsets: array<vec4<f32>, 2>,
+}
+
+@group(1) @binding(0)
+var<uniform> vector_gradient: VectorGradientUniform;
+
+struct VectorVertex {
+    @location(0) ndc_pos: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) local_pos: vec2<f32>,
+}
+
+struct VectorVertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(1) local_pos: vec2<f32>,
+}
+
+fn apply_gradient_spread(t: f32, spread: u32) -> f32 {
+    if spread == 1u {
+        return fract(t);
+    }
+    if spread == 2u {
+        let m = t - 2.0 * floor(t * 0.5);
+        return select(2.0 - m, m, m <= 1.0);
+    }
+    return clamp(t, 0.0, 1.0);
+}
+
+fn gradient_stop_offset(idx: u32) -> f32 {
+    let v = vector_gradient.stop_offsets[idx >> 2u];
+    let lane = idx & 3u;
+    if lane == 0u {
+        return v.x;
+    }
+    if lane == 1u {
+        return v.y;
+    }
+    if lane == 2u {
+        return v.z;
+    }
+    return v.w;
+}
+
+fn sample_vector_gradient(local_pos: vec2<f32>) -> vec4<f32> {
+    let mode = vector_gradient.header.x;
+    var raw_t = 0.0;
+    if mode == 1u {
+        let start = vector_gradient.geom.xy;
+        let end = vector_gradient.geom.zw;
+        let delta = end - start;
+        let len_sq = dot(delta, delta);
+        raw_t = select(0.0, dot(local_pos - start, delta) / len_sq, len_sq > 1e-6);
+    } else {
+        let center = vector_gradient.geom.xy;
+        let radius = max(vector_gradient.geom.z, 1e-4);
+        raw_t = length(local_pos - center) / radius;
+    }
+    let t = apply_gradient_spread(raw_t, vector_gradient.header.z);
+    let count = clamp(vector_gradient.header.y, 2u, MAX_VECTOR_GRADIENT_STOPS);
+    var color = vector_gradient.stop_colors[0];
+    var prev_off = gradient_stop_offset(0u);
+    if t <= prev_off {
+        return color;
+    }
+    for (var i = 1u; i < count; i = i + 1u) {
+        let next_off = gradient_stop_offset(i);
+        let next_color = vector_gradient.stop_colors[i];
+        if t <= next_off {
+            let span = max(next_off - prev_off, 1e-5);
+            let frac = clamp((t - prev_off) / span, 0.0, 1.0);
+            return mix(color, next_color, frac);
+        }
+        color = next_color;
+        prev_off = next_off;
+    }
+    return color;
+}
+
+@vertex
+fn vs_vector(v: VectorVertex) -> VectorVertexOutput {
+    var out: VectorVertexOutput;
+    out.clip_position = vec4<f32>(v.ndc_pos, 0.0, 1.0);
+    out.color = v.color;
+    out.local_pos = v.local_pos;
+    return out;
+}
+
+@fragment
+fn fs_vector(in: VectorVertexOutput) -> @location(0) vec4<f32> {
+    let clip_a = evaluate_rounded_clips(in.clip_position.xy);
+    if clip_a <= 0.0 {
+        discard;
+    }
+    var base = in.color;
+    if vector_gradient.header.x != 0u {
+        base = sample_vector_gradient(in.local_pos);
+    }
+    let alpha = base.a * clip_a;
+    if alpha <= 0.0 {
+        discard;
+    }
+    return vec4<f32>(base.rgb, alpha);
 }

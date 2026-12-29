@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 readme = "README.md"
+keywords = ["windowing", "cross-platform", "gui", "native", "ironside"]
+categories = ["gui", "os"]
 
 [features]
 default = ["winit-host"]
@@ -48,15 +50,20 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSCalendar", "NSDate", "NSGeometry", "NSString", "NSObject"] }
 objc2-app-kit = { version = "0.3", features = [
+  "NSAppearance",
   "NSButton",
   "NSControl",
   "NSDatePicker",
+  "NSDatePickerCell",
+  "NSFont",
   "NSPopUpButton",
   "NSResponder",
+  "NSScrollView",
   "NSSecureTextField",
   "NSSwitch",
   "NSText",
   "NSTextField",
+  "NSTextFieldCell",
   "NSTextView",
   "NSView",
   "NSWindow",
@@ -72,7 +79,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 tokio = { version = "1", default-features = false, features = ["rt", "net", "time"], optional = true }
 x11rb = { version = "0.13", default-features = false }
 

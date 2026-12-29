@@ -16,15 +16,16 @@ pub(super) enum WindowRenderer {
     Threaded {
         host: RenderThreadHost,
         next_frame_id: u64,
+        textures_initialized: bool,
     },
-    /// Direct UI-thread `GpuRenderer` (used when dynamic bitmap texture uploads are active or if
-    /// spawning the dedicated render thread is unavailable).
+    /// Direct UI-thread `GpuRenderer` (fallback if spawning the dedicated render thread is
+    /// unavailable).
     Direct(Box<GpuRenderer>),
 }
 
 impl WindowRenderer {
-    /// Creates a [`WindowRenderer`], preferring a decoupled [`RenderThreadHost`] unless dynamic
-    /// bitmap textures require direct synchronous texture uploads on the UI thread.
+    /// Creates a [`WindowRenderer`], preferring a decoupled [`RenderThreadHost`] unless the caller
+    /// explicitly requires direct UI-thread rendering.
     pub(super) fn try_new_prefer_threaded(
         renderer: GpuRenderer,
         require_direct_textures: bool,
@@ -36,6 +37,7 @@ impl WindowRenderer {
         Ok(Self::Threaded {
             host,
             next_frame_id: 0,
+            textures_initialized: false,
         })
     }
 
@@ -55,9 +57,19 @@ impl WindowRenderer {
             Self::Threaded {
                 host,
                 next_frame_id,
+                textures_initialized,
             } => {
                 if host.stats().status != RenderThreadStatus::Running {
                     return;
+                }
+                let need_initial = !*textures_initialized && !app.bitmap_registry().is_empty();
+                if need_initial || app.has_pending_bitmap_sync() {
+                    let (uploads, removals) = app.drain_gpu_texture_sync(need_initial);
+                    if host.sync_textures(uploads, removals).is_ok() {
+                        *textures_initialized = true;
+                    } else {
+                        app.request_redraw();
+                    }
                 }
                 if let Some(scene) = app.take_scene_if_needed() {
                     *next_frame_id = next_frame_id.wrapping_add(1).max(1);

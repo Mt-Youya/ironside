@@ -16,10 +16,6 @@ pub mod desktop_services;
 ))]
 pub mod drop;
 pub mod native_island;
-#[cfg(any(
-    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
-    test
-))]
 pub mod os_capabilities;
 #[cfg(any(
     not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
@@ -96,18 +92,23 @@ pub use window_control::{
     TaskbarProgressState, WindowControlError, WindowController, WinitWindowController,
 };
 
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
+pub use native_island::{DesktopNativeViewHost, LinuxDisplayServer};
 pub use native_island::{
-    DesktopNativeViewHost, FallbackNativeViewHost, LinuxDisplayServer,
-    MobileNativeIslandCoordinator, MockNativeViewHost, NativeControlState, NativeCustomViewState,
-    NativeHostCall, NativeIslandCapability, NativeIslandError, NativeIslandEvent,
-    NativeIslandManager, NativeIslandUnsupportedReason, NativeTextInputState, NativeViewHost,
-    NativeViewKind,
+    FallbackNativeViewHost, MobileNativeIslandCoordinator, MockNativeViewHost, NativeControlState,
+    NativeCustomViewState, NativeHostCall, NativeIslandCapability, NativeIslandError,
+    NativeIslandEvent, NativeIslandManager, NativeIslandUnsupportedReason, NativeTextInputState,
+    NativeViewHost, NativeViewKind,
 };
 #[cfg(any(
     not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
     test
 ))]
 pub use os_capabilities::DesktopOsCapabilityHost;
+pub use os_capabilities::{CallbackOsCapabilityHost, OsCapabilityCallback};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

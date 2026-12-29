@@ -2,7 +2,9 @@ use ironside_core::geometry::{Rect, Transform};
 use ironside_core::scene::{DrawCall, RenderScene};
 use ironside_core::style::CornerRadii;
 
-use super::bounds::{expand, intersect, path_aabb, shadow_aabb, text_aabb, transform_aabb};
+use super::bounds::{
+    expand, intersect, path_aabb, rich_text_aabb, shadow_aabb, text_aabb, transform_aabb,
+};
 
 const AA_PAD: f32 = 1.0;
 
@@ -19,14 +21,7 @@ fn same(a: &Entry<'_>, b: &Entry<'_>) -> bool {
     a.clip_ctx == b.clip_ctx
         && a.layer_ctx == b.layer_ctx
         && sa.draw_calls[ia] == sb.draw_calls[ib]
-        && sa.text_modifiers_for(ia) == sb.text_modifiers_for(ib)
-        && sa.text_style_for(ia) == sb.text_style_for(ib)
-        && sa.corner_radii_for(ia) == sb.corner_radii_for(ib)
-        && sa.opacity_for(ia) == sb.opacity_for(ib)
-        && sa.draw_transform_for(ia) == sb.draw_transform_for(ib)
-        && sa.image_uv_for(ia) == sb.image_uv_for(ib)
-        && sa.gradient_stops_for(ia) == sb.gradient_stops_for(ib)
-        && sa.path_fill_for(ia) == sb.path_fill_for(ib)
+        && sa.draw_meta_for(ia) == sb.draw_meta_for(ib)
 }
 
 pub(super) fn analyze_scene(
@@ -116,6 +111,16 @@ pub(super) fn analyze_scene(
             } => active_clip.and_then(|a| {
                 let ts = scene.text_style_for(idx);
                 text_aabb(*position, text, *font_size, ts, tr, clip_rect)
+                    .and_then(|r| intersect(a, r))
+            }),
+            DrawCall::RichText {
+                position,
+                spans,
+                font_size,
+                ..
+            } => active_clip.and_then(|a| {
+                let ts = scene.text_style_for(idx);
+                rich_text_aabb(*position, spans, *font_size, ts, tr, clip_rect)
                     .and_then(|r| intersect(a, r))
             }),
             DrawCall::Path {

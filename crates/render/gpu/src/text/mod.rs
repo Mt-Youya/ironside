@@ -6,7 +6,9 @@ mod measurer;
 #[cfg(any(target_os = "android", target_env = "ohos", test))]
 mod mobile_fonts;
 mod registry;
+mod rich;
 mod shaping_cache;
+mod types;
 
 pub use atlas::{AtlasPageRef, GlyphChannel};
 pub use layout::CosmicTextLayoutEngine;
@@ -16,8 +18,8 @@ pub use mobile_fonts::discover_android_system_font_paths;
 #[cfg(any(target_env = "ohos", test))]
 pub use mobile_fonts::discover_harmonyos_system_font_paths;
 pub use registry::SharedFontRegistry;
+pub use types::quantize_horizontal_subpixel_quarter;
 
-use bytemuck::{Pod, Zeroable};
 use cosmic_text::{
     Attrs, Buffer, FontSystem, Metrics, Shaping, Style as FontStyle, SubpixelBin, SwashCache,
     Weight, Wrap,
@@ -33,68 +35,11 @@ use shaping_cache::{
     CachedGlyph, CachedLine, CachedShapedText, ShapingCache, ShapingCacheKey, align_code,
     resolve_cosmic_weight, resolve_font_family_chain, sanitize_font_size,
 };
+use types::quarter_bin_to_cosmic;
+pub(crate) use types::{GlyphInstance, PreparedColoredRect, PreparedText, TextAffine};
 
 pub(super) const DEFAULT_FONT_SIZE: f32 = 14.0;
 pub(super) const LINE_HEIGHT_RATIO: f32 = 1.4;
-
-/// Quantizes a horizontal glyph position into `(whole_px, subpixel_quarter_bin)`.
-///
-/// Below `2.0x` display scale, retains 4 quarter-pixel bins (`0..=3`, i.e. 1/4 logical px steps)
-/// for crisp low-DPI text spacing; at `>= 2.0x` HiDPI scale, collapses to whole-pixel caching
-/// (`bin == 0`) to conserve atlas memory (ADR-0036 §2).
-pub fn quantize_horizontal_subpixel_quarter(x_px: f32, scale_factor: f32) -> (i32, u8) {
-    if !x_px.is_finite() {
-        return (0, 0);
-    }
-    if !scale_factor.is_finite() || scale_factor >= 2.0 {
-        return (x_px.round() as i32, 0);
-    }
-    let quarters = (x_px * 4.0).round() as i64;
-    let whole = quarters.div_euclid(4) as i32;
-    let bin = quarters.rem_euclid(4) as u8;
-    (whole, bin)
-}
-
-fn quarter_bin_to_cosmic(bin: u8) -> SubpixelBin {
-    match bin & 3 {
-        0 => SubpixelBin::Zero,
-        1 => SubpixelBin::One,
-        2 => SubpixelBin::Two,
-        _ => SubpixelBin::Three,
-    }
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Pod, Zeroable)]
-pub(crate) struct GlyphInstance {
-    pub(crate) rect: [f32; 4],
-    pub(crate) uv: [f32; 4],
-    pub(crate) color: [f32; 4],
-    pub(crate) params: [f32; 4], // viewport_w, viewport_h, reserved, reserved
-}
-
-impl GlyphInstance {
-    pub(crate) fn layout() -> wgpu::VertexBufferLayout<'static> {
-        const ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
-            0 => Float32x4,
-            1 => Float32x4,
-            2 => Float32x4,
-            3 => Float32x4,
-        ];
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<GlyphInstance>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &ATTRS,
-        }
-    }
-}
-
-/// Output of text shaping & glyph rasterization: page-tagged glyph quads plus decoration bars
-/// (underline / strikethrough) in physical pixel rectangles.
-pub(crate) struct PreparedText {
-    pub(crate) glyphs: Vec<(AtlasPageRef, GlyphInstance)>,
-    pub(crate) decorations: Vec<Rect<f32>>,
-}
 
 pub(crate) struct TextPipelineState {
     is_srgb: bool,
@@ -186,6 +131,10 @@ impl TextPipelineState {
         self.atlas.begin_frame();
     }
 
+    pub(crate) fn flush_atlas_uploads(&mut self, queue: &wgpu::Queue) {
+        self.atlas.flush_uploads(queue);
+    }
+
     pub(crate) fn shaping_cache_stats(&self) -> (u64, u64) {
         self.shaping_cache.stats()
     }
@@ -237,11 +186,9 @@ impl TextPipelineState {
         scale: f32,
         viewport: [f32; 2],
         max_width: Option<f32>,
+        affine: TextAffine,
     ) -> PreparedText {
-        let mut out = PreparedText {
-            glyphs: Vec::new(),
-            decorations: Vec::new(),
-        };
+        let mut out = PreparedText::default();
         if text.is_empty() || color.a == 0 || opacity <= 0.0 {
             return out;
         }
@@ -252,7 +199,7 @@ impl TextPipelineState {
         let logical_fs = sanitize_font_size(Some(font_size));
         if self.font_system.db().is_empty() {
             out.glyphs = self.prepare_fallback_bitmap_text(
-                device, queue, position, text, rgba, logical_fs, scale, viewport,
+                device, queue, position, text, rgba, logical_fs, scale, viewport, affine,
             );
             return out;
         }
@@ -320,20 +267,28 @@ impl TextPipelineState {
                 let lx = origin_x as f32 + line.align_x_px;
                 let ly = (origin_y + line.line_y_px) as f32;
                 if modifiers.underline {
-                    out.decorations.push(Rect::new(
-                        lx,
-                        ly + (logical_fs * 0.12 * scale),
-                        line.width_px,
-                        bar_thickness,
-                    ));
+                    out.decorations.push(PreparedColoredRect {
+                        rect: Rect::new(
+                            lx,
+                            ly + (logical_fs * 0.12 * scale),
+                            line.width_px,
+                            bar_thickness,
+                        ),
+                        color: rgba,
+                        corner_radius: 0.0,
+                    });
                 }
                 if modifiers.strikethrough {
-                    out.decorations.push(Rect::new(
-                        lx,
-                        ly - (logical_fs * 0.30 * scale),
-                        line.width_px,
-                        bar_thickness,
-                    ));
+                    out.decorations.push(PreparedColoredRect {
+                        rect: Rect::new(
+                            lx,
+                            ly - (logical_fs * 0.30 * scale),
+                            line.width_px,
+                            bar_thickness,
+                        ),
+                        color: rgba,
+                        corner_radius: 0.0,
+                    });
                 }
             }
         }
@@ -363,7 +318,8 @@ impl TextPipelineState {
                     rect: [gx, gy, region.width as f32, region.height as f32],
                     uv: region.uv,
                     color: rgba,
-                    params: [viewport[0], viewport[1], 0.0, 0.0],
+                    params: [viewport[0], viewport[1], affine.tx_ty[0], affine.tx_ty[1]],
+                    affine: affine.abcd,
                 },
             ));
         }
@@ -465,6 +421,7 @@ impl TextPipelineState {
         logical_fs: f32,
         scale: f32,
         viewport: [f32; 2],
+        affine: TextAffine,
     ) -> Vec<(AtlasPageRef, GlyphInstance)> {
         let cell_w = (logical_fs * 0.6 * scale).max(2.0);
         let cell_h = (logical_fs * scale).max(2.0);
@@ -484,7 +441,8 @@ impl TextPipelineState {
                             rect: [x, y, cell_w * 0.8, cell_h * 0.8],
                             uv: region.uv,
                             color: rgba,
-                            params: [viewport[0], viewport[1], 0.0, 0.0],
+                            params: [viewport[0], viewport[1], affine.tx_ty[0], affine.tx_ty[1]],
+                            affine: affine.abcd,
                         },
                     ));
                 }

@@ -1,5 +1,9 @@
 use std::path::PathBuf;
 
+use super::slice::{
+    MINIMAL_SLICE_FEATURES, MINIMAL_SLICE_PACKAGE, MINIMAL_SLICE_TARGET, MinimalSliceDepAudit,
+    count_unique_crates_from_tree, format_minimal_slice_json,
+};
 use super::{
     ARM64_STATICLIB_BUDGET_BYTES, ParsedMetrics, evaluate_staticlib_audit, format_budget_json,
     format_metrics_json, format_staticlib_json, parse_budget_args, parse_budget_metrics,
@@ -85,15 +89,26 @@ fn staticlib_audit_enforces_strict_budget_unless_overrun_explicitly_allowed() {
     assert_eq!(over_strict.status, "over_budget");
     assert_eq!(over_strict.within_budget, Some(false));
     assert!(over_strict.failed_gate());
+    let sample_slice = MinimalSliceDepAudit {
+        package: MINIMAL_SLICE_PACKAGE,
+        target: MINIMAL_SLICE_TARGET,
+        features: MINIMAL_SLICE_FEATURES,
+        transitive_crates: Some(165),
+        desktop_default_crates: Some(298),
+    };
     let strict_json = format_budget_json(
         !over_strict.failed_gate(),
         "release",
         true,
         &ParsedMetrics::new(),
         &over_strict,
+        &sample_slice,
     );
     assert!(strict_json.contains("\"ok\":false"));
     assert!(strict_json.contains("\"within_budget\":false"));
+    assert!(strict_json.contains("\"minimal_slice_deps\":{"));
+    assert!(strict_json.contains("\"transitive_crates\":165"));
+    assert!(strict_json.contains("\"pruned_crates\":133"));
     assert!(strict_json.contains("C:\\\\out\\\\libironside_ui.a"));
 
     let over_allowed = evaluate_staticlib_audit(
@@ -104,4 +119,29 @@ fn staticlib_audit_enforces_strict_budget_unless_overrun_explicitly_allowed() {
     );
     assert!(!over_allowed.failed_gate());
     assert!(format_staticlib_json(&over_allowed).contains("\"overrun_allowed\":true"));
+}
+
+#[test]
+fn minimal_slice_dep_counter_deduplicates_and_formats_json() {
+    let raw = "\
+ironside-ui v0.6.0 (/workspace/crates/ui)
+ironside-core v0.6.0 (/workspace/crates/core)
+ironside-core v0.6.0 (/workspace/crates/core) (*)
+serde v1.0.219
+";
+    assert_eq!(count_unique_crates_from_tree(raw), 3);
+
+    let audit = MinimalSliceDepAudit {
+        package: MINIMAL_SLICE_PACKAGE,
+        target: MINIMAL_SLICE_TARGET,
+        features: MINIMAL_SLICE_FEATURES,
+        transitive_crates: Some(165),
+        desktop_default_crates: Some(298),
+    };
+    assert_eq!(audit.pruned_crates(), Some(133));
+    let json = format_minimal_slice_json(&audit);
+    assert!(json.contains("\"features\":\"bitmap,mobile-bridge\""));
+    assert!(json.contains("\"transitive_crates\":165"));
+    assert!(json.contains("\"desktop_default_crates\":298"));
+    assert!(json.contains("\"pruned_crates\":133"));
 }

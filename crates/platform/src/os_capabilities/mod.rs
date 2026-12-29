@@ -1,17 +1,59 @@
-//! Zero-subprocess native desktop OS capabilities host covering all 8 ADR-0035 domains.
+//! Native OS capabilities hosts covering all 8 ADR-0035 domains.
+//!
+//! - [`CallbackOsCapabilityHost`] (`mobile_host`) is compiled on all targets for iOS, Android,
+//!   HarmonyOS, and embedded host callbacks with zero desktop SDK dependencies.
+//! - [`DesktopOsCapabilityHost`] and its 8 desktop domain modules are strictly gated out of
+//!   mobile/HarmonyOS production Platform Slices (ADR-0043).
 
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod biometrics;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod clipboard;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod deeplink;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod device_state;
+pub mod mobile_host;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod notifications;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod permissions;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod security;
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub mod share_picker;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 use ironside_core::os_capabilities::{
     BiometricAuthRequest, BiometricAuthResult, BiometricAvailability, ClipboardFormat,
     ClipboardPayload, DeepLinkRecord, DeviceStateSnapshot, FilePickerRequest, MediaPickerRequest,
@@ -21,23 +63,44 @@ use ironside_core::os_capabilities::{
     ShareResult,
 };
 
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub use deeplink::{InboundDeepLinkQueue, push_inbound_deep_link};
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 pub use device_state::DeviceStateWatcher;
+pub use mobile_host::{CallbackOsCapabilityHost, OsCapabilityCallback};
 
 /// Native desktop implementation of [`OsCapabilityHost`] using zero-subprocess OS APIs across
 /// macOS, Windows, and Linux for all 8 ADR-0035 domains.
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 #[derive(Debug, Clone)]
 pub struct DesktopOsCapabilityHost {
     allowed_deep_link_schemes: Vec<String>,
     inbound_deep_links: InboundDeepLinkQueue,
 }
 
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 impl Default for DesktopOsCapabilityHost {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 impl DesktopOsCapabilityHost {
     pub fn new() -> Self {
         Self {
@@ -72,6 +135,10 @@ impl DesktopOsCapabilityHost {
     }
 }
 
+#[cfg(any(
+    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
+    test
+))]
 impl OsCapabilityHost for DesktopOsCapabilityHost {
     fn secure_storage_get(&self, key: &SecureStorageKey) -> OsCapabilityResult<Option<Vec<u8>>> {
         security::secure_storage_get(key)

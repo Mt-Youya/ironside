@@ -182,6 +182,7 @@ pub(crate) fn verify_package_no_debug_dep(
 /// Checks all default-release library crates to ensure `ironside-debug` is never linked by default.
 pub(crate) fn verify_workspace_release_residue(root: &Path) -> Result<(), String> {
     const RELEASE_PACKAGES: &[&str] = &[
+        "ironside",
         "ironside-reactivity",
         "ironside-core",
         "ironside-kernel",

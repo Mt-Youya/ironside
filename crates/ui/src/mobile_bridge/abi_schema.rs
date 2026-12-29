@@ -162,6 +162,7 @@ pub const LAYER_A_HOT_PATH_SYMBOLS: &[&str] = &[
     "ironside_app_overscroll_y",
     "ironside_app_set_redraw_callback",
     "ironside_app_set_haptic_callback",
+    "ironside_app_set_os_capability_handler",
     "ironside_string_free",
 ];
 

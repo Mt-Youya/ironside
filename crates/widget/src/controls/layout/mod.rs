@@ -29,7 +29,7 @@ pub use paging_feed::{PagingAxis, PagingFeed, next_page_after_drag};
 pub use panels::{Accordion, AccordionSection, SplitDirection, SplitPane};
 pub use selectable_text::{SelectableText, TextSelectionState};
 pub use sheet::{Sheet, SheetDetent};
-pub use sticky_header::{StickyHeaderList, StickySection};
+pub use sticky_header::{StickyHeaderList, StickySection, pinned_header};
 pub use stretchy_header::StretchyHeader;
 
 #[cfg(test)]

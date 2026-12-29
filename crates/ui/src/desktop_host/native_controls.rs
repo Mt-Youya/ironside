@@ -135,8 +135,18 @@ impl DesktopApp {
         &mut self,
         manager: &mut NativeIslandManager<H>,
     ) -> Vec<NativeControlEvent> {
-        let desired: Vec<NativeControlState> = self
-            .collect_native_controls()
+        let snapshots = self.collect_native_controls();
+        self.sync_native_control_snapshots(manager, snapshots)
+    }
+
+    /// Same as [`Self::sync_native_controls`], reusing a pre-collected snapshot list to avoid
+    /// walking the widget tree twice per frame.
+    pub fn sync_native_control_snapshots<H: NativeViewHost>(
+        &mut self,
+        manager: &mut NativeIslandManager<H>,
+        snapshots: Vec<NativeControlSnapshot>,
+    ) -> Vec<NativeControlEvent> {
+        let desired: Vec<NativeControlState> = snapshots
             .into_iter()
             .map(|snap| {
                 NativeControlState::new(

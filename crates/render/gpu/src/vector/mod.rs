@@ -2,6 +2,7 @@ mod hash;
 pub(crate) mod path_parse;
 pub(crate) mod rasterize;
 mod shapes;
+pub(crate) mod tessellate;
 #[cfg(test)]
 mod tests;
 

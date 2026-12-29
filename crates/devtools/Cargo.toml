@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 readme = "README.md"
+keywords = ["devtools", "inspector", "perfetto", "time-travel", "ironside"]
+categories = ["development-tools::debugging", "command-line-utilities"]
 
 [[bin]]
 name = "ironside-inspector"

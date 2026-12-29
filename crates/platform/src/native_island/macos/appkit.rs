@@ -264,6 +264,15 @@ impl MacOsBackend for RealMacOsBackend {
         }
     }
 
+    #[allow(unsafe_code)]
+    fn is_parent_flipped(&self) -> bool {
+        if MainThreadMarker::new().is_none() || self.parent_view_ptr.is_null() {
+            return false;
+        }
+        // SAFETY: Main thread and non-null `NSView` lifetime guaranteed by `MacOsNativeViewHost::new`.
+        unsafe { (&*(self.parent_view_ptr.cast::<NSView>())).isFlipped() }
+    }
+
     fn drain_delegate_events(&mut self) -> Vec<MacOsRawEvent<Self::Handle>> {
         self.events.drain()
     }
@@ -305,9 +314,13 @@ impl MacOsNativeViewHost {
         }
     }
 
-    /// Registers a wake callback notified immediately whenever AppKit delegate text/focus events occur.
+    /// Registers a wake callback notified immediately whenever AppKit delegate text/focus or
+    /// native control events occur.
     pub fn set_wake_callback(&mut self, callback: impl Fn() + 'static) {
-        self.core.set_wake_callback(callback);
+        let shared: Rc<dyn Fn()> = Rc::new(callback);
+        let for_core = Rc::clone(&shared);
+        self.core.set_wake_callback(move || for_core());
+        self.controls.set_wake_callback(shared);
     }
 
     /// Updates the logical content height used as the reference for Cocoa Y-axis flipping

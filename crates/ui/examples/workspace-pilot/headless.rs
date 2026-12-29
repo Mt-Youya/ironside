@@ -1,11 +1,13 @@
 //! Terminal TUI, Headless CLI, MCP stdio, and optional HTTP/SSE gateway entry points sharing the
 //! same `WorkspacePilotKernelApp`.
 
-use std::io;
+use std::fs;
+use std::io::{self, Read};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc;
 
-use ironside_core::agent::Actor;
+use ironside_core::agent::{ActionLogOutcome, Actor};
 use ironside_core::component::WidgetNode;
 use ironside_core::rich_text::TextSpan;
 use ironside_core::semantic::SemanticKey;
@@ -42,6 +44,16 @@ fn terminal_view_overrides() -> ViewOverrideRegistry {
                 TextSpan::plain("◆ WORKSPACE PILOT ")
                     .bold()
                     .color(Color::rgb(96, 210, 255)),
+                TextSpan::plain(format!(" rev #{} ", snap.revision.value()))
+                    .monospace()
+                    .bold()
+                    .color(Color::rgb(251, 191, 36)),
+                TextSpan::plain(format!(
+                    " · Leases:{} · Pending:{}",
+                    snap.active_leases.len(),
+                    snap.pending_approvals.len()
+                ))
+                .color(Color::rgb(148, 163, 184)),
             ];
             for child_id in &node.children {
                 if let Some(child) = snap.semantic_tree.get(*child_id) {
@@ -147,6 +159,102 @@ pub fn run_cli(
     };
     let exit = execute_cli(cli_args, handle, Some(replay_fn), &mut stdout, &mut stderr);
     ExitCode::from(exit.code())
+}
+
+/// Loads NDJSON from `-` (stdin), `@<path>`, an existing file path, or inline NDJSON text and
+/// deterministically replays it into a fresh [`WorkspacePilotKernelApp`].
+pub fn run_replay(spec: &str, snapshot: ScanSnapshot, max_lines: usize) -> ExitCode {
+    let raw = match load_ndjson_spec(spec) {
+        Ok(content) => content,
+        Err(err) => {
+            eprintln!("Replay input error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let entries = match parse_action_log_ndjson(&raw) {
+        Ok(entries) => entries,
+        Err(err) => {
+            eprintln!("Replay NDJSON parse error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let replayed = match replay_action_log_ndjson(
+        WorkspacePilotKernelApp::new(snapshot, max_lines),
+        pilot_default_kernel_config(),
+        &raw,
+    ) {
+        Ok(k) => k,
+        Err(err) => {
+            eprintln!("Deterministic replay error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    println!(
+        "Workspace Pilot Deterministic Time-Travel Replay ({} entries)",
+        entries.len()
+    );
+    for entry in &entries {
+        let verdict = match &entry.outcome {
+            ActionLogOutcome::Applied { .. } => "applied".to_string(),
+            ActionLogOutcome::PendingApproval { approval_id } => {
+                format!("pending_approval(#{})", approval_id.value())
+            }
+            ActionLogOutcome::ApprovalDecided {
+                approval_id,
+                status,
+                decided_by,
+                ..
+            } => format!(
+                "approval(#{}, {:?}, by {})",
+                approval_id.value(),
+                status,
+                decided_by.id
+            ),
+            ActionLogOutcome::Rejected { error } => format!("rejected({error})"),
+        };
+        println!(
+            "  #{:<3} [r{} -> r{}] {:?}:{} · {} -> {}",
+            entry.seq,
+            entry.revision_before.value(),
+            entry.revision_after.value(),
+            entry.actor.kind,
+            entry.actor.id,
+            entry.action,
+            verdict
+        );
+    }
+    println!(
+        "Final state: rev #{} · {} semantic nodes · pending_approvals={} · executed_cleanups={}",
+        replayed.revision().value(),
+        replayed.semantic_tree().len(),
+        replayed.pending_approvals().len(),
+        replayed.app().executed_cleanups.len()
+    );
+    ExitCode::SUCCESS
+}
+
+fn load_ndjson_spec(spec: &str) -> Result<String, String> {
+    if spec == "-" {
+        let mut buf = String::new();
+        io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| format!("failed reading NDJSON from stdin: {e}"))?;
+        return Ok(buf);
+    }
+    if let Some(path) = spec.strip_prefix('@') {
+        return fs::read_to_string(path)
+            .map_err(|e| format!("failed reading NDJSON file `{path}`: {e}"));
+    }
+    let path = Path::new(spec);
+    if path.exists() {
+        return fs::read_to_string(path)
+            .map_err(|e| format!("failed reading NDJSON file `{spec}`: {e}"));
+    }
+    if spec.trim_start().starts_with('{') {
+        return Ok(spec.to_string());
+    }
+    Err(format!("NDJSON file not found: `{spec}`"))
 }
 
 #[cfg(feature = "http")]

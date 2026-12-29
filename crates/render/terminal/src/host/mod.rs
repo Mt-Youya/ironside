@@ -384,6 +384,9 @@ impl TerminalApp {
                 self.layout.sync_changes(tree, &changes);
             }
             self.layout.compute(self.viewport, &self.measurer);
+            if self.runtime.clamp_scroll_offsets(&self.layout) {
+                let _ = self.runtime.take_dirty_flags();
+            }
         }
         self.render_current_scene();
         true
@@ -392,6 +395,9 @@ impl TerminalApp {
     fn recompute_and_render(&mut self) {
         if self.runtime.widget_tree().is_some() {
             self.layout.compute(self.viewport, &self.measurer);
+            if self.runtime.clamp_scroll_offsets(&self.layout) {
+                let _ = self.runtime.take_dirty_flags();
+            }
             self.render_current_scene();
         }
     }

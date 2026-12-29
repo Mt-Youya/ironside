@@ -434,9 +434,14 @@ fn headless_gpu_renders_filled_and_stroked_paths_and_reuses_cache_across_resizes
         .render_to_rgba(&scene, Size::new(160.0, 100.0), 1.0)
         .expect("render small viewport");
     let stats_after_small = renderer.texture_cache_stats();
+    let vec_stats_small = renderer.vector_render_stats();
     assert_eq!(
-        stats_after_small.0, 2,
-        "expected exactly 2 cached path textures"
+        stats_after_small.0, 0,
+        "simple paths hit native GPU tessellation with zero CPU texture uploads"
+    );
+    assert_eq!(
+        vec_stats_small.gpu_direct_hits, 2,
+        "expected both simple paths to hit native GPU tessellation"
     );
 
     assert_rgba_near(

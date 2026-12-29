@@ -138,3 +138,28 @@ fn all_new_mobile_layout_widgets_mount_cleanly() {
         Signal::new(0.0),
     ));
 }
+
+#[test]
+fn pinned_header_keeps_viewport_separate_and_caps_header() {
+    let host = super::pinned_header(
+        WidgetNode::container(vec![]),
+        WidgetNode::text("feed"),
+        60.0,
+    );
+    let WidgetNode::Container { children, .. } = host else {
+        panic!()
+    };
+    let [
+        WidgetNode::Container {
+            style: Some(style), ..
+        },
+        WidgetNode::Text { text, .. },
+    ] = children.as_slice()
+    else {
+        panic!()
+    };
+    assert_eq!(text, "feed");
+    assert_eq!(style.flex_shrink, Some(0.0));
+    assert_eq!(style.max_height_percent, Some(60.0));
+    assert_eq!(style.overflow_y, Some(ironside_core::style::Overflow::Auto));
+}

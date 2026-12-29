@@ -50,6 +50,15 @@ fn daypulse_kernel_logs_session_reorders_recap_and_gates_agent_export_with_appro
         ))
         .expect("approval pending");
     assert!(matches!(export_res, DispatchOutcome::PendingApproval(_)));
+
+    // 4. Structured action_log_summary distinguishes Human vs Agent and pending approval.
+    let entries = kernel.action_log().expect("action log");
+    let summary = kernel.app().action_log_summary(&entries, 8);
+    assert_eq!(summary.human_actions, 1);
+    assert_eq!(summary.agent_actions, 1);
+    assert_eq!(summary.recent.len(), 2);
+    assert_eq!(summary.recent[0].status, "pending_approval");
+    assert_eq!(summary.recent[1].action, "daypulse.log_session");
 }
 
 #[test]

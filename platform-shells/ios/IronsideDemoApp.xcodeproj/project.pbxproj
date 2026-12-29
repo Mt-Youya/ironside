@@ -20,6 +20,9 @@
 		A10000110000000000000011 /* IronsidePlatformViewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000150000000000000015 /* IronsidePlatformViewHost.swift */; };
 		A10000120000000000000012 /* IronsideGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000160000000000000016 /* IronsideGlassTabBar.swift */; };
 		A10000130000000000000013 /* IronsidePreviewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000170000000000000017 /* IronsidePreviewHost.swift */; };
+		A10000210000000000000021 /* IronsideDeviceSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000210000000000000021 /* IronsideDeviceSelfTest.swift */; };
+		A10000140000000000000014 /* IronsideOsCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000190000000000000019 /* IronsideOsCapabilities.swift */; };
+		A10000150000000000000015 /* IronsideNativeIslandHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000200000000000000020 /* IronsideNativeIslandHost.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -40,7 +43,10 @@
 		B10000150000000000000015 /* IronsidePlatformViewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePlatformViewHost.swift; sourceTree = "<group>"; };
 		B10000160000000000000016 /* IronsideGlassTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideGlassTabBar.swift; sourceTree = "<group>"; };
 		B10000170000000000000017 /* IronsidePreviewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePreviewHost.swift; sourceTree = "<group>"; };
+		B10000210000000000000021 /* IronsideDeviceSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideDeviceSelfTest.swift; sourceTree = "<group>"; };
 		B10000180000000000000018 /* App/Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = App/Info-Debug.plist; sourceTree = "<group>"; };
+		B10000190000000000000019 /* IronsideOsCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideOsCapabilities.swift; sourceTree = "<group>"; };
+		B10000200000000000000020 /* IronsideNativeIslandHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideNativeIslandHost.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -78,6 +84,9 @@
 				B10000150000000000000015 /* IronsidePlatformViewHost.swift */,
 				B10000160000000000000016 /* IronsideGlassTabBar.swift */,
 				B10000170000000000000017 /* IronsidePreviewHost.swift */,
+				B10000210000000000000021 /* IronsideDeviceSelfTest.swift */,
+				B10000190000000000000019 /* IronsideOsCapabilities.swift */,
+				B10000200000000000000020 /* IronsideNativeIslandHost.swift */,
 				B10000050000000000000005 /* IronsideBridge.h */,
 				B10000060000000000000006 /* App/Info.plist */,
 				B10000180000000000000018 /* App/Info-Debug.plist */,
@@ -167,6 +176,9 @@
 				A10000110000000000000011 /* IronsidePlatformViewHost.swift in Sources */,
 				A10000120000000000000012 /* IronsideGlassTabBar.swift in Sources */,
 				A10000130000000000000013 /* IronsidePreviewHost.swift in Sources */,
+				A10000210000000000000021 /* IronsideDeviceSelfTest.swift in Sources */,
+				A10000140000000000000014 /* IronsideOsCapabilities.swift in Sources */,
+				A10000150000000000000015 /* IronsideNativeIslandHost.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -216,6 +228,8 @@
 					"-framework",
 					Metal,
 					"-framework",
+					IOSurface,
+					"-framework",
 					QuartzCore,
 					"-framework",
 					UIKit,
@@ -225,6 +239,18 @@
 					CoreText,
 					"-framework",
 					Foundation,
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					UserNotifications,
+					"-framework",
+					AVFoundation,
+					"-framework",
+					Photos,
+					"-framework",
+					Network,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ai.yundu.ironside.demo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -252,6 +278,8 @@
 					"-framework",
 					Metal,
 					"-framework",
+					IOSurface,
+					"-framework",
 					QuartzCore,
 					"-framework",
 					UIKit,
@@ -261,6 +289,18 @@
 					CoreText,
 					"-framework",
 					Foundation,
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					UserNotifications,
+					"-framework",
+					AVFoundation,
+					"-framework",
+					Photos,
+					"-framework",
+					Network,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ai.yundu.ironside.demo;
 				PRODUCT_NAME = "$(TARGET_NAME)";

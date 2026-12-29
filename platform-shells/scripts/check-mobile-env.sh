@@ -89,6 +89,7 @@ else
     "platform-shells/ios/IronsidePlatformViewDtos.swift" \
     "platform-shells/ios/IronsidePlatformViewHost.swift" \
     "platform-shells/ios/IronsideSystemCapabilities.swift" \
+    "platform-shells/ios/IronsideOsCapabilities.swift" \
     "platform-shells/ios/IronsideGlassTabBar.swift" \
     "platform-shells/android/jni/ironside_jni.c" \
     "platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c" \
@@ -185,6 +186,8 @@ def norm_c_type(raw: str) -> str:
         "IronsideRedrawCallback": "Option<IronsideRedrawCallback>",
         "IronsideHapticCallback": "Option<IronsideHapticCallback>",
         "IronsideUserDataRelease": "Option<IronsideUserDataRelease>",
+        "IronsideOsCapabilityHandlerFn": "Option<IronsideOsCapabilityHandlerFn>",
+        "IronsideHostStringFreeFn": "Option<IronsideHostStringFreeFn>",
     }
     return mapping.get(s, f"C_UNMAPPED({s})")
 
@@ -1084,8 +1087,9 @@ EOF
       platform-shells/ios/IronsidePlatformViewDtos.swift \
       platform-shells/ios/IronsidePlatformViewHost.swift \
       platform-shells/ios/IronsideSystemCapabilities.swift \
+      platform-shells/ios/IronsideOsCapabilities.swift \
       platform-shells/ios/IronsideGlassTabBar.swift >/dev/null 2>&1; then
-      report_pass "iOS Swift SDK typecheck (all 10 iOS Swift shell & generated files against iphoneos SDK)"
+      report_pass "iOS Swift SDK typecheck (all 11 iOS Swift shell & generated files including IronsideOsCapabilities against iphoneos SDK)"
     else
       report_fail "iOS Swift SDK typecheck failed"
     fi

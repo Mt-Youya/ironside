@@ -3,24 +3,29 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use ironside_core::agent::{
     ActionLogEntry, ActionRequest, Actor, ApprovalDecision, ApprovalId, ApprovalRecord,
-    ApprovalStatus, DispatchOutcome,
+    ApprovalStatus, DispatchOutcome, EditLease,
 };
 use ironside_core::component::Clipboard;
+use ironside_core::semantic::SemanticKey;
 use ironside_core::text::TextEditor;
 use ironside_engine::runtime::MemoryClipboard;
 use ironside_kernel::KernelHandle;
 use ironside_reactivity::Signal;
-use ironside_widget::{TableColumn, TableState, TreeNode, TreeState};
-use serde::{Deserialize, Serialize};
+use ironside_widget::{
+    DockLayoutState, StreamingMarkdownState, TableColumn, TableState, TreeNode, TreeState,
+};
 use serde_json::json;
 
+pub use crate::plan::load_saved_max_lines;
+use crate::plan::{
+    build_streaming_agent_plan, default_dock_layout, save_pilot_prefs, verify_live_replay,
+};
 use crate::scanner::{
     FileEntry, ScanSnapshot, SearchMatch, build_markdown_report, read_file_preview, scan_workspace,
     search_workspace,
@@ -33,23 +38,6 @@ pub enum PilotTab {
     Health,
     Cleanup,
     Approvals,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct PilotPrefs {
-    max_lines: usize,
-    include_build_dirs: bool,
-    last_root: Option<String>,
-}
-
-impl Default for PilotPrefs {
-    fn default() -> Self {
-        Self {
-            max_lines: 500,
-            include_build_dirs: false,
-            last_root: None,
-        }
-    }
 }
 
 pub type SearchCallback = Rc<dyn Fn(PathBuf, Vec<FileEntry>, String, bool, String)>;
@@ -86,6 +74,12 @@ pub struct PilotState {
     pub cleanup_queue: Signal<BTreeSet<String>>,
     pub approvals: Signal<Vec<ApprovalRecord>>,
     pub action_log: Signal<Vec<ActionLogEntry>>,
+    pub revision: Signal<u64>,
+    pub active_leases: Signal<Vec<EditLease>>,
+    pub dock_layout: Signal<DockLayoutState>,
+    pub agent_plan_md: Signal<StreamingMarkdownState>,
+    pub last_replay_status: Signal<String>,
+    pub last_exported_ndjson: Signal<String>,
     pub report_modal_open: Signal<bool>,
     pub report_markdown: Signal<String>,
     pub status: Signal<String>,
@@ -143,6 +137,12 @@ impl PilotState {
             cleanup_queue: Signal::new(BTreeSet::new()),
             approvals: Signal::new(Vec::new()),
             action_log: Signal::new(Vec::new()),
+            revision: Signal::new(0),
+            active_leases: Signal::new(Vec::new()),
+            dock_layout: Signal::new(default_dock_layout()),
+            agent_plan_md: Signal::new(StreamingMarkdownState::new()),
+            last_replay_status: Signal::new("就绪（点击校验可验证 NDJSON 确定性重放）".to_string()),
+            last_exported_ndjson: Signal::new(String::new()),
             report_modal_open: Signal::new(false),
             report_markdown: Signal::new(String::new()),
             status: Signal::new("就绪 · 已加载真实工作区快照".to_string()),
@@ -383,12 +383,77 @@ impl PilotState {
             .set(format!("已在系统文件管理器打开：{}", dir.display()));
     }
 
-    pub fn refresh_kernel_views(&self) {
-        let approvals = self.kernel.approvals().wait();
-        self.approvals.set(approvals);
-        if let Ok(entries) = self.kernel.action_log().wait() {
-            self.action_log.set(entries);
+    pub fn toggle_cleanup_lease(&self) {
+        let target = SemanticKey::new("pilot/cleanup").expect("valid semantic key");
+        let holder = Actor::human("desktop-user").with_session("workbench");
+        let has_lease = self
+            .active_leases
+            .get()
+            .iter()
+            .any(|l| l.target == target && l.holder == holder);
+        if has_lease {
+            let _ = self.kernel.release_edit_lease(target, holder).wait();
+            self.status
+                .set("已释放 `pilot/cleanup` EditLease，允许 AI Agent 提案".to_string());
+        } else {
+            match self.kernel.acquire_edit_lease(target, holder, 120).wait() {
+                Ok(lease) => self.status.set(format!(
+                    "已锁定 EditLease `{}`（持有者 {}，阻止冲突 Agent 写入）",
+                    lease.target, lease.holder.id
+                )),
+                Err(err) => self.status.set(format!("获取 EditLease 失败：{err:?}")),
+            }
         }
+        self.refresh_kernel_views();
+    }
+
+    pub fn verify_time_travel_replay(&self) {
+        match verify_live_replay(&self.kernel, self.snapshot.get(), self.max_lines_usize()) {
+            Ok((msg, ndjson)) => {
+                self.last_replay_status.set(msg.clone());
+                self.last_exported_ndjson.set(ndjson);
+                self.status.set(msg);
+            }
+            Err(err) => {
+                self.last_replay_status.set(format!("回放校验失败：{err}"));
+                self.status.set(format!("回放校验失败：{err}"));
+            }
+        }
+        self.refresh_kernel_views();
+    }
+
+    pub fn refresh_kernel_views(&self) {
+        let snap = self.kernel.snapshot().wait();
+        let rev = snap.revision.value();
+        let leases = snap.active_leases.clone();
+        let mut synced_queue = BTreeSet::new();
+        for node in snap.semantic_tree.nodes().values() {
+            if node.key.as_str().starts_with("pilot/cleanup/item-")
+                && let Some(label) = &node.label
+            {
+                synced_queue.insert(label.clone());
+            }
+        }
+        let approvals = self.kernel.approvals().wait();
+        let entries = self.kernel.action_log().wait().unwrap_or_default();
+
+        self.revision.set(rev);
+        self.active_leases.set(leases.clone());
+        self.cleanup_queue.set(synced_queue.clone());
+        self.approvals.set(approvals.clone());
+        self.action_log.set(entries.clone());
+
+        let md = build_streaming_agent_plan(
+            &self.snapshot.get(),
+            self.max_lines_usize(),
+            rev,
+            &synced_queue,
+            &approvals,
+            &leases,
+            &entries,
+            &self.last_replay_status.get(),
+        );
+        self.agent_plan_md.set(md);
     }
 
     pub fn pending_approval_count(&self) -> usize {
@@ -400,31 +465,6 @@ impl PilotState {
     }
 
     fn save_prefs(&self, root: &Path) {
-        let prefs = PilotPrefs {
-            max_lines: self.max_lines_usize(),
-            include_build_dirs: self.include_build_dirs.get(),
-            last_root: Some(root.display().to_string()),
-        };
-        let path = prefs_file_path();
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&prefs) {
-            let _ = fs::write(path, json);
-        }
+        save_pilot_prefs(self.max_lines_usize(), self.include_build_dirs.get(), root);
     }
-}
-
-pub fn load_saved_max_lines(fallback: usize) -> usize {
-    fs::read_to_string(prefs_file_path())
-        .ok()
-        .and_then(|s| serde_json::from_str::<PilotPrefs>(&s).ok())
-        .map(|p| p.max_lines)
-        .unwrap_or(fallback)
-}
-
-fn prefs_file_path() -> PathBuf {
-    std::env::temp_dir()
-        .join("ironside-examples")
-        .join("workspace-pilot-prefs.json")
 }

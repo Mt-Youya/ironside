@@ -10,6 +10,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use super::web_guard::line_references_crate;
+
 /// Specification of one production Platform Slice target audit.
 pub(crate) struct PlatformSliceAuditSpec {
     pub name: &'static str,
@@ -31,6 +33,11 @@ const SLICE_SPECS: &[PlatformSliceAuditSpec] = &[
         ],
         forbidden_deps: &[
             "winit",
+            "crossterm",
+            "arboard",
+            "rfd",
+            "muda",
+            "tray-icon",
             "ironside-render-embedded",
             "ironside-render-software",
             "ironside-render-terminal",
@@ -43,6 +50,8 @@ const SLICE_SPECS: &[PlatformSliceAuditSpec] = &[
             "wayland-client",
             "web-sys",
             "wasm-bindgen",
+            "js-sys",
+            "wry",
         ],
         forbidden_symbols: &[
             "discover_android_system_font_paths",
@@ -62,6 +71,11 @@ const SLICE_SPECS: &[PlatformSliceAuditSpec] = &[
         ],
         forbidden_deps: &[
             "winit",
+            "crossterm",
+            "arboard",
+            "rfd",
+            "muda",
+            "tray-icon",
             "objc2",
             "objc2-app-kit",
             "ironside-render-embedded",
@@ -72,8 +86,12 @@ const SLICE_SPECS: &[PlatformSliceAuditSpec] = &[
             "ironside-devtools",
             "ironside-debug",
             "windows-sys",
+            "x11rb",
+            "wayland-client",
             "web-sys",
             "wasm-bindgen",
+            "js-sys",
+            "wry",
         ],
         forbidden_symbols: &[
             "discover_harmonyos_system_font_paths",
@@ -91,6 +109,11 @@ const SLICE_SPECS: &[PlatformSliceAuditSpec] = &[
         ],
         forbidden_deps: &[
             "winit",
+            "crossterm",
+            "arboard",
+            "rfd",
+            "muda",
+            "tray-icon",
             "objc2",
             "objc2-app-kit",
             "ironside-render-embedded",
@@ -101,8 +124,12 @@ const SLICE_SPECS: &[PlatformSliceAuditSpec] = &[
             "ironside-devtools",
             "ironside-debug",
             "windows-sys",
+            "x11rb",
+            "wayland-client",
             "web-sys",
             "wasm-bindgen",
+            "js-sys",
+            "wry",
         ],
         forbidden_symbols: &[
             "discover_android_system_font_paths",
@@ -176,7 +203,8 @@ const SLICE_SPECS: &[PlatformSliceAuditSpec] = &[
     },
 ];
 
-/// Audits a `cargo tree` text output against a target's forbidden crate list.
+/// Audits a `cargo tree` text output against a target's forbidden crate list using exact crate
+/// token boundaries (`line_references_crate`) to eliminate prefix/suffix false positives.
 pub(crate) fn verify_tree_output_no_slice_leak(
     target_name: &str,
     tree_output: &str,
@@ -185,8 +213,7 @@ pub(crate) fn verify_tree_output_no_slice_leak(
     let mut hits = Vec::new();
     for line in tree_output.lines() {
         for &dep in forbidden {
-            let needle = format!("{dep} v");
-            if line.contains(&needle) && !hits.contains(&dep) {
+            if line_references_crate(line, dep) && !hits.contains(&dep) {
                 hits.push(dep);
             }
         }
@@ -220,37 +247,61 @@ pub(crate) fn verify_symbol_dump_no_slice_leak(
     Ok(())
 }
 
-/// Runs the six-platform `Platform Slice` dependency tree audit for `ironside-ui`.
+fn run_slice_tree_audit(
+    root: &Path,
+    package: &str,
+    label: &str,
+    target_triple: &str,
+    extra_args: &[&str],
+    forbidden: &[&str],
+) -> Result<(), String> {
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(root).args([
+        "tree",
+        "-p",
+        package,
+        "--target",
+        target_triple,
+        "--edges",
+        "normal",
+        "--locked",
+    ]);
+    cmd.args(extra_args);
+    let out = cmd.output().map_err(|e| {
+        format!("执行 `cargo tree -p {package} --target {target_triple}` 失败: {e}")
+    })?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "`cargo tree -p {package} --target {target_triple}` 退出码非零:\n{stderr}"
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    verify_tree_output_no_slice_leak(label, &stdout, forbidden)
+}
+
+/// Runs the six-platform `Platform Slice` dependency tree audit for `ironside-ui` and the
+/// single-crate `ironside` mobile minimal slice.
 pub(crate) fn audit_six_platform_slices(root: &Path) -> Result<(), String> {
     for spec in SLICE_SPECS {
-        let mut cmd = Command::new("cargo");
-        cmd.current_dir(root).args([
-            "tree",
-            "-p",
+        run_slice_tree_audit(
+            root,
             "ironside-ui",
-            "--target",
+            spec.name,
             spec.target_triple,
-            "--edges",
-            "normal",
-            "--locked",
-        ]);
-        cmd.args(spec.cargo_extra_args);
-        let out = cmd.output().map_err(|e| {
-            format!(
-                "执行 `cargo tree --target {}` 失败: {e}",
-                spec.target_triple
-            )
-        })?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            return Err(format!(
-                "`cargo tree --target {}` 退出码非零:\n{stderr}",
-                spec.target_triple
-            ));
-        }
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        verify_tree_output_no_slice_leak(spec.name, &stdout, spec.forbidden_deps)?;
+            spec.cargo_extra_args,
+            spec.forbidden_deps,
+        )?;
     }
+    // Also verify the published one-crate `ironside` facade keeps minimal mobile slices pure.
+    run_slice_tree_audit(
+        root,
+        "ironside",
+        "ironside-ios-minimal",
+        "aarch64-apple-ios",
+        &["--no-default-features", "--features", "bitmap"],
+        SLICE_SPECS[0].forbidden_deps,
+    )?;
     Ok(())
 }
 
@@ -260,19 +311,26 @@ mod tests {
 
     #[test]
     fn slice_guard_catches_cross_platform_dep_and_symbol_leaks() {
-        let clean_ios =
-            "ironside-ui v0.6.0\n├── ironside-core v0.6.0\n└── ironside-render-gpu v0.6.0\n";
+        let clean_ios = "ironside-ui v0.6.0\n├── ironside-core v0.6.0\n├── foo-rfd v0.1.0\n└── ironside-render-gpu v0.6.0\n";
         assert!(
             verify_tree_output_no_slice_leak("ios", clean_ios, SLICE_SPECS[0].forbidden_deps)
                 .is_ok()
         );
 
-        let leaky_ios =
-            "ironside-ui v0.6.0\n├── ironside-render-terminal v0.6.0\n└── winit v0.30.0\n";
+        let leaky_ios = "ironside-ui v0.6.0\n├── ironside-render-terminal v0.6.0\n├── crossterm v0.28.1\n├── arboard v3.4.0\n├── rfd v0.15.0\n├── muda v0.17.0\n├── tray-icon v0.21.0\n└── winit v0.30.0\n";
         let err = verify_tree_output_no_slice_leak("ios", leaky_ios, SLICE_SPECS[0].forbidden_deps)
             .unwrap_err();
-        assert!(err.contains("ironside-render-terminal"));
-        assert!(err.contains("winit"));
+        for expected in [
+            "ironside-render-terminal",
+            "crossterm",
+            "arboard",
+            "rfd",
+            "muda",
+            "tray-icon",
+            "winit",
+        ] {
+            assert!(err.contains(expected), "missing {expected} in err: {err}");
+        }
 
         assert!(
             verify_symbol_dump_no_slice_leak(

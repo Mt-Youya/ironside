@@ -425,6 +425,7 @@ impl Application {
         };
         self.layout.sync_widget_tree(tree);
         self.layout.compute(self.viewport, self.measurer.as_ref());
+        self.runtime.clamp_scroll_offsets(&self.layout);
         self.layout_synced = true;
     }
 }

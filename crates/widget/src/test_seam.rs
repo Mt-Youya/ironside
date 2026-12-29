@@ -74,16 +74,21 @@ impl UiTestHarness {
         SceneBuilder::build_for_runtime(&self.runtime, &self.layout).unwrap_or_default()
     }
 
-    /// Collects all visible text draw calls in painter's order.
+    /// Collects all visible text draw calls in painter's order (expanding `RichText` spans).
     pub fn rendered_texts(&self) -> Vec<String> {
-        self.scene()
-            .draw_calls
-            .into_iter()
-            .filter_map(|dc| match dc {
-                DrawCall::Text { text, .. } => Some(text),
-                _ => None,
-            })
-            .collect()
+        let mut out = Vec::new();
+        for dc in self.scene().draw_calls {
+            match dc {
+                DrawCall::Text { text, .. } => out.push(text),
+                DrawCall::RichText { spans, .. } => {
+                    for span in spans {
+                        out.push(span.text);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Collects all visible image draw calls (`image_id`, `alt_text`) in painter's order.

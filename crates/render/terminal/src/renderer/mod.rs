@@ -1,6 +1,7 @@
 mod diff;
 mod paint;
 mod primitives;
+mod rich_text;
 mod vector;
 
 use ironside_core::render::Renderer;
@@ -269,6 +270,30 @@ impl Renderer for TerminalRenderer {
                             text,
                             *color,
                             modifiers,
+                            clip,
+                        );
+                    }
+                }
+                DrawCall::RichText {
+                    position,
+                    spans,
+                    default_color,
+                    ..
+                } => {
+                    if opacity <= 0.01 {
+                        continue;
+                    }
+                    if let Some(clip) = active_clip {
+                        let base_modifiers = scene.text_modifiers_for(call_idx).union(dim_mod);
+                        let box_width = scene.text_style_for(call_idx).and_then(|s| s.box_width);
+                        rich_text::render_rich_text(
+                            &mut self.buffer,
+                            translate_point(*position, draw_transform),
+                            spans,
+                            *default_color,
+                            base_modifiers,
+                            opacity,
+                            box_width,
                             clip,
                         );
                     }

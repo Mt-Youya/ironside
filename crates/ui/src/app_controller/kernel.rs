@@ -155,11 +155,15 @@ impl AppController {
     /// Pulls external kernel updates into the UI thread projection only if marked dirty.
     pub fn sync_if_dirty(&mut self) -> bool {
         self.wake_pending.store(false, Ordering::SeqCst);
-        let (Some(attachment), Some(app)) = (self.kernel.as_ref(), self.app.as_mut()) else {
+        let Some(app) = self.app.as_mut() else {
             return false;
         };
-        if attachment.sync.sync_if_dirty() {
-            app.flush_external_updates();
+        let kernel_synced = self
+            .kernel
+            .as_ref()
+            .is_some_and(|attachment| attachment.sync.sync_if_dirty());
+        let flushed = app.flush_external_updates();
+        if kernel_synced || flushed {
             app.request_redraw();
             true
         } else {
@@ -260,6 +264,42 @@ impl AppController {
             .as_mut()
             .and_then(|app| app.take_a11y_update(false))
             .map(|update| A11yTreeUpdateDto::from(&update))
+    }
+
+    /// Registers or hot-replaces the synchronous native OS capability host callback used by all
+    /// 8 ADR-0035 domains (`{"domain":"...","op":"...","params":{...}}` -> `Option<response_json>`).
+    pub fn set_os_capability_callback<F>(&mut self, callback: F)
+    where
+        F: Fn(&str) -> Option<String> + Send + Sync + 'static,
+    {
+        self.os_capabilities_kernel
+            .app()
+            .host()
+            .set_callback(callback);
+    }
+
+    /// Clears any registered native OS capability host callback.
+    pub fn clear_os_capability_callback(&mut self) {
+        self.os_capabilities_kernel.app().host().clear_callback();
+    }
+
+    /// Returns `true` when a native OS capability host callback is currently registered.
+    pub fn has_os_capability_callback(&self) -> bool {
+        self.os_capabilities_kernel.app().host().has_callback()
+    }
+
+    /// Resolves a pending approval queued in the governed OS capabilities kernel as the human
+    /// mobile user, executing the underlying native host callback when approved.
+    pub fn decide_os_capability_approval(
+        &mut self,
+        id: ApprovalId,
+        decision: ApprovalDecision,
+    ) -> Result<ApprovalResolution, ActionError> {
+        self.os_capabilities_kernel.decide_approval(
+            id,
+            ironside_core::agent::Actor::human("mobile-user"),
+            decision,
+        )
     }
 
     /// Dispatches any of the 8 unified ADR-0035 OS capabilities through `AgentKernel` governance

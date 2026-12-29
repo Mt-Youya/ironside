@@ -278,3 +278,65 @@ fn standalone_embedded_rasterizer_renders_scene_to_memory_sink() {
     assert_eq!(sink.pixel_at(11, 11), Some([255, 0, 0, 255]));
     assert_eq!(sink.pixel_at(0, 0), Some([0, 0, 0, 255]));
 }
+
+#[cfg(feature = "scene")]
+#[test]
+fn standalone_embedded_rasterizer_renders_rich_text_span_colors_and_backgrounds() {
+    use alloc::vec;
+    use ironside_core::geometry::Point;
+    use ironside_core::rich_text::TextSpan;
+    use ironside_core::scene::RenderScene;
+    use ironside_core::style::Color;
+
+    use crate::raster::EmbeddedSceneRasterizer;
+    use crate::sink::MemoryDisplaySink;
+
+    let spec = DisplaySpec::st7789_240x320();
+    let mut scene = RenderScene::new();
+    scene.add_rich_text(
+        Point::new(4.0, 4.0),
+        vec![
+            TextSpan::plain("H")
+                .color(Color::rgb(255, 0, 0))
+                .background(Color::rgb(0, 0, 255)),
+            TextSpan::plain("I")
+                .color(Color::rgb(0, 255, 0))
+                .underline(),
+        ],
+        Color::rgb(255, 255, 255),
+        8.0,
+    );
+
+    let mut sink = MemoryDisplaySink::new(spec);
+    let mut raster = EmbeddedSceneRasterizer::new(spec);
+    raster.render_to_sink(&scene, &mut sink).unwrap();
+
+    // First glyph 'H' at (4..10, 4..12) has red ink and blue background.
+    let mut saw_red = false;
+    let mut saw_blue = false;
+    for y in 4..12 {
+        for x in 4..10 {
+            let p = sink.pixel_at(x, y).unwrap();
+            if p[0] > 200 && p[2] < 40 {
+                saw_red = true;
+            }
+            if p[2] > 200 && p[0] < 40 {
+                saw_blue = true;
+            }
+        }
+    }
+    assert!(
+        saw_red && saw_blue,
+        "expected red ink and blue bg in span 0"
+    );
+
+    // Second glyph 'I' at (10..16, 4..12) has green ink and green underline at y=11.
+    let mut saw_green_underline = false;
+    for x in 10..16 {
+        let p = sink.pixel_at(x, 11).unwrap();
+        if p[1] > 200 && p[0] < 40 {
+            saw_green_underline = true;
+        }
+    }
+    assert!(saw_green_underline, "expected green underline in span 1");
+}

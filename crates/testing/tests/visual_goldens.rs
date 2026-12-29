@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use ironside_core::component::{BuildContext, Component, Key, Modifiers, WidgetNode};
 use ironside_core::geometry::{Insets, Size};
-use ironside_core::scene::{DrawCall, RenderScene, SceneTextStyle};
+use ironside_core::scene::{DrawCall, RenderScene};
 use ironside_core::style::{Color, FontWeight, LayoutDirection, Style};
 use ironside_render_gpu::{GpuRenderer, SharedFontRegistry};
 use ironside_render_software::SoftwareRenderer;
@@ -98,36 +98,26 @@ fn failure_dir(subdir: &str) -> PathBuf {
         .join(subdir)
 }
 
-/// Pins every `DrawCall::Text` in `scene` to the embedded public-domain `Tuffy` TrueType font so
-/// CPU software and GPU text shaping never drift with host OS system fonts across macOS/Windows/Linux.
+/// Pins every `DrawCall::Text` / `DrawCall::RichText` in `scene` to the embedded public-domain
+/// `Tuffy` TrueType font so CPU software and GPU text shaping never drift with host OS system fonts.
 fn pin_scene_to_embedded_font(scene: &mut RenderScene) {
-    for (_, modifiers) in &mut scene.text_modifiers {
+    for modifiers in scene.iter_text_modifiers_mut() {
         modifiers.bold = false;
     }
-    for (idx, call) in scene.draw_calls.iter().enumerate() {
-        if !matches!(call, DrawCall::Text { .. }) {
-            continue;
-        }
-        match scene.text_styles.binary_search_by_key(&idx, |&(i, _)| i) {
-            Ok(pos) => {
-                scene.text_styles[pos].1.font_family = Some(EMBEDDED_FONT_FAMILY.to_string());
-                scene.text_styles[pos].1.font_weight = Some(FontWeight::Normal);
-                scene.text_styles[pos].1.box_width = None;
-            }
-            Err(pos) => {
-                scene.text_styles.insert(
-                    pos,
-                    (
-                        idx,
-                        SceneTextStyle {
-                            font_family: Some(EMBEDDED_FONT_FAMILY.to_string()),
-                            font_weight: Some(FontWeight::Normal),
-                            ..SceneTextStyle::default()
-                        },
-                    ),
-                );
-            }
-        }
+    let text_indices: Vec<usize> = scene
+        .draw_calls
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, call)| {
+            matches!(call, DrawCall::Text { .. } | DrawCall::RichText { .. }).then_some(idx)
+        })
+        .collect();
+    for idx in text_indices {
+        let mut style = scene.text_style_for(idx).cloned().unwrap_or_default();
+        style.font_family = Some(EMBEDDED_FONT_FAMILY.to_string());
+        style.font_weight = Some(FontWeight::Normal);
+        style.box_width = None;
+        scene.set_text_style(idx, style);
     }
 }
 

@@ -19,10 +19,10 @@ extern crate std;
 pub mod cobs;
 pub mod crc32;
 pub mod pixel;
-#[cfg(feature = "scene")]
 pub mod raster;
 pub mod rle;
 pub mod sink;
+pub mod touch;
 pub mod wire;
 
 #[cfg(test)]
@@ -33,10 +33,17 @@ pub use crc32::crc32_ieee;
 pub use pixel::{DisplaySpec, EmbeddedPixelFormat, EmbeddedRotation, TileRect};
 #[cfg(feature = "scene")]
 pub use raster::EmbeddedSceneRasterizer;
+pub use raster::compact_font::{
+    BUILTIN_COMPACT_ATLAS, CompactFontAtlas, CompactGlyph, encode_rle_1bit,
+};
 pub use rle::{TileCompression, decode_rle, encode_rle};
 pub use sink::{BridgeAction, BridgeStateMachine, DisplaySinkError, EmbeddedDisplaySink};
 #[cfg(feature = "alloc")]
 pub use sink::{MemoryDisplaySink, split_dirty_rect_to_tiles};
+pub use touch::{
+    Ft6336u, Gt911, TouchCalibration, TouchEvent, TouchInputMapper, TouchPhase, TouchPoint,
+    Xpt2046, Xpt2046Sample,
+};
 pub use wire::{
     HARDWARE_FRAME_MAGIC, HARDWARE_PROTOCOL_VERSION, MODE_DIRTY_TILE_STREAM, MODE_SCENE_BINARY,
     WireError, WireInput, WireMessage, decode_cobs_packet, decode_raw_packet, encode_cobs_packet,

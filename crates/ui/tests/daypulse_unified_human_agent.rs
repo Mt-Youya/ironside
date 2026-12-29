@@ -14,6 +14,7 @@ use ironside_core::component::{
     Event, Modifiers, PointerButton, PointerEvent, ScrollDelta, WheelEvent,
 };
 use ironside_core::geometry::Size;
+use ironside_core::rich_text::TextSpan;
 use ironside_core::scene::DrawCall;
 use ironside_core::types::WidgetId;
 use ironside_core::widget::WidgetTree;
@@ -104,6 +105,9 @@ fn scene_texts(rt: &Runtime, layout: &LayoutTree) -> Vec<String> {
         .into_iter()
         .filter_map(|c| match c {
             DrawCall::Text { text, .. } => Some(text),
+            DrawCall::RichText { spans, .. } => {
+                Some(ironside_core::rich_text::rich_text_plain(&spans))
+            }
             _ => None,
         })
         .collect()
@@ -451,11 +455,10 @@ fn weekly_recap_consumes_animated_reorder_state_flip_transforms_until_settled() 
     let initial_scene = SceneBuilder::build_for_runtime(&rt, &layout).expect("initial scene");
     assert!(
         initial_scene
-            .draw_transforms
-            .iter()
+            .iter_draw_transforms()
             .all(|(_, t)| t.f.abs() < 1e-3),
         "settled recap should have zero vertical FLIP offset, got {:?}",
-        initial_scene.draw_transforms
+        initial_scene.iter_draw_transforms().collect::<Vec<_>>()
     );
 
     // Inject a 300m Music session so Music jumps from rank #5 (60m) to rank #1 (360m),
@@ -487,13 +490,12 @@ fn weekly_recap_consumes_animated_reorder_state_flip_transforms_until_settled() 
 
     let mid_scene = SceneBuilder::build_for_runtime(&rt, &layout).expect("mid-flight scene");
     let max_abs_dy = mid_scene
-        .draw_transforms
-        .iter()
+        .iter_draw_transforms()
         .map(|(_, t)| t.f.abs())
         .fold(0.0_f32, f32::max);
     assert!(
         max_abs_dy > 10.0,
-        "expected non-zero vertical FLIP Transform::translate(0, dy) in RenderScene.draw_transforms while reordering, max_abs_dy={max_abs_dy}"
+        "expected non-zero vertical FLIP Transform::translate(0, dy) in RenderScene draw_transforms while reordering, max_abs_dy={max_abs_dy}"
     );
 
     // Advance until all springs settle -> FLIP offsets smoothly converge back to 0.0.
@@ -514,11 +516,10 @@ fn weekly_recap_consumes_animated_reorder_state_flip_transforms_until_settled() 
     let settled_scene = SceneBuilder::build_for_runtime(&rt, &layout).expect("settled scene");
     assert!(
         settled_scene
-            .draw_transforms
-            .iter()
+            .iter_draw_transforms()
             .all(|(_, t)| t.f.abs() < 1e-3),
         "settled recap FLIP transforms must converge to 0.0, got {:?}",
-        settled_scene.draw_transforms
+        settled_scene.iter_draw_transforms().collect::<Vec<_>>()
     );
 }
 
@@ -568,6 +569,291 @@ fn destructive_export_archive_requires_human_approval_for_agents_and_executes_af
     let rev = app.sync_from_kernel();
     assert!(rev >= 1);
     assert_eq!(shared.read().unwrap().export_count, 1);
+}
+
+fn scene_rich_text_spans(rt: &Runtime, layout: &LayoutTree) -> Vec<Vec<TextSpan>> {
+    let scene = SceneBuilder::build_for_runtime(rt, layout).expect("build scene");
+    scene
+        .draw_calls
+        .into_iter()
+        .filter_map(|c| match c {
+            DrawCall::RichText { spans, .. } => Some(spans),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn daypulse_render_scene_emits_native_rich_text_multi_style_spans_in_today_and_recap() {
+    let app = DaypulseApp::new();
+    let handle = app.kernel_handle();
+
+    let mut rt = Runtime::new();
+    let mut layout = LayoutTree::new();
+    rt.mount(app.clone());
+    sync_layout(&mut rt, &mut layout);
+
+    // Populate both Human and Agent entries in the live Action Log.
+    click_semantic_key(&mut rt, &mut layout, "daypulse/day/6");
+    let _ = handle
+        .dispatch(ActionRequest::new(
+            Actor::agent("insight-agent"),
+            "daypulse.log_session",
+            json!({
+                "category": "reading",
+                "title": "RichText Native Proof",
+                "notes": "Multi-style inline spans",
+                "duration_min": 60
+            }),
+        ))
+        .wait()
+        .expect("agent log_session");
+    app.sync_from_kernel();
+    sync_layout(&mut rt, &mut layout);
+
+    let today_rich = scene_rich_text_spans(&rt, &layout);
+    assert!(
+        today_rich.len() >= 3,
+        "expected >= 3 native DrawCall::RichText calls in Today view, got {}",
+        today_rich.len()
+    );
+    let today_spans: Vec<&TextSpan> = today_rich.iter().flat_map(|v| v.iter()).collect();
+    assert!(
+        today_spans.iter().any(|s| s.style.bold
+            && s.style.background_color.is_some()
+            && s.text.contains("AI CO-PILOT")),
+        "Today RichText must include colored bold AI CO-PILOT badge span: {today_spans:?}"
+    );
+    assert!(
+        today_spans
+            .iter()
+            .any(|s| s.style.bold && s.text.contains('%')),
+        "Today RichText must include bold goal percentage metric span: {today_spans:?}"
+    );
+    assert!(
+        today_spans
+            .iter()
+            .any(|s| s.style.monospace && s.text.contains("rev #")),
+        "Today RichText must include monospace Revision span: {today_spans:?}"
+    );
+    assert!(
+        today_spans
+            .iter()
+            .any(|s| s.style.strikethrough && s.text.contains("6h")),
+        "Today RichText must include strikethrough old weekly goal comparison span: {today_spans:?}"
+    );
+    assert!(
+        today_spans.iter().any(|s| s.text.contains("[AGENT]")),
+        "Today Action Log feed must render styled [AGENT] span: {today_spans:?}"
+    );
+    assert!(
+        today_spans.iter().any(|s| s.text.contains("[HUMAN]")),
+        "Today Action Log feed must render styled [HUMAN] span: {today_spans:?}"
+    );
+
+    // Switch to WeeklyRecap and verify native DrawCall::RichText insight card there too.
+    click_semantic_key(&mut rt, &mut layout, "daypulse/today/recap");
+    let recap_rich = scene_rich_text_spans(&rt, &layout);
+    assert!(
+        recap_rich.len() >= 2,
+        "expected >= 2 native DrawCall::RichText calls in WeeklyRecap view, got {}",
+        recap_rich.len()
+    );
+    let recap_spans: Vec<&TextSpan> = recap_rich.iter().flat_map(|v| v.iter()).collect();
+    assert!(
+        recap_spans.iter().any(|s| s.style.bold
+            && s.style.background_color.is_some()
+            && s.text.contains("WEEKLY INSIGHT")),
+        "WeeklyRecap RichText must include colored WEEKLY INSIGHT badge: {recap_spans:?}"
+    );
+    assert!(
+        recap_spans
+            .iter()
+            .any(|s| s.style.strikethrough && s.text.contains("6h")),
+        "WeeklyRecap RichText must include strikethrough old goal comparison: {recap_spans:?}"
+    );
+    assert!(
+        recap_spans
+            .iter()
+            .any(|s| s.style.monospace && s.text.contains("rev #")),
+        "WeeklyRecap RichText must include monospace Revision span: {recap_spans:?}"
+    );
+}
+
+#[test]
+fn human_mcp_proposal_and_approval_action_log_replays_deterministically_field_for_field() {
+    let app = DaypulseApp::new();
+    let handle = app.kernel_handle();
+    let shared = app.shared_state();
+
+    let mut rt = Runtime::new();
+    let mut layout = LayoutTree::new();
+    rt.mount(app.clone());
+    sync_layout(&mut rt, &mut layout);
+
+    // 1. Human UI actions executed through the unified AgentKernel.
+    click_semantic_key(&mut rt, &mut layout, "daypulse/day/5");
+    let _ = handle
+        .dispatch(ActionRequest::new(
+            Actor::human("daypulse-ui"),
+            "daypulse.set_draft",
+            json!({
+                "category": "reading",
+                "title": "Human Deterministic Essay",
+                "duration_min": 50
+            }),
+        ))
+        .wait()
+        .expect("human set_draft");
+    let _ = handle
+        .dispatch(ActionRequest::new(
+            Actor::human("daypulse-ui"),
+            "daypulse.log_session",
+            json!({
+                "category": "reading",
+                "title": "Human Deterministic Essay",
+                "notes": "Logged via human workflow",
+                "duration_min": 50
+            }),
+        ))
+        .wait()
+        .expect("human log_session");
+    app.sync_from_kernel();
+
+    // 2. AI Agent MCP 2026-07-28 writes a session, then proposes destructive export_archive.
+    let mut mcp = McpServerAdapter::new(handle.clone(), Actor::agent("mcp-daypulse-copilot"));
+    let write_resp = mcp
+        .handle_request(JsonRpcRequest {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id: Some(json!(10)),
+            method: "tools/call".to_string(),
+            params: Some(json!({
+                "name": "daypulse.log_session",
+                "arguments": {
+                    "category": "photos",
+                    "title": "MCP Golden Hour Study",
+                    "notes": "Proposed via MCP 2026-07-28",
+                    "duration_min": 65
+                }
+            })),
+        })
+        .expect("mcp log_session");
+    assert!(write_resp.error.is_none());
+
+    // Capture exact intermediate state for point-in-time Revision replay check.
+    let mid_snap = handle.snapshot().wait();
+
+    let export_resp = mcp
+        .handle_request(JsonRpcRequest {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id: Some(json!(11)),
+            method: "tools/call".to_string(),
+            params: Some(json!({
+                "name": "daypulse.export_archive",
+                "arguments": {}
+            })),
+        })
+        .expect("mcp export_archive");
+    assert!(export_resp.error.is_none());
+    let export_result = export_resp.result.expect("export result");
+    assert_eq!(export_result["_meta"]["pendingApproval"], json!(true));
+    assert_eq!(
+        export_result["structuredContent"]["state"],
+        json!("pending_approval")
+    );
+    let approval_id = export_result["structuredContent"]["id"]
+        .as_u64()
+        .expect("pending approval id");
+
+    // 3. Human sees the inline approval card in Today view and clicks `✓ Approve`.
+    app.sync_from_kernel();
+    sync_layout(&mut rt, &mut layout);
+    let pending_texts = scene_texts(&rt, &layout);
+    assert!(
+        pending_texts
+            .iter()
+            .any(|t| t.contains("APPROVAL REQUIRED") && t.contains("daypulse.export_archive")),
+        "Today UI should surface inline pending approval banner: {pending_texts:?}"
+    );
+    click_semantic_key(
+        &mut rt,
+        &mut layout,
+        &format!("daypulse/approval/approve/{approval_id}"),
+    );
+    assert_eq!(shared.read().unwrap().export_count, 1);
+
+    // 4. Verify structured ActionLogSummary captures Human vs Agent actors & approval outcome.
+    let summary = DaypulseKernelApp::action_log_summary_from_handle(&handle, 16)
+        .expect("action_log_summary_from_handle");
+    assert_eq!(summary, app.action_log_summary(16));
+    assert!(summary.human_actions >= 3);
+    assert!(summary.agent_actions >= 2);
+    assert_eq!(summary.pending_approvals, 0);
+    assert_eq!(summary.approved_count, 1);
+    assert!(summary.recent.iter().any(|item| {
+        item.actor_kind == ActorKind::Agent
+            && item.action == "daypulse.export_archive"
+            && item.status == "approved"
+            && item.decided_by.as_deref() == Some("daypulse-ui")
+            && item.revision_after == item.revision_before + 1
+    }));
+
+    // 5. Export NDJSON via both KernelHandle and MCP resource, verify deterministic replay
+    // matches live Revision and SemanticTree field-for-field.
+    let ndjson = handle
+        .export_action_log_ndjson()
+        .wait()
+        .expect("export ndjson");
+    let mcp_log_resp = mcp
+        .handle_request(JsonRpcRequest {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id: Some(json!(12)),
+            method: "resources/read".to_string(),
+            params: Some(json!({ "uri": "ironside://action-log/ndjson" })),
+        })
+        .expect("mcp action log resource");
+    let mcp_ndjson = mcp_log_resp
+        .result
+        .as_ref()
+        .and_then(|r| r["contents"][0]["text"].as_str())
+        .unwrap_or_default();
+    assert_eq!(mcp_ndjson, ndjson);
+
+    let verified = DaypulseKernelApp::verify_ndjson_replay(&handle, &ndjson)
+        .expect("verify_ndjson_replay must match live kernel");
+    let live_snap = handle.snapshot().wait();
+    assert_eq!(verified.final_revision, live_snap.revision);
+    assert_eq!(verified.semantic_tree, live_snap.semantic_tree);
+    assert_eq!(verified.summary.approved_count, 1);
+
+    let replayed = DaypulseKernelApp::replay_ndjson(&ndjson).expect("full ndjson replay");
+    assert_eq!(replayed.revision(), live_snap.revision);
+    assert_eq!(replayed.semantic_tree(), &live_snap.semantic_tree);
+    assert_eq!(replayed.app().state().export_count, 1);
+    assert_eq!(
+        replayed.app().state().sessions,
+        shared.read().unwrap().sessions
+    );
+
+    // 6. Time-travel replay to exact intermediate Revision before destructive approval.
+    let mid_replay = DaypulseKernelApp::replay_ndjson_to_revision(&ndjson, mid_snap.revision)
+        .expect("replay to mid_snap revision");
+    assert_eq!(mid_replay.final_revision, mid_snap.revision);
+    assert_eq!(mid_replay.semantic_tree, mid_snap.semantic_tree);
+    let mid_export_node = mid_replay
+        .semantic_tree
+        .nodes()
+        .values()
+        .find(|n| n.key.as_str() == "daypulse/export")
+        .expect("daypulse/export node");
+    assert_eq!(mid_export_node.value.as_deref(), Some("0"));
+    let final_export_node = live_snap
+        .semantic_tree
+        .nodes()
+        .values()
+        .find(|n| n.key.as_str() == "daypulse/export")
+        .expect("daypulse/export node");
+    assert_eq!(final_export_node.value.as_deref(), Some("1"));
 }
 
 #[test]

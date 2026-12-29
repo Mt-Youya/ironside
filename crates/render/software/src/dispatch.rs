@@ -176,6 +176,30 @@ pub(crate) fn rasterize_scene_filtered(
                     draw_xform, cur_mask,
                 );
             }
+            DrawCall::RichText {
+                position,
+                spans,
+                default_color,
+                font_size,
+            } => {
+                let style = scene.text_style_for(idx);
+                let mods = scene.text_modifiers_for(idx);
+                let max_w = style.and_then(|s| s.box_width).unwrap_or(0.0);
+                let bounds = Rect::new(position.x, position.y, max_w, (*font_size) * 2.0);
+                text_engine.draw_rich_text(
+                    pixmap,
+                    spans,
+                    bounds,
+                    *default_color,
+                    *font_size,
+                    style,
+                    mods,
+                    opacity,
+                    scale,
+                    draw_xform,
+                    cur_mask,
+                );
+            }
             DrawCall::Image { image_id, rect, .. } => {
                 if let Some(src) = images.get(image_id) {
                     let uv = scene.image_uv_for(idx);
@@ -238,6 +262,7 @@ fn draw_call_may_intersect(
         | DrawCall::PushLayer { .. }
         | DrawCall::PopLayer
         | DrawCall::Text { .. }
+        | DrawCall::RichText { .. }
         | DrawCall::Path { .. } => return true,
         DrawCall::Rectangle { rect, .. }
         | DrawCall::GradientRect { rect, .. }

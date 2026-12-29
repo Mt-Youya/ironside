@@ -76,49 +76,77 @@ pub struct AppController {
     last_os_capability_result: Option<String>,
     preloaded_rgba_textures: Vec<(ImageId, u32, u32, Vec<u8>)>,
     os_capabilities_kernel: ironside_kernel::AgentKernel<
-        ironside_kernel::OsCapabilitiesApp<ironside_core::os_capabilities::MemoryOsCapabilities>,
+        ironside_kernel::OsCapabilitiesApp<
+            ironside_platform::os_capabilities::CallbackOsCapabilityHost,
+        >,
     >,
 }
 
-impl AppController {
-    pub fn new() -> Self {
-        let mut policy = ironside_core::agent::CapabilityPolicy::default_deny();
-        for &cap in ironside_core::os_capabilities::ALL_OS_CAPABILITIES {
-            let rule = if ironside_core::os_capabilities::is_high_sensitivity_capability(cap) {
-                ironside_core::agent::CapabilityRule::allow(
+fn build_os_capabilities_kernel(
+    host: ironside_platform::os_capabilities::CallbackOsCapabilityHost,
+) -> ironside_kernel::AgentKernel<
+    ironside_kernel::OsCapabilitiesApp<
+        ironside_platform::os_capabilities::CallbackOsCapabilityHost,
+    >,
+> {
+    let mut policy = ironside_core::agent::CapabilityPolicy::default_deny();
+    for &cap in ironside_core::os_capabilities::ALL_OS_CAPABILITIES {
+        let rule = if ironside_core::os_capabilities::is_high_sensitivity_capability(cap) {
+            ironside_core::agent::CapabilityRule::allow(ironside_core::agent::ActorSelector::Kind {
+                kind: ironside_core::agent::ActorKind::Human,
+            })
+            .with_action_pattern(cap)
+        } else {
+            ironside_core::agent::CapabilityRule::allow(ironside_core::agent::ActorSelector::Any)
+                .with_action_pattern(cap)
+        };
+        policy.add_rule(rule);
+        if ironside_core::os_capabilities::is_high_sensitivity_capability(cap) {
+            policy.add_rule(
+                ironside_core::agent::CapabilityRule::require_approval(
                     ironside_core::agent::ActorSelector::Kind {
-                        kind: ironside_core::agent::ActorKind::Human,
+                        kind: ironside_core::agent::ActorKind::Agent,
                     },
                 )
-                .with_action_pattern(cap)
-            } else {
-                ironside_core::agent::CapabilityRule::allow(
-                    ironside_core::agent::ActorSelector::Any,
-                )
-                .with_action_pattern(cap)
-            };
-            policy.add_rule(rule);
-            if ironside_core::os_capabilities::is_high_sensitivity_capability(cap) {
-                policy.add_rule(
-                    ironside_core::agent::CapabilityRule::require_approval(
-                        ironside_core::agent::ActorSelector::Kind {
-                            kind: ironside_core::agent::ActorKind::Agent,
-                        },
-                    )
-                    .with_action_pattern(cap),
-                );
-            }
+                .with_action_pattern(cap),
+            );
         }
-        let os_kernel = ironside_kernel::AgentKernel::mount_with_config(
-            ironside_kernel::OsCapabilitiesApp::new(
-                ironside_core::os_capabilities::MemoryOsCapabilities::new(),
-            ),
-            ironside_kernel::KernelConfig {
-                policy,
-                ..ironside_kernel::KernelConfig::default()
-            },
+    }
+    ironside_kernel::AgentKernel::mount_with_config(
+        ironside_kernel::OsCapabilitiesApp::new(host),
+        ironside_kernel::KernelConfig {
+            policy,
+            ..ironside_kernel::KernelConfig::default()
+        },
+    )
+    .expect("OsCapabilitiesApp mount must succeed")
+}
+
+impl AppController {
+    /// Creates a production [`AppController`] wired to [`ironside_platform::CallbackOsCapabilityHost`].
+    ///
+    /// Until a native host registers an OS capability handler (via
+    /// [`Self::set_os_capability_callback`] or `ironside_app_set_os_capability_handler`), all
+    /// 8 OS capability domains strictly return `Unsupported` rather than succeeding in memory.
+    pub fn new() -> Self {
+        Self::with_os_capability_host(
+            ironside_platform::os_capabilities::CallbackOsCapabilityHost::new(),
         )
-        .expect("OsCapabilitiesApp mount must succeed");
+    }
+
+    /// Creates a headless test [`AppController`] backed by an in-memory OS capability double for
+    /// unhandled domains while still honoring any subsequently registered host callback.
+    pub fn with_memory_os_capabilities() -> Self {
+        let mem = Arc::new(ironside_core::os_capabilities::MemoryOsCapabilities::new());
+        Self::with_os_capability_host(
+            ironside_platform::os_capabilities::CallbackOsCapabilityHost::with_fallback(mem),
+        )
+    }
+
+    fn with_os_capability_host(
+        host: ironside_platform::os_capabilities::CallbackOsCapabilityHost,
+    ) -> Self {
+        let os_kernel = build_os_capabilities_kernel(host);
 
         Self {
             state: AppLifecycleState::Uninitialized,
@@ -264,6 +292,7 @@ impl Drop for AppController {
         self.mobile.haptic_callback = None;
         self.mobile.orientation_callback = None;
         self.mobile.soft_keyboard_callback = None;
+        self.os_capabilities_kernel.app().host().clear_callback();
         self.teardown_backend();
         self.kernel = None;
         self.app = None;

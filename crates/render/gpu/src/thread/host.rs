@@ -6,17 +6,25 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
 use ironside_core::geometry::Size;
+use ironside_core::scene::ImageId;
 use ironside_core::types::Error;
 
 use crate::frame::HeadlessFrame;
 use crate::renderer::GpuRenderer;
 
 use super::mailbox::ConsecutiveErrorTracker;
-use super::{ConflatingMailbox, RenderFrameSnapshot, RenderThreadStats, RenderThreadStatus};
+use super::{
+    ConflatingMailbox, RenderFrameSnapshot, RenderThreadStats, RenderThreadStatus,
+    RgbaTextureUpload,
+};
 
 type StatusCallback = Arc<dyn Fn(RenderThreadStatus) + Send + Sync>;
 
 enum ControlCommand {
+    SyncTextures {
+        uploads: Vec<RgbaTextureUpload>,
+        removals: Vec<ImageId>,
+    },
     Resize {
         logical_size: Size<f32>,
         scale_factor: f32,
@@ -153,6 +161,22 @@ impl RenderThreadHost {
         accepted
     }
 
+    /// Non-blockingly enqueues RGBA8 bitmap texture uploads and removals on the render thread.
+    ///
+    /// Executed ahead of subsequently submitted frames so scenes referencing newly uploaded images
+    /// always observe resident GPU textures without blocking the UI thread.
+    pub fn sync_textures(
+        &self,
+        uploads: Vec<RgbaTextureUpload>,
+        removals: Vec<ImageId>,
+    ) -> Result<(), Error> {
+        if uploads.is_empty() && removals.is_empty() {
+            return Ok(());
+        }
+        self.shared
+            .push_command(ControlCommand::SyncTextures { uploads, removals })
+    }
+
     /// Synchronous resize barrier: waits for any in-flight frame to finish, reconfigures the
     /// renderer's surface/lifecycle to `(logical_size, scale_factor)`, and returns.
     pub fn resize_barrier(&self, logical_size: Size<f32>, scale_factor: f32) -> Result<(), Error> {
@@ -272,6 +296,17 @@ fn render_thread_loop(mut renderer: GpuRenderer, shared: Arc<SharedControl>) {
         let next_work = wait_for_next_work(&shared);
         match next_work {
             WorkItem::Command(cmd) => match cmd {
+                ControlCommand::SyncTextures { uploads, removals } => {
+                    if shared.mailbox.status() != RenderThreadStatus::DeviceLost {
+                        for id in removals {
+                            renderer.remove_rgba_texture(id);
+                        }
+                        for tex in uploads {
+                            let _ = renderer
+                                .upload_rgba_texture(tex.id, tex.width, tex.height, &tex.rgba);
+                        }
+                    }
+                }
                 ControlCommand::Resize {
                     logical_size,
                     scale_factor,

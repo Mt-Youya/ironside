@@ -25,8 +25,10 @@ pub use native_controls::{
     ironside_app_set_dynamic_type_scale, ironside_app_set_reduce_motion,
 };
 pub use os_a11y::{
+    IronsideHostStringFreeFn, IronsideOsCapabilityHandlerFn,
     ironside_app_dispatch_os_capability_json, ironside_app_export_a11y_update_json,
-    ironside_app_set_screen_reader_active, ironside_app_take_os_capability_result_json,
+    ironside_app_set_os_capability_handler, ironside_app_set_screen_reader_active,
+    ironside_app_take_os_capability_result_json,
 };
 
 pub use input::{
@@ -96,7 +98,7 @@ pub fn decode_touch_phase(code: i32) -> Option<TouchPhase> {
 
 /// Maps an Android `MotionEvent` masked action
 /// (`ACTION_DOWN=0, ACTION_UP=1, ACTION_MOVE=2, ACTION_CANCEL=3`) to [`TouchPhase`].
-#[cfg(any(target_os = "android", test))]
+#[cfg(not(any(target_os = "ios", target_env = "ohos")))]
 pub fn map_android_motion_action(action: i32) -> Option<TouchPhase> {
     match action & 0xff {
         0 => Some(TouchPhase::Down),
@@ -108,7 +110,7 @@ pub fn map_android_motion_action(action: i32) -> Option<TouchPhase> {
 }
 
 /// Maps a HarmonyOS ArkUI `TouchType` (`Down=0, Up=1, Move=2, Cancel=3`) to [`TouchPhase`].
-#[cfg(any(target_env = "ohos", test))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn map_harmony_touch_type(touch_type: i32) -> Option<TouchPhase> {
     match touch_type {
         0 => Some(TouchPhase::Down),

@@ -139,8 +139,16 @@ fn code_editor_supports_gutter_tab_indent_auto_indent_undo_redo_selection_and_hi
     // Rust keyword 'fn' and 'let' should appear in highlighted scene text with accent color.
     let tokens = current_theme_tokens();
     let scene = h.scene();
-    assert!(scene.draw_calls.iter().any(|dc| {
-        matches!(dc, DrawCall::Text { text, color, .. } if text == "fn" && *color == tokens.accent_primary)
+    assert!(scene.draw_calls.iter().any(|dc| match dc {
+        DrawCall::Text { text, color, .. } => text == "fn" && *color == tokens.accent_primary,
+        DrawCall::RichText {
+            spans,
+            default_color,
+            ..
+        } => spans.iter().any(|s| {
+            s.text == "fn" && s.style.color.unwrap_or(*default_color) == tokens.accent_primary
+        }),
+        _ => false,
     }));
 
     // Undo / Redo via Ctrl+Z / Ctrl+Y.

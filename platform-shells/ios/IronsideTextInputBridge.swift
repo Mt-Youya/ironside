@@ -187,7 +187,10 @@ final class IronsideTextInputBridge: UIView, UITextInput {
     func insertText(_ text: String) {
         guard let handle = appHandle, !text.isEmpty else { return }
         inputDelegate?.textWillChange(self)
-        markedTextBuffer = ""
+        if !markedTextBuffer.isEmpty {
+            markedTextBuffer = ""
+            _ = IronsideControlPlane.onImePreedit(handle, text: "", cursorStart: 0, cursorEnd: 0)
+        }
         if text == "\n" || text == "\r" {
             _ = IronsideControlPlane.submit(handle)
         } else {
@@ -239,10 +242,22 @@ final class IronsideTextInputBridge: UIView, UITextInput {
         inputDelegate?.textWillChange(self)
         let text = markedText ?? ""
         markedTextBuffer = text
-        let byteLen = Int32(text.utf8.count)
-        _ = IronsideControlPlane.onImePreedit(handle, text: text, cursorStart: byteLen, cursorEnd: byteLen)
+        let utf16 = text.utf16
+        let startUtf16 = max(0, min(selectedRange.location, utf16.count))
+        let endUtf16 = max(startUtf16, min(selectedRange.location + selectedRange.length, utf16.count))
+        let startIdx = utf16.index(utf16.startIndex, offsetBy: startUtf16)
+        let endIdx = utf16.index(utf16.startIndex, offsetBy: endUtf16)
+        let cursorStart = Int32(String(text[..<startIdx]).utf8.count)
+        let cursorEnd = Int32(String(text[..<endIdx]).utf8.count)
+        _ = IronsideControlPlane.onImePreedit(handle, text: text, cursorStart: cursorStart, cursorEnd: cursorEnd)
         inputDelegate?.textDidChange(self)
         onDidMutate?()
+    }
+
+    func cancelMarkedTextForBackground() {
+        guard let handle = appHandle, !markedTextBuffer.isEmpty else { return }
+        markedTextBuffer = ""
+        _ = IronsideControlPlane.onImePreedit(handle, text: "", cursorStart: 0, cursorEnd: 0)
     }
 
     func unmarkText() {
@@ -336,9 +351,21 @@ final class IronsideTextInputBridge: UIView, UITextInput {
         }
     }
 
+    override func cut(_ sender: Any?) {
+        guard let text = queryContext()?.selectedText, !text.isEmpty else { return }
+        UIPasteboard.general.string = text
+        deleteBackward()
+    }
+
     override func paste(_ sender: Any?) {
         if let pasted = UIPasteboard.general.string, !pasted.isEmpty {
             insertText(pasted)
         }
+    }
+
+    override func selectAll(_ sender: Any?) {
+        let len = fullText().utf16.count
+        selectedTextRange = IronsideTextRange(startOffset: 0, endOffset: len)
+        onDidMutate?()
     }
 }

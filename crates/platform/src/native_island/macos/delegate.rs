@@ -4,8 +4,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSControlTextEditingDelegate, NSText, NSTextField, NSTextFieldDelegate};
+use objc2_app_kit::{
+    NSControlTextEditingDelegate, NSText, NSTextDelegate, NSTextField, NSTextFieldDelegate,
+    NSTextViewDelegate,
+};
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol};
 
 use super::model::MacOsRawEvent;
@@ -158,5 +162,92 @@ impl MacOsFieldDelegate {
             .set_ivars(FieldDelegateIvars { handle, events });
         // SAFETY: `NSObject::init` is the designated initializer of superclass `NSObject`.
         unsafe { msg_send![super(this), init] }
+    }
+}
+
+pub(super) type WakeSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
+pub(super) struct ControlObserverIvars {
+    wake: WakeSlot,
+}
+
+define_class!(
+    // SAFETY:
+    // - Superclass `NSObject` has no subclassing invariants.
+    // - `MacOsControlObserver` is main-thread only (matching AppKit delegates/targets) and
+    //   implements no custom `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ControlObserverIvars]
+    #[allow(unsafe_code)]
+    pub(super) struct MacOsControlObserver;
+
+    #[allow(unsafe_code)]
+    unsafe impl NSObjectProtocol for MacOsControlObserver {}
+
+    #[allow(unsafe_code)]
+    unsafe impl NSControlTextEditingDelegate for MacOsControlObserver {
+        #[unsafe(method(controlTextDidBeginEditing:))]
+        fn control_text_did_begin_editing(&self, _notification: &NSNotification) {
+            self.trigger_wake();
+        }
+
+        #[unsafe(method(controlTextDidChange:))]
+        fn control_text_did_change(&self, _notification: &NSNotification) {
+            self.trigger_wake();
+        }
+
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn control_text_did_end_editing(&self, _notification: &NSNotification) {
+            self.trigger_wake();
+        }
+    }
+
+    #[allow(unsafe_code)]
+    unsafe impl NSTextFieldDelegate for MacOsControlObserver {}
+
+    #[allow(unsafe_code)]
+    unsafe impl NSTextDelegate for MacOsControlObserver {
+        #[unsafe(method(textDidBeginEditing:))]
+        fn text_did_begin_editing(&self, _notification: &NSNotification) {
+            self.trigger_wake();
+        }
+
+        #[unsafe(method(textDidChange:))]
+        fn text_did_change(&self, _notification: &NSNotification) {
+            self.trigger_wake();
+        }
+
+        #[unsafe(method(textDidEndEditing:))]
+        fn text_did_end_editing(&self, _notification: &NSNotification) {
+            self.trigger_wake();
+        }
+    }
+
+    #[allow(unsafe_code)]
+    unsafe impl NSTextViewDelegate for MacOsControlObserver {}
+
+    #[allow(unsafe_code)]
+    impl MacOsControlObserver {
+        #[unsafe(method(onControlAction:))]
+        fn on_control_action(&self, _sender: Option<&AnyObject>) {
+            self.trigger_wake();
+        }
+    }
+);
+
+impl MacOsControlObserver {
+    #[allow(unsafe_code)]
+    pub(super) fn new(mtm: MainThreadMarker, wake: WakeSlot) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(ControlObserverIvars { wake });
+        // SAFETY: `NSObject::init` is the designated initializer of superclass `NSObject`.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn trigger_wake(&self) {
+        let cb = self.ivars().wake.try_borrow().ok().and_then(|c| c.clone());
+        if let Some(wake) = cb {
+            wake();
+        }
     }
 }

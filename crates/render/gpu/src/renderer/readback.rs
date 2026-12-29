@@ -8,6 +8,7 @@ use crate::frame::HeadlessFrame;
 use crate::surface::sanitize_scale;
 
 use super::GpuRenderer;
+use super::pipeline::{BlendMode, VectorGradient};
 
 impl GpuRenderer {
     /// Renders `scene` to an offscreen sRGB RGBA8 texture scaled by `scale_factor` and reads back pixels.
@@ -16,6 +17,43 @@ impl GpuRenderer {
         scene: &RenderScene,
         logical_size: Size<f32>,
         scale_factor: f32,
+    ) -> Result<HeadlessFrame, Error> {
+        self.render_to_rgba_with_overrides(scene, logical_size, scale_factor, &[], &[])
+    }
+
+    /// Renders `scene` to an offscreen sRGB RGBA8 texture with per-draw-call [`BlendMode`] overrides
+    /// (`(draw_call_index, mode)`) for rect primitives and native GPU vectors.
+    pub fn render_to_rgba_with_blends(
+        &mut self,
+        scene: &RenderScene,
+        logical_size: Size<f32>,
+        scale_factor: f32,
+        call_blends: &[(usize, BlendMode)],
+    ) -> Result<HeadlessFrame, Error> {
+        self.render_to_rgba_with_overrides(scene, logical_size, scale_factor, call_blends, &[])
+    }
+
+    /// Renders `scene` to an offscreen sRGB RGBA8 texture with per-draw-call GPU-native
+    /// [`VectorGradient`] fill overrides (`(draw_call_index, gradient)`) for `DrawCall::Path`.
+    pub fn render_to_rgba_with_vector_gradients(
+        &mut self,
+        scene: &RenderScene,
+        logical_size: Size<f32>,
+        scale_factor: f32,
+        path_gradients: &[(usize, VectorGradient)],
+    ) -> Result<HeadlessFrame, Error> {
+        self.render_to_rgba_with_overrides(scene, logical_size, scale_factor, &[], path_gradients)
+    }
+
+    /// Renders `scene` to an offscreen sRGB RGBA8 texture with both per-draw-call [`BlendMode`]
+    /// and GPU-native [`VectorGradient`] overrides.
+    pub fn render_to_rgba_with_overrides(
+        &mut self,
+        scene: &RenderScene,
+        logical_size: Size<f32>,
+        scale_factor: f32,
+        call_blends: &[(usize, BlendMode)],
+        path_gradients: &[(usize, VectorGradient)],
     ) -> Result<HeadlessFrame, Error> {
         let scale = sanitize_scale(scale_factor);
         let width = ((logical_size.width * scale).round().max(1.0)) as u32;
@@ -43,7 +81,7 @@ impl GpuRenderer {
                 label: Some("ironside-headless-encoder"),
             });
 
-        self.encode_scene(
+        self.encode_scene_with_overrides(
             &mut encoder,
             &view,
             Some(&texture),
@@ -51,6 +89,8 @@ impl GpuRenderer {
             width,
             height,
             scale,
+            call_blends,
+            path_gradients,
         );
 
         let bytes_per_pixel = 4u32;

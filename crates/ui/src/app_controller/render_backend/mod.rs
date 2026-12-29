@@ -185,11 +185,15 @@ impl AppController {
             ));
         };
         app.handle_resize(physical_width, physical_height, scale_factor);
-        // SAFETY: Caller guarantees the native surface handle outlives the renderer until detach.
-        let gpu = unsafe {
-            GpuRenderer::new_with_surface_unsafe(target, app.logical_size(), app.scale_factor())
-        }?;
+        let logical_size = app.logical_size();
+        let active_scale = app.scale_factor();
+        // Release any prior surface before creating a new one: on EGL (Android/HarmonyOS),
+        // calling `eglCreateWindowSurface` twice on the same native window fails while the
+        // previous EGLSurface is still bound.
         self.teardown_backend();
+        // SAFETY: Caller guarantees the native surface handle outlives the renderer until detach.
+        let gpu =
+            unsafe { GpuRenderer::new_with_surface_unsafe(target, logical_size, active_scale) }?;
         self.backend = Some(RenderBackend::LiveSurface(gpu));
         self.sync_physics_viewport();
         self.activate_and_sync();

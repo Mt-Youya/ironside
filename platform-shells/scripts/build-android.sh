@@ -11,14 +11,15 @@ CARGO_PROFILE_FLAG="--release"
 GRADLE_TASK="assembleRelease"
 SKIP_GRADLE=0
 BUILD_AAR=0
+FLAGSHIP=0
 
 usage() {
   cat <<'EOF'
-Usage: bash platform-shells/scripts/build-android.sh [--device | --sim | --all] [--debug | --release] [--skip-gradle] [--aar]
+Usage: bash platform-shells/scripts/build-android.sh [--device | --sim | --all] [--debug | --release] [--flagship] [--skip-gradle] [--aar]
 
-Builds Ironside native Android shared libraries (libironside_ui.so; zero winit, zero Web DOM)
-into platform-shells/android/jniLibs/<abi>/ and invokes Gradle to assemble the Android shell APK
-(and optional AAR when configured).
+Builds Ironside native Android shared libraries (libironside_ui.so; zero winit, zero Web DOM;
+ADR-0043 minimal slice) into platform-shells/android/jniLibs/<abi>/ and invokes Gradle to assemble
+the Android shell APK (and optional AAR when configured).
 
 Options:
   --device       Build only arm64-v8a (aarch64-linux-android: physical phones & ARM64 emulators)
@@ -26,6 +27,7 @@ Options:
   --all          Build both arm64-v8a and x86_64 (default)
   --debug        Build with Cargo debug profile and Gradle assembleDebug
   --release      Build with Cargo release profile and Gradle assembleRelease (default)
+  --flagship     Include bundled Daypulse showcase demo (bitmap,mobile-bridge,flagship)
   --skip-gradle  Build Rust .so libraries into jniLibs/ only, skipping Gradle APK assembly
   --aar          Also request Gradle bundleAar / library AAR task when supported by the module
   -h, --help     Show this help message
@@ -37,6 +39,7 @@ for arg in "$@"; do
     --device) MODE="device" ;;
     --sim) MODE="sim" ;;
     --all) MODE="all" ;;
+    --flagship) FLAGSHIP=1 ;;
     --debug)
       PROFILE="debug"
       CARGO_PROFILE_FLAG=""
@@ -132,14 +135,20 @@ done
 cd "$ROOT_DIR"
 
 echo "==> Auditing zero-winit, zero-Web-DOM, and six-platform slice purity for ironside-ui..."
-FORBIDDEN_RE='\b(winit|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry|ironside-render-software|ironside-render-terminal|ironside-plugins|ironside-protocol|ironside-devtools|ironside-debug)\b'
-ANDROID_FEATURES="${IRONSIDE_ANDROID_FEATURES:-bitmap,mobile-bridge,flagship}"
-TREE_OUTPUT="$(cargo tree -p ironside-ui --no-default-features --features "$ANDROID_FEATURES" --edges normal --locked)"
-if grep -Eiq "$FORBIDDEN_RE" <<< "$TREE_OUTPUT"; then
-  echo "[ERROR] Forbidden desktop/Web DOM/cross-platform dependency detected in Android feature set ($ANDROID_FEATURES)!" >&2
-  grep -Ei "$FORBIDDEN_RE" <<< "$TREE_OUTPUT" >&2
-  exit 1
+FORBIDDEN_RE='\b(winit|objc2|objc2-app-kit|crossterm|arboard|rfd|muda|tray-icon|x11rb|wayland-client|windows-sys|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry|ironside-render-embedded|ironside-render-software|ironside-render-terminal|ironside-plugins|ironside-protocol|ironside-devtools|ironside-debug)\b'
+if [[ "$FLAGSHIP" -eq 1 ]]; then
+  ANDROID_FEATURES="${IRONSIDE_ANDROID_FEATURES:-bitmap,mobile-bridge,flagship}"
+else
+  ANDROID_FEATURES="${IRONSIDE_ANDROID_FEATURES:-bitmap,mobile-bridge}"
 fi
+for t in "${RUST_TARGETS[@]}"; do
+  TREE_OUTPUT="$(cargo tree -p ironside-ui --target "$t" --no-default-features --features "$ANDROID_FEATURES" --edges normal --locked)"
+  if grep -Eiq "$FORBIDDEN_RE" <<< "$TREE_OUTPUT"; then
+    echo "[ERROR] Forbidden desktop/Apple/Web DOM/cross-platform dependency detected in Android target $t ($ANDROID_FEATURES)!" >&2
+    grep -Ei "$FORBIDDEN_RE" <<< "$TREE_OUTPUT" >&2
+    exit 1
+  fi
+done
 
 mkdir -p "$JNILIBS_DIR"
 for abi in "${ABIS[@]}"; do

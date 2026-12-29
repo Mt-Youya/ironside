@@ -21,6 +21,7 @@ pub const RECAP_ROW_STRIDE_PX: f32 = 76.0;
 pub struct DaypulseState {
     pub active_tab: DaypulseTab,
     pub selected_day: usize,
+    pub previous_weekly_goal_min: u32,
     pub weekly_goal_min: u32,
     pub sessions: Vec<SessionEntry>,
     pub next_session_id: u64,
@@ -122,6 +123,7 @@ impl DaypulseState {
         let mut state = Self {
             active_tab: DaypulseTab::Today,
             selected_day: 6,
+            previous_weekly_goal_min: 360,
             weekly_goal_min: 480,
             sessions,
             next_session_id: 8,

@@ -32,7 +32,7 @@ target_include_directories(
 
 target_compile_options(
     ironside_napi
-    PRIVATE -Wall -Wextra -Werror
+    PRIVATE -Wall -Wextra -Werror -Wno-unused-command-line-argument
 )
 
 target_link_libraries(

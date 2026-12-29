@@ -21,6 +21,44 @@ impl DesktopApp {
         self.bitmap_registry.has_pending_sync(&self.bitmap_sync)
     }
 
+    /// Drains pending bitmap texture uploads and removals into a decoupled render-thread batch.
+    #[cfg(all(feature = "desktop-winit", not(target_arch = "wasm32")))]
+    pub(crate) fn drain_gpu_texture_sync(
+        &mut self,
+        reupload_all: bool,
+    ) -> (
+        Vec<ironside_render_gpu::RgbaTextureUpload>,
+        Vec<ironside_core::scene::ImageId>,
+    ) {
+        let plan = self
+            .bitmap_registry
+            .plan_sync(&self.bitmap_sync, reupload_all);
+        if plan.is_empty() && !reupload_all {
+            self.bitmap_sync.mark_synced(plan.target_revision);
+            return (Vec::new(), Vec::new());
+        }
+        let mut removals = Vec::with_capacity(plan.removals.len());
+        for id in plan.removals {
+            self.bitmap_sync.mark_removed(id);
+            removals.push(id);
+        }
+        let mut uploads = Vec::with_capacity(plan.uploads.len());
+        for (id, revision, bitmap) in plan.uploads {
+            self.bitmap_sync.mark_uploaded(id, revision);
+            uploads.push(ironside_render_gpu::RgbaTextureUpload {
+                id,
+                width: bitmap.width(),
+                height: bitmap.height(),
+                rgba: bitmap.rgba().to_vec(),
+            });
+        }
+        self.bitmap_sync.mark_synced(plan.target_revision);
+        if !uploads.is_empty() || !removals.is_empty() {
+            self.mark_needs_redraw();
+        }
+        (uploads, removals)
+    }
+
     /// Synchronizes pending bitmap texture uploads and removals into `renderer`.
     pub fn sync_gpu_textures(
         &mut self,

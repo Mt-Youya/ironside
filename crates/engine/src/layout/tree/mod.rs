@@ -5,6 +5,7 @@ mod direction;
 use std::hash::BuildHasherDefault;
 
 use ironside_core::component::OverlaySpec;
+use ironside_core::rich_text::{TextSpan, rich_text_plain};
 use ironside_core::style::{LayoutDirection, Style};
 use ironside_core::types::WidgetId;
 
@@ -25,6 +26,7 @@ pub(crate) struct ComputedEntry {
 #[derive(Debug, Clone)]
 pub(super) struct NodeContext {
     pub(super) text: String,
+    pub(super) rich_spans: Option<Vec<TextSpan>>,
     pub(super) style: Option<Style>,
 }
 
@@ -101,8 +103,32 @@ impl LayoutTree {
     pub fn upsert_leaf(&mut self, id: WidgetId, style: Option<Style>, text: Option<String>) {
         let context = text.map(|content| NodeContext {
             text: content,
+            rich_spans: None,
             style: style.clone(),
         });
+        self.upsert_leaf_with_context(id, style, context);
+    }
+
+    pub fn upsert_rich_text_leaf(
+        &mut self,
+        id: WidgetId,
+        style: Option<Style>,
+        spans: Vec<TextSpan>,
+    ) {
+        let context = Some(NodeContext {
+            text: rich_text_plain(&spans),
+            rich_spans: Some(spans),
+            style: style.clone(),
+        });
+        self.upsert_leaf_with_context(id, style, context);
+    }
+
+    fn upsert_leaf_with_context(
+        &mut self,
+        id: WidgetId,
+        style: Option<Style>,
+        context: Option<NodeContext>,
+    ) {
         if context.is_some() {
             self.text_nodes.insert(id);
         } else {

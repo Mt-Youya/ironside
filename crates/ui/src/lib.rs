@@ -10,6 +10,7 @@ pub mod flagship;
 pub mod gallery;
 #[cfg(feature = "hot-reload")]
 pub mod hot_reload;
+pub mod inspector_overlay;
 #[cfg(all(feature = "mobile-bridge", not(target_arch = "wasm32")))]
 pub mod mobile_bridge;
 #[cfg(feature = "plugins")]
@@ -46,6 +47,9 @@ pub use desktop_host::{PreviewIpcBridge, PreviewPumpResult};
     target_os = "unknown"
 ))]
 pub use desktop_host::{WebHost, WebWakeEvent};
+pub use inspector_overlay::{
+    FrameStats, InspectedNode, InspectorOverlay, InspectorSnapshot, request_inspector_overlay,
+};
 pub use ironside_render_gpu::{
     CosmicTextMeasurer, GpuRenderer, HeadlessFrame, SharedFontRegistry, SurfaceLifecycle,
     SurfaceState,

@@ -3,6 +3,7 @@
   "version": "0.6.0",
   "description": "Reusable HarmonyOS HAR hosting Ironside pure-native XComponent + generated Layer B bindings",
   "main": "Index.ets",
-  "types": "src/main/ets/generated/index.d.ts",
-  "dependencies": {}
+  "dependencies": {
+    "libironside_napi.so": "file:./src/main/cpp/types/libironside_napi"
+  }
 }

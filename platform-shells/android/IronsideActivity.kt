@@ -2,8 +2,11 @@ package ai.yundu.ironside
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Matrix
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,6 +19,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.BaseInputConnection
@@ -25,6 +29,8 @@ import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class IronsideImeContext(
@@ -197,12 +203,20 @@ class IronsideSurfaceView(
 open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.FrameCallback {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var appHandle: Long = 0L
+    private lateinit var rootContainer: FrameLayout
     private lateinit var surfaceView: IronsideSurfaceView
+    lateinit var osCapabilities: IronsideOsCapabilitiesBridge
+        private set
+    lateinit var nativeIslandHost: IronsideNativeIslandHost
+        private set
     private var surfaceActive: Boolean = false
     private var choreographerScheduled: Boolean = false
     private var lastSoftKeyboardVisible: Boolean = false
     private var lastImeSelectionKey: String = ""
     private var lastImeCursorAnchorKey: String = ""
+    private var lastSafeAreaLogical: FloatArray = floatArrayOf(0f, 0f, 0f, 0f)
+    private var previewUriHandler: ((String) -> Unit)? = null
+    private var previewDisconnectHandler: (() -> Unit)? = null
 
     /**
      * Optional named business app factory registered via Rust `register_mobile_app_factory`.
@@ -225,6 +239,7 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        osCapabilities = IronsideOsCapabilitiesBridge(this)
         appHandle = createAppHandle()
         if (appHandle != 0L) {
             nativeRegisterRedrawCallback(appHandle, this)
@@ -232,14 +247,137 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
             syncColorScheme(resources.configuration)
         }
 
+        rootContainer = FrameLayout(this)
         surfaceView = IronsideSurfaceView(this, this)
         surfaceView.holder.addCallback(this)
         surfaceView.setOnApplyWindowInsetsListener { view, insets ->
             applyWindowInsets(insets)
             view.onApplyWindowInsets(insets)
         }
-        setContentView(surfaceView)
+        rootContainer.addView(
+            surfaceView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        nativeIslandHost = IronsideNativeIslandHost(
+            container = rootContainer,
+            onFocusChanged = { _, _ -> },
+            onDidDispatchControlEvent = { renderAndSyncA11y() },
+        )
+        nativeIslandHost.attachHandle(appHandle)
+        setContentView(rootContainer)
         surfaceView.requestApplyInsets()
+        tryAttachDebugPreviewIfAvailable()
+        intent?.data?.let { handleIncomingUri(it) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let { handleIncomingUri(it) }
+    }
+
+    /** Deep Link / Universal Link intake hook for `onCreate` and `onNewIntent`. */
+    fun handleIncomingUri(uri: Uri) {
+        val raw = uri.toString()
+        if (raw.startsWith("ironside-dev://")) {
+            previewUriHandler?.invoke(raw)
+            return
+        }
+        osCapabilities.enqueueIncomingUri(uri)
+        if (surfaceActive) {
+            renderAndSyncA11y()
+        }
+    }
+
+    /** Native 8-domain OS capability executor entry ready for JNI callback binding. */
+    fun executeNativeOsCapabilityJson(requestJson: String): String =
+        osCapabilities.executeNativeRequestJson(this, requestJson)
+
+    /** Registers debug-only preview handlers (used by `src/debug/.../IronsidePreviewClient`). */
+    fun registerPreviewHooks(
+        onPreviewUri: (String) -> Unit,
+        onDisconnect: () -> Unit,
+        onControlEvent: (String) -> Unit,
+    ) {
+        previewUriHandler = onPreviewUri
+        previewDisconnectHandler = onDisconnect
+        nativeIslandHost.onControlEventJson = onControlEvent
+    }
+
+    /** Captures viewport metrics JSON for Debug Live Preview `hello` / `viewport_changed`. */
+    fun capturePreviewViewportJson(): JSONObject {
+        val density = resources.displayMetrics.density.coerceAtLeast(1.0f)
+        val widthLogical = (rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) / density
+        val heightLogical = (rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels) / density
+        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val safeArr = JSONArray()
+        for (v in lastSafeAreaLogical) safeArr.put(v.toDouble())
+        return JSONObject()
+            .put("logical_width", widthLogical.toDouble())
+            .put("logical_height", heightLogical.toDouble())
+            .put("scale_factor", density.toDouble())
+            .put("safe_area", safeArr)
+            .put("platform", "android")
+            .put("dark_mode", isDark)
+            .put("font_scale", resources.configuration.fontScale.toDouble())
+            .put("reduce_motion", false)
+    }
+
+    /** Returns the active native `IronsideAppHandle` pointer (0 when detached). */
+    fun currentAppHandle(): Long = appHandle
+
+    /** Receives a coalesced `RenderScene` JSON frame from Debug Live Preview and refreshes UI. */
+    fun applyPreviewSceneJson(wrappedSceneJson: String) {
+        if (!isDebuggableBuild() || wrappedSceneJson.isEmpty()) return
+        mainHandler.post {
+            if (!isDestroyed && surfaceActive && appHandle != 0L) {
+                renderAndSyncA11y()
+            }
+        }
+    }
+
+    /** Applies filtered remote `.native()` controls from Debug Live Preview on the UI thread. */
+    fun applyPreviewNativeControls(controls: JSONArray) {
+        mainHandler.post {
+            if (!isDestroyed && ::nativeIslandHost.isInitialized) {
+                nativeIslandHost.syncFromJsonArray(controls) { _, _ -> true }
+            }
+        }
+    }
+
+    private fun isDebuggableBuild(): Boolean {
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            return true
+        }
+        return try {
+            val buildConfig = Class.forName("ai.yundu.ironside.demo.BuildConfig")
+            buildConfig.getField("DEBUG").getBoolean(null)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun tryAttachDebugPreviewIfAvailable() {
+        // Hard Debug gate: Release builds perform zero preview lookups or socket allocations.
+        if (!isDebuggableBuild()) return
+        // Reflective lookup keeps zero debug class references in Release AAR/APK builds.
+        for (className in arrayOf(
+            "ai.yundu.ironside.IronsidePreviewHost",
+            "ai.yundu.ironside.IronsidePreviewClient",
+        )) {
+            try {
+                val cls = Class.forName(className)
+                val attachMethod = cls.getMethod("attachDebugToActivity", IronsideActivity::class.java)
+                attachMethod.invoke(null, this)
+                return
+            } catch (_: Throwable) {
+                // Continue fallback or skip cleanly when absent in Release builds (ADR-0042).
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -283,12 +421,18 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
             imeBottomPx = 0
         }
 
-        nativeSetSafeAreaInsets(
-            appHandle,
+        lastSafeAreaLogical = floatArrayOf(
             topPx / density,
             rightPx / density,
             bottomPx / density,
-            leftPx / density
+            leftPx / density,
+        )
+        nativeSetSafeAreaInsets(
+            appHandle,
+            lastSafeAreaLogical[0],
+            lastSafeAreaLogical[1],
+            lastSafeAreaLogical[2],
+            lastSafeAreaLogical[3],
         )
         nativeSetSoftKeyboardHeight(appHandle, imeBottomPx / density)
         if (surfaceActive) {
@@ -318,6 +462,9 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceActive = false
         stopFrameTicks()
+        if (::nativeIslandHost.isInitialized) {
+            nativeIslandHost.suspendBackground()
+        }
         if (appHandle == 0L) return
         // Clears focus, releases active EditLeases, and drops the GPU surface while keeping KernelHandle alive.
         nativeOnBackground(appHandle)
@@ -326,8 +473,13 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (appHandle == 0L) return false
         val action = event.actionMasked
-        if (action == MotionEvent.ACTION_DOWN && ::surfaceView.isInitialized) {
-            surfaceView.requestFocus()
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (::nativeIslandHost.isInitialized) {
+                nativeIslandHost.onGpuSurfaceTouch()
+            }
+            if (::surfaceView.isInitialized) {
+                surfaceView.requestFocus()
+            }
         }
         val timestampMs = event.eventTime
         var dirty = false
@@ -415,6 +567,9 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
         if (appHandle == 0L) return
         if (surfaceActive) {
             nativeSyncAndRender(appHandle)
+        }
+        if (::nativeIslandHost.isInitialized) {
+            nativeIslandHost.syncFromEngine(appHandle)
         }
         syncSoftKeyboardVisibility()
         syncImeSelectionToSystem()
@@ -614,8 +769,12 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
 
     override fun onDestroy() {
         super.onDestroy()
+        previewDisconnectHandler?.invoke()
         surfaceActive = false
         stopFrameTicks()
+        if (::nativeIslandHost.isInitialized) {
+            nativeIslandHost.unmountAll()
+        }
         if (appHandle != 0L) {
             nativeClearRedrawCallback(appHandle)
             nativeClearHapticCallback(appHandle)

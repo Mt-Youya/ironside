@@ -229,4 +229,47 @@ class IronsidePreviewClient(
         if (token.isEmpty()) return null
         return Triple(hp[0], port, token)
     }
+
+    companion object {
+        /**
+         * Reflective debug entrypoint invoked by `IronsideActivity.onCreate` only in Debug builds.
+         * Connects `IronsidePreviewClient` to native controls sync, `ironside-dev://` Deep Links,
+         * and local `.native()` edit echo suppression.
+         */
+        @JvmStatic
+        fun attachDebugToActivity(activity: IronsideActivity): IronsidePreviewClient {
+            lateinit var client: IronsidePreviewClient
+            client = IronsidePreviewClient(
+                onRenderSceneJson = { _ -> },
+                onUploadImageRgba = { _, _, _, _ -> },
+                onRegisterVectorJson = { _, _ -> },
+                onNativeControlsUpdated = { controls -> activity.applyPreviewNativeControls(controls) },
+                onRebuildingStatus = { _ -> },
+            )
+            activity.registerPreviewHooks(
+                onPreviewUri = { uri -> client.connect(uri, activity.capturePreviewViewportJson()) },
+                onDisconnect = { client.disconnect() },
+                onControlEvent = { eventJson ->
+                    if (!client.isConnected()) return@registerPreviewHooks
+                    runCatching {
+                        val ev = JSONObject(eventJson)
+                        val wid = ev.optLong("widget_id", 0L)
+                        val rev = ev.optLong("revision", 0L)
+                        if (wid != 0L && rev > 0L) {
+                            client.recordLocalNativeEdit(wid, rev)
+                        }
+                        val wrapped = JSONObject()
+                            .put("type", "native_control")
+                            .put("event", ev)
+                        client.sendInputBatch(JSONArray().put(wrapped))
+                    }
+                },
+            )
+            val envUri = activity.intent?.getStringExtra("IRONSIDE_PREVIEW_URI")
+            if (!envUri.isNullOrEmpty()) {
+                client.connect(envUri, activity.capturePreviewViewportJson())
+            }
+            return client
+        }
+    }
 }

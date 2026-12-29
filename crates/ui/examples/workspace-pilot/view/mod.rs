@@ -1,6 +1,8 @@
-//! Root layout shell for `workspace-pilot`: top command bar, sidebar + TreeView, main workbench,
-//! right-hand source inspector, and Markdown report modal.
+//! Root layout shell for `workspace-pilot`: top command bar, sidebar + TreeView, draggable
+//! `DockWorkspace` (engineering workbench + `StreamingMarkdownView` AI Copilot / Source
+//! Inspector), live `Revision` / `EditLease` native `RichText` governance bar, and report modal.
 
+mod copilot;
 mod inspector;
 mod panels;
 mod workbench;
@@ -8,11 +10,14 @@ mod workbench;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use ironside_core::agent::ActorKind;
 use ironside_core::component::{
     BuildContext, Component, DropPayload, Event, EventPropagation, ExternalDropKind, WidgetNode,
 };
+use ironside_core::rich_text::TextSpan;
 use ironside_widget::{
-    SelectableText, ThemeMode, TreeView, current_theme_tokens, rsx, set_theme_mode,
+    DockWorkspace, SelectableText, StyledNode, ThemeMode, TreeView, current_theme_tokens, rsx,
+    set_theme_mode,
 };
 
 use crate::state::{PilotState, PilotTab};
@@ -50,31 +55,128 @@ impl Component for PilotRoot {
             EventPropagation::Continue
         });
 
-        let main_pane = match st.active_tab.get() {
-            PilotTab::Files => workbench::build_files_view(st, self.table_height),
-            PilotTab::Search => panels::build_search_view(st),
-            PilotTab::Health => panels::build_health_view(st),
-            PilotTab::Cleanup => panels::build_cleanup_view(st),
-            PilotTab::Approvals => panels::build_approvals_view(st),
-        };
+        let st_for_dock = Rc::clone(st);
+        let st_for_resize = Rc::clone(st);
+        let table_height = self.table_height;
+        let dock = DockWorkspace::new(st.dock_layout, move |panel_id, _| match panel_id {
+            "workbench" => match st_for_dock.active_tab.get() {
+                PilotTab::Files => workbench::build_files_view(&st_for_dock, table_height),
+                PilotTab::Search => panels::build_search_view(&st_for_dock),
+                PilotTab::Health => panels::build_health_view(&st_for_dock),
+                PilotTab::Cleanup => panels::build_cleanup_view(&st_for_dock),
+                PilotTab::Approvals => panels::build_approvals_view(&st_for_dock),
+            },
+            "agent_plan" => copilot::build_agent_plan_panel(&st_for_dock),
+            "inspector" => inspector::build_inspector(&st_for_dock),
+            other => muted(format!("未知停靠面板：{other}")),
+        })
+        .viewport_size(1020.0, self.table_height)
+        .on_split_resize(move |split_id, ratio| {
+            st_for_resize.status.set(format!(
+                "停靠分屏 `{split_id}` 已调整为 {:.0}% / {:.0}%",
+                ratio * 100.0,
+                (1.0 - ratio) * 100.0
+            ));
+        });
 
         rsx! {
-            <Col items-stretch gap={10} p={12} bg={t.surface_canvas}>
+            <Col items-stretch gap={10} p={12} bg={t.surface_canvas} full>
                 {build_top_bar(st)}
                 {divider()}
                 <Row items-stretch grow={1} gap={12}>
                     {build_sidebar(st, (self.table_height - 140.0).max(160.0))}
-                    {main_pane}
-                    {inspector::build_inspector(st)}
+                    <Col items-stretch grow={1} min_w={0} min_h={0}>
+                        <Component value={dock} />
+                    </Col>
                 </Row>
                 {divider()}
-                <Row items-center gap={12}>
-                    {muted(format!("状态：{}", st.status.get()))}
-                    {badge(format!("Action Log {} 条", st.action_log.get().len()), t.text_muted)}
-                </Row>
+                {build_governance_status_bar(st)}
                 {st.report_modal_open.get().then(|| build_report_modal(st))}
             </Col>
         }
+    }
+}
+
+fn build_governance_status_bar(st: &Rc<PilotState>) -> WidgetNode {
+    let t = current_theme_tokens();
+    let rev = st.revision.get();
+    let leases = st.active_leases.get();
+    let log = st.action_log.get();
+    let pending = st.pending_approval_count();
+    let human_ops = log
+        .iter()
+        .filter(|e| e.actor.kind == ActorKind::Human)
+        .count();
+    let agent_ops = log
+        .iter()
+        .filter(|e| e.actor.kind == ActorKind::Agent)
+        .count();
+
+    let (lease_text, lease_color, lease_btn_label) = if let Some(first) = leases.first() {
+        (
+            format!("EditLease: {} ({})", first.target, first.holder.id),
+            t.status_warning,
+            "释放 EditLease",
+        )
+    } else {
+        (
+            "EditLease: unlocked".to_string(),
+            t.status_success,
+            "锁定 EditLease",
+        )
+    };
+
+    let mut spans = vec![
+        TextSpan::plain(" ◆ AGENT KERNEL ")
+            .bold()
+            .color(t.text_on_accent)
+            .background(t.accent_primary),
+        TextSpan::plain("  ").color(t.text_muted),
+        TextSpan::plain(format!(" rev #{rev} "))
+            .monospace()
+            .bold()
+            .color(t.accent_primary)
+            .background(t.surface_control),
+        TextSpan::plain("  ·  ").color(t.text_muted),
+        TextSpan::plain(lease_text).bold().color(lease_color),
+        TextSpan::plain("  ·  Human ").color(t.text_muted),
+        TextSpan::plain(human_ops.to_string())
+            .bold()
+            .color(t.status_success),
+        TextSpan::plain(" / Agent ").color(t.text_muted),
+        TextSpan::plain(agent_ops.to_string())
+            .bold()
+            .color(t.accent_primary),
+    ];
+    if pending > 0 {
+        spans.push(
+            TextSpan::plain(format!("  ·  ! 待审批 {pending}"))
+                .bold()
+                .color(t.status_warning),
+        );
+    }
+
+    let status_rich = WidgetNode::rich_text(spans)
+        .text_size(12.0)
+        .color(t.text_primary);
+    let s_lease = Rc::clone(st);
+    let s_replay = Rc::clone(st);
+
+    rsx! {
+        <Row justify-between items-center gap={10}>
+            <Row items-center gap={10}>
+                {status_rich}
+                {muted(st.status.get())}
+            </Row>
+            <Row items-center gap={6}>
+                {subtle_button(lease_btn_label, "pilot/status/lease", move || {
+                    s_lease.toggle_cleanup_lease();
+                })}
+                {subtle_button("时间旅行回放", "pilot/status/replay", move || {
+                    s_replay.verify_time_travel_replay();
+                })}
+            </Row>
+        </Row>
     }
 }
 
