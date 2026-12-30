@@ -6,7 +6,9 @@
 
 **Status:** ready-for-agent
 
-关联七端原生版本验收规格，用户故事 8、10、11、17。遵循 ADR-0046、ADR-0047。
+[ADR-0049](../../../docs/adr/0049-distributable-starters-and-native-entrypoints.md) 排期　当前优先执行。使用仓内源码构建并签名，从主屏幕普通启动进入 Today。
+
+关联七端原生版本验收规格，用户故事 8、10、11、17。遵循 ADR-0046、ADR-0047。具体步骤与判定见 [iOS 专项规格](../../ios-daypulse-acceptance/spec.md)。
 
 - [ ] 在对应物理设备上安装候选，从重置初态通过系统界面执行 04，核对标题、记录数、总时长和草稿。禁止直接派发 Action 替代系统输入。
 - [ ] 检查安全区、键盘避让和候选窗位置，取消组词、删除 Emoji、后台恢复后焦点和选区正确。

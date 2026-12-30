@@ -34,15 +34,53 @@ target_include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/../../ios"
 )
 
+option(
+    IRONSIDE_OHOS_ARKUI_CAPI
+    "Enable HarmonyOS ArkUI C-API NodeContent embedding (API 19+)"
+    ON
+)
+option(
+    IRONSIDE_OHOS_DEVICEINFO_NDK
+    "Enable runtime HarmonyOS API version check via libdeviceinfo_ndk.z.so"
+    ON
+)
+
+if(IRONSIDE_OHOS_ARKUI_CAPI)
+    set(IRONSIDE_OHOS_ARKUI_CAPI_VALUE 1)
+else()
+    set(IRONSIDE_OHOS_ARKUI_CAPI_VALUE 0)
+endif()
+
+if(IRONSIDE_OHOS_DEVICEINFO_NDK)
+    set(IRONSIDE_OHOS_DEVICEINFO_NDK_VALUE 1)
+else()
+    set(IRONSIDE_OHOS_DEVICEINFO_NDK_VALUE 0)
+endif()
+
+target_compile_definitions(
+    ironside_napi
+    PRIVATE
+        IRONSIDE_OHOS_ARKUI_CAPI=${IRONSIDE_OHOS_ARKUI_CAPI_VALUE}
+        IRONSIDE_OHOS_DEVICEINFO_NDK=${IRONSIDE_OHOS_DEVICEINFO_NDK_VALUE}
+)
+
 target_compile_options(
     ironside_napi
     PRIVATE -Wall -Wextra -Werror -Wno-unused-command-line-argument
 )
 
+set(IRONSIDE_NAPI_LINK_LIBS
+    ironside_ui
+    ace_napi.z
+)
+if(IRONSIDE_OHOS_ARKUI_CAPI)
+    list(APPEND IRONSIDE_NAPI_LINK_LIBS ace_ndk.z)
+endif()
+if(IRONSIDE_OHOS_DEVICEINFO_NDK)
+    list(APPEND IRONSIDE_NAPI_LINK_LIBS deviceinfo_ndk.z)
+endif()
+
 target_link_libraries(
     ironside_napi
-    PRIVATE
-        ironside_ui
-        ace_napi.z
-        ace_ndk.z
+    PRIVATE ${IRONSIDE_NAPI_LINK_LIBS}
 )

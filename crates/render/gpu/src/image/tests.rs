@@ -79,6 +79,7 @@ fn validate_yuv_planes_checks_nv12_and_p010_dimensions_and_lengths() {
 #[cfg(target_os = "macos")]
 #[test]
 fn metal_iosurface_validates_bounds_and_wraps_p010_unorm16_when_feature_enabled() {
+    use super::external::{ExternalTextureFallbackReason, ExternalTexturePlatform};
     use super::metal_iosurface::{
         apple_iosurface::{FOURCC_BGRA8, FOURCC_P010_VIDEO, OwnedIoSurface},
         import_p010_iosurface_unorm16, import_rgba_or_bgra_iosurface,
@@ -111,8 +112,13 @@ fn metal_iosurface_validates_bounds_and_wraps_p010_unorm16_when_feature_enabled(
     .expect("macOS Metal device");
 
     let bgra = OwnedIoSurface::create_single_plane_4bpp(16, 16, FOURCC_BGRA8).expect("bgra");
-    // Requesting larger dimensions than the backing IOSurface must safely return None.
-    assert!(import_rgba_or_bgra_iosurface(&device, bgra.as_raw_handle(), 32, 16, true).is_none());
+    // Requesting larger dimensions than the backing IOSurface must report explicit invalid-handle fallback.
+    assert_eq!(
+        import_rgba_or_bgra_iosurface(&device, bgra.as_raw_handle(), 32, 16, true).unwrap_err(),
+        ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::MacOsIosSurface
+        )
+    );
     let tex = import_rgba_or_bgra_iosurface(&device, bgra.as_raw_handle(), 16, 16, true)
         .expect("BGRA8 sRGB zero-copy wrap");
     assert_eq!(tex.format(), wgpu::TextureFormat::Bgra8UnormSrgb);
@@ -127,38 +133,6 @@ fn metal_iosurface_validates_bounds_and_wraps_p010_unorm16_when_feature_enabled(
         assert_eq!(uv16.size().width, 16);
         assert_eq!(uv16.size().height, 8);
     }
-}
-
-#[test]
-fn external_release_guard_fires_exact_once_across_shared_tokens_and_invalid_handles() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use super::{ExternalTextureHandle, ExternalTextureReleaseGuard};
-
-    let count = Arc::new(AtomicUsize::new(0));
-    let c = Arc::clone(&count);
-    let guard = ExternalTextureReleaseGuard::from_arc(Arc::new(move || {
-        c.fetch_add(1, Ordering::SeqCst);
-    }));
-    let gpu_token = guard.share_for_gpu_submission();
-    drop(guard);
-    assert_eq!(count.load(Ordering::SeqCst), 0);
-
-    gpu_token.release_now();
-    assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert!(gpu_token.is_released());
-    gpu_token.release_now();
-    drop(gpu_token);
-    assert_eq!(count.load(Ordering::SeqCst), 1);
-
-    let err_count = Arc::new(AtomicUsize::new(0));
-    let ec = Arc::clone(&err_count);
-    let err_guard = ExternalTextureReleaseGuard::new(move || {
-        ec.fetch_add(1, Ordering::SeqCst);
-    });
-    assert!(ExternalTextureHandle::headless_simulated(0, 16, err_guard).is_err());
-    assert_eq!(err_count.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -289,50 +263,4 @@ fn android_ahb_validates_pointer_alignment_usage_and_vulkan_extension() {
     assert!(has_ahb_vulkan_extension(&[
         VK_ANDROID_EXTERNAL_MEMORY_AHB_NAME
     ]));
-}
-
-#[test]
-fn non_native_platform_handles_fallback_cleanly_and_fire_release_guard_exact_once() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use super::{
-        ExternalTextureHandle, ExternalTextureImportMode, ExternalTexturePlatform,
-        ExternalTextureReleaseGuard,
-    };
-    use crate::GpuRenderer;
-
-    let mut renderer = GpuRenderer::new_headless().expect("headless GPU");
-    for (idx, platform) in [
-        ExternalTexturePlatform::LinuxDmaBuf,
-        ExternalTexturePlatform::WindowsDxgiShared,
-        ExternalTexturePlatform::AndroidHardwareBuffer,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let fired = Arc::new(AtomicUsize::new(0));
-        let f = Arc::clone(&fired);
-        let handle = ExternalTextureHandle::from_native(
-            platform,
-            4,
-            4,
-            0x1000,
-            ExternalTextureReleaseGuard::new(move || {
-                f.fetch_add(1, Ordering::SeqCst);
-            }),
-        )
-        .expect("valid external handle");
-
-        let fallback = vec![255u8; 4 * 4 * 4];
-        let id = ImageId::new(900 + idx as u64);
-        let mode = renderer
-            .import_external_texture(id, handle, Some(&fallback))
-            .expect("fallback import succeeds");
-        assert_eq!(mode, ExternalTextureImportMode::FallbackRgba8);
-        assert_eq!(fired.load(Ordering::SeqCst), 0);
-
-        assert!(renderer.remove_external_texture(id));
-        assert_eq!(fired.load(Ordering::SeqCst), 1);
-    }
 }

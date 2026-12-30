@@ -19,6 +19,74 @@ struct CollectContext<'a> {
     force_full: bool,
 }
 
+fn measure_text_leaf(
+    inputs: taffy::LayoutInput,
+    node_context: Option<&mut NodeContext>,
+    taffy_style: &taffy::Style,
+    measurer: &dyn TextMeasurer,
+) -> taffy::LayoutOutput {
+    let sizing_mode = inputs.sizing_mode;
+    let input_known = inputs.known_dimensions;
+    taffy::compute_leaf_layout(
+        inputs,
+        taffy_style,
+        |_, _| 0.0,
+        |known_dimensions, available_space| {
+            let Some(ctx) = node_context.as_deref() else {
+                return taffy::Size::ZERO;
+            };
+            let explicit_width = match taffy_style.size.width.expand() {
+                taffy::ExpandedDimension::Length(w) => Some(w.max(0.0)),
+                _ => None,
+            };
+            let explicit_height = match taffy_style.size.height.expand() {
+                taffy::ExpandedDimension::Length(h) => Some(h.max(0.0)),
+                _ => None,
+            };
+            // Taffy passes `known_dimensions = Size::NONE` to this closure on some
+            // PerformLayout paths even when both axes are already fixed; skip text
+            // measurement when resolved under the current SizingMode while preserving
+            // ContentSize probes for CSS Flexbox automatic minimum size.
+            let resolved_w = match sizing_mode {
+                taffy::SizingMode::InherentSize => input_known.width.or(explicit_width),
+                taffy::SizingMode::ContentSize => input_known.width,
+            };
+            let resolved_h = match sizing_mode {
+                taffy::SizingMode::InherentSize => input_known.height.or(explicit_height),
+                taffy::SizingMode::ContentSize => input_known.height,
+            };
+            if let (Some(w), Some(h)) = (resolved_w, resolved_h) {
+                return taffy::Size {
+                    width: w,
+                    height: h,
+                };
+            }
+
+            let max_width = match (
+                known_dimensions.width,
+                explicit_width,
+                available_space.width,
+            ) {
+                (Some(w), _, _) => Some(w.max(0.0)),
+                (None, Some(w), _) => Some(w),
+                (None, None, taffy::AvailableSpace::Definite(w)) => Some(w.max(0.0)),
+                (None, None, taffy::AvailableSpace::MinContent) => Some(0.0),
+                (None, None, taffy::AvailableSpace::MaxContent) => None,
+            };
+
+            let measured = if let Some(spans) = ctx.rich_spans.as_deref() {
+                measurer.measure_rich_text(spans, ctx.style.as_ref(), max_width)
+            } else {
+                measurer.measure(&ctx.text, ctx.style.as_ref(), max_width)
+            };
+            taffy::Size {
+                width: known_dimensions.width.unwrap_or(measured.width),
+                height: known_dimensions.height.unwrap_or(measured.height),
+            }
+        },
+    )
+}
+
 impl LayoutTree {
     /// Computes layout under `constraints` and `measurer`, updating global logical-coordinate
     /// geometry and subtree bounds for all reachable nodes.
@@ -106,68 +174,7 @@ impl LayoutTree {
             root_taffy,
             available_space,
             |inputs, _node_id, node_context, taffy_style| {
-                let sizing_mode = inputs.sizing_mode;
-                let input_known = inputs.known_dimensions;
-                taffy::compute_leaf_layout(
-                    inputs,
-                    taffy_style,
-                    |_, _| 0.0,
-                    |known_dimensions, available_space| {
-                        let Some(ctx) = node_context.as_deref() else {
-                            return taffy::Size::ZERO;
-                        };
-                        let explicit_width = match taffy_style.size.width.expand() {
-                            taffy::ExpandedDimension::Length(w) => Some(w.max(0.0)),
-                            _ => None,
-                        };
-                        let explicit_height = match taffy_style.size.height.expand() {
-                            taffy::ExpandedDimension::Length(h) => Some(h.max(0.0)),
-                            _ => None,
-                        };
-                        // Taffy passes `known_dimensions = Size::NONE` to this closure on some
-                        // PerformLayout paths even when both axes are already fixed; skip text
-                        // measurement when resolved under the current SizingMode while preserving
-                        // ContentSize probes for CSS Flexbox automatic minimum size.
-                        let resolved_w = match sizing_mode {
-                            taffy::SizingMode::InherentSize => input_known.width.or(explicit_width),
-                            taffy::SizingMode::ContentSize => input_known.width,
-                        };
-                        let resolved_h = match sizing_mode {
-                            taffy::SizingMode::InherentSize => {
-                                input_known.height.or(explicit_height)
-                            }
-                            taffy::SizingMode::ContentSize => input_known.height,
-                        };
-                        if let (Some(w), Some(h)) = (resolved_w, resolved_h) {
-                            return taffy::Size {
-                                width: w,
-                                height: h,
-                            };
-                        }
-
-                        let max_width = match (
-                            known_dimensions.width,
-                            explicit_width,
-                            available_space.width,
-                        ) {
-                            (Some(w), _, _) => Some(w.max(0.0)),
-                            (None, Some(w), _) => Some(w),
-                            (None, None, taffy::AvailableSpace::Definite(w)) => Some(w.max(0.0)),
-                            (None, None, taffy::AvailableSpace::MinContent) => Some(0.0),
-                            (None, None, taffy::AvailableSpace::MaxContent) => None,
-                        };
-
-                        let measured = if let Some(spans) = ctx.rich_spans.as_deref() {
-                            measurer.measure_rich_text(spans, ctx.style.as_ref(), max_width)
-                        } else {
-                            measurer.measure(&ctx.text, ctx.style.as_ref(), max_width)
-                        };
-                        taffy::Size {
-                            width: known_dimensions.width.unwrap_or(measured.width),
-                            height: known_dimensions.height.unwrap_or(measured.height),
-                        }
-                    },
-                )
+                measure_text_leaf(inputs, node_context, taffy_style, measurer)
             },
         );
 
@@ -237,63 +244,7 @@ impl LayoutTree {
                 overlay_taffy,
                 overlay_space,
                 |inputs, _node_id, node_context, taffy_style| {
-                    let sizing_mode = inputs.sizing_mode;
-                    let input_known = inputs.known_dimensions;
-                    taffy::compute_leaf_layout(
-                        inputs,
-                        taffy_style,
-                        |_, _| 0.0,
-                        |known_dimensions, available_space| {
-                            let Some(ctx) = node_context.as_deref() else {
-                                return taffy::Size::ZERO;
-                            };
-                            let explicit_width = match taffy_style.size.width.expand() {
-                                taffy::ExpandedDimension::Length(w) => Some(w.max(0.0)),
-                                _ => None,
-                            };
-                            let explicit_height = match taffy_style.size.height.expand() {
-                                taffy::ExpandedDimension::Length(h) => Some(h.max(0.0)),
-                                _ => None,
-                            };
-                            let resolved_w = match sizing_mode {
-                                taffy::SizingMode::InherentSize => {
-                                    input_known.width.or(explicit_width)
-                                }
-                                taffy::SizingMode::ContentSize => input_known.width,
-                            };
-                            let resolved_h = match sizing_mode {
-                                taffy::SizingMode::InherentSize => {
-                                    input_known.height.or(explicit_height)
-                                }
-                                taffy::SizingMode::ContentSize => input_known.height,
-                            };
-                            if let (Some(w), Some(h)) = (resolved_w, resolved_h) {
-                                return taffy::Size {
-                                    width: w,
-                                    height: h,
-                                };
-                            }
-                            let max_width = match (
-                                known_dimensions.width,
-                                explicit_width,
-                                available_space.width,
-                            ) {
-                                (Some(w), _, _) => Some(w.max(0.0)),
-                                (None, Some(w), _) => Some(w),
-                                (None, None, taffy::AvailableSpace::Definite(w)) => {
-                                    Some(w.max(0.0))
-                                }
-                                (None, None, taffy::AvailableSpace::MinContent) => Some(0.0),
-                                (None, None, taffy::AvailableSpace::MaxContent) => None,
-                            };
-                            let measured =
-                                measurer.measure(&ctx.text, ctx.style.as_ref(), max_width);
-                            taffy::Size {
-                                width: known_dimensions.width.unwrap_or(measured.width),
-                                height: known_dimensions.height.unwrap_or(measured.height),
-                            }
-                        },
-                    )
+                    measure_text_leaf(inputs, node_context, taffy_style, measurer)
                 },
             );
 

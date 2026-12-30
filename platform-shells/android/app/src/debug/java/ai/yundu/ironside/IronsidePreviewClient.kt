@@ -73,12 +73,17 @@ class IronsidePreviewClient(
                 val inp = DataInputStream(sock.getInputStream())
                 output = out
 
+                val capabilities = JSONObject()
+                    .put("remote_scene_renderer", false)
+                    .put("experimental_opt_in", false)
                 val hello = JSONObject()
                     .put("kind", "hello")
                     .put("protocol_version", 1)
                     .put("supported_encodings", JSONArray().put("json"))
                     .put("token", parsed.third)
                     .put("viewport", viewportJson)
+                    .put("supports_remote_scene", false)
+                    .put("capabilities", capabilities)
                 writeFrame(out, hello)
                 connected.set(true)
 
@@ -135,6 +140,12 @@ class IronsidePreviewClient(
                 writeFrame(out, JSONObject().put("kind", "pong").put("nonce", nonce))
             }
             "rebuilding" -> onRebuildingStatus(msg.optString("reason", "Rebuilding..."))
+            "error" -> {
+                val code = msg.optString("code", "unknown")
+                val detail = msg.optString("message", "")
+                onRebuildingStatus("Preview Error ($code): $detail")
+                disconnect()
+            }
             "asset_data" -> {
                 val key = msg.optJSONObject("key") ?: return
                 val payload = msg.optJSONObject("payload") ?: return

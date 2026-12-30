@@ -1,14 +1,28 @@
 #![allow(dead_code)]
-//! Android `AHardwareBuffer` (`VK_ANDROID_external_memory_android_hardware_buffer`) zero-copy
-//! external texture validation and `wgpu::hal::api::Vulkan` import seam (ADR-0031).
+//! Android `AHardwareBuffer` descriptor validation and explicit CPU upload fallback status
+//! (ADR-0031, ADR-0053).
 //!
-//! Validates `AHardwareBuffer*` pointer alignment, buffer dimensions, pixel format, GPU sampled
-//! usage bits, and Vulkan extension availability, gracefully returning `None` for fallback while
-//! preserving exact-once [`super::ExternalTextureReleaseGuard`] release semantics.
+//! **Status: `ExplicitUploadFallback` (not `VerifiedZeroCopy`).**
+//!
+//! This module validates `AHardwareBuffer*` pointer alignment, buffer dimensions, pixel format,
+//! GPU sampled usage bits, and Vulkan extension names, and always reports an explicit
+//! [`super::ExternalTextureFallbackReason`] rather than silently returning `None` or claiming
+//! zero-copy HAL import is wired.
+//!
+//! Promoting Android `AHardwareBuffer` to [`super::ExternalTextureZeroCopyTier::VerifiedZeroCopy`]
+//! requires delivering all three ADR-0053 gates together:
+//! 1. Real `VK_ANDROID_external_memory_android_hardware_buffer` native handle import into
+//!    `wgpu-hal` Vulkan.
+//! 2. Target-platform Android GPU sampling pixel readback tests (single-plane RGBA and/or
+//!    bi-planar NV12/P010).
+//! 3. Exact-once [`super::ExternalTextureReleaseGuard`] release verification across GPU submission.
 
 use std::ffi::CStr;
 
 use ironside_core::types::Error;
+
+use super::external::{ExternalTextureFallbackReason, ExternalTexturePlatform};
+use super::yuv::YuvFrameDescriptor;
 
 /// `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE` (`1 << 8`) required for shader sampling.
 pub const AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE: u64 = 1 << 8;
@@ -17,7 +31,7 @@ pub const AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE: u64 = 1 << 8;
 pub const VK_ANDROID_EXTERNAL_MEMORY_AHB_NAME: &CStr =
     c"VK_ANDROID_external_memory_android_hardware_buffer";
 
-/// Supported Android `AHardwareBuffer_Format` values for zero-copy GPU import.
+/// Supported Android `AHardwareBuffer_Format` values for descriptor validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AhbFormat {
     /// `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`.
@@ -50,7 +64,7 @@ pub fn validate_ahb_pointer(native_handle: u64) -> Option<u64> {
     Some(native_handle)
 }
 
-/// Validates an [`AhbDescriptor`] prior to Vulkan `AHardwareBuffer` import.
+/// Validates an [`AhbDescriptor`] for alignment, stride, and GPU sampled usage flags.
 pub fn validate_ahb_descriptor(desc: &AhbDescriptor) -> Result<(), Error> {
     if desc.width == 0 || desc.height == 0 {
         return Err(Error::RenderError(format!(
@@ -83,51 +97,40 @@ pub fn has_ahb_vulkan_extension(enabled_extensions: &[&CStr]) -> bool {
     enabled_extensions.contains(&VK_ANDROID_EXTERNAL_MEMORY_AHB_NAME)
 }
 
-#[cfg(target_os = "android")]
-#[allow(unsafe_code)]
-fn device_supports_ahb_import(device: &wgpu::Device) -> bool {
-    // SAFETY: Read-only HAL probe checking enabled Vulkan device extensions.
-    unsafe {
-        device
-            .as_hal::<wgpu::hal::api::Vulkan>()
-            .is_some_and(|hal_dev| has_ahb_vulkan_extension(hal_dev.enabled_device_extensions()))
-    }
-}
-
-/// Attempts zero-copy Android Vulkan `AHardwareBuffer` RGBA import.
-#[cfg(target_os = "android")]
-pub(crate) fn import_ahb_rgba(
-    device: &wgpu::Device,
+/// Evaluates an incoming Android `AHardwareBuffer` RGBA handle and returns the explicit upload
+/// fallback reason (never silently returns `None`).
+///
+/// Android `AHardwareBuffer` is currently in
+/// [`super::ExternalTextureZeroCopyTier::ExplicitUploadFallback`] per ADR-0053 until real Vulkan
+/// external-memory import, Android pixel readback, and exact-once release verification are all
+/// delivered.
+pub(crate) fn evaluate_ahb_rgba_fallback(
     native_handle: u64,
     width: u32,
     height: u32,
-    _use_srgb: bool,
-) -> Option<wgpu::Texture> {
-    if width == 0 || height == 0 {
-        return None;
+) -> ExternalTextureFallbackReason {
+    if width == 0 || height == 0 || validate_ahb_pointer(native_handle).is_none() {
+        return ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::AndroidHardwareBuffer,
+        );
     }
-    let _ptr = validate_ahb_pointer(native_handle)?;
-    if !device_supports_ahb_import(device) {
-        return None;
-    }
-    // Importing an `AHardwareBuffer*` requires querying `vkGetAndroidHardwareBufferPropertiesANDROID`
-    // and binding `VkImportAndroidHardwareBufferInfoANDROID`; fall back cleanly when not wired.
-    None
+    ExternalTextureFallbackReason::PlatformUploadFallbackOnly(
+        ExternalTexturePlatform::AndroidHardwareBuffer,
+    )
 }
 
-/// Attempts zero-copy Android Vulkan `AHardwareBuffer` bi-planar YUV (`NV12` / `P010`) import.
-#[cfg(target_os = "android")]
-pub(crate) fn import_ahb_yuv(
-    device: &wgpu::Device,
+/// Evaluates an incoming Android `AHardwareBuffer` bi-planar YUV (`NV12` / `P010`) handle and
+/// returns the explicit upload fallback reason (never silently returns `None`).
+pub(crate) fn evaluate_ahb_yuv_fallback(
     native_handle: u64,
-    desc: super::yuv::YuvFrameDescriptor,
-) -> Option<(wgpu::Texture, wgpu::Texture)> {
-    if desc.width == 0 || desc.height == 0 {
-        return None;
+    desc: YuvFrameDescriptor,
+) -> ExternalTextureFallbackReason {
+    if desc.width == 0 || desc.height == 0 || validate_ahb_pointer(native_handle).is_none() {
+        return ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::AndroidHardwareBuffer,
+        );
     }
-    let _ptr = validate_ahb_pointer(native_handle)?;
-    if !device_supports_ahb_import(device) {
-        return None;
-    }
-    None
+    ExternalTextureFallbackReason::PlatformUploadFallbackOnly(
+        ExternalTexturePlatform::AndroidHardwareBuffer,
+    )
 }

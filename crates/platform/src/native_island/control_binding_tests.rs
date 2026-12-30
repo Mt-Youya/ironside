@@ -181,3 +181,84 @@ fn native_controls_hide_under_intersecting_overlay_and_restore_on_dismiss() {
     assert_eq!(mgr.live_control_count(), 0);
     assert_eq!(mgr.host().calls().len(), 6);
 }
+
+#[test]
+fn dual_check_guard_drops_stale_mount_instance_and_out_of_order_sequences() {
+    use ironside_core::native_control::{ControlGuardDecision, NativeControlEventEnvelope};
+
+    let mut mgr = NativeIslandManager::new(MockNativeViewHost::new());
+    let desired = vec![all_six_controls().remove(0)];
+    let id = WidgetId::new(1);
+
+    mgr.sync_controls(&desired, false, &[]).expect("mount 1");
+    let mount_1 = mgr.control_mount_instance_id(id).expect("mount_1 id");
+    assert!(mount_1 >= 1);
+
+    // Accept sequence 1 & 2, then reject late sequence 1.
+    let accepted = mgr.process_guarded_control_events(vec![
+        NativeControlEventEnvelope::new(NativeControlEvent::Focused { widget_id: id }, mount_1, 1),
+        NativeControlEventEnvelope::new(
+            NativeControlEvent::TextChanged {
+                widget_id: id,
+                value: "latest".into(),
+                revision: 2,
+            },
+            mount_1,
+            2,
+        ),
+        NativeControlEventEnvelope::new(
+            NativeControlEvent::TextChanged {
+                widget_id: id,
+                value: "stale-seq-1".into(),
+                revision: 1,
+            },
+            mount_1,
+            1,
+        ),
+    ]);
+    assert_eq!(accepted.len(), 2);
+    assert_eq!(mgr.control_last_event_sequence(id), Some(2));
+    assert_eq!(mgr.native_focused(), Some(id));
+
+    // Unmount and remount the exact same WidgetId -> new monotonic mount_instance_id.
+    mgr.sync_controls(&[], false, &[]).expect("unmount");
+    assert_eq!(mgr.native_focused(), None);
+    assert_eq!(
+        mgr.accept_guarded_control_event(&NativeControlEventEnvelope::new(
+            NativeControlEvent::TextChanged {
+                widget_id: id,
+                value: "after-unmount".into(),
+                revision: 3,
+            },
+            mount_1,
+            3,
+        )),
+        ControlGuardDecision::RejectStaleMountInstance {
+            expected: 0,
+            actual: mount_1,
+        }
+    );
+
+    mgr.sync_controls(&desired, false, &[]).expect("remount");
+    let mount_2 = mgr.control_mount_instance_id(id).expect("mount_2 id");
+    assert!(mount_2 > mount_1);
+    assert_eq!(mgr.control_last_event_sequence(id), Some(0));
+
+    // Stale callback from mount_1 is rejected even with higher sequence number.
+    assert_eq!(
+        mgr.accept_guarded_control_event(&NativeControlEventEnvelope::new(
+            NativeControlEvent::TextChanged {
+                widget_id: id,
+                value: "ghost-from-mount-1".into(),
+                revision: 99,
+            },
+            mount_1,
+            99,
+        )),
+        ControlGuardDecision::RejectStaleMountInstance {
+            expected: mount_2,
+            actual: mount_1,
+        }
+    );
+    assert_eq!(mgr.native_focused(), None);
+}

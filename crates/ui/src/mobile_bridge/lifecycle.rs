@@ -283,6 +283,7 @@ pub unsafe extern "C" fn ironside_app_detach_surface(handle: *mut IronsideAppHan
     }
     // SAFETY: Caller guarantees exclusive UI-thread access to `handle`.
     let handle = unsafe { &mut *handle };
+    super::native_controls::invalidate_guards_on_background(handle);
     handle.controller.detach_surface();
     0
 }

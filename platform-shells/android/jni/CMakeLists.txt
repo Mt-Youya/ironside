@@ -25,6 +25,7 @@ add_library(
     ironside_jni
     SHARED
         ironside_jni.c
+        ironside_jni_codec_input.c
         "${CMAKE_CURRENT_SOURCE_DIR}/../ironside-shell/src/main/cpp/ironside_control_jni_gen.c"
 )
 

@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+[ADR-0049](../../../docs/adr/0049-distributable-starters-and-native-entrypoints.md) 排期　随 Android 安装与录入验收后续排期。
+
 关联七端原生版本验收规格，用户故事 7、11。遵循 ADR-0046、ADR-0047。
 
 - [ ] 旋转后已确认草稿仍在，前后台切换不重复写入。

@@ -1,5 +1,6 @@
 //! Versioned length-prefixed wire protocol for Remote `RenderScene` live preview (ADR-0042).
 
+use std::fmt;
 use std::io::{Read, Write};
 
 use ironside_core::geometry::Point;
@@ -59,9 +60,67 @@ pub enum PreviewErrorCode {
     UnsupportedEncoding,
     MalformedFrame,
     AssetNotFound,
+    /// Client did not declare a real `preview-client` remote `RenderScene` renderer (ADR-0053).
+    RendererCapabilityMissing,
+    /// Client platform (Android / HarmonyOS) is gated as experimental before iOS Phase 1 sign-off.
+    ExperimentalPlatformDisabled,
 }
 
-/// Device viewport and OS visual preference metrics reported by the mobile Preview Host.
+impl PreviewErrorCode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unauthorized => "unauthorized",
+            Self::UnsupportedVersion => "unsupported_version",
+            Self::UnsupportedEncoding => "unsupported_encoding",
+            Self::MalformedFrame => "malformed_frame",
+            Self::AssetNotFound => "asset_not_found",
+            Self::RendererCapabilityMissing => "renderer_capability_missing",
+            Self::ExperimentalPlatformDisabled => "experimental_platform_disabled",
+        }
+    }
+}
+
+impl fmt::Display for PreviewErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Explicit rendering and platform capability declaration sent in [`PreviewClientMsg::Hello`]
+/// (ADR-0042 / ADR-0053 Fail-Loud handshake contract).
+///
+/// Defaults to all `false` on deserialization so legacy or stub clients compiled without a real
+/// `preview-client` remote `RenderScene` seam are rejected loudly at handshake time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PreviewClientCapabilities {
+    #[serde(default)]
+    pub remote_scene_renderer: bool,
+    #[serde(default)]
+    pub experimental_opt_in: bool,
+}
+
+impl PreviewClientCapabilities {
+    pub const fn remote_scene_enabled() -> Self {
+        Self {
+            remote_scene_renderer: true,
+            experimental_opt_in: false,
+        }
+    }
+
+    pub const fn unsupported() -> Self {
+        Self {
+            remote_scene_renderer: false,
+            experimental_opt_in: false,
+        }
+    }
+
+    pub const fn with_experimental_opt_in(mut self, enabled: bool) -> Self {
+        self.experimental_opt_in = enabled;
+        self
+    }
+}
+
+/// Device viewport and OS visual preference metrics reported by the mobile Preview Client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ViewportMetrics {
     pub logical_width: f32,
@@ -196,6 +255,13 @@ pub enum PreviewClientMsg {
         supported_encodings: Vec<PreviewEncoding>,
         token: String,
         viewport: ViewportMetrics,
+        /// Top-level Fail-Loud declaration that this client embeds a real `preview-client`
+        /// remote `RenderScene` renderer (ADR-0053). Defaults to `false`.
+        #[serde(default)]
+        supports_remote_scene: bool,
+        /// Structured capability flags for forward-compatible handshake negotiation.
+        #[serde(default)]
+        capabilities: PreviewClientCapabilities,
     },
     ViewportChanged {
         viewport: ViewportMetrics,

@@ -37,12 +37,20 @@ fn macos_metal_zero_copy_bgra8_iosurface_pixel_readback_and_exact_once_release()
     )
     .expect("valid MacOsIosSurface handle");
     assert_eq!(handle.native_handle(), raw_surface);
+    assert_eq!(
+        handle.zero_copy_tier(),
+        ExternalTextureZeroCopyTier::VerifiedZeroCopy
+    );
 
     // Intentionally pass `None` for fallback RGBA8 to prove zero CPU fallback upload occurs.
     let mode = gpu
         .import_external_texture(id, handle, None)
         .expect("zero-copy Metal IOSurface import succeeds without fallback");
     assert_eq!(mode, ExternalTextureImportMode::ZeroCopyHardware);
+    assert!(mode.is_zero_copy());
+    assert!(!mode.is_upload_fallback());
+    assert_eq!(mode.tier(), ExternalTextureZeroCopyTier::VerifiedZeroCopy);
+    assert_eq!(mode.fallback_reason(), None);
 
     let mut scene = RenderScene::new();
     scene.add_draw_call(DrawCall::Image {
@@ -115,6 +123,8 @@ fn macos_metal_zero_copy_rgba8_iosurface_srgb_and_async_submit_release() {
         .import_external_texture(id, handle, None)
         .expect("zero-copy RGBA8 IOSurface import");
     assert_eq!(mode, ExternalTextureImportMode::ZeroCopyHardware);
+    assert!(mode.is_zero_copy());
+    assert_eq!(mode.tier(), ExternalTextureZeroCopyTier::VerifiedZeroCopy);
 
     let mut scene = RenderScene::new();
     scene.add_draw_call(DrawCall::Image {
@@ -234,6 +244,11 @@ fn macos_metal_zero_copy_nv12_and_p010_iosurface_yuv_pixel_readback() {
         .import_external_yuv_texture(id, nv12_desc, nv12_handle, None)
         .expect("zero-copy Metal NV12 IOSurface import");
     assert_eq!(mode_nv12, ExternalTextureImportMode::ZeroCopyHardware);
+    assert!(mode_nv12.is_zero_copy());
+    assert_eq!(
+        mode_nv12.tier(),
+        ExternalTextureZeroCopyTier::VerifiedZeroCopy
+    );
 
     let nv12_frame = gpu
         .render_to_rgba(&scene, Size::new(w as f32, h as f32), 1.0)
@@ -281,6 +296,11 @@ fn macos_metal_zero_copy_nv12_and_p010_iosurface_yuv_pixel_readback() {
         .import_external_yuv_texture(id, p010_desc, p010_handle, None)
         .expect("zero-copy Metal P010 IOSurface import");
     assert_eq!(mode_p010, ExternalTextureImportMode::ZeroCopyHardware);
+    assert!(mode_p010.is_zero_copy());
+    assert_eq!(
+        mode_p010.tier(),
+        ExternalTextureZeroCopyTier::VerifiedZeroCopy
+    );
 
     let p010_frame = gpu
         .render_to_rgba(&scene, Size::new(w as f32, h as f32), 1.0)
@@ -294,4 +314,90 @@ fn macos_metal_zero_copy_nv12_and_p010_iosurface_yuv_pixel_readback() {
     assert!(gpu.remove_external_texture(id));
     gpu.poll_gpu_callbacks().expect("poll P010 callbacks");
     assert_eq!(p010_rel.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn macos_metal_iosurface_invalid_bounds_and_plane_mismatch_report_explicit_fallback_reason() {
+    let mut gpu = GpuRenderer::new_headless().expect("macOS Metal headless GPU");
+    let id = ImageId::new(903);
+
+    // 1. Backing 16x16 BGRA8 IOSurface requested as 32x16 -> explicit InvalidNativeHandle fallback.
+    let bgra = vec![0u8; 16 * 16 * 4];
+    let raw_small = ExternalTexturePlatform::create_macos_iosurface_bgra8(16, 16, &bgra)
+        .expect("real 16x16 IOSurfaceCreate");
+    let rel_1 = Arc::new(AtomicUsize::new(0));
+    let rel_1_c = Arc::clone(&rel_1);
+    let oversized_handle = ExternalTextureHandle::from_native(
+        ExternalTexturePlatform::MacOsIosSurface,
+        32,
+        16,
+        raw_small,
+        ExternalTextureReleaseGuard::new(move || {
+            rel_1_c.fetch_add(1, Ordering::SeqCst);
+            ExternalTexturePlatform::release_macos_iosurface(raw_small);
+        }),
+    )
+    .expect("handle with mismatched bounds");
+
+    let fallback_magenta = solid_rgba(32, 16, [235, 50, 210, 255]);
+    let mode = gpu
+        .import_external_texture(id, oversized_handle, Some(&fallback_magenta))
+        .expect("explicit RGBA8 fallback succeeds for mismatched IOSurface bounds");
+    assert_eq!(
+        mode,
+        ExternalTextureImportMode::UploadFallback(
+            ExternalTextureFallbackReason::InvalidNativeHandle(
+                ExternalTexturePlatform::MacOsIosSurface
+            )
+        )
+    );
+    assert!(mode.is_upload_fallback());
+
+    let mut scene = RenderScene::new();
+    scene.add_draw_call(DrawCall::Image {
+        rect: Rect::new(0.0, 0.0, 32.0, 16.0),
+        image_id: id,
+        alt_text: None,
+    });
+    let frame = gpu
+        .render_to_rgba(&scene, Size::new(32.0, 16.0), 1.0)
+        .expect("render fallback magenta");
+    assert_rgba_near(
+        frame.pixel(16, 8),
+        [235, 50, 210, 255],
+        2,
+        "fallback magenta rendered after IOSurface bounds mismatch",
+    );
+    assert!(gpu.remove_external_texture(id));
+    gpu.poll_gpu_callbacks().expect("poll fallback callbacks");
+    assert_eq!(rel_1.load(Ordering::SeqCst), 1);
+
+    // 2. Single-plane IOSurface passed to YUV import without fallback planes returns explicit Err
+    //    and fires release exact-once.
+    let raw_single = ExternalTexturePlatform::create_macos_iosurface_bgra8(16, 16, &bgra)
+        .expect("real single-plane IOSurfaceCreate");
+    let rel_2 = Arc::new(AtomicUsize::new(0));
+    let rel_2_c = Arc::clone(&rel_2);
+    let wrong_plane_handle = ExternalTextureHandle::from_native(
+        ExternalTexturePlatform::MacOsIosSurface,
+        16,
+        16,
+        raw_single,
+        ExternalTextureReleaseGuard::new(move || {
+            rel_2_c.fetch_add(1, Ordering::SeqCst);
+            ExternalTexturePlatform::release_macos_iosurface(raw_single);
+        }),
+    )
+    .expect("valid single-plane handle");
+    let nv12_desc = YuvFrameDescriptor::nv12(16, 16, YuvColorSpace::Bt709, YuvColorRange::Limited)
+        .with_platform(ExternalTexturePlatform::MacOsIosSurface);
+    let err = gpu
+        .import_external_yuv_texture(id, nv12_desc, wrong_plane_handle, None)
+        .expect_err("single-plane IOSurface must not silently succeed as YUV without fallback");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("MacOsIosSurface") && msg.contains("validation failed"),
+        "expected explicit platform/validation reason in error, got: {msg}"
+    );
+    assert_eq!(rel_2.load(Ordering::SeqCst), 1);
 }

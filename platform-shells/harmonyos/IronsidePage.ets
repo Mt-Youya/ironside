@@ -65,6 +65,7 @@ export struct IronsidePage {
     }
     ironsideNative.setDisplayScale(vp2px(1));
     this.createAppWithFallback();
+    this.registerOsCapabilityHandler();
     this.syncColorScheme();
     this.registerImeListeners();
     // N-API bridge delivers worker wakeups via `napi_call_threadsafe_function(..., napi_tsfn_nonblocking)`.
@@ -101,9 +102,16 @@ export struct IronsidePage {
     this.imeBridge.detach();
     this.nativeIslandHost.unmountAll();
     this.nativeControls = [];
+    ironsideNative.clearOsCapabilityHandler();
     ironsideNative.clearRedrawCallback();
     ironsideNative.clearHapticCallback();
     ironsideNative.destroy();
+  }
+
+  private registerOsCapabilityHandler(): void {
+    ironsideNative.registerOsCapabilityHandler((requestJson: string): string => {
+      return this.executeNativeOsCapabilityJson(requestJson);
+    });
   }
 
   /** Deep Link / App Linking intake hook invoked from `EntryAbility.onCreate` / `onNewWant`. */

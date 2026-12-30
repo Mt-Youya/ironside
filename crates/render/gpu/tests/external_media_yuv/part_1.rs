@@ -22,8 +22,17 @@ fn external_texture_release_guard_fires_exact_once_with_rgba8_fallback() {
     let cyan = solid_rgba(16, 16, [40, 210, 230, 255]);
     let mode = renderer
         .import_external_rgba_texture(id, handle1, Some(&cyan))
-        .expect("fallback RGBA8 import succeeds");
-    assert_eq!(mode, ExternalTextureImportMode::FallbackRgba8);
+        .expect("explicit RGBA8 upload fallback succeeds");
+    assert_eq!(
+        mode,
+        ExternalTextureImportMode::UploadFallback(ExternalTextureFallbackReason::NullNativeHandle)
+    );
+    assert!(mode.is_upload_fallback());
+    assert!(!mode.is_zero_copy());
+    assert_eq!(
+        mode.tier(),
+        ExternalTextureZeroCopyTier::ExplicitUploadFallback
+    );
 
     let mut scene = RenderScene::new();
     scene.add_draw_call(DrawCall::Image {
@@ -70,9 +79,15 @@ fn external_texture_release_guard_fires_exact_once_with_rgba8_fallback() {
         }),
     )
     .expect("simulated handle");
-    renderer
+    let mode2 = renderer
         .import_external_rgba_texture(id, handle2, Some(&cyan))
         .expect("import 2");
+    assert_eq!(
+        mode2,
+        ExternalTextureImportMode::UploadFallback(
+            ExternalTextureFallbackReason::HeadlessSimulatedHandle
+        )
+    );
     renderer
         .submit_headless_frame(&scene, Size::new(64.0, 64.0), 1.0)
         .expect("async submit");
@@ -91,9 +106,15 @@ fn external_texture_release_guard_fires_exact_once_with_rgba8_fallback() {
         }),
     )
     .expect("handle 3");
-    renderer
+    let mode3 = renderer
         .import_external_rgba_texture(id, handle3, Some(&solid_rgba(8, 8, [10, 20, 30, 255])))
         .expect("import 3");
+    assert_eq!(
+        mode3,
+        ExternalTextureImportMode::UploadFallback(
+            ExternalTextureFallbackReason::HeadlessSimulatedHandle
+        )
+    );
     assert!(renderer.remove_external_texture(id));
     assert_eq!(release_count_3.load(Ordering::SeqCst), 1);
 
@@ -108,10 +129,13 @@ fn external_texture_release_guard_fires_exact_once_with_rgba8_fallback() {
         }),
     )
     .expect("handle 4");
+    let err4 = renderer
+        .import_external_rgba_texture(id, handle4, None)
+        .expect_err("simulated handle without fallback must return explicit Err");
+    let err4_msg = err4.to_string();
     assert!(
-        renderer
-            .import_external_rgba_texture(id, handle4, None)
-            .is_err()
+        err4_msg.contains("ExplicitUploadFallback") && err4_msg.contains("headless simulated"),
+        "expected explicit upload fallback diagnostics, got: {err4_msg}"
     );
     assert_eq!(release_count_4.load(Ordering::SeqCst), 1);
 

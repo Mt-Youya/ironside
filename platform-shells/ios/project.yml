@@ -32,7 +32,7 @@ targets:
       configs:
         Debug:
           INFOPLIST_FILE: App/Info-Debug.plist
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG IRONSIDE_PREVIEW_CLIENT
         Release:
           INFOPLIST_FILE: App/Info.plist
     dependencies:

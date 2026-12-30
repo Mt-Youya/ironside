@@ -89,25 +89,44 @@ struct PreviewCoalescedFrame {
     let requiredAssets: [[String: Any]]; let vectorRefs: [[UInt64]]
 }
 
-/// Echo-suppression guard preventing RTT-induced cursor jumps during local `.native()` edits.
+/// Echo-suppression guard preventing RTT-induced cursor jumps during local `.native()` edits
+/// without conflating client `event_sequence` with server `sync_revision` (ADR-0054).
 final class PreviewNativeControlSyncGuard {
-    private var localEditRevisions: [UInt64: UInt64] = [:]
-    private var appliedRevisions: [UInt64: UInt64] = [:]
+    private var localBaseSyncRevisions: [UInt64: (mountId: UInt64, baseSyncRev: UInt64)] = [:]
+    private var appliedSnapshots: [UInt64: (mountId: UInt64, syncRev: UInt64)] = [:]
 
-    func recordLocalEdit(widgetId: UInt64, baseRevision: UInt64) {
-        if baseRevision >= (localEditRevisions[widgetId] ?? 0) {
-            localEditRevisions[widgetId] = baseRevision
+    func recordLocalEdit(widgetId: UInt64, mountInstanceId: UInt64 = 0, baseSyncRevision: UInt64) {
+        let prev = localBaseSyncRevisions[widgetId]
+        if prev == nil || mountInstanceId != prev!.mountId || baseSyncRevision >= prev!.baseSyncRev {
+            localBaseSyncRevisions[widgetId] = (mountId: mountInstanceId, baseSyncRev: baseSyncRevision)
         }
     }
 
-    func shouldApply(widgetId: UInt64, syncRevision: UInt64) -> Bool {
-        if let localRev = localEditRevisions[widgetId], syncRevision <= localRev { return false }
-        if let applied = appliedRevisions[widgetId], syncRevision < applied { return false }
-        appliedRevisions[widgetId] = syncRevision
+    func shouldApply(widgetId: UInt64, mountInstanceId: UInt64 = 0, syncRevision: UInt64) -> Bool {
+        if let local = localBaseSyncRevisions[widgetId] {
+            if mountInstanceId != 0 && local.mountId != 0 && mountInstanceId < local.mountId {
+                return false
+            }
+            if mountInstanceId == local.mountId && syncRevision <= local.baseSyncRev {
+                return false
+            }
+            if syncRevision > local.baseSyncRev || mountInstanceId > local.mountId {
+                localBaseSyncRevisions.removeValue(forKey: widgetId)
+            }
+        }
+        if let applied = appliedSnapshots[widgetId] {
+            if mountInstanceId != 0 && applied.mountId != 0 && mountInstanceId < applied.mountId {
+                return false
+            }
+            if mountInstanceId == applied.mountId && syncRevision < applied.syncRev {
+                return false
+            }
+        }
+        appliedSnapshots[widgetId] = (mountId: mountInstanceId, syncRev: syncRevision)
         return true
     }
 
-    func clearLocalEdit(widgetId: UInt64) { localEditRevisions.removeValue(forKey: widgetId) }
+    func clearLocalEdit(widgetId: UInt64) { localBaseSyncRevisions.removeValue(forKey: widgetId) }
 }
 
 typealias IronsidePreviewHost = IronsidePreviewClient
@@ -210,10 +229,16 @@ final class IronsidePreviewClient {
         }
         conn.start(queue: queue)
     }
-    func disconnect() {
+    func disconnect(reason: String? = nil) {
         connection?.stateUpdateHandler = nil; connection?.cancel(); connection = nil
         isConnected = false; sessionId = nil; lastAppliedFrameSeq = 0; pendingFrameSlot = nil
-        pendingInputs.removeAll(); inflightAssets.removeAll(); hideBanner()
+        pendingInputs.removeAll(); inflightAssets.removeAll()
+        if let reason, !reason.isEmpty {
+            showBanner(reason, autoHide: true)
+            onConnectionStateChanged?(false, reason)
+        } else {
+            hideBanner()
+        }
     }
     func sendViewportChanged() {
         guard isConnected, let m = captureCurrentViewport() else { return }
@@ -264,7 +289,23 @@ final class IronsidePreviewClient {
     private func sendHello(token: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self, let m = self.captureCurrentViewport() else { return }
-            self.sendJsonObject(["kind": "hello", "protocol_version": Int(Self.protocolVersion), "supported_encodings": ["json"], "token": token, "viewport": m.toJson()])
+            #if IRONSIDE_PREVIEW_CLIENT
+            let supportsRemoteScene = true
+            #else
+            let supportsRemoteScene = false
+            #endif
+            self.sendJsonObject([
+                "kind": "hello",
+                "protocol_version": Int(Self.protocolVersion),
+                "supported_encodings": ["json"],
+                "token": token,
+                "viewport": m.toJson(),
+                "supports_remote_scene": supportsRemoteScene,
+                "capabilities": [
+                    "remote_scene_renderer": supportsRemoteScene,
+                    "experimental_opt_in": false,
+                ],
+            ])
         }
     }
 

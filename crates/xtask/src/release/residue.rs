@@ -190,6 +190,7 @@ pub(crate) fn verify_workspace_release_residue(root: &Path) -> Result<(), String
         "ironside-render-software",
         "ironside-widget",
         "ironside-protocol",
+        "ironside",
     ];
     for pkg in RELEASE_PACKAGES {
         verify_package_no_debug_dep(root, pkg)?;

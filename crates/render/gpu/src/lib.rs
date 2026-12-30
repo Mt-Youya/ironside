@@ -13,8 +13,9 @@ mod vector;
 
 pub use frame::HeadlessFrame;
 pub use image::{
-    ExternalTextureHandle, ExternalTextureImportMode, ExternalTexturePlatform,
-    ExternalTextureReleaseGuard, YuvColorRange, YuvColorSpace, YuvFormat, YuvFrameDescriptor,
+    ExternalTextureFallbackReason, ExternalTextureHandle, ExternalTextureImportMode,
+    ExternalTexturePlatform, ExternalTextureReleaseGuard, ExternalTextureZeroCopyTier,
+    YuvColorRange, YuvColorSpace, YuvFormat, YuvFrameDescriptor,
 };
 #[cfg(feature = "svg")]
 pub use ironside_engine::vector as svg;

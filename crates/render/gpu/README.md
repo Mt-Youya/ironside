@@ -14,16 +14,25 @@ Hardware-accelerated GPU rendering backend for the [Ironside](https://github.com
 - **Surface lifecycle & HiDPI scaling**: `SurfaceLifecycle` and `SurfaceState` (`Ready`, `Resizing`, `Lost`, `Paused`) handle window resizing, scale-factor changes, and background pause/resume cleanly.
 - **Text shaping & layout measurement**: `CosmicTextMeasurer` implements `ironside_engine::layout::TextMeasurer`, and `GpuRenderer::register_font_bytes` accepts embedded TTF/OTF font data.
 - **Supported primitives**: Solid rectangles, rounded corners (`corner_radius`), borders, clip regions, text, HiDPI scaling, and headless readback (verified via `Renderer::supports`).
+- **External hardware media tiers (ADR-0031, ADR-0053)**:
+  - **Verified Zero-Copy (`ExternalTextureZeroCopyTier::VerifiedZeroCopy`)**: macOS / iOS Metal `IOSurface` (`ExternalTexturePlatform::MacOsIosSurface`) via `wgpu-hal` Metal, returning `ExternalTextureImportMode::ZeroCopyHardware` for single-plane BGRA8/RGBA8 and bi-planar NV12/P010 frames with GPU pixel readback and exact-once release verification.
+  - **Explicit Upload Fallback (`ExternalTextureZeroCopyTier::ExplicitUploadFallback`)**: Linux `DMA-BUF`, Windows DXGI, Android `AHardwareBuffer`, HarmonyOS `OH_NativeBuffer`, and `HeadlessSimulated`. Imports report `ExternalTextureImportMode::UploadFallback(reason)` with a structured `ExternalTextureFallbackReason` (or return a diagnostic `Err` while firing the release guard exact-once when no fallback buffer is supplied).
+  - Promoting any platform to **Verified Zero-Copy** requires delivering all three ADR-0053 gates together: real native handle import into `wgpu-hal`, target-platform GPU pixel readback tests, and exact-once release verification across GPU submission.
+- **Pipeline warm-up policy (ADR-0051, ADR-0053)**: The 9 core pipelines compile eagerly during `GpuRenderer` initialization; the 8 extended blend pipelines (`Multiply`, `Screen`, `Darken`, `Lighten`) compile lazily on first use unless a platform host opts into `GpuRenderer::warm_up_pipelines()` based on measured cold-start, memory, and first-use jank data.
 
 ## Public API
 
-| Symbol                              | Role                                                                       |
-| ----------------------------------- | -------------------------------------------------------------------------- |
-| `GpuRenderer`                       | `Renderer` implementation supporting headless and window-surface rendering |
-| `HeadlessFrame`                     | Offscreen RGBA8 pixel buffer with `(x, y)` pixel lookup                    |
-| `SurfaceLifecycle` / `SurfaceState` | GPU surface state machine and HiDPI physical-size tracking                 |
-| `CosmicTextMeasurer`                | `cosmic-text`-backed text measurer for `LayoutTree`                        |
-| `SurfaceTarget`                     | Re-export of `wgpu::SurfaceTarget` for platform host integration           |
+| Symbol                                                                 | Role                                                                                   |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `GpuRenderer`                                                          | `Renderer` implementation supporting headless and window-surface rendering             |
+| `HeadlessFrame`                                                        | Offscreen RGBA8 pixel buffer with `(x, y)` pixel lookup                                |
+| `SurfaceLifecycle` / `SurfaceState`                                    | GPU surface state machine and HiDPI physical-size tracking                             |
+| `CosmicTextMeasurer`                                                   | `cosmic-text`-backed text measurer for `LayoutTree`                                    |
+| `ExternalTextureHandle` / `ExternalTextureReleaseGuard`                | Platform-neutral external hardware texture descriptor and exact-once GPU release guard |
+| `ExternalTexturePlatform` / `ExternalTextureZeroCopyTier`              | Hardware transport classification (`VerifiedZeroCopy` vs `ExplicitUploadFallback`)     |
+| `ExternalTextureImportMode` / `ExternalTextureFallbackReason`          | Explicit zero-copy vs upload-fallback import status and structured fallback diagnostics |
+| `PipelineWarmupReport`                                                 | Idempotent opt-in extended blend pipeline warm-up metrics                              |
+| `SurfaceTarget`                                                        | Re-export of `wgpu::SurfaceTarget` for platform host integration                       |
 
 ## Usage
 

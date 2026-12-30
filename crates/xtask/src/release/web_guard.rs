@@ -172,8 +172,10 @@ pub(crate) fn verify_package_no_forbidden_deps(
     Ok(())
 }
 
-/// Enforces that minimal mobile / HarmonyOS builds (`ironside-platform --no-default-features` and
-/// `ironside-ui --no-default-features --features bitmap`) contain zero `winit` and zero Web DOM/WebView deps.
+/// Enforces that minimal mobile / HarmonyOS builds (`ironside-platform --no-default-features`,
+/// `ironside-ui --no-default-features --features bitmap`, and
+/// `ironside --no-default-features --features bitmap`) contain zero `winit`, zero `accesskit`
+/// (for `ironside`), and zero Web DOM/WebView deps.
 pub(crate) fn verify_mobile_zero_winit(root: &Path) -> Result<(), String> {
     verify_package_no_forbidden_deps(
         root,
@@ -186,6 +188,14 @@ pub(crate) fn verify_mobile_zero_winit(root: &Path) -> Result<(), String> {
         "ironside-ui",
         &["--no-default-features", "--features", "bitmap"],
         MOBILE_FORBIDDEN_CRATES,
+    )?;
+    let mut facade_forbidden = MOBILE_FORBIDDEN_CRATES.to_vec();
+    facade_forbidden.push("accesskit");
+    verify_package_no_forbidden_deps(
+        root,
+        "ironside",
+        &["--no-default-features", "--features", "bitmap"],
+        &facade_forbidden,
     )?;
     Ok(())
 }
@@ -206,6 +216,7 @@ pub(crate) fn verify_workspace_no_web_dom_deps(root: &Path) -> Result<(), String
         ("ironside-render-terminal", &[]),
         ("ironside-widget", &[]),
         ("ironside-protocol", &[]),
+        ("ironside", &[]),
         ("ironside-ui", &[]),
         ("ironside-devtools", &[]),
         ("ironside-cli", &[]),

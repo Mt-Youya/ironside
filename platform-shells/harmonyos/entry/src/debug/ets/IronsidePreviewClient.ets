@@ -147,6 +147,11 @@ export class IronsidePreviewClient {
       this.sendJson({ kind: 'pong', nonce: msg['nonce'] });
     } else if (kind === 'rebuilding') {
       this.callbacks.onRebuildingStatus((msg['reason'] as string) ?? 'Rebuilding...');
+    } else if (kind === 'error') {
+      const code = String(msg['code'] ?? 'unknown');
+      const detail = String(msg['message'] ?? '');
+      this.callbacks.onRebuildingStatus(`Preview Error (${code}): ${detail}`);
+      this.disconnect();
     } else if (kind === 'asset_data') {
       const key = msg['key'] as Record<string, Object>;
       const payload = msg['payload'] as Record<string, Object>;

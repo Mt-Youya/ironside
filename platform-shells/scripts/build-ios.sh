@@ -12,23 +12,25 @@ PROFILE="release"
 CARGO_PROFILE_FLAG="--release"
 TARGET_PROFILE_DIR="release"
 PREVIEW_CLIENT=0
+PREVIEW_CLIENT_EXPLICIT=0
 FLAGSHIP=0
 
 usage() {
   cat <<'EOF'
-Usage: bash platform-shells/scripts/build-ios.sh [--device | --sim | --all] [--debug | --release] [--flagship] [--preview-client]
+Usage: bash platform-shells/scripts/build-ios.sh [--device | --sim | --all] [--debug | --release] [--flagship] [--preview-client | --no-preview-client]
 
 Builds Ironside native iOS static library (zero winit, zero Web DOM; ADR-0043 minimal slice)
 and packages platform-shells/ios/build/IronsideCore.xcframework for Xcode deployment.
 
 Options:
-  --device          Build only aarch64-apple-ios (physical iPhone / iPad)
-  --sim             Build only aarch64-apple-ios-sim (Apple Silicon Simulator)
-  --all             Build both device and simulator targets (default)
-  --debug           Build with Cargo debug profile for faster iteration
-  --release         Build with Cargo release profile (default, recommended for 120Hz ProMotion)
-  --flagship        Include bundled Daypulse showcase demo (bitmap,mobile-bridge,flagship)
-  --preview-client  Build lightweight generic Preview Client (bitmap,preview-client; zero bundled demo)
+  --device             Build only aarch64-apple-ios (physical iPhone / iPad)
+  --sim                Build only aarch64-apple-ios-sim (Apple Silicon Simulator)
+  --all                Build both device and simulator targets (default)
+  --debug              Build with Cargo debug profile (enables preview-client by default to match Xcode Debug)
+  --release            Build with Cargo release profile (default, zero preview-client residue verified via nm)
+  --flagship           Include bundled Daypulse showcase demo (bitmap,mobile-bridge,flagship)
+  --preview-client     Force-enable Live Preview client FFI (bitmap,preview-client)
+  --no-preview-client  Keep preview-client disabled even under --debug
 EOF
 }
 
@@ -38,16 +40,23 @@ for arg in "$@"; do
     --sim) MODE="sim" ;;
     --all) MODE="all" ;;
     --flagship) FLAGSHIP=1 ;;
-    --preview-client) PREVIEW_CLIENT=1 ;;
+    --preview-client) PREVIEW_CLIENT=1; PREVIEW_CLIENT_EXPLICIT=1 ;;
+    --no-preview-client) PREVIEW_CLIENT=0; PREVIEW_CLIENT_EXPLICIT=1 ;;
     --debug)
       PROFILE="debug"
       CARGO_PROFILE_FLAG=""
       TARGET_PROFILE_DIR="debug"
+      if [[ "$PREVIEW_CLIENT_EXPLICIT" -eq 0 ]]; then
+        PREVIEW_CLIENT=1
+      fi
       ;;
     --release)
       PROFILE="release"
       CARGO_PROFILE_FLAG="--release"
       TARGET_PROFILE_DIR="release"
+      if [[ "$PREVIEW_CLIENT_EXPLICIT" -eq 0 ]]; then
+        PREVIEW_CLIENT=0
+      fi
       ;;
     -h|--help)
       usage
@@ -94,7 +103,9 @@ cd "$ROOT_DIR"
 
 echo "==> Auditing zero-winit, zero-Web-DOM, and six-platform slice purity for ironside-ui..."
 FORBIDDEN_RE='\b(winit|crossterm|arboard|rfd|muda|tray-icon|x11rb|wayland-client|windows-sys|web-sys|wasm-bindgen|wasm-bindgen-futures|js-sys|wry|webkit2gtk|webview2-com|tauri-runtime-wry|ironside-render-embedded|ironside-render-software|ironside-render-terminal|ironside-plugins|ironside-protocol|ironside-devtools|ironside-debug)\b'
-if [[ "$PREVIEW_CLIENT" -eq 1 ]]; then
+if [[ "$PREVIEW_CLIENT" -eq 1 && "$FLAGSHIP" -eq 1 ]]; then
+  IOS_FEATURES="${IRONSIDE_IOS_FEATURES:-bitmap,preview-client,flagship}"
+elif [[ "$PREVIEW_CLIENT" -eq 1 ]]; then
   IOS_FEATURES="${IRONSIDE_IOS_FEATURES:-bitmap,preview-client}"
 elif [[ "$FLAGSHIP" -eq 1 ]]; then
   IOS_FEATURES="${IRONSIDE_IOS_FEATURES:-bitmap,mobile-bridge,flagship}"
@@ -123,18 +134,33 @@ echo "==> Staging C-FFI header and modulemap..."
 rm -rf "$BUILD_DIR"
 mkdir -p "$HEADERS_DIR"
 cp "$IOS_DIR/IronsideBridge.h" "$HEADERS_DIR/IronsideBridge.h"
-cat > "$HEADERS_DIR/module.modulemap" <<'EOF'
+if [[ "$PREVIEW_CLIENT" -eq 1 ]]; then
+  cp "$IOS_DIR/IronsidePreviewBridge.h" "$HEADERS_DIR/IronsidePreviewBridge.h"
+  cat > "$HEADERS_DIR/module.modulemap" <<'EOF'
+module CIronsideBridge {
+    header "IronsideBridge.h"
+    header "IronsidePreviewBridge.h"
+    export *
+}
+EOF
+else
+  cat > "$HEADERS_DIR/module.modulemap" <<'EOF'
 module CIronsideBridge {
     header "IronsideBridge.h"
     export *
 }
 EOF
+fi
 
 XCFW_ARGS=()
 for t in "${TARGETS[@]}"; do
   LIB_PATH="$ROOT_DIR/target/$t/$TARGET_PROFILE_DIR/libironside_ui.a"
   if [[ ! -f "$LIB_PATH" ]]; then
     echo "[ERROR] Expected static library not found: $LIB_PATH" >&2
+    exit 1
+  fi
+  if [[ "$PREVIEW_CLIENT" -eq 0 ]] && nm -gU "$LIB_PATH" | grep -q "ironside_preview_"; then
+    echo "[ERROR] Release iOS static library leaked ironside_preview_* symbols: $LIB_PATH" >&2
     exit 1
   fi
   XCFW_ARGS+=(-library "$LIB_PATH" -headers "$HEADERS_DIR")

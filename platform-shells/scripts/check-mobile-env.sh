@@ -16,7 +16,8 @@ Usage: bash platform-shells/scripts/check-mobile-env.sh [--skip-cargo]
 
 Layered mobile & Agent Kernel bridge self-check:
   Layer A: Offline automated checks (C header <-> Rust FFI exact prototype & arity parity,
-           Swift/JNI/N-API call-site arity parity, C11 strict syntax check, <=500-line audit,
+           Swift/JNI/N-API call-site arity parity, C11 strict syntax check, <=500-line Rust audit,
+           <=600-line non-Rust embedder audit, generic embedder decoupling guard,
            build script syntax check, cargo tests)
   Layer B: Conditional cross-compilation & native compiler probes (honest PASS / SKIP when SDK
            or Rust target is missing)
@@ -90,10 +91,20 @@ else
     "platform-shells/ios/IronsidePlatformViewHost.swift" \
     "platform-shells/ios/IronsideSystemCapabilities.swift" \
     "platform-shells/ios/IronsideOsCapabilities.swift" \
-    "platform-shells/ios/IronsideGlassTabBar.swift" \
+    "platform-shells/ios/IronsideOsCapabilitiesSecurity.swift" \
+    "platform-shells/ios/IronsideOsCapabilitiesSharing.swift" \
+    "platform-shells/ios/IronsideOsCapabilitiesDevice.swift" \
+    "platform-shells/ios/IronsideNativeIslandHost.swift" \
+    "platform-shells/ios/App/IronsideAppDelegate.swift" \
+    "platform-shells/ios/App/IronsideGlassTabBar.swift" \
     "platform-shells/android/jni/ironside_jni.c" \
+    "platform-shells/android/jni/ironside_jni_codec_input.c" \
     "platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c" \
     "platform-shells/harmonyos/napi/ironside_napi.c" \
+    "platform-shells/harmonyos/napi/ironside_napi_os_cap.c" \
+    "platform-shells/harmonyos/napi/ironside_napi_surface.c" \
+    "platform-shells/harmonyos/napi/ironside_napi_arkui_node.c" \
+    "platform-shells/harmonyos/napi/ironside_napi_arkui_node_ops.c" \
     "platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c" <<'PYEOF'
 import pathlib
 import re
@@ -239,7 +250,7 @@ def parse_rust_ffi(directory: pathlib.Path):
         re.S,
     )
     protos = {}
-    for rs_file in sorted(directory.glob("*.rs")):
+    for rs_file in sorted(directory.rglob("*.rs")):
         # `preview_client.rs` is strictly gated behind `--features preview-client` and excluded
         # from the stable production `IronsideBridge.h` ABI (ADR-0042).
         if rs_file.name in ("tests.rs", "preview_client.rs"):
@@ -384,7 +395,10 @@ if command -v cc >/dev/null 2>&1; then
     mkdir -p \
       "$C_LINK_TMP/android_inc/android" \
       "$C_LINK_TMP/ohos_inc/napi" \
-      "$C_LINK_TMP/ohos_inc/ace/xcomponent"
+      "$C_LINK_TMP/ohos_inc/ace/xcomponent" \
+      "$C_LINK_TMP/ohos_arkui_inc/arkui" \
+      "$C_LINK_TMP/ohos_arkui_inc/ace/xcomponent" \
+      "$C_LINK_TMP/ohos_arkui_inc/multimedia/image_framework/image"
 
     cat > "$C_LINK_TMP/android_inc/android/log.h" <<'EOF'
 #ifndef IRONSIDE_STUB_ANDROID_LOG_H
@@ -444,6 +458,7 @@ struct JNINativeInterface {
     const jchar *(*GetStringChars)(JNIEnv *env, jstring str, jboolean *isCopy);
     void (*ReleaseStringChars)(JNIEnv *env, jstring str, const jchar *chars);
     void (*CallVoidMethod)(JNIEnv *env, jobject obj, jmethodID methodID, ...);
+    jobject (*CallObjectMethod)(JNIEnv *env, jobject obj, jmethodID methodID, ...);
     jboolean (*ExceptionCheck)(JNIEnv *env);
     void (*ExceptionClear)(JNIEnv *env);
     void (*DeleteGlobalRef)(JNIEnv *env, jobject globalRef);
@@ -487,8 +502,22 @@ EOF
 
 typedef struct napi_env__ *napi_env;
 typedef struct napi_value__ *napi_value;
+typedef struct napi_ref__ *napi_ref;
+typedef struct napi_handle_scope__ *napi_handle_scope;
 typedef struct napi_callback_info__ *napi_callback_info;
 typedef struct napi_threadsafe_function__ *napi_threadsafe_function;
+
+typedef enum {
+    napi_undefined = 0,
+    napi_null = 1,
+    napi_boolean = 2,
+    napi_number = 3,
+    napi_string = 4,
+    napi_symbol = 5,
+    napi_object = 6,
+    napi_function = 7,
+    napi_external = 8
+} napi_valuetype;
 
 typedef enum {
     napi_ok = 0,
@@ -571,6 +600,14 @@ napi_status napi_get_named_property(napi_env env, napi_value object, const char 
 napi_status napi_set_named_property(napi_env env, napi_value object, const char *utf8name, napi_value value);
 napi_status napi_unwrap(napi_env env, napi_value js_object, void **result);
 napi_status napi_define_properties(napi_env env, napi_value object, size_t property_count, const napi_property_descriptor *properties);
+napi_status napi_create_reference(napi_env env, napi_value value, uint32_t initial_refcount, napi_ref *result);
+napi_status napi_delete_reference(napi_env env, napi_ref ref);
+napi_status napi_get_reference_value(napi_env env, napi_ref ref, napi_value *result);
+napi_status napi_open_handle_scope(napi_env env, napi_handle_scope *result);
+napi_status napi_close_handle_scope(napi_env env, napi_handle_scope scope);
+napi_status napi_typeof(napi_env env, napi_value value, napi_valuetype *result);
+napi_status napi_is_exception_pending(napi_env env, bool *result);
+napi_status napi_get_and_clear_last_exception(napi_env env, napi_value *result);
 void napi_module_register(napi_module *mod);
 #endif
 EOF
@@ -628,6 +665,209 @@ typedef struct OH_NativeXComponent_Callback {
 int32_t OH_NativeXComponent_GetXComponentSize(OH_NativeXComponent *component, const void *window, uint64_t *width, uint64_t *height);
 int32_t OH_NativeXComponent_GetTouchEvent(OH_NativeXComponent *component, const void *window, OH_NativeXComponent_TouchEvent *touchEvent);
 int32_t OH_NativeXComponent_RegisterCallback(OH_NativeXComponent *component, OH_NativeXComponent_Callback *callback);
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/ohos_arkui_inc/deviceinfo.h" <<'EOF'
+#ifndef IRONSIDE_STUB_DEVICEINFO_H
+#define IRONSIDE_STUB_DEVICEINFO_H
+int OH_GetSdkApiVersion(void);
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/ohos_arkui_inc/multimedia/image_framework/image/pixelmap_native.h" <<'EOF'
+#ifndef IRONSIDE_STUB_OH_PIXELMAP_NATIVE_H
+#define IRONSIDE_STUB_OH_PIXELMAP_NATIVE_H
+typedef struct OH_PixelmapNative OH_PixelmapNative;
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/ohos_arkui_inc/arkui/native_interface.h" <<'EOF'
+#ifndef IRONSIDE_STUB_ARKUI_NATIVE_INTERFACE_H
+#define IRONSIDE_STUB_ARKUI_NATIVE_INTERFACE_H
+#include <stdint.h>
+
+typedef enum {
+    ARKUI_NATIVE_NODE = 0
+} ArkUI_NativeAPIVariantKind;
+
+void *OH_ArkUI_QueryModuleInterfaceByName(ArkUI_NativeAPIVariantKind type, const char *structName);
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/ohos_arkui_inc/arkui/native_node.h" <<'EOF'
+#ifndef IRONSIDE_STUB_ARKUI_NATIVE_NODE_H
+#define IRONSIDE_STUB_ARKUI_NATIVE_NODE_H
+#include <stdint.h>
+
+typedef struct ArkUI_NodeContent *ArkUI_NodeContentHandle;
+typedef struct ArkUI_Node *ArkUI_NodeHandle;
+typedef struct ArkUI_NodeEvent ArkUI_NodeEvent;
+typedef struct ArkUI_NodeContentEvent ArkUI_NodeContentEvent;
+typedef void (*ArkUI_NodeContentCallback)(ArkUI_NodeContentEvent *event);
+
+typedef union {
+    float f32;
+    int32_t i32;
+    uint32_t u32;
+} ArkUI_NumberValue;
+
+typedef struct {
+    const ArkUI_NumberValue *value;
+    int32_t size;
+    const char *string;
+    void *object;
+} ArkUI_AttributeItem;
+
+typedef struct {
+    int32_t width;
+    int32_t height;
+} ArkUI_IntSize;
+
+typedef enum {
+    ARKUI_NODE_COLUMN = 1,
+    ARKUI_NODE_XCOMPONENT = 2
+} ArkUI_NodeType;
+
+typedef enum {
+    NODE_WIDTH = 0,
+    NODE_HEIGHT,
+    NODE_WIDTH_PERCENT,
+    NODE_HEIGHT_PERCENT,
+    NODE_CLIP,
+    NODE_ID,
+    NODE_XCOMPONENT_ID,
+    NODE_FOCUSABLE,
+    NODE_FOCUS_ON_TOUCH,
+    NODE_ACCESSIBILITY_TEXT,
+    NODE_ACCESSIBILITY_DESCRIPTION
+} ArkUI_NodeAttributeType;
+
+typedef enum {
+    NODE_ON_FOCUS = 1,
+    NODE_ON_BLUR = 2
+} ArkUI_NodeEventType;
+
+typedef enum {
+    NODE_CONTENT_EVENT_ON_ATTACH_TO_WINDOW = 0,
+    NODE_CONTENT_EVENT_ON_DETACH_FROM_WINDOW = 1
+} ArkUI_NodeContentEventType;
+
+typedef struct {
+    ArkUI_NodeHandle (*createNode)(ArkUI_NodeType type);
+    void (*disposeNode)(ArkUI_NodeHandle node);
+    int32_t (*addChild)(ArkUI_NodeHandle parent, ArkUI_NodeHandle child);
+    int32_t (*setAttribute)(ArkUI_NodeHandle node, ArkUI_NodeAttributeType attribute, const ArkUI_AttributeItem *item);
+    const ArkUI_AttributeItem *(*getAttribute)(ArkUI_NodeHandle node, ArkUI_NodeAttributeType attribute);
+    int32_t (*registerNodeEvent)(ArkUI_NodeHandle node, ArkUI_NodeEventType eventType, int32_t targetId, void *userData);
+    void (*unregisterNodeEvent)(ArkUI_NodeHandle node, ArkUI_NodeEventType eventType);
+    int32_t (*addNodeEventReceiver)(ArkUI_NodeHandle node, void (*eventReceiver)(ArkUI_NodeEvent *event));
+    int32_t (*removeNodeEventReceiver)(ArkUI_NodeHandle node, void (*eventReceiver)(ArkUI_NodeEvent *event));
+} ArkUI_NativeNodeAPI_1;
+
+ArkUI_NodeEventType OH_ArkUI_NodeEvent_GetEventType(ArkUI_NodeEvent *event);
+int32_t OH_ArkUI_NodeContent_RegisterCallback(ArkUI_NodeContentHandle content, ArkUI_NodeContentCallback callback);
+ArkUI_NodeContentEventType OH_ArkUI_NodeContentEvent_GetEventType(ArkUI_NodeContentEvent *event);
+ArkUI_NodeContentHandle OH_ArkUI_NodeContentEvent_GetNodeContentHandle(ArkUI_NodeContentEvent *event);
+int32_t OH_ArkUI_NodeContent_AddNode(ArkUI_NodeContentHandle content, ArkUI_NodeHandle node);
+int32_t OH_ArkUI_NodeContent_RemoveNode(ArkUI_NodeContentHandle content, ArkUI_NodeHandle node);
+int32_t OH_ArkUI_NodeUtils_GetLayoutSize(ArkUI_NodeHandle node, ArkUI_IntSize *size);
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/ohos_arkui_inc/arkui/native_node_napi.h" <<'EOF'
+#ifndef IRONSIDE_STUB_ARKUI_NATIVE_NODE_NAPI_H
+#define IRONSIDE_STUB_ARKUI_NATIVE_NODE_NAPI_H
+#include <arkui/native_node.h>
+#include <napi/native_api.h>
+
+int32_t OH_ArkUI_GetNodeContentFromNapiValue(napi_env env, napi_value value, ArkUI_NodeContentHandle *content);
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/ohos_arkui_inc/ace/xcomponent/native_interface_xcomponent.h" <<'EOF'
+#ifndef IRONSIDE_STUB_OH_NATIVE_XCOMPONENT_ARKUI_H
+#define IRONSIDE_STUB_OH_NATIVE_XCOMPONENT_ARKUI_H
+#include <arkui/native_node.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#define OH_NATIVE_XCOMPONENT_OBJ "__NATIVE_XCOMPONENT_OBJ__"
+#define OH_MAX_TOUCH_POINTS_NUMBER 10
+
+enum {
+    OH_NATIVEXCOMPONENT_RESULT_SUCCESS = 0
+};
+
+typedef struct OH_NativeXComponent OH_NativeXComponent;
+typedef struct NativeWindow OHNativeWindow;
+typedef struct OH_ArkUI_SurfaceHolder OH_ArkUI_SurfaceHolder;
+typedef struct OH_ArkUI_SurfaceCallback OH_ArkUI_SurfaceCallback;
+
+typedef struct OH_NativeXComponent_TouchPoint {
+    int32_t id;
+    float screenX;
+    float screenY;
+    float x;
+    float y;
+    int32_t type;
+    double size;
+    float force;
+    int64_t timeStamp;
+    bool isPressed;
+} OH_NativeXComponent_TouchPoint;
+
+typedef struct OH_NativeXComponent_TouchEvent {
+    int32_t id;
+    float screenX;
+    float screenY;
+    float x;
+    float y;
+    int32_t type;
+    double size;
+    float force;
+    int64_t deviceId;
+    int64_t timeStamp;
+    OH_NativeXComponent_TouchPoint touchPoints[OH_MAX_TOUCH_POINTS_NUMBER];
+    uint32_t numPoints;
+} OH_NativeXComponent_TouchEvent;
+
+typedef struct OH_NativeXComponent_Callback {
+    void (*OnSurfaceCreated)(OH_NativeXComponent *component, void *window);
+    void (*OnSurfaceChanged)(OH_NativeXComponent *component, void *window);
+    void (*OnSurfaceDestroyed)(OH_NativeXComponent *component, void *window);
+    void (*DispatchTouchEvent)(OH_NativeXComponent *component, void *window);
+} OH_NativeXComponent_Callback;
+
+int32_t OH_NativeXComponent_GetXComponentSize(OH_NativeXComponent *component, const void *window, uint64_t *width, uint64_t *height);
+int32_t OH_NativeXComponent_GetTouchEvent(OH_NativeXComponent *component, const void *window, OH_NativeXComponent_TouchEvent *touchEvent);
+int32_t OH_NativeXComponent_RegisterCallback(OH_NativeXComponent *component, OH_NativeXComponent_Callback *callback);
+
+OH_ArkUI_SurfaceHolder *OH_ArkUI_SurfaceHolder_Create(ArkUI_NodeHandle node);
+void OH_ArkUI_SurfaceHolder_Dispose(OH_ArkUI_SurfaceHolder *surfaceHolder);
+OH_ArkUI_SurfaceCallback *OH_ArkUI_SurfaceCallback_Create(void);
+void OH_ArkUI_SurfaceCallback_Dispose(OH_ArkUI_SurfaceCallback *callback);
+void OH_ArkUI_SurfaceCallback_SetSurfaceCreatedEvent(
+    OH_ArkUI_SurfaceCallback *callback,
+    void (*onSurfaceCreated)(OH_ArkUI_SurfaceHolder *surfaceHolder)
+);
+void OH_ArkUI_SurfaceCallback_SetSurfaceChangedEvent(
+    OH_ArkUI_SurfaceCallback *callback,
+    void (*onSurfaceChanged)(OH_ArkUI_SurfaceHolder *surfaceHolder, uint64_t width, uint64_t height)
+);
+void OH_ArkUI_SurfaceCallback_SetSurfaceDestroyedEvent(
+    OH_ArkUI_SurfaceCallback *callback,
+    void (*onSurfaceDestroyed)(OH_ArkUI_SurfaceHolder *surfaceHolder)
+);
+int32_t OH_ArkUI_SurfaceHolder_AddSurfaceCallback(
+    OH_ArkUI_SurfaceHolder *surfaceHolder,
+    OH_ArkUI_SurfaceCallback *callback
+);
+int32_t OH_ArkUI_SurfaceHolder_RemoveSurfaceCallback(
+    OH_ArkUI_SurfaceHolder *surfaceHolder,
+    OH_ArkUI_SurfaceCallback *callback
+);
+OHNativeWindow *OH_ArkUI_XComponent_GetNativeWindow(OH_ArkUI_SurfaceHolder *surfaceHolder);
 #endif
 EOF
 
@@ -824,6 +1064,30 @@ napi_status napi_unwrap(napi_env env, napi_value js_object, void **result) {
 napi_status napi_define_properties(napi_env env, napi_value object, size_t property_count, const napi_property_descriptor *properties) {
     (void)env; (void)object; (void)property_count; (void)properties; return napi_ok;
 }
+napi_status napi_create_reference(napi_env env, napi_value value, uint32_t initial_refcount, napi_ref *result) {
+    (void)env; (void)value; (void)initial_refcount; (void)result; return napi_ok;
+}
+napi_status napi_delete_reference(napi_env env, napi_ref ref) {
+    (void)env; (void)ref; return napi_ok;
+}
+napi_status napi_get_reference_value(napi_env env, napi_ref ref, napi_value *result) {
+    (void)env; (void)ref; (void)result; return napi_ok;
+}
+napi_status napi_open_handle_scope(napi_env env, napi_handle_scope *result) {
+    (void)env; (void)result; return napi_ok;
+}
+napi_status napi_close_handle_scope(napi_env env, napi_handle_scope scope) {
+    (void)env; (void)scope; return napi_ok;
+}
+napi_status napi_typeof(napi_env env, napi_value value, napi_valuetype *result) {
+    (void)env; (void)value; (void)result; return napi_ok;
+}
+napi_status napi_is_exception_pending(napi_env env, bool *result) {
+    (void)env; (void)result; return napi_ok;
+}
+napi_status napi_get_and_clear_last_exception(napi_env env, napi_value *result) {
+    (void)env; (void)result; return napi_ok;
+}
 void napi_module_register(napi_module *mod) {
     (void)mod;
 }
@@ -837,49 +1101,227 @@ int32_t OH_NativeXComponent_RegisterCallback(OH_NativeXComponent *component, OH_
     (void)component; (void)callback; return OH_NATIVEXCOMPONENT_RESULT_SUCCESS;
 }
 
-static IronsideAppHandle *(*volatile g_ref_app)(void) = ironside_napi_app_handle;
-static napi_value (*volatile g_ref_install)(napi_env, IronsideAppHandle *) = ironside_napi_install_app_handle;
-static napi_value (*volatile g_ref_i32)(napi_env, int32_t) = ironside_napi_make_int32;
-static napi_value (*volatile g_ref_i64)(napi_env, int64_t) = ironside_napi_make_int64;
-static napi_value (*volatile g_ref_f64)(napi_env, double) = ironside_napi_make_double;
-static char *(*volatile g_ref_utf8)(napi_env, napi_value, size_t *) = ironside_napi_read_utf8_arg;
-static void (*volatile g_ref_reg)(napi_env, napi_value) = ironside_napi_register_control_plane;
+int ironside_stub_verify_base_refs(void);
+
+int ironside_stub_verify_base_refs(void) {
+    IronsideAppHandle *(*volatile ref_app)(void) = ironside_napi_app_handle;
+    napi_value (*volatile ref_install)(napi_env, IronsideAppHandle *) = ironside_napi_install_app_handle;
+    napi_value (*volatile ref_i32)(napi_env, int32_t) = ironside_napi_make_int32;
+    napi_value (*volatile ref_i64)(napi_env, int64_t) = ironside_napi_make_int64;
+    napi_value (*volatile ref_f64)(napi_env, double) = ironside_napi_make_double;
+    char *(*volatile ref_utf8)(napi_env, napi_value, size_t *) = ironside_napi_read_utf8_arg;
+    void (*volatile ref_reg)(napi_env, napi_value) = ironside_napi_register_control_plane;
+    return (ref_app != NULL && ref_install != NULL && ref_i32 != NULL &&
+            ref_i64 != NULL && ref_f64 != NULL && ref_utf8 != NULL &&
+            ref_reg != NULL)
+        ? 1
+        : 0;
+}
+
+#ifndef IRONSIDE_STUB_NO_MAIN
+int main(void) {
+    if (!ironside_stub_verify_base_refs()) {
+        return 1;
+    }
+    if (ironside_napi_arkui_capi_compiled() != 0 ||
+        ironside_napi_runtime_api_version() != 0 ||
+        ironside_napi_arkui_version_supported(18) != 0 ||
+        ironside_napi_arkui_version_supported(26) != 0) {
+        return 2;
+    }
+    return 0;
+}
+#endif
+EOF
+
+    cat > "$C_LINK_TMP/ohos_arkui_stubs.c" <<'EOF'
+#include <ace/xcomponent/native_interface_xcomponent.h>
+#include <arkui/native_interface.h>
+#include <arkui/native_node.h>
+#include <arkui/native_node_napi.h>
+#include <deviceinfo.h>
+#include <napi/native_api.h>
+#include <stddef.h>
+
+#include "ironside_napi_internal.h"
+
+int OH_GetSdkApiVersion(void) {
+    return 19;
+}
+void *OH_ArkUI_QueryModuleInterfaceByName(ArkUI_NativeAPIVariantKind type, const char *structName) {
+    (void)type; (void)structName; return NULL;
+}
+int32_t OH_ArkUI_GetNodeContentFromNapiValue(napi_env env, napi_value value, ArkUI_NodeContentHandle *content) {
+    (void)env; (void)value; (void)content; return 0;
+}
+ArkUI_NodeEventType OH_ArkUI_NodeEvent_GetEventType(ArkUI_NodeEvent *event) {
+    (void)event; return NODE_ON_FOCUS;
+}
+int32_t OH_ArkUI_NodeContent_RegisterCallback(ArkUI_NodeContentHandle content, ArkUI_NodeContentCallback callback) {
+    (void)content; (void)callback; return 0;
+}
+ArkUI_NodeContentEventType OH_ArkUI_NodeContentEvent_GetEventType(ArkUI_NodeContentEvent *event) {
+    (void)event; return NODE_CONTENT_EVENT_ON_ATTACH_TO_WINDOW;
+}
+ArkUI_NodeContentHandle OH_ArkUI_NodeContentEvent_GetNodeContentHandle(ArkUI_NodeContentEvent *event) {
+    (void)event; return NULL;
+}
+int32_t OH_ArkUI_NodeContent_AddNode(ArkUI_NodeContentHandle content, ArkUI_NodeHandle node) {
+    (void)content; (void)node; return 0;
+}
+int32_t OH_ArkUI_NodeContent_RemoveNode(ArkUI_NodeContentHandle content, ArkUI_NodeHandle node) {
+    (void)content; (void)node; return 0;
+}
+int32_t OH_ArkUI_NodeUtils_GetLayoutSize(ArkUI_NodeHandle node, ArkUI_IntSize *size) {
+    (void)node; (void)size; return 0;
+}
+OH_ArkUI_SurfaceHolder *OH_ArkUI_SurfaceHolder_Create(ArkUI_NodeHandle node) {
+    (void)node; return NULL;
+}
+void OH_ArkUI_SurfaceHolder_Dispose(OH_ArkUI_SurfaceHolder *surfaceHolder) {
+    (void)surfaceHolder;
+}
+OH_ArkUI_SurfaceCallback *OH_ArkUI_SurfaceCallback_Create(void) {
+    return NULL;
+}
+void OH_ArkUI_SurfaceCallback_Dispose(OH_ArkUI_SurfaceCallback *callback) {
+    (void)callback;
+}
+void OH_ArkUI_SurfaceCallback_SetSurfaceCreatedEvent(
+    OH_ArkUI_SurfaceCallback *callback,
+    void (*onSurfaceCreated)(OH_ArkUI_SurfaceHolder *surfaceHolder)
+) {
+    (void)callback; (void)onSurfaceCreated;
+}
+void OH_ArkUI_SurfaceCallback_SetSurfaceChangedEvent(
+    OH_ArkUI_SurfaceCallback *callback,
+    void (*onSurfaceChanged)(OH_ArkUI_SurfaceHolder *surfaceHolder, uint64_t width, uint64_t height)
+) {
+    (void)callback; (void)onSurfaceChanged;
+}
+void OH_ArkUI_SurfaceCallback_SetSurfaceDestroyedEvent(
+    OH_ArkUI_SurfaceCallback *callback,
+    void (*onSurfaceDestroyed)(OH_ArkUI_SurfaceHolder *surfaceHolder)
+) {
+    (void)callback; (void)onSurfaceDestroyed;
+}
+int32_t OH_ArkUI_SurfaceHolder_AddSurfaceCallback(
+    OH_ArkUI_SurfaceHolder *surfaceHolder,
+    OH_ArkUI_SurfaceCallback *callback
+) {
+    (void)surfaceHolder; (void)callback; return 0;
+}
+int32_t OH_ArkUI_SurfaceHolder_RemoveSurfaceCallback(
+    OH_ArkUI_SurfaceHolder *surfaceHolder,
+    OH_ArkUI_SurfaceCallback *callback
+) {
+    (void)surfaceHolder; (void)callback; return 0;
+}
+OHNativeWindow *OH_ArkUI_XComponent_GetNativeWindow(OH_ArkUI_SurfaceHolder *surfaceHolder) {
+    (void)surfaceHolder; return NULL;
+}
+
+extern int ironside_stub_verify_base_refs(void);
 
 int main(void) {
-    return (g_ref_app != NULL && g_ref_install != NULL && g_ref_i32 != NULL &&
-            g_ref_i64 != NULL && g_ref_f64 != NULL && g_ref_utf8 != NULL &&
-            g_ref_reg != NULL)
-        ? 0
-        : 1;
+    if (!ironside_stub_verify_base_refs()) {
+        return 1;
+    }
+    if (ironside_napi_arkui_capi_compiled() != 1 ||
+        ironside_napi_runtime_api_version() != 19 ||
+        ironside_napi_arkui_version_supported(12) != 0 ||
+        ironside_napi_arkui_version_supported(18) != 0 ||
+        ironside_napi_arkui_version_supported(19) != 1 ||
+        ironside_napi_arkui_version_supported(26) != 1) {
+        return 3;
+    }
+    return 0;
 }
 EOF
+
+    ANDROID_JNI_SOURCES=(
+      platform-shells/android/jni/ironside_jni.c
+      platform-shells/android/jni/ironside_jni_codec_input.c
+      platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c
+    )
+    OHOS_NAPI_SOURCES=(
+      platform-shells/harmonyos/napi/ironside_napi.c
+      platform-shells/harmonyos/napi/ironside_napi_os_cap.c
+      platform-shells/harmonyos/napi/ironside_napi_surface.c
+      platform-shells/harmonyos/napi/ironside_napi_arkui_node.c
+      platform-shells/harmonyos/napi/ironside_napi_arkui_node_ops.c
+      platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c
+    )
 
     if cc -std=c11 -Wall -Wextra -Werror \
       -I "$C_LINK_TMP/android_inc" \
       -I platform-shells/ios \
       -I platform-shells/android/ironside-shell/src/main/cpp \
-      platform-shells/android/jni/ironside_jni.c \
-      platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c \
+      "${ANDROID_JNI_SOURCES[@]}" \
       "$C_LINK_TMP/ffi_stubs.c" \
       "$C_LINK_TMP/android_stubs.c" \
       -o "$C_LINK_TMP/verify_android_jni"; then
-      report_pass "C11 compile + link check: Android JNI (ironside_jni.c + ironside_control_jni_gen.c, -std=c11 -Wall -Wextra -Werror)"
+      report_pass "C11 compile + link check: Android JNI (ironside_jni.c + ironside_jni_codec_input.c + ironside_control_jni_gen.c, -std=c11 -Wall -Wextra -Werror)"
     else
-      report_fail "C11 compile + link check failed: Android JNI (ironside_jni.c + ironside_control_jni_gen.c)"
+      report_fail "C11 compile + link check failed: Android JNI (ironside_jni*.c + ironside_control_jni_gen.c)"
     fi
 
+    # HarmonyOS offline Mode 1: no ArkUI SDK headers (auto-detect + explicit IRONSIDE_OHOS_ARKUI_CAPI=0)
     if cc -std=c11 -Wall -Wextra -Werror \
       -I "$C_LINK_TMP/ohos_inc" \
       -I platform-shells/ios \
       -I platform-shells/harmonyos/ironside/src/main/cpp \
-      platform-shells/harmonyos/napi/ironside_napi.c \
-      platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c \
+      "${OHOS_NAPI_SOURCES[@]}" \
       "$C_LINK_TMP/ffi_stubs.c" \
       "$C_LINK_TMP/ohos_stubs.c" \
-      -o "$C_LINK_TMP/verify_harmonyos_napi"; then
-      report_pass "C11 compile + link check: HarmonyOS N-API (ironside_napi.c + ironside_control_napi_gen.c, -std=c11 -Wall -Wextra -Werror)"
+      -o "$C_LINK_TMP/verify_harmonyos_napi_auto" \
+      && "$C_LINK_TMP/verify_harmonyos_napi_auto" \
+      && cc -std=c11 -Wall -Wextra -Werror \
+      -DIRONSIDE_OHOS_ARKUI_CAPI=0 \
+      -DIRONSIDE_OHOS_DEVICEINFO_NDK=0 \
+      -I "$C_LINK_TMP/ohos_inc" \
+      -I platform-shells/ios \
+      -I platform-shells/harmonyos/ironside/src/main/cpp \
+      "${OHOS_NAPI_SOURCES[@]}" \
+      "$C_LINK_TMP/ffi_stubs.c" \
+      "$C_LINK_TMP/ohos_stubs.c" \
+      -o "$C_LINK_TMP/verify_harmonyos_napi_compat" \
+      && "$C_LINK_TMP/verify_harmonyos_napi_compat"; then
+      report_pass "C11 compile + link + probe: HarmonyOS N-API compat mode (auto + IRONSIDE_OHOS_ARKUI_CAPI=0, -std=c11 -Wall -Wextra -Werror)"
     else
-      report_fail "C11 compile + link check failed: HarmonyOS N-API (ironside_napi.c + ironside_control_napi_gen.c)"
+      report_fail "C11 compile + link check failed: HarmonyOS N-API compat mode (IRONSIDE_OHOS_ARKUI_CAPI=0)"
+    fi
+
+    # HarmonyOS offline Mode 2: ArkUI C-API + DeviceInfo stub headers (auto-detect + explicit IRONSIDE_OHOS_ARKUI_CAPI=1)
+    if cc -std=c11 -Wall -Wextra -Werror \
+      -DIRONSIDE_STUB_NO_MAIN \
+      -I "$C_LINK_TMP/ohos_arkui_inc" \
+      -I "$C_LINK_TMP/ohos_inc" \
+      -I platform-shells/ios \
+      -I platform-shells/harmonyos/ironside/src/main/cpp \
+      "${OHOS_NAPI_SOURCES[@]}" \
+      "$C_LINK_TMP/ffi_stubs.c" \
+      "$C_LINK_TMP/ohos_stubs.c" \
+      "$C_LINK_TMP/ohos_arkui_stubs.c" \
+      -o "$C_LINK_TMP/verify_harmonyos_napi_arkui_auto" \
+      && "$C_LINK_TMP/verify_harmonyos_napi_arkui_auto" \
+      && cc -std=c11 -Wall -Wextra -Werror \
+      -DIRONSIDE_OHOS_ARKUI_CAPI=1 \
+      -DIRONSIDE_OHOS_DEVICEINFO_NDK=1 \
+      -DIRONSIDE_STUB_NO_MAIN \
+      -I "$C_LINK_TMP/ohos_arkui_inc" \
+      -I "$C_LINK_TMP/ohos_inc" \
+      -I platform-shells/ios \
+      -I platform-shells/harmonyos/ironside/src/main/cpp \
+      "${OHOS_NAPI_SOURCES[@]}" \
+      "$C_LINK_TMP/ffi_stubs.c" \
+      "$C_LINK_TMP/ohos_stubs.c" \
+      "$C_LINK_TMP/ohos_arkui_stubs.c" \
+      -o "$C_LINK_TMP/verify_harmonyos_napi_arkui" \
+      && "$C_LINK_TMP/verify_harmonyos_napi_arkui"; then
+      report_pass "C11 compile + link + probe: HarmonyOS N-API ArkUI C-API stub mode (auto + IRONSIDE_OHOS_ARKUI_CAPI=1, runtime API >= 19 gate)"
+    else
+      report_fail "C11 compile + link check failed: HarmonyOS N-API ArkUI C-API stub mode (IRONSIDE_OHOS_ARKUI_CAPI=1)"
     fi
   fi
 else
@@ -938,6 +1380,148 @@ if [[ "$LINE_VIOLATIONS" -eq 0 ]]; then
   report_pass "Line-count ceiling (<=500): all mobile/engine/UI Rust files compliant (max: $MAX_FILE = $MAX_LINES lines)"
 fi
 
+# 5b. <= 600 lines hard ceiling check on handwritten non-generated embedder files (ADR-0054)
+check_non_rust_embedder_line_ceiling() {
+  local shells_root="${1:-platform-shells}"
+  local max_allowed="${2:-600}"
+  python3 - "$shells_root" "$max_allowed" <<'PYEOF'
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+ceiling = int(sys.argv[2])
+exts = {".swift", ".kt", ".ets", ".c"}
+exclude_dirs = {
+    "build", "target", "oh_modules", ".hvigor", "Generated", ".build",
+    ".gradle", "DerivedData", "hvigor", ".cxx", ".externalNativeBuild",
+    "CMakeFiles",
+}
+
+checked = 0
+max_lines = 0
+max_file = ""
+violations = []
+
+for sub in ("ios", "android", "harmonyos"):
+    base = root / sub
+    if not base.exists():
+        continue
+    for path in sorted(base.rglob("*")):
+        if not path.is_file() or path.suffix not in exts:
+            continue
+        rel = path.relative_to(base)
+        if any(part in exclude_dirs or part.startswith(".") for part in rel.parts[:-1]):
+            continue
+        name = path.name
+        if "_gen." in name or name.startswith("IronsideControlPlane.") or name == "index.d.ts":
+            continue
+        lines = sum(1 for _ in path.open("rb"))
+        checked += 1
+        if lines > max_lines:
+            max_lines = lines
+            max_file = str(path)
+        if lines > ceiling:
+            violations.append((lines, str(path)))
+
+if violations:
+    for lines, fpath in sorted(violations, reverse=True):
+        print(f"  - {fpath} ({lines} lines > {ceiling})", file=sys.stderr)
+    sys.exit(1)
+
+print(
+    f"Non-Rust embedder line ceiling (<={ceiling}): {checked} handwritten .swift/.kt/.ets/.c "
+    f"files compliant (max: {max_file} = {max_lines} lines)"
+)
+PYEOF
+}
+
+if ! command -v python3 >/dev/null 2>&1; then
+  report_fail "python3 is required for non-Rust embedder line ceiling & decoupling guards"
+else
+  if LINE_GUARD_REPORT="$(check_non_rust_embedder_line_ceiling "platform-shells" 600)"; then
+    report_pass "$LINE_GUARD_REPORT"
+  else
+    report_fail "Non-Rust embedder line ceiling (<=600) violated in platform-shells/{ios,android,harmonyos}"
+  fi
+fi
+
+# 5c. Generic Platform Embedder zero business-app hardcoding guard (ADR-0054)
+check_generic_embedder_decoupling() {
+  local shells_root="${1:-platform-shells}"
+  python3 - "$shells_root" <<'PYEOF'
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+exts = {".swift", ".kt", ".ets", ".c", ".h"}
+exclude_dirs = {
+    "build", "target", "oh_modules", ".hvigor", "Generated", ".build",
+    ".gradle", "DerivedData", "hvigor", ".cxx", ".externalNativeBuild",
+    "CMakeFiles",
+}
+# Business showcase entry shells and debug harnesses are explicitly allowed to wire demo apps.
+excluded_rel_prefixes = (
+    "ios/App/",
+    "android/app/src/",
+    "harmonyos/entry/src/main/ets/",
+    "harmonyos/entry/src/debug/ets/",
+)
+excluded_name_tokens = ("DeviceSelfTest", "PreviewHost", "PreviewClient")
+
+forbidden = re.compile(
+    r"(IronsideGlassTabBar|DaypulseGlassTabBar|\bdaypulse\b|DAYPULSE_TABS)",
+    re.IGNORECASE,
+)
+
+checked = 0
+violations = []
+
+for sub in ("ios", "android", "harmonyos"):
+    base = root / sub
+    if not base.exists():
+        continue
+    for path in sorted(base.rglob("*")):
+        if not path.is_file() or path.suffix not in exts:
+            continue
+        rel_sub = path.relative_to(base)
+        if any(part in exclude_dirs or part.startswith(".") for part in rel_sub.parts[:-1]):
+            continue
+        name = path.name
+        if "_gen." in name or name.startswith("IronsideControlPlane.") or name == "index.d.ts":
+            continue
+        rel_root = path.relative_to(root).as_posix()
+        if any(rel_root.startswith(prefix) for prefix in excluded_rel_prefixes):
+            continue
+        if any(tok in name for tok in excluded_name_tokens):
+            continue
+        checked += 1
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            m = forbidden.search(line)
+            if m:
+                violations.append((str(path), lineno, m.group(0), line.strip()))
+
+if violations:
+    for fpath, lineno, token, snippet in violations:
+        print(f"  - {fpath}:{lineno}: forbidden business identifier '{token}' -> {snippet}", file=sys.stderr)
+    sys.exit(1)
+
+print(
+    f"Generic embedder decoupling guard: {checked} generic host files verified "
+    f"(zero daypulse / IronsideGlassTabBar hardcoding)"
+)
+PYEOF
+}
+
+if command -v python3 >/dev/null 2>&1; then
+  if DECOUPLE_REPORT="$(check_generic_embedder_decoupling "platform-shells")"; then
+    report_pass "$DECOUPLE_REPORT"
+  else
+    report_fail "Generic Platform Embedder contains forbidden business-app hardcoding (daypulse / IronsideGlassTabBar)"
+  fi
+fi
+
 # 6. Verify three-platform shell templates, accessibility/IME bridges, native glue, manifests & build scripts exist
 SHELL_OK=1
 for required in \
@@ -953,7 +1537,7 @@ for required in \
   platform-shells/ios/README.md \
   platform-shells/android/settings.gradle.kts \
   platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideActivity.kt \
-  platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideAccessibilityProvider.kt \
+  platform-shells/android/IronsideAccessibilityProvider.kt \
   platform-shells/android/build.gradle.kts \
   platform-shells/android/app/build.gradle.kts \
   platform-shells/android/ironside-shell/build.gradle.kts \
@@ -961,6 +1545,7 @@ for required in \
   platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c \
   platform-shells/android/AndroidManifest.xml \
   platform-shells/android/jni/ironside_jni.c \
+  platform-shells/android/jni/ironside_jni_codec_input.c \
   platform-shells/android/jni/CMakeLists.txt \
   platform-shells/android/README.md \
   platform-shells/harmonyos/IronsidePage.ets \
@@ -972,6 +1557,10 @@ for required in \
   platform-shells/harmonyos/ironside/src/main/ets/generated/IronsideControlPlane.ets \
   platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c \
   platform-shells/harmonyos/napi/ironside_napi.c \
+  platform-shells/harmonyos/napi/ironside_napi_os_cap.c \
+  platform-shells/harmonyos/napi/ironside_napi_surface.c \
+  platform-shells/harmonyos/napi/ironside_napi_arkui_node.c \
+  platform-shells/harmonyos/napi/ironside_napi_arkui_node_ops.c \
   platform-shells/harmonyos/napi/CMakeLists.txt \
   platform-shells/harmonyos/README.md; do
   if [[ ! -f "$required" ]]; then
@@ -1064,7 +1653,7 @@ if [[ -n "$IOS_DEV_DIR" ]] || xcodebuild -version >/dev/null 2>&1; then
   TMP_DIRS+=("$SWIFT_TMP")
   IOS_SDK_PATH="$(DEVELOPER_DIR="${IOS_DEV_DIR:-${DEVELOPER_DIR:-}}" xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)"
   if [[ -n "$IOS_SDK_PATH" ]]; then
-    mkdir -p "$SWIFT_TMP/headers"
+    mkdir -p "$SWIFT_TMP/headers" "$SWIFT_TMP/preview_headers"
     cp "$HEADER_FILE" "$SWIFT_TMP/headers/IronsideBridge.h"
     cat > "$SWIFT_TMP/headers/module.modulemap" <<'EOF'
 module CIronsideBridge {
@@ -1072,24 +1661,57 @@ module CIronsideBridge {
     export *
 }
 EOF
+    cp "$HEADER_FILE" "$SWIFT_TMP/preview_headers/IronsideBridge.h"
+    cp platform-shells/ios/IronsidePreviewBridge.h "$SWIFT_TMP/preview_headers/IronsidePreviewBridge.h"
+    cat > "$SWIFT_TMP/preview_headers/module.modulemap" <<'EOF'
+module CIronsideBridge {
+    header "IronsideBridge.h"
+    header "IronsidePreviewBridge.h"
+    export *
+}
+EOF
+    IOS_SWIFT_FILES=(
+      platform-shells/ios/Generated/IronsideControlPlane.swift
+      platform-shells/ios/IronsideViewController.swift
+      platform-shells/ios/IronsideAccessibility.swift
+      platform-shells/ios/IronsideMetalView.swift
+      platform-shells/ios/IronsideTextInputBridge.swift
+      platform-shells/ios/IronsideKeyboardInsetAnimator.swift
+      platform-shells/ios/IronsidePlatformViewDtos.swift
+      platform-shells/ios/IronsidePlatformViewHost.swift
+      platform-shells/ios/IronsideNativeIslandHost.swift
+      platform-shells/ios/IronsideSystemCapabilities.swift
+      platform-shells/ios/IronsideOsCapabilities.swift
+      platform-shells/ios/IronsideOsCapabilitiesSecurity.swift
+      platform-shells/ios/IronsideOsCapabilitiesSharing.swift
+      platform-shells/ios/IronsideOsCapabilitiesDevice.swift
+      platform-shells/ios/IronsidePreviewHost.swift
+      platform-shells/ios/IronsideDeviceSelfTest.swift
+      platform-shells/ios/App/IronsideAppDelegate.swift
+      platform-shells/ios/App/IronsideGlassTabBar.swift
+    )
     if DEVELOPER_DIR="${IOS_DEV_DIR:-${DEVELOPER_DIR:-}}" xcrun --sdk iphoneos swiftc \
-      -typecheck \
+      -typecheck -warnings-as-errors \
       -target arm64-apple-ios16.0 \
       -sdk "$IOS_SDK_PATH" \
-      -module-cache-path "$SWIFT_TMP/module-cache" \
+      -module-cache-path "$SWIFT_TMP/module-cache-release" \
       -I "$SWIFT_TMP/headers" \
-      platform-shells/ios/Generated/IronsideControlPlane.swift \
-      platform-shells/ios/IronsideViewController.swift \
-      platform-shells/ios/IronsideAccessibility.swift \
-      platform-shells/ios/IronsideMetalView.swift \
-      platform-shells/ios/IronsideTextInputBridge.swift \
-      platform-shells/ios/IronsideKeyboardInsetAnimator.swift \
-      platform-shells/ios/IronsidePlatformViewDtos.swift \
-      platform-shells/ios/IronsidePlatformViewHost.swift \
-      platform-shells/ios/IronsideSystemCapabilities.swift \
-      platform-shells/ios/IronsideOsCapabilities.swift \
-      platform-shells/ios/IronsideGlassTabBar.swift >/dev/null 2>&1; then
-      report_pass "iOS Swift SDK typecheck (all 11 iOS Swift shell & generated files including IronsideOsCapabilities against iphoneos SDK)"
+      "${IOS_SWIFT_FILES[@]}" >/dev/null 2>&1 \
+      && DEVELOPER_DIR="${IOS_DEV_DIR:-${DEVELOPER_DIR:-}}" xcrun --sdk iphoneos swiftc \
+      -typecheck -warnings-as-errors -D DEBUG \
+      -target arm64-apple-ios16.0 \
+      -sdk "$IOS_SDK_PATH" \
+      -module-cache-path "$SWIFT_TMP/module-cache-debug" \
+      -I "$SWIFT_TMP/headers" \
+      "${IOS_SWIFT_FILES[@]}" >/dev/null 2>&1 \
+      && DEVELOPER_DIR="${IOS_DEV_DIR:-${DEVELOPER_DIR:-}}" xcrun --sdk iphoneos swiftc \
+      -typecheck -warnings-as-errors -D DEBUG -D IRONSIDE_PREVIEW_CLIENT \
+      -target arm64-apple-ios16.0 \
+      -sdk "$IOS_SDK_PATH" \
+      -module-cache-path "$SWIFT_TMP/module-cache-preview" \
+      -I "$SWIFT_TMP/preview_headers" \
+      "${IOS_SWIFT_FILES[@]}" >/dev/null 2>&1; then
+      report_pass "iOS Swift SDK typecheck (all ${#IOS_SWIFT_FILES[@]} iOS Swift files, Release + DEBUG + DEBUG/IRONSIDE_PREVIEW_CLIENT -warnings-as-errors)"
     else
       report_fail "iOS Swift SDK typecheck failed"
     fi
@@ -1121,10 +1743,11 @@ if [[ -n "${ANDROID_NDK_HOME:-}" && -d "${ANDROID_NDK_HOME:-}" ]]; then
       -I platform-shells/ios \
       -I platform-shells/android/ironside-shell/src/main/cpp \
       platform-shells/android/jni/ironside_jni.c \
+      platform-shells/android/jni/ironside_jni_codec_input.c \
       platform-shells/android/ironside-shell/src/main/cpp/ironside_control_jni_gen.c >/dev/null 2>&1; then
-      report_pass "Android JNI C11 compiler check (ironside_jni.c + ironside_control_jni_gen.c against Android NDK headers)"
+      report_pass "Android JNI C11 compiler check (ironside_jni.c + ironside_jni_codec_input.c + ironside_control_jni_gen.c against Android NDK headers)"
     else
-      report_fail "Android JNI C11 compiler check failed (ironside_jni.c + ironside_control_jni_gen.c)"
+      report_fail "Android JNI C11 compiler check failed (ironside_jni*.c + ironside_control_jni_gen.c)"
     fi
   else
     report_skip "Android JNI C11 compiler check (aarch64-linux-android26-clang not found in ANDROID_NDK_HOME)"
@@ -1144,8 +1767,17 @@ if command -v kotlinc >/dev/null 2>&1 && [[ -n "$ANDROID_SDK_JAR" ]]; then
   TMP_DIRS+=("$KT_TMP")
   if kotlinc -cp "$ANDROID_SDK_JAR" -d "$KT_TMP" \
     platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideActivity.kt \
-    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideAccessibilityProvider.kt >/dev/null 2>&1; then
-    report_pass "Android Kotlin compiler check (IronsideActivity + IronsideAccessibilityProvider)"
+    platform-shells/android/IronsideActivityDelegates.kt \
+    platform-shells/android/IronsideSurfaceView.kt \
+    platform-shells/android/IronsideImeSyncController.kt \
+    platform-shells/android/IronsideAccessibilityProvider.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/generated/IronsideControlPlane.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideOsCapabilities.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideOsSecurityHandlers.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideOsPlatformHandlers.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideNativeIslandHost.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideNativeControlBinder.kt >/dev/null 2>&1; then
+    report_pass "Android Kotlin compiler check (all split IronsideActivity / OS capabilities / NativeIslandHost files)"
   else
     report_fail "Android Kotlin compiler check failed"
   fi
@@ -1168,18 +1800,44 @@ if [[ -n "${OHOS_NDK_HOME:-}" && -d "${OHOS_NDK_HOME:-}" ]]; then
     report_skip "HarmonyOS Rust cross-check (requires rustup target aarch64-unknown-linux-ohos)"
   fi
 
-  OHOS_CLANG="$(find "$OHOS_NDK_HOME" -name 'clang' -path '*/llvm/bin/clang' -type f 2>/dev/null | head -n 1 || true)"
-  OHOS_SYSROOT="$(find "$OHOS_NDK_HOME" -maxdepth 3 -name 'sysroot' -type d 2>/dev/null | head -n 1 || true)"
+  if [[ -x "$OHOS_NDK_HOME/llvm/bin/clang" ]]; then
+    OHOS_CLANG="$OHOS_NDK_HOME/llvm/bin/clang"
+  else
+    OHOS_CLANG="$(find "$OHOS_NDK_HOME" -name 'clang' -path '*/llvm/bin/clang' \( -type f -o -type l \) 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -d "$OHOS_NDK_HOME/sysroot" ]]; then
+    OHOS_SYSROOT="$OHOS_NDK_HOME/sysroot"
+  else
+    OHOS_SYSROOT="$(find "$OHOS_NDK_HOME" -maxdepth 3 -name 'sysroot' -type d 2>/dev/null | head -n 1 || true)"
+  fi
   if [[ -n "$OHOS_CLANG" && -n "$OHOS_SYSROOT" ]]; then
     if "$OHOS_CLANG" --target=aarch64-linux-ohos --sysroot="$OHOS_SYSROOT" \
       -fsyntax-only -std=c11 -Wall -Wextra -Werror \
+      -DIRONSIDE_OHOS_ARKUI_CAPI=1 \
+      -DIRONSIDE_OHOS_DEVICEINFO_NDK=1 \
       -I platform-shells/ios \
       -I platform-shells/harmonyos/ironside/src/main/cpp \
       platform-shells/harmonyos/napi/ironside_napi.c \
+      platform-shells/harmonyos/napi/ironside_napi_os_cap.c \
+      platform-shells/harmonyos/napi/ironside_napi_surface.c \
+      platform-shells/harmonyos/napi/ironside_napi_arkui_node.c \
+      platform-shells/harmonyos/napi/ironside_napi_arkui_node_ops.c \
+      platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c >/dev/null 2>&1 \
+      && "$OHOS_CLANG" --target=aarch64-linux-ohos --sysroot="$OHOS_SYSROOT" \
+      -fsyntax-only -std=c11 -Wall -Wextra -Werror \
+      -DIRONSIDE_OHOS_ARKUI_CAPI=0 \
+      -DIRONSIDE_OHOS_DEVICEINFO_NDK=0 \
+      -I platform-shells/ios \
+      -I platform-shells/harmonyos/ironside/src/main/cpp \
+      platform-shells/harmonyos/napi/ironside_napi.c \
+      platform-shells/harmonyos/napi/ironside_napi_os_cap.c \
+      platform-shells/harmonyos/napi/ironside_napi_surface.c \
+      platform-shells/harmonyos/napi/ironside_napi_arkui_node.c \
+      platform-shells/harmonyos/napi/ironside_napi_arkui_node_ops.c \
       platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c >/dev/null 2>&1; then
-      report_pass "HarmonyOS N-API C11 compiler check (ironside_napi.c + ironside_control_napi_gen.c against OHOS NDK sysroot)"
+      report_pass "HarmonyOS N-API C11 compiler check (IRONSIDE_OHOS_ARKUI_CAPI=1 & 0 across all 6 N-API C files against OHOS NDK sysroot)"
     else
-      report_fail "HarmonyOS N-API C11 compiler check failed (ironside_napi.c + ironside_control_napi_gen.c)"
+      report_fail "HarmonyOS N-API C11 compiler check failed (ironside_napi*.c + ironside_control_napi_gen.c)"
     fi
   else
     report_skip "HarmonyOS N-API C11 compiler check (clang/sysroot not found in OHOS_NDK_HOME)"

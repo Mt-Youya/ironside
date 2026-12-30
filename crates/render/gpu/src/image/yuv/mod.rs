@@ -1,6 +1,7 @@
 //! Dual-plane hardware `NV12` (8-bit 4:2:0) and `P010` (10-bit HDR 4:2:0) YUV fragment shader
-//! pipeline supporting BT.709 / BT.2020 color matrices, Limited / Full ranges, and zero-copy
-//! native HAL import (ADR-0031).
+//! pipeline supporting BT.709 / BT.2020 color matrices, Limited / Full ranges, verified Apple
+//! Metal `IOSurface` zero-copy import, and explicit CPU upload fallback on other platforms
+//! (ADR-0031, ADR-0053).
 
 mod descriptor;
 
@@ -12,7 +13,7 @@ pub(crate) use descriptor::{YuvInstance, validate_yuv_planes};
 
 use super::external::{
     ExternalTextureHandle, ExternalTextureImportMode, ExternalTextureReleaseGuard,
-    try_import_zero_copy_yuv_hal,
+    attempt_zero_copy_yuv_hal,
 };
 use super::{DEFAULT_MAX_TEXTURE_BYTES, DEFAULT_MAX_TEXTURES, TextureCache};
 
@@ -145,8 +146,9 @@ impl YuvPipelineState {
         self.cache.total_bytes()
     }
 
-    /// Imports a bi-planar `NV12` / `P010` external hardware handle via zero-copy HAL (e.g. macOS
-    /// / iOS Metal `IOSurface`) or automatically falls back to `fallback_planes` CPU upload.
+    /// Imports a bi-planar `NV12` / `P010` external hardware handle via verified Apple Metal
+    /// `IOSurface` zero-copy HAL on macOS/iOS, or reports explicit CPU upload fallback with a
+    /// structured [`super::ExternalTextureFallbackReason`] on other platforms (ADR-0053).
     pub(crate) fn import_external_frame(
         &mut self,
         device: &wgpu::Device,
@@ -167,29 +169,32 @@ impl YuvPipelineState {
         }
 
         let effective_desc = descriptor.with_platform(platform);
-        if let Some((y_texture, uv_texture)) =
-            try_import_zero_copy_yuv_hal(device, platform, native_id, effective_desc)
-        {
-            let bind_group = self.create_yuv_bind_group(device, &y_texture, &uv_texture);
-            let total_bytes = effective_desc.byte_budget();
-            let _ = self.cache.insert(
-                id,
-                GpuYuvEntry {
-                    descriptor: effective_desc,
-                    bind_group,
-                    y_texture,
-                    uv_texture,
-                    release_guard,
-                },
-                total_bytes,
-            );
-            return Ok(ExternalTextureImportMode::ZeroCopyHardware);
-        }
+        let fallback_reason =
+            match attempt_zero_copy_yuv_hal(device, platform, native_id, effective_desc) {
+                Ok((y_texture, uv_texture)) => {
+                    let bind_group = self.create_yuv_bind_group(device, &y_texture, &uv_texture);
+                    let total_bytes = effective_desc.byte_budget();
+                    let _ = self.cache.insert(
+                        id,
+                        GpuYuvEntry {
+                            descriptor: effective_desc,
+                            bind_group,
+                            y_texture,
+                            uv_texture,
+                            release_guard,
+                        },
+                        total_bytes,
+                    );
+                    return Ok(ExternalTextureImportMode::ZeroCopyHardware);
+                }
+                Err(reason) => reason,
+            };
 
         let Some((y_plane, uv_plane)) = fallback_planes else {
             drop(release_guard);
             return Err(Error::RenderError(format!(
-                "zero-copy external YUV import unavailable for {platform:?} and no fallback planes provided"
+                "explicit YUV upload fallback required for {platform:?} (tier: {:?}, reason: {fallback_reason}) and no fallback_planes were provided",
+                platform.zero_copy_tier()
             )));
         };
 
@@ -202,7 +207,7 @@ impl YuvPipelineState {
             uv_plane,
             release_guard,
         )?;
-        Ok(ExternalTextureImportMode::FallbackRgba8)
+        Ok(ExternalTextureImportMode::UploadFallback(fallback_reason))
     }
 
     #[allow(clippy::too_many_arguments)]

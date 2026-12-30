@@ -150,3 +150,23 @@ fn model_edit_lease_arbitration_and_large_document_edit() {
     assert!(model.undo());
     assert!(model.text().starts_with("hello "));
 }
+
+#[test]
+fn replace_utf16_range_replaces_middle_cjk_while_caret_at_end_and_handles_surrogates() {
+    let mut ed = TextEditor::with_text("甲乙丙");
+    assert_eq!(ed.cursor_position, "甲乙丙".len());
+    ed.replace_utf16_range(1, 2, "中");
+    assert_eq!(ed.text, "甲中丙");
+    assert_eq!(ed.cursor_position, "甲中".len());
+    assert!(!ed.has_selection());
+    assert!(ed.undo());
+    assert_eq!(ed.text, "甲乙丙");
+
+    // Surrogate-pair emoji (😀 = 2 UTF-16 code units, 4 UTF-8 bytes).
+    let mut emoji_ed = TextEditor::with_text("A😀B");
+    assert_eq!(utf16_offset_to_byte_offset(&emoji_ed.text, 1), 1);
+    assert_eq!(utf16_offset_to_byte_offset(&emoji_ed.text, 3), 5);
+    assert_eq!(byte_offset_to_utf16_offset(&emoji_ed.text, 5), 3);
+    emoji_ed.replace_utf16_range(1, 3, "中");
+    assert_eq!(emoji_ed.text, "A中B");
+}

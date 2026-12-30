@@ -187,6 +187,14 @@ fn is_new_scaffolds_all_three_templates_with_valid_json_and_500_line_compliance(
     let _ = fs::remove_dir_all(&base);
 }
 
+struct TempDirCleanup(std::path::PathBuf);
+
+impl Drop for TempDirCleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn out_of_repo_scaffolds_compile_test_and_run_against_local_candidate_patches() {
     let root = workspace_root();
@@ -196,6 +204,7 @@ fn out_of_repo_scaffolds_compile_test_and_run_against_local_candidate_patches() 
     ));
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).expect("create isolated temp dir");
+    let _cleanup = TempDirCleanup(base.clone());
     let shared_target = base.join("shared-target");
 
     for (name, template) in [

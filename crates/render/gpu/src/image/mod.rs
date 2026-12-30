@@ -1,22 +1,13 @@
-#[cfg(any(target_os = "android", test))]
 pub(crate) mod android_ahb;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apple_surface;
 mod cache;
 pub(crate) mod external;
-#[cfg(any(
-    all(
-        target_os = "linux",
-        not(any(target_os = "android", target_env = "ohos"))
-    ),
-    test
-))]
 pub(crate) mod linux_dmabuf;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod metal_iosurface;
 #[cfg(test)]
 mod tests;
-#[cfg(any(target_os = "windows", test))]
 pub(crate) mod windows_dxgi;
 pub(crate) mod yuv;
 
@@ -26,8 +17,8 @@ use ironside_core::types::Error;
 
 pub(crate) use cache::TextureCache;
 pub use external::{
-    ExternalTextureHandle, ExternalTextureImportMode, ExternalTexturePlatform,
-    ExternalTextureReleaseGuard,
+    ExternalTextureFallbackReason, ExternalTextureHandle, ExternalTextureImportMode,
+    ExternalTexturePlatform, ExternalTextureReleaseGuard, ExternalTextureZeroCopyTier,
 };
 pub(crate) use yuv::{YUV_WGSL_SOURCE, YuvInstance, YuvPipelineState};
 pub use yuv::{YuvColorRange, YuvColorSpace, YuvFormat, YuvFrameDescriptor};
@@ -224,32 +215,36 @@ impl ImagePipelineState {
             handle.into_parts();
         let use_srgb = self.is_srgb && !premultiplied;
 
-        if let Some(texture) =
-            external::try_import_zero_copy_hal(device, platform, native_id, width, height, use_srgb)
-        {
-            let byte_size = (width as usize)
-                .saturating_mul(height as usize)
-                .saturating_mul(4);
-            let bind_group = self.create_texture_bind_group(device, &texture);
-            let _ = self.cache.insert(
-                id,
-                GpuTextureEntry {
-                    width,
-                    height,
-                    premultiplied,
-                    bind_group,
-                    texture,
-                    release_guard: Some(release_guard),
-                },
-                byte_size,
-            );
-            return Ok(ExternalTextureImportMode::ZeroCopyHardware);
-        }
+        let fallback_reason = match external::attempt_zero_copy_rgba_hal(
+            device, platform, native_id, width, height, use_srgb,
+        ) {
+            Ok(texture) => {
+                let byte_size = (width as usize)
+                    .saturating_mul(height as usize)
+                    .saturating_mul(4);
+                let bind_group = self.create_texture_bind_group(device, &texture);
+                let _ = self.cache.insert(
+                    id,
+                    GpuTextureEntry {
+                        width,
+                        height,
+                        premultiplied,
+                        bind_group,
+                        texture,
+                        release_guard: Some(release_guard),
+                    },
+                    byte_size,
+                );
+                return Ok(ExternalTextureImportMode::ZeroCopyHardware);
+            }
+            Err(reason) => reason,
+        };
 
         let Some(rgba) = fallback_rgba else {
             drop(release_guard);
             return Err(Error::RenderError(format!(
-                "zero-copy external texture import unavailable for {platform:?} and no RGBA8 fallback provided"
+                "explicit RGBA8 upload fallback required for {platform:?} (tier: {:?}, reason: {fallback_reason}) and no fallback_rgba buffer was provided",
+                platform.zero_copy_tier()
             )));
         };
 
@@ -263,7 +258,7 @@ impl ImagePipelineState {
             premultiplied,
             Some(release_guard),
         )?;
-        Ok(ExternalTextureImportMode::FallbackRgba8)
+        Ok(ExternalTextureImportMode::UploadFallback(fallback_reason))
     }
 
     #[allow(clippy::too_many_arguments)]

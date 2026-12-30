@@ -12,7 +12,7 @@ import CIronsideBridge
 // MARK: - Live UIAccessibilityElement Wrapper
 
 final class IronsideAccessibilityElement: UIAccessibilityElement {
-    let node: A11yNodeDto
+    private(set) var node: A11yNodeDto
     private weak var hostView: UIView?
     private weak var bridge: IronsideAccessibilityBridge?
 
@@ -25,7 +25,18 @@ final class IronsideAccessibilityElement: UIAccessibilityElement {
         self.hostView = container
         self.bridge = bridge
         super.init(accessibilityContainer: container)
+        applyNodeProperties(node)
+    }
 
+    /// Updates mutable accessibility attributes in-place only when the node actually changed,
+    /// preserving object identity so VoiceOver / automation focus never drifts on unrelated edits.
+    func update(node next: A11yNodeDto) {
+        guard self.node != next else { return }
+        self.node = next
+        applyNodeProperties(next)
+    }
+
+    private func applyNodeProperties(_ node: A11yNodeDto) {
         self.isAccessibilityElement = true
         self.accessibilityIdentifier = node.semanticKey ?? String(node.id)
         self.accessibilityLabel = node.label ?? node.description
@@ -33,9 +44,13 @@ final class IronsideAccessibilityElement: UIAccessibilityElement {
             self.accessibilityValue = value
         } else if let checked = node.state.checked {
             self.accessibilityValue = checked ? "1" : "0"
+        } else {
+            self.accessibilityValue = nil
         }
         if node.label != nil, let desc = node.description, desc != node.label {
             self.accessibilityHint = desc
+        } else {
+            self.accessibilityHint = nil
         }
         self.accessibilityTraits = Self.mapTraits(for: node)
         self.accessibilityViewIsModal = node.state.modal ?? false
@@ -118,6 +133,10 @@ final class IronsideAccessibilityElement: UIAccessibilityElement {
 
 // MARK: - Accessibility Tree Bridge
 
+/// Exposes stable `SemanticKey`-addressed `IronsideAccessibilityElement` instances for both
+/// VoiceOver and UI automation (XCUITest / Appium, even when VoiceOver is disabled), reusing
+/// existing element instances across incremental updates to prevent screen-reader focus drift
+/// (ADR-0040 / ADR-0050 / ADR-0054).
 final class IronsideAccessibilityBridge {
     private weak var hostView: UIView?
     private var appHandle: OpaquePointer?
@@ -125,6 +144,9 @@ final class IronsideAccessibilityBridge {
     private var rootId: UInt64?
     private var focusId: UInt64?
     private var nodesById: [UInt64: A11yNodeDto] = [:]
+    private var elementsById: [UInt64: IronsideAccessibilityElement] = [:]
+    private var elementsBySemanticKey: [String: IronsideAccessibilityElement] = [:]
+    private var orderedElementIds: [UInt64] = []
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
@@ -156,38 +178,48 @@ final class IronsideAccessibilityBridge {
         self.rootId = nil
         self.focusId = nil
         self.nodesById.removeAll()
+        self.elementsById.removeAll()
+        self.elementsBySemanticKey.removeAll()
+        self.orderedElementIds.removeAll()
         if let handle {
             _ = ironside_app_set_screen_reader_active(handle, UIAccessibility.isVoiceOverRunning ? 1 : 0)
         }
     }
 
+    /// Looks up a live element by its stable `SemanticKey` (`accessibilityIdentifier`).
+    func element(forSemanticKey key: String) -> IronsideAccessibilityElement? {
+        elementsBySemanticKey[key]
+    }
+
+    /// Returns the ordered accessibility elements currently exposed on the host view.
+    func currentElements() -> [IronsideAccessibilityElement] {
+        orderedElementIds.compactMap { elementsById[$0] }
+    }
+
     func refresh(handle: OpaquePointer?) {
         self.appHandle = handle
         guard let handle, let hostView else { return }
-        let active = UIAccessibility.isVoiceOverRunning
-        _ = ironside_app_set_screen_reader_active(handle, active ? 1 : 0)
-        if !active {
-            nodesById.removeAll()
-            hostView.accessibilityElements = []
-            return
-        }
+        let voiceOverRunning = UIAccessibility.isVoiceOverRunning
+        _ = ironside_app_set_screen_reader_active(handle, voiceOverRunning ? 1 : 0)
 
-        // Prefer minimal incremental A11yTreeUpdateDto patches (ADR-0040 §4); bootstrap from full
-        // snapshot only when incremental cache is empty and no delta arrived.
-        if let rawPatch = ironside_app_export_a11y_update_json(handle) {
+        // When VoiceOver is running, prefer minimal incremental A11yTreeUpdateDto patches so
+        // live-region announcements and focus deltas stream cleanly.
+        if voiceOverRunning, let rawPatch = ironside_app_export_a11y_update_json(handle) {
             defer { ironside_string_free(rawPatch) }
             let jsonStr = String(cString: rawPatch)
             if let data = jsonStr.data(using: .utf8),
                let update = try? decoder.decode(A11yTreeUpdateDto.self, from: data)
             {
-                applyIncrementalUpdate(update, in: hostView)
+                applyIncrementalUpdate(update, in: hostView, voiceOverRunning: true)
                 return
             }
         }
-        if !nodesById.isEmpty {
+        if voiceOverRunning && !nodesById.isEmpty {
             return
         }
 
+        // Even when VoiceOver is disabled, keep the SemanticKey-indexed accessibility elements
+        // synchronized via incremental in-place reuse so XCUITest / Appium can query & activate.
         guard let rawJson = ironside_app_export_a11y_snapshot_json(handle) else { return }
         defer { ironside_string_free(rawJson) }
 
@@ -196,16 +228,44 @@ final class IronsideAccessibilityBridge {
               let snapshot = try? decoder.decode(A11ySnapshotDto.self, from: data)
         else { return }
 
-        nodesById.removeAll(keepingCapacity: true)
-        for node in snapshot.nodes {
-            nodesById[node.id] = node
-        }
-        rootId = snapshot.rootId
-        focusId = snapshot.focusId
-        rebuildElements(revision: snapshot.revision, in: hostView)
+        applyFullSnapshot(snapshot, in: hostView, voiceOverRunning: voiceOverRunning)
     }
 
-    private func applyIncrementalUpdate(_ update: A11yTreeUpdateDto, in hostView: UIView) {
+    func applyFullSnapshot(
+        _ snapshot: A11ySnapshotDto,
+        in hostView: UIView,
+        voiceOverRunning: Bool
+    ) {
+        var nextById: [UInt64: A11yNodeDto] = [:]
+        nextById.reserveCapacity(snapshot.nodes.count)
+        for node in snapshot.nodes {
+            nextById[node.id] = node
+        }
+        let focusChanged = (focusId != snapshot.focusId)
+        let unchanged = (rootId == snapshot.rootId)
+            && !focusChanged
+            && nextById == nodesById
+            && hostView.accessibilityElements != nil
+        if unchanged {
+            lastRevision = snapshot.revision
+            return
+        }
+        nodesById = nextById
+        rootId = snapshot.rootId
+        focusId = snapshot.focusId
+        reconcileElements(
+            revision: snapshot.revision,
+            focusChanged: focusChanged,
+            in: hostView,
+            voiceOverRunning: voiceOverRunning
+        )
+    }
+
+    func applyIncrementalUpdate(
+        _ update: A11yTreeUpdateDto,
+        in hostView: UIView,
+        voiceOverRunning: Bool
+    ) {
         if update.isFullTree {
             nodesById.removeAll(keepingCapacity: true)
         }
@@ -215,26 +275,75 @@ final class IronsideAccessibilityBridge {
         for updated in update.updatedNodes {
             nodesById[updated.id] = updated
         }
+        let focusChanged = update.focusChanged || (focusId != update.focusId)
         rootId = update.rootId
         focusId = update.focusId
-        rebuildElements(revision: update.revision, in: hostView)
-        for ann in update.liveAnnouncements where !ann.message.isEmpty {
-            UIAccessibility.post(notification: .announcement, argument: ann.message)
+        reconcileElements(
+            revision: update.revision,
+            focusChanged: focusChanged,
+            in: hostView,
+            voiceOverRunning: voiceOverRunning
+        )
+        if voiceOverRunning {
+            for ann in update.liveAnnouncements where !ann.message.isEmpty {
+                UIAccessibility.post(notification: .announcement, argument: ann.message)
+            }
         }
     }
 
-    private func rebuildElements(revision: UInt64, in hostView: UIView) {
+    private func reconcileElements(
+        revision: UInt64,
+        focusChanged: Bool,
+        in hostView: UIView,
+        voiceOverRunning: Bool
+    ) {
         let orderedNodes = collectAccessibleNodes(from: nodesById, rootId: rootId)
-        let elements = orderedNodes.map { node in
-            IronsideAccessibilityElement(accessibilityContainer: hostView, node: node, bridge: self)
-        }
-        hostView.accessibilityElements = elements
+        var nextElementsById: [UInt64: IronsideAccessibilityElement] = [:]
+        var nextElementsByKey: [String: IronsideAccessibilityElement] = [:]
+        nextElementsById.reserveCapacity(orderedNodes.count)
+        nextElementsByKey.reserveCapacity(orderedNodes.count)
 
-        if lastRevision != revision {
-            lastRevision = revision
-            let focusedElement = focusId.flatMap { fid in
-                elements.first(where: { $0.node.id == fid })
+        var ordered: [IronsideAccessibilityElement] = []
+        ordered.reserveCapacity(orderedNodes.count)
+        var nextIds: [UInt64] = []
+        nextIds.reserveCapacity(orderedNodes.count)
+
+        for node in orderedNodes {
+            let element: IronsideAccessibilityElement
+            if let existingById = elementsById[node.id] {
+                existingById.update(node: node)
+                element = existingById
+            } else if let key = node.semanticKey, let existingByKey = elementsBySemanticKey[key] {
+                existingByKey.update(node: node)
+                element = existingByKey
+            } else {
+                element = IronsideAccessibilityElement(
+                    accessibilityContainer: hostView,
+                    node: node,
+                    bridge: self
+                )
             }
+            nextElementsById[node.id] = element
+            if let key = node.semanticKey {
+                nextElementsByKey[key] = element
+            }
+            ordered.append(element)
+            nextIds.append(node.id)
+        }
+
+        let structureChanged = (nextIds != orderedElementIds) || (hostView.accessibilityElements == nil)
+        elementsById = nextElementsById
+        elementsBySemanticKey = nextElementsByKey
+        orderedElementIds = nextIds
+
+        if structureChanged {
+            hostView.accessibilityElements = ordered
+        }
+
+        let revisionChanged = (lastRevision != revision)
+        lastRevision = revision
+        if voiceOverRunning && revisionChanged && (structureChanged || focusChanged) {
+            let focusedElement = focusId.flatMap { elementsById[$0] }
             UIAccessibility.post(notification: .layoutChanged, argument: focusedElement)
         }
     }

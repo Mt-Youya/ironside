@@ -1,11 +1,11 @@
 ---
 name: ironside-architecture
-description: Ironside 二十包 Cargo Workspace（render/* 分组）的五层单向依赖架构、功能模块划分、文件行数红线与测试门禁规范。在修改或新增 crates/ 下任何 Rust 代码时遵守。
+description: Ironside 二十一包 Cargo Workspace（render/* 分组）的五层单向依赖架构、功能模块划分、文件行数红线与测试门禁规范。在修改或新增 crates/ 下任何 Rust 代码时遵守。
 ---
 
 # Ironside Rust 架构与编码规范（`crates/`）
 
-## 1. 二十包 Workspace（`render/*` 分组）与五层单向依赖
+## 1. 二十一包 Workspace（`render/*` 分组）与五层单向依赖
 
 `crates/` 采用按功能域组织的 Cargo Workspace：通用 crate 位于 `crates/<crate>` 顶层，渲染后端家族统一收敛在 `crates/render/{gpu,pdf,embedded,software,terminal}`（ADR-0045）。根 `Cargo.toml` 显式列出顶层成员并包含 `members = ["crates/render/*"]`。所有 Crate 严格遵守自上而下的五层单向依赖（详见 ADR-0013、ADR-0014、ADR-0015、ADR-0019、ADR-0020、ADR-0029 与 ADR-0045），严禁下层反向依赖上层，第 4 层各后端、平台、控件库、插件与协议层之间严禁横向依赖：
 
@@ -30,7 +30,7 @@ description: Ironside 二十包 Cargo Workspace（render/* 分组）的五层单
    - `crates/plugins`（`ironside-plugins`）：插件宿主协议（`api`）、清单解析（`manifest`）与运行时（`runtime`），复用 `ironside-core` 统一 `Capability` 契约。
    - `crates/protocol`（`ironside-protocol`）：单向依赖 `ironside-core` 与 `ironside-kernel`，统一承载 JSON Schema Draft 2020-12 契约校验、JSON-RPC 2.0 本地 IPC、MCP 适配器与标准化无头 CLI 协议适配。
 5. **第 5 层 — 应用门面与工程工具层**：
-   - `crates/ironside`（`ironside`）：预留的顶层单包入口（当前不在工作区，恢复时须同步纳入发布审计）（`ironside::prelude::*`、`IronsideApp`、`run_window`、`AppBuilder`、`HeadlessSession`），仅装配已发布的 Layer 1–4 crates，严禁依赖任何 `publish = false` 的内部包。
+   - `crates/ironside`（`ironside`）：可发布的顶层轻量单包入口（`ironside::prelude::*`、卫生宏 `rsx!`、`IronsideApp`、`run_window`、`AppBuilder`、`DesktopSession`、`HeadlessSession`，默认桌面开启 `a11y-accesskit` 且保留 `Platform Slice` 裁剪），仅装配已发布的 Layer 1–4 crates，严禁依赖任何 `publish = false` 的内部包（ADR-0052）。
    - `crates/ui`（`ironside-ui`）：仓内展示与吃狗粮门面，提供 `DesktopHost`、`AppController`、`Daypulse`、`Gallery`、`TodoApp` 与跨端示例（`examples/`）。
    - `crates/devtools`（`ironside-devtools`）：可发布的调试 Sink、Perfetto Trace 导出、时间旅行回放、本地发现与 `ironside-inspector` TUI/CLI（ADR-0019）。
    - `crates/cli`（`ironside-cli`，二进制名 `is`）：可发布的纯 Rust 统一 CLI（`clig.dev`）与 MCP `2026-07-28` 开发者服务端（`is mcp`，ADR-0020）；仅依赖已发布 crate，严禁依赖 `ironside-ui`。

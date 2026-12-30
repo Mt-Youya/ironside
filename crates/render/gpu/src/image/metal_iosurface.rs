@@ -1,15 +1,17 @@
 #![allow(unsafe_code)]
-//! Real macOS / iOS `wgpu-hal` Metal zero-copy `IOSurface` hardware texture import (ADR-0031).
+//! Verified macOS / iOS `wgpu-hal` Metal zero-copy `IOSurface` hardware texture import
+//! (ADR-0031, ADR-0053).
 //!
-//! Bridges Apple `IOSurfaceRef` handles directly into `wgpu::Texture` via
+//! **Status: `VerifiedZeroCopy`** — backed by real `IOSurfaceRef` import via
 //! `-[MTLDevice newTextureWithDescriptor:iosurface:plane:]`,
 //! `wgpu_hal::metal::Device::texture_from_raw`, and `wgpu::Device::create_texture_from_hal` with
-//! zero CPU pixel staging or copies.
+//! zero CPU pixel staging or copies, plus Metal GPU pixel readback and exact-once release tests.
 
 use metal::foreign_types::ForeignType as _;
 use objc::{msg_send, sel, sel_impl};
 
 pub use super::apple_surface as apple_iosurface;
+use super::external::{ExternalTextureFallbackReason, ExternalTexturePlatform};
 use super::yuv::{YuvFormat, YuvFrameDescriptor};
 
 /// Imports a single-plane `BGRA8` or `RGBA8` `IOSurface` into `device` via `wgpu-hal` Metal with
@@ -20,14 +22,22 @@ pub(crate) fn import_rgba_or_bgra_iosurface(
     width: u32,
     height: u32,
     use_srgb: bool,
-) -> Option<wgpu::Texture> {
+) -> Result<wgpu::Texture, ExternalTextureFallbackReason> {
     if width == 0 || height == 0 {
-        return None;
+        return Err(ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::MacOsIosSurface,
+        ));
     }
-    let surface = apple_iosurface::validate_iosurface(native_handle)?;
+    let Some(surface) = apple_iosurface::validate_iosurface(native_handle) else {
+        return Err(ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::MacOsIosSurface,
+        ));
+    };
     let (sw, sh, bpe, planes, fourcc) = apple_iosurface::surface_info(surface);
     if planes != 0 || bpe != 4 || sw < width || sh < height {
-        return None;
+        return Err(ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::MacOsIosSurface,
+        ));
     }
     let (mtl_fmt, wgpu_fmt) = match (fourcc, use_srgb) {
         (apple_iosurface::FOURCC_RGBA8, true) => (
@@ -46,7 +56,11 @@ pub(crate) fn import_rgba_or_bgra_iosurface(
             metal::MTLPixelFormat::BGRA8Unorm,
             wgpu::TextureFormat::Bgra8Unorm,
         ),
-        _ => return None,
+        _ => {
+            return Err(ExternalTextureFallbackReason::InvalidNativeHandle(
+                ExternalTexturePlatform::MacOsIosSurface,
+            ));
+        }
     };
     wrap_iosurface_plane(
         device,
@@ -58,6 +72,9 @@ pub(crate) fn import_rgba_or_bgra_iosurface(
         wgpu_fmt,
         "ironside-metal-iosurface-rgba",
     )
+    .ok_or(ExternalTextureFallbackReason::UnsupportedGpuBackend(
+        ExternalTexturePlatform::MacOsIosSurface,
+    ))
 }
 
 /// Imports a bi-planar `NV12` or `P010` `IOSurface` into `(y_texture, uv_texture)` via `wgpu-hal`
@@ -66,13 +83,21 @@ pub(crate) fn import_yuv_iosurface(
     device: &wgpu::Device,
     native_handle: u64,
     desc: YuvFrameDescriptor,
-) -> Option<(wgpu::Texture, wgpu::Texture)> {
+) -> Result<(wgpu::Texture, wgpu::Texture), ExternalTextureFallbackReason> {
     if desc.width == 0 || desc.height == 0 {
-        return None;
+        return Err(ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::MacOsIosSurface,
+        ));
     }
-    let surface = apple_iosurface::validate_iosurface(native_handle)?;
+    let Some(surface) = apple_iosurface::validate_iosurface(native_handle) else {
+        return Err(ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::MacOsIosSurface,
+        ));
+    };
     if apple_iosurface::surface_info(surface).3 < 2 {
-        return None;
+        return Err(ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::MacOsIosSurface,
+        ));
     }
     let (cw, ch) = (desc.width.div_ceil(2), desc.height.div_ceil(2));
     let (yw, yh, ybpe) = apple_iosurface::plane_info(surface, 0);
@@ -99,7 +124,9 @@ pub(crate) fn import_yuv_iosurface(
         ),
     };
     if ybpe != ey || uvbpe != euv || yw < desc.width || yh < desc.height || uvw < cw || uvh < ch {
-        return None;
+        return Err(ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::MacOsIosSurface,
+        ));
     }
 
     let y_tex = wrap_iosurface_plane(
@@ -111,7 +138,10 @@ pub(crate) fn import_yuv_iosurface(
         y_mtl,
         y_wgpu,
         "ironside-metal-iosurface-yuv-y",
-    )?;
+    )
+    .ok_or(ExternalTextureFallbackReason::UnsupportedGpuBackend(
+        ExternalTexturePlatform::MacOsIosSurface,
+    ))?;
     let uv_tex = wrap_iosurface_plane(
         device,
         surface,
@@ -121,8 +151,11 @@ pub(crate) fn import_yuv_iosurface(
         uv_mtl,
         uv_wgpu,
         "ironside-metal-iosurface-yuv-uv",
-    )?;
-    Some((y_tex, uv_tex))
+    )
+    .ok_or(ExternalTextureFallbackReason::UnsupportedGpuBackend(
+        ExternalTexturePlatform::MacOsIosSurface,
+    ))?;
+    Ok((y_tex, uv_tex))
 }
 
 /// Imports a bi-planar `P010` `IOSurface` as native 16-bit normalized `(R16Unorm, Rg16Unorm)`

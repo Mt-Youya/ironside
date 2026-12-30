@@ -33,12 +33,21 @@ pub(crate) fn stage_harmonyos_har(
         args.dry_run,
         &mut generated,
     )?;
-    copy_if_present(
-        &shells_ohos.join("napi/ironside_napi.c"),
-        &stage.join("src/main/cpp/ironside_napi.c"),
-        args.dry_run,
-        &mut generated,
-    )?;
+    for c_name in [
+        "ironside_napi_state.h",
+        "ironside_napi.c",
+        "ironside_napi_os_cap.c",
+        "ironside_napi_surface.c",
+        "ironside_napi_arkui_node.c",
+        "ironside_napi_arkui_node_ops.c",
+    ] {
+        copy_if_present(
+            &shells_ohos.join(format!("napi/{c_name}")),
+            &stage.join(format!("src/main/cpp/{c_name}")),
+            args.dry_run,
+            &mut generated,
+        )?;
+    }
     copy_if_present(
         &shells_ohos.join("ironside/src/main/cpp/ironside_napi_internal.h"),
         &stage.join("src/main/cpp/ironside_napi_internal.h"),
@@ -64,6 +73,38 @@ pub(crate) fn stage_harmonyos_har(
         args.dry_run,
         &mut generated,
     )?;
+    let har_ets = shells_ohos.join("ironside/src/main/ets");
+    for ets_rel in [
+        "IronsideHostContracts.ets",
+        "IronsideHostImeBridge.ets",
+        "IronsideHostA11yRelay.ets",
+        "IronsideHostFrameLoop.ets",
+        "IronsideNativeIslandHost.ets",
+        "IronsideNativeControlModel.ets",
+        "IronsideNativeControlOverlay.ets",
+        "IronsideNativeControlStore.ets",
+        "IronsideOsCapabilities.ets",
+        "IronsideOsCapabilityTypes.ets",
+        "IronsideOsCapabilityRuntime.ets",
+        "IronsideOsAccessControl.ets",
+        "IronsideOsClipboard.ets",
+        "IronsideOsDeepLinks.ets",
+        "IronsideOsDeviceState.ets",
+        "IronsideOsNotifications.ets",
+        "IronsideOsSecureStorage.ets",
+        "IronsideOsSharePicker.ets",
+        "generated/IronsideControlPlane.ets",
+    ] {
+        let src = har_ets.join(ets_rel);
+        if src.is_file() {
+            copy_if_present(
+                &src,
+                &stage.join(format!("src/main/ets/{ets_rel}")),
+                args.dry_run,
+                &mut generated,
+            )?;
+        }
+    }
     copy_if_present(
         &shells_ohos.join("build-profile.json5"),
         &stage.join("build-profile.json5"),
@@ -259,6 +300,10 @@ fn render_staged_harmonyos_cmake(lib_so: &str) -> String {
          \x20   ironside_napi\n\
          \x20   SHARED\n\
          \x20       ironside_napi.c\n\
+         \x20       ironside_napi_os_cap.c\n\
+         \x20       ironside_napi_surface.c\n\
+         \x20       ironside_napi_arkui_node.c\n\
+         \x20       ironside_napi_arkui_node_ops.c\n\
          \x20       ironside_control_napi_gen.c\n\
          )\n\n\
          target_include_directories(\n\
@@ -277,6 +322,7 @@ fn render_staged_harmonyos_cmake(lib_so: &str) -> String {
          \x20       ironside_ui\n\
          \x20       ace_napi.z\n\
          \x20       ace_ndk.z\n\
+         \x20       deviceinfo_ndk.z\n\
          )\n"
     )
 }

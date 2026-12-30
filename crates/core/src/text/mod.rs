@@ -8,6 +8,7 @@ mod layout;
 mod model;
 #[cfg(test)]
 mod tests;
+mod utf16;
 
 use crate::style::{Color, FontWeight};
 
@@ -26,6 +27,7 @@ pub use layout::{
     reset_active_text_layout_engine, set_active_text_layout_engine, with_scoped_text_layout_engine,
 };
 pub use model::{DEFAULT_UNDO_COALESCE_WINDOW_MS, TextEditorModel, TextLeaseConflict};
+pub use utf16::{byte_offset_to_utf16_offset, utf16_offset_to_byte_offset};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextStyle {

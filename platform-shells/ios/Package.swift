@@ -25,15 +25,20 @@ let package = Package(
                 "IronsideKeyboardInsetAnimator.swift",
                 "IronsideSystemCapabilities.swift",
                 "IronsideOsCapabilities.swift",
+                "IronsideOsCapabilitiesSecurity.swift",
+                "IronsideOsCapabilitiesSharing.swift",
+                "IronsideOsCapabilitiesDevice.swift",
                 "IronsideTextInputBridge.swift",
                 "IronsidePlatformViewDtos.swift",
                 "IronsidePlatformViewHost.swift",
                 "IronsideNativeIslandHost.swift",
-                "IronsideGlassTabBar.swift",
                 "IronsideAccessibility.swift",
                 "IronsidePreviewHost.swift",
                 "IronsideDeviceSelfTest.swift",
                 "IronsideViewController.swift",
+            ],
+            swiftSettings: [
+                .define("IRONSIDE_PREVIEW_CLIENT", .when(configuration: .debug)),
             ]
         )
     ]

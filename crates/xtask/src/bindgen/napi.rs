@@ -8,6 +8,12 @@ use std::fmt::Write as _;
 
 use super::schema::{AbiMethodDef, AbiSchemaDoc, AbiType, snake_to_camel};
 
+fn syncs_dirty_before_export(method: &AbiMethodDef) -> bool {
+    // HarmonyOS reconciles ArkUI native control overlays before `syncAndRender()` in VSync,
+    // so exporting native control snapshots must flush dirty reactive/kernel state first.
+    method.c_symbol == "ironside_app_export_native_controls_json"
+}
+
 fn napi_export_name(method: &AbiMethodDef) -> String {
     match method.returns {
         AbiType::OptJsonStruct(_) | AbiType::JsonVecStruct(_) => {
@@ -160,6 +166,9 @@ fn render_napi_method(out: &mut String, method: &AbiMethodDef) {
                     );
                     c_args.push(format!("{pname}_sz"));
                 }
+            }
+            if syncs_dirty_before_export(method) {
+                out.push_str("    (void)ironside_app_sync_if_dirty(app);\n");
             }
             let _ = writeln!(
                 out,

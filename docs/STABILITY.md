@@ -1,7 +1,9 @@
-# Ironside 1.0 SemVer Stability Tiers & Deprecation Policy (ADR-0038 §4)
+# Ironside 1.0 SemVer Stability Tiers & Deprecation Policy (ADR-0038 §4, ADR-0052)
 
 This document defines the public API stability tiers, Semantic Versioning guarantees, and
-deprecation windows for every publishable crate in the Ironside workspace.
+deprecation windows for every publishable crate in the Ironside workspace. It is single-source
+verified against Cargo workspace metadata (21-member workspace: 17 publishable crates and 4
+`publish = false` crates).
 
 ## Publishable Workspace Crates (17 Crates across Tiers 1–3)
 
@@ -28,7 +30,7 @@ Crates converging toward `1.0` after API ergonomics and multi-platform runtime f
 | `ironside-widget-macros` | Layer 4 | Compile-time `ui!` proc-macro (spanned diagnostics & shorthand parity with `ironside-widget`) |
 | `ironside-render-terminal` | Layer 4 | Deterministic `CellBuffer`, `TerminalRenderer`, `TerminalTextLayoutEngine`, and `TerminalHost` |
 | `ironside-render-embedded` | Layer 4 | `#![no_std]` `Embedded Renderer`, MIPI DBI-2/SSD1306 pixel encoders, O(1) RLE, COBS+CRC-32 `BinaryV1` wire codec, `EmbeddedDisplaySink`, and standalone `scene` rasterizer (ADR-0044) |
-| `ironside` | Layer 5 | Single-crate public entry point (`ironside::prelude::*`, `IronsideApp`, `run_window`, `AppBuilder`, `HeadlessSession`) re-exporting publishable Layer 1–4 crates for 60-second onboarding |
+| `ironside` | Layer 5 | Lightweight single-crate public entry point (`ironside::prelude::*`, `rsx!`, `run_window`, `AppBuilder`, `DesktopSession`, `HeadlessSession`, default desktop AccessKit, Platform Slice pruning; zero `publish = false` transitive deps) |
 | `ironside-cli` | Layer 5 | Unified `is` developer CLI (`new`, `doctor`, `dev`, `hardware`, `run`, `package`, `observe`, `invoke`, `mcp`, `schema`, `trace`) |
 
 ### Tier 3 — Evolving Platform, Renderer & Tooling Layer

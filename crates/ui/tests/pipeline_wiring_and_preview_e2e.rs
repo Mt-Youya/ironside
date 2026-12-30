@@ -332,12 +332,12 @@ fn live_preview_ui_ipc_bridge_streams_non_empty_scene_and_routes_remote_click() 
     use ironside_core::geometry::Point;
     use ironside_core::scene::DrawCall;
     use ironside_devtools::preview::{
-        AppToRelayMsg, PreviewClient, PreviewClientConfig, PreviewClientEvent, PreviewHostMsg,
-        PreviewInputEvent, PreviewIpcHost, PreviewPointerKind, PreviewServer, PreviewServerConfig,
-        RelayToAppMsg, ViewportMetrics,
+        AppToRelayMsg, PreviewClient, PreviewClientCapabilities, PreviewClientConfig,
+        PreviewErrorCode, PreviewHostMsg, PreviewInputEvent, PreviewIpcHost, PreviewPointerKind,
+        PreviewServer, PreviewServerConfig, RelayToAppMsg, ViewportMetrics,
     };
     use ironside_ui::PreviewIpcBridge;
-    use ironside_widget::Button;
+    use ironside_widget::{Button, ThemeMode, set_theme_mode, theme_signal};
 
     struct CounterPreviewApp(Signal<u32>);
     impl Component for CounterPreviewApp {
@@ -357,90 +357,89 @@ fn live_preview_ui_ipc_bridge_streams_non_empty_scene_and_routes_remote_click() 
         }
     }
 
+    set_theme_mode(ThemeMode::Light);
+    let initial_theme = theme_signal().get_untracked();
     let mut ipc_host = PreviewIpcHost::start().expect("start PreviewIpcHost");
+    let token = "ui-ipc-bridge-e2e-token-1234567890ab".to_string();
     let mut server = PreviewServer::start(PreviewServerConfig {
         bind_addr: "127.0.0.1:0".into(),
         advertise_host: "127.0.0.1".into(),
-        token: Some("ui-ipc-bridge-e2e-token-1234567890ab".into()),
+        token: Some(token.clone()),
         usb_only: true,
         ..PreviewServerConfig::default()
     })
     .expect("start PreviewServer");
 
     let count = Signal::new(0u32);
-    let mut app = DesktopApp::new(CounterPreviewApp(count), Size::new(393.0, 852.0), 1.0);
+    let mut app = DesktopApp::new(CounterPreviewApp(count), Size::new(1280.0, 800.0), 1.0);
     let mut bridge =
         PreviewIpcBridge::connect(&ipc_host.local_addr().to_string(), ipc_host.secret())
             .expect("connect PreviewIpcBridge");
 
-    let mut mobile_client = PreviewClient::connect(PreviewClientConfig {
-        addr: server.local_addr().to_string(),
-        token: "ui-ipc-bridge-e2e-token-1234567890ab".into(),
-        viewport: ViewportMetrics {
-            logical_width: 393.0,
-            logical_height: 852.0,
-            scale_factor: 1.0,
-            safe_area: [0.0, 0.0, 0.0, 0.0],
-            platform: "ios".into(),
-            dark_mode: false,
-            font_scale: 1.0,
-            reduce_motion: false,
-        },
+    let addr = server.local_addr().to_string();
+    let cfg = |viewport| PreviewClientConfig {
+        addr: addr.clone(),
+        token: token.clone(),
+        viewport,
         asset_cache_capacity: 16,
-    })
-    .expect("connect mobile PreviewClient");
-
-    let pump_relay = |srv: &PreviewServer, ipc: &PreviewIpcHost| {
-        for ev in srv.drain_events() {
-            let msg = match ev {
-                PreviewClientEvent::Connected {
-                    session_id,
-                    viewport,
-                } => RelayToAppMsg::SessionConnected {
-                    session_id,
-                    viewport,
-                },
-                PreviewClientEvent::ViewportChanged {
-                    session_id,
-                    viewport,
-                } => RelayToAppMsg::ViewportChanged {
-                    session_id,
-                    viewport,
-                },
-                PreviewClientEvent::InputBatch { session_id, events } => {
-                    RelayToAppMsg::InputBatch { session_id, events }
-                }
-                PreviewClientEvent::ResetRequested { .. } => RelayToAppMsg::ResetState,
-                PreviewClientEvent::Disconnected { session_id } => {
-                    RelayToAppMsg::SessionDisconnected { session_id }
-                }
-            };
-            let _ = ipc.send_to_app(&msg);
-        }
-        for msg in ipc.drain_inbound() {
-            if let AppToRelayMsg::SessionFrame {
-                session_id,
-                kernel_revision,
-                scene,
-                native_controls,
-            } = msg
-            {
-                let _ = srv.send_frame_to_session(
-                    session_id,
-                    kernel_revision,
-                    &scene,
-                    &native_controls,
-                );
-            }
-        }
     };
 
-    // Wait for SessionConnected -> bridge emits non-empty initial RenderScene.
-    for _ in 0..40 {
-        pump_relay(&server, &ipc_host);
-        let res = bridge.pump(&mut app, 1).expect("pump bridge");
-        pump_relay(&server, &ipc_host);
-        if res.frames_sent > 0 {
+    // Fail-Loud negative check: client lacking remote renderer capability is rejected immediately.
+    let rejected = PreviewClient::connect_with_capabilities(
+        cfg(ViewportMetrics::default()),
+        PreviewClientCapabilities::unsupported(),
+    )
+    .err()
+    .expect("uncapable client must be rejected");
+    assert_eq!(
+        rejected.code(),
+        Some(PreviewErrorCode::RendererCapabilityMissing)
+    );
+    assert_eq!(server.connected_client_count(), 0);
+
+    let mut mobile_client = PreviewClient::connect(cfg(ViewportMetrics {
+        logical_width: 393.0,
+        logical_height: 852.0,
+        scale_factor: 3.0,
+        safe_area: [59.0, 0.0, 34.0, 0.0],
+        platform: "ios".into(),
+        dark_mode: true,
+        font_scale: 1.25,
+        reduce_motion: false,
+    }))
+    .expect("connect mobile PreviewClient");
+
+    let pump_relay = |srv: &PreviewServer, ipc: &PreviewIpcHost| -> usize {
+        for ev in srv.drain_events() {
+            let _ = ipc.send_to_app(&RelayToAppMsg::from_client_event(ev));
+        }
+        let mut forwarded = 0;
+        for msg in ipc.drain_inbound() {
+            if let AppToRelayMsg::SessionFrame {
+                session_id: s,
+                kernel_revision: r,
+                scene,
+                native_controls: nc,
+            } = msg
+            {
+                let _ = srv.send_frame_to_session(s, r, &scene, &nc);
+                forwarded += 1;
+            }
+        }
+        forwarded
+    };
+    let has_text = |scene: &ironside_core::scene::RenderScene, want: &str| {
+        scene
+            .draw_calls
+            .iter()
+            .any(|dc| matches!(dc, DrawCall::Text { text, .. } if text == want))
+    };
+
+    for _ in 0..80 {
+        let mut forwarded = pump_relay(&server, &ipc_host);
+        let _ = bridge.pump(&mut app, 1).expect("pump bridge");
+        forwarded += pump_relay(&server, &ipc_host);
+        if forwarded > 0 {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -450,19 +449,8 @@ fn live_preview_ui_ipc_bridge_streams_non_empty_scene_and_routes_remote_click() 
         PreviewHostMsg::Frame { scene, .. } => scene,
         other => panic!("expected initial Frame, got {other:?}"),
     };
-    assert!(
-        !first_scene.draw_calls.is_empty(),
-        "initial streamed RenderScene must be non-empty"
-    );
-    assert!(
-        first_scene
-            .draw_calls
-            .iter()
-            .any(|dc| matches!(dc, DrawCall::Text { text, .. } if text == "preview-count=0")),
-        "expected initial text `preview-count=0`"
-    );
+    assert!(has_text(&first_scene, "preview-count=0"));
 
-    // Find the real layout center of the "Increment" button and send a remote pointer click.
     let btn_pos = first_scene
         .draw_calls
         .iter()
@@ -471,27 +459,21 @@ fn live_preview_ui_ipc_bridge_streams_non_empty_scene_and_routes_remote_click() 
             _ => None,
         })
         .expect("Increment button text position in streamed scene");
-    let tap_pt = Point::new(btn_pos.x + 12.0, btn_pos.y + 8.0);
+    let tap = Point::new(btn_pos.x + 12.0, btn_pos.y + 8.0);
+    let ptr = |kind| PreviewInputEvent::Pointer {
+        pointer_id: 1,
+        kind,
+        position: tap,
+    };
     mobile_client
-        .send_inputs(&[
-            PreviewInputEvent::Pointer {
-                pointer_id: 1,
-                kind: PreviewPointerKind::Down,
-                position: tap_pt,
-            },
-            PreviewInputEvent::Pointer {
-                pointer_id: 1,
-                kind: PreviewPointerKind::Up,
-                position: tap_pt,
-            },
-        ])
-        .expect("send remote click");
+        .send_inputs(&[ptr(PreviewPointerKind::Down), ptr(PreviewPointerKind::Up)])
+        .unwrap();
 
-    for _ in 0..40 {
-        pump_relay(&server, &ipc_host);
-        let res = bridge.pump(&mut app, 2).expect("pump after remote click");
-        pump_relay(&server, &ipc_host);
-        if res.frames_sent > 0 && count.get() >= 1 {
+    for _ in 0..80 {
+        let mut forwarded = pump_relay(&server, &ipc_host);
+        let _ = bridge.pump(&mut app, 2).expect("pump after remote click");
+        forwarded += pump_relay(&server, &ipc_host);
+        if forwarded > 0 && count.get() >= 1 {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -501,20 +483,19 @@ fn live_preview_ui_ipc_bridge_streams_non_empty_scene_and_routes_remote_click() 
     let mut updated_ok = false;
     for _ in 0..4 {
         if let Ok(PreviewHostMsg::Frame { scene, .. }) = mobile_client.recv_next()
-            && scene
-                .draw_calls
-                .iter()
-                .any(|dc| matches!(dc, DrawCall::Text { text, .. } if text == "preview-count=1"))
+            && has_text(&scene, "preview-count=1")
         {
             updated_ok = true;
             break;
         }
     }
-    assert!(
-        updated_ok,
-        "mobile PreviewClient must receive updated RenderScene containing `preview-count=1`"
-    );
+    assert!(updated_ok, "mobile must receive updated `preview-count=1`");
 
+    // Local 1280x800 Light DesktopApp must NEVER be overwritten by remote 393x852 Dark mobile!
+    assert_eq!(app.logical_size(), Size::new(1280.0, 800.0));
+    assert_eq!(app.scale_factor(), 1.0);
+    assert_eq!(app.safe_area_insets(), Insets::all(0.0));
+    assert_eq!(theme_signal().get_untracked(), initial_theme);
     server.stop();
     ipc_host.stop();
 }

@@ -1,12 +1,25 @@
 #![allow(dead_code)]
-//! Windows DX12 / DXGI shared handle (`ID3D12Resource` / shared `NT HANDLE`) zero-copy external
-//! texture validation and `wgpu::hal::api::Dx12` import seam (ADR-0031).
+//! Windows DXGI / D3D12 shared handle descriptor validation and explicit CPU upload fallback
+//! status (ADR-0031, ADR-0053).
 //!
-//! Validates Windows handle sentinels (`NULL`, `INVALID_HANDLE_VALUE`), DXGI pixel formats, and
-//! D3D12 backend availability, falling back cleanly (`None`) when zero-copy import is unavailable
-//! while preserving exact-once [`super::ExternalTextureReleaseGuard`] release semantics.
+//! **Status: `ExplicitUploadFallback` (not `VerifiedZeroCopy`).**
+//!
+//! This module validates Windows handle sentinels (`NULL`, `INVALID_HANDLE_VALUE`), pointer
+//! alignment, and DXGI pixel formats, and always reports an explicit
+//! [`super::ExternalTextureFallbackReason`] rather than silently returning `None` or claiming
+//! zero-copy HAL import is wired.
+//!
+//! Promoting Windows DXGI to [`super::ExternalTextureZeroCopyTier::VerifiedZeroCopy`] requires
+//! delivering all three ADR-0053 gates together:
+//! 1. Real `ID3D12Device::OpenSharedHandle` + `wgpu-hal` DX12 native handle import.
+//! 2. Target-platform Windows GPU sampling pixel readback tests (single-plane RGBA/BGRA and/or
+//!    bi-planar NV12/P010).
+//! 3. Exact-once [`super::ExternalTextureReleaseGuard`] release verification across GPU submission.
 
 use ironside_core::types::Error;
+
+use super::external::{ExternalTextureFallbackReason, ExternalTexturePlatform};
+use super::yuv::YuvFrameDescriptor;
 
 /// Windows `INVALID_HANDLE_VALUE` (`(HANDLE)-1`) on 64-bit targets.
 pub const INVALID_HANDLE_VALUE_64: u64 = u64::MAX;
@@ -24,7 +37,7 @@ pub enum DxgiSharedHandleKind {
     D3d12ResourcePtr,
 }
 
-/// Supported DXGI pixel formats for zero-copy external textures.
+/// Supported DXGI pixel formats for external surface descriptor validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DxgiFormat {
     /// `DXGI_FORMAT_B8G8R8A8_UNORM` / `_SRGB`.
@@ -60,7 +73,7 @@ pub fn validate_dxgi_handle(native_handle: u64) -> Option<u64> {
     Some(native_handle)
 }
 
-/// Validates a [`DxgiSharedDescriptor`] before attempting D3D12 HAL import.
+/// Validates a [`DxgiSharedDescriptor`] for handle, alignment, and pixel-format integrity.
 pub fn validate_dxgi_descriptor(desc: &DxgiSharedDescriptor) -> Result<(), Error> {
     if desc.width == 0 || desc.height == 0 {
         return Err(Error::RenderError(format!(
@@ -93,52 +106,39 @@ pub fn validate_dxgi_descriptor(desc: &DxgiSharedDescriptor) -> Result<(), Error
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
-fn device_is_dx12(device: &wgpu::Device) -> bool {
-    // SAFETY: Read-only HAL probe checking whether the active wgpu device uses the DX12 backend.
-    unsafe { device.as_hal::<wgpu::hal::api::Dx12>().is_some() }
-}
-
-/// Attempts zero-copy Windows DX12/DXGI RGBA/BGRA import.
+/// Evaluates an incoming Windows DXGI/D3D12 RGBA/BGRA handle and returns the explicit upload
+/// fallback reason (never silently returns `None`).
 ///
-/// Probes for an active `wgpu::hal::api::Dx12` device and validates `native_handle`. Returns
-/// `None` when the backend is non-DX12 (e.g. Vulkan/WARP fallback) or when the shared handle
-/// cannot be opened directly, allowing callers to fall back to `FallbackRgba8` cleanly.
-#[cfg(target_os = "windows")]
-pub(crate) fn import_dxgi_rgba(
-    device: &wgpu::Device,
+/// Windows DXGI is currently in [`super::ExternalTextureZeroCopyTier::ExplicitUploadFallback`]
+/// per ADR-0053 until real DX12 shared-handle import, Windows pixel readback, and exact-once
+/// release verification are all delivered.
+pub(crate) fn evaluate_dxgi_rgba_fallback(
     native_handle: u64,
     width: u32,
     height: u32,
-    _use_srgb: bool,
-) -> Option<wgpu::Texture> {
-    if width == 0 || height == 0 {
-        return None;
+) -> ExternalTextureFallbackReason {
+    if width == 0 || height == 0 || validate_dxgi_handle(native_handle).is_none() {
+        return ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::WindowsDxgiShared,
+        );
     }
-    let _handle = validate_dxgi_handle(native_handle)?;
-    if !device_is_dx12(device) {
-        return None;
-    }
-    // Opening a raw NT HANDLE requires `ID3D12Device::OpenSharedHandle` and verifying the
-    // resulting `D3D12_RESOURCE_DESC` matches `(width, height, format)` before calling
-    // `wgpu::hal::dx12::Device::texture_from_raw`; fall back cleanly until COM interop is active.
-    None
+    ExternalTextureFallbackReason::PlatformUploadFallbackOnly(
+        ExternalTexturePlatform::WindowsDxgiShared,
+    )
 }
 
-/// Attempts zero-copy Windows DX12/DXGI bi-planar YUV (`NV12` / `P010`) import.
-#[cfg(target_os = "windows")]
-pub(crate) fn import_dxgi_yuv(
-    device: &wgpu::Device,
+/// Evaluates an incoming Windows DXGI/D3D12 bi-planar YUV (`NV12` / `P010`) handle and returns
+/// the explicit upload fallback reason (never silently returns `None`).
+pub(crate) fn evaluate_dxgi_yuv_fallback(
     native_handle: u64,
-    desc: super::yuv::YuvFrameDescriptor,
-) -> Option<(wgpu::Texture, wgpu::Texture)> {
-    if desc.width < 2 || desc.height < 2 {
-        return None;
+    desc: YuvFrameDescriptor,
+) -> ExternalTextureFallbackReason {
+    if desc.width < 2 || desc.height < 2 || validate_dxgi_handle(native_handle).is_none() {
+        return ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::WindowsDxgiShared,
+        );
     }
-    let _handle = validate_dxgi_handle(native_handle)?;
-    if !device_is_dx12(device) {
-        return None;
-    }
-    None
+    ExternalTextureFallbackReason::PlatformUploadFallbackOnly(
+        ExternalTexturePlatform::WindowsDxgiShared,
+    )
 }

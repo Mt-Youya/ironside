@@ -20,6 +20,7 @@ use super::protocol::{
     PreviewEncoding, PreviewInputEvent, PreviewNativeControlItem, ViewportMetrics, read_frame,
     write_frame,
 };
+use super::server::PreviewClientEvent;
 
 /// Environment variable injected into the child app carrying the loopback IPC address.
 pub const ENV_PREVIEW_IPC_ADDR: &str = "IRONSIDE_PREVIEW_IPC_ADDR";
@@ -58,6 +59,36 @@ pub enum RelayToAppMsg {
         request_json: String,
     },
     Shutdown,
+}
+
+impl RelayToAppMsg {
+    /// Converts a [`PreviewClientEvent`] emitted by [`super::PreviewServer`] into its
+    /// corresponding loopback IPC message for the child business app process.
+    pub fn from_client_event(event: PreviewClientEvent) -> Self {
+        match event {
+            PreviewClientEvent::Connected {
+                session_id,
+                viewport,
+            } => Self::SessionConnected {
+                session_id,
+                viewport,
+            },
+            PreviewClientEvent::ViewportChanged {
+                session_id,
+                viewport,
+            } => Self::ViewportChanged {
+                session_id,
+                viewport,
+            },
+            PreviewClientEvent::InputBatch { session_id, events } => {
+                Self::InputBatch { session_id, events }
+            }
+            PreviewClientEvent::ResetRequested { .. } => Self::ResetState,
+            PreviewClientEvent::Disconnected { session_id } => {
+                Self::SessionDisconnected { session_id }
+            }
+        }
+    }
 }
 
 /// Messages sent from the active child app process to the long-lived `Preview Relay`.

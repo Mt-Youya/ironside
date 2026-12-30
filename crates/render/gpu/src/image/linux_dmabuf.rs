@@ -1,15 +1,28 @@
 #![allow(dead_code)]
-//! Linux Vulkan `VK_EXT_external_memory_dma_buf` zero-copy external texture validation and
-//! `wgpu::hal::api::Vulkan` import seam (ADR-0031).
+//! Linux `DMA-BUF` descriptor validation and explicit CPU upload fallback status (ADR-0031,
+//! ADR-0053).
 //!
-//! Validates DMA-BUF file descriptors, DRM FourCC formats, and plane strides, probes whether the
-//! active Vulkan device enables `VK_EXT_external_memory_dma_buf` + `VK_KHR_external_memory_fd`,
-//! and gracefully falls back (`None`) when direct import cannot proceed while preserving
-//! exact-once [`super::ExternalTextureReleaseGuard`] cleanup semantics.
+//! **Status: `ExplicitUploadFallback` (not `VerifiedZeroCopy`).**
+//!
+//! This module validates POSIX `DMA-BUF` file descriptors, DRM FourCC formats, plane strides, and
+//! required Vulkan extension names, and always reports an explicit
+//! [`super::ExternalTextureFallbackReason`] rather than silently returning `None` or claiming
+//! zero-copy HAL import is wired.
+//!
+//! Promoting Linux `DMA-BUF` to [`super::ExternalTextureZeroCopyTier::VerifiedZeroCopy`] requires
+//! delivering all three ADR-0053 gates together:
+//! 1. Real `VK_EXT_external_memory_dma_buf` + `VK_KHR_external_memory_fd` native handle import
+//!    into `wgpu-hal` Vulkan.
+//! 2. Target-platform Linux GPU sampling pixel readback tests (single-plane RGBA/BGRA and/or
+//!    bi-planar NV12/P010).
+//! 3. Exact-once [`super::ExternalTextureReleaseGuard`] release verification across GPU submission.
 
 use std::ffi::CStr;
 
 use ironside_core::types::Error;
+
+use super::external::{ExternalTextureFallbackReason, ExternalTexturePlatform};
+use super::yuv::YuvFrameDescriptor;
 
 /// DRM FourCC `'AR24'` (`DRM_FORMAT_ARGB8888`, little-endian BGRA8888 in memory).
 pub const DRM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
@@ -55,7 +68,7 @@ pub fn validate_dmabuf_fd(native_handle: u64) -> Option<i32> {
     Some(native_handle as i32)
 }
 
-/// Validates a [`DmaBufDescriptor`] for RGBA/BGRA or bi-planar NV12/P010 zero-copy import.
+/// Validates a [`DmaBufDescriptor`] for RGBA/BGRA or bi-planar NV12/P010 metadata integrity.
 pub fn validate_dmabuf_descriptor(desc: &DmaBufDescriptor) -> Result<(), Error> {
     if desc.width == 0 || desc.height == 0 {
         return Err(Error::RenderError(format!(
@@ -120,68 +133,35 @@ pub fn has_dmabuf_vulkan_extensions(enabled_extensions: &[&CStr]) -> bool {
     has_dmabuf && has_fd
 }
 
-#[cfg(all(
-    target_os = "linux",
-    not(any(target_os = "android", target_env = "ohos"))
-))]
-#[allow(unsafe_code)]
-fn device_supports_dmabuf_import(device: &wgpu::Device) -> bool {
-    // SAFETY: Read-only HAL probe for enabled Vulkan device extensions; guard dropped before return.
-    unsafe {
-        device
-            .as_hal::<wgpu::hal::api::Vulkan>()
-            .is_some_and(|hal_dev| {
-                has_dmabuf_vulkan_extensions(hal_dev.enabled_device_extensions())
-            })
-    }
-}
-
-/// Attempts zero-copy Linux Vulkan `DMA-BUF` RGBA/BGRA import.
+/// Evaluates an incoming Linux `DMA-BUF` RGBA/BGRA handle and returns the explicit upload
+/// fallback reason (never silently returns `None`).
 ///
-/// Validates the DMA-BUF fd, dimensions, and Vulkan external-memory extensions; returns `None`
-/// when the active adapter/backend lacks `VK_EXT_external_memory_dma_buf` or complete plane
-/// modifier metadata so the caller degrades cleanly to `FallbackRgba8` while still releasing
-/// the handle's exact-once guard.
-#[cfg(all(
-    target_os = "linux",
-    not(any(target_os = "android", target_env = "ohos"))
-))]
-pub(crate) fn import_dmabuf_rgba(
-    device: &wgpu::Device,
+/// Linux `DMA-BUF` is currently in [`super::ExternalTextureZeroCopyTier::ExplicitUploadFallback`]
+/// per ADR-0053 until real Vulkan external-memory import, Linux pixel readback, and exact-once
+/// release verification are all delivered.
+pub(crate) fn evaluate_dmabuf_rgba_fallback(
     native_handle: u64,
     width: u32,
     height: u32,
-    _use_srgb: bool,
-) -> Option<wgpu::Texture> {
-    if width == 0 || height == 0 {
-        return None;
+) -> ExternalTextureFallbackReason {
+    if width == 0 || height == 0 || validate_dmabuf_fd(native_handle).is_none() {
+        return ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::LinuxDmaBuf,
+        );
     }
-    let _fd = validate_dmabuf_fd(native_handle)?;
-    if !device_supports_dmabuf_import(device) {
-        return None;
-    }
-    // Raw `u64` fd handles do not carry DRM format modifiers or per-plane strides required to
-    // construct `VkImageDrmFormatModifierExplicitCreateInfoEXT`; safely signal fallback until
-    // full modifier-bearing descriptors are wired from the Linux media host.
-    None
+    ExternalTextureFallbackReason::PlatformUploadFallbackOnly(ExternalTexturePlatform::LinuxDmaBuf)
 }
 
-/// Attempts zero-copy Linux Vulkan `DMA-BUF` bi-planar YUV (`NV12` / `P010`) import.
-#[cfg(all(
-    target_os = "linux",
-    not(any(target_os = "android", target_env = "ohos"))
-))]
-pub(crate) fn import_dmabuf_yuv(
-    device: &wgpu::Device,
+/// Evaluates an incoming Linux `DMA-BUF` bi-planar YUV (`NV12` / `P010`) handle and returns the
+/// explicit upload fallback reason (never silently returns `None`).
+pub(crate) fn evaluate_dmabuf_yuv_fallback(
     native_handle: u64,
-    desc: super::yuv::YuvFrameDescriptor,
-) -> Option<(wgpu::Texture, wgpu::Texture)> {
-    if desc.width == 0 || desc.height == 0 {
-        return None;
+    desc: YuvFrameDescriptor,
+) -> ExternalTextureFallbackReason {
+    if desc.width == 0 || desc.height == 0 || validate_dmabuf_fd(native_handle).is_none() {
+        return ExternalTextureFallbackReason::InvalidNativeHandle(
+            ExternalTexturePlatform::LinuxDmaBuf,
+        );
     }
-    let _fd = validate_dmabuf_fd(native_handle)?;
-    if !device_supports_dmabuf_import(device) {
-        return None;
-    }
-    None
+    ExternalTextureFallbackReason::PlatformUploadFallbackOnly(ExternalTexturePlatform::LinuxDmaBuf)
 }

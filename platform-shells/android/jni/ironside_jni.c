@@ -18,6 +18,11 @@ typedef struct IronsideJniCallbackCtx {
     jmethodID method_id;
 } IronsideJniCallbackCtx;
 
+typedef struct IronsideJniOwnedContext {
+    IronsideJniContext base;
+    IronsideJniCallbackCtx *os_cap_cb;
+} IronsideJniOwnedContext;
+
 IronsideJniContext *ironside_jni_ctx_from_handle(jlong handle) {
     if (handle == 0) {
         return NULL;
@@ -25,206 +30,28 @@ IronsideJniContext *ironside_jni_ctx_from_handle(jlong handle) {
     return (IronsideJniContext *)(uintptr_t)handle;
 }
 
-/*
- * Standard RFC-3629 UTF-8 -> UTF-16 conversion using `NewString` instead of `NewStringUTF`.
- * Android CheckJNI aborts on 4-byte UTF-8 sequences (e.g. Emoji) passed to `NewStringUTF`
- * because JNI's `NewStringUTF` expects Modified UTF-8 (CESU-8 surrogate pairs).
- */
-jstring ironside_jni_utf8_to_jstring(JNIEnv *env, const char *utf8) {
-    if (env == NULL || utf8 == NULL) {
+static IronsideJniOwnedContext *owned_ctx_from_handle(jlong handle) {
+    if (handle == 0) {
         return NULL;
     }
-    size_t byte_len = strlen(utf8);
-    if (byte_len == 0) {
-        jchar empty = 0;
-        return (*env)->NewString(env, &empty, 0);
-    }
-    if (byte_len > (size_t)INT32_MAX || byte_len > SIZE_MAX / sizeof(jchar)) {
-        return NULL;
-    }
-
-    jchar stack_buf[256];
-    jchar *utf16 = stack_buf;
-    if (byte_len > sizeof(stack_buf) / sizeof(stack_buf[0])) {
-        utf16 = (jchar *)malloc(byte_len * sizeof(jchar));
-        if (utf16 == NULL) {
-            return NULL;
-        }
-    }
-
-    const uint8_t *bytes = (const uint8_t *)utf8;
-    size_t i = 0;
-    size_t out_len = 0;
-    while (i < byte_len) {
-        uint8_t b0 = bytes[i];
-        uint32_t cp = 0xFFFDu;
-        if (b0 < 0x80u) {
-            cp = b0;
-            i += 1;
-        } else if ((b0 & 0xE0u) == 0xC0u && i + 1 < byte_len) {
-            uint8_t b1 = bytes[i + 1];
-            if ((b1 & 0xC0u) == 0x80u) {
-                uint32_t candidate = ((uint32_t)(b0 & 0x1Fu) << 6) | (uint32_t)(b1 & 0x3Fu);
-                if (candidate >= 0x80u) {
-                    cp = candidate;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            } else {
-                i += 1;
-            }
-        } else if ((b0 & 0xF0u) == 0xE0u && i + 2 < byte_len) {
-            uint8_t b1 = bytes[i + 1];
-            uint8_t b2 = bytes[i + 2];
-            if ((b1 & 0xC0u) == 0x80u && (b2 & 0xC0u) == 0x80u) {
-                uint32_t candidate = ((uint32_t)(b0 & 0x0Fu) << 12)
-                    | ((uint32_t)(b1 & 0x3Fu) << 6)
-                    | (uint32_t)(b2 & 0x3Fu);
-                if (candidate >= 0x800u && (candidate < 0xD800u || candidate > 0xDFFFu)) {
-                    cp = candidate;
-                    i += 3;
-                } else {
-                    i += 1;
-                }
-            } else {
-                i += 1;
-            }
-        } else if ((b0 & 0xF8u) == 0xF0u && i + 3 < byte_len) {
-            uint8_t b1 = bytes[i + 1];
-            uint8_t b2 = bytes[i + 2];
-            uint8_t b3 = bytes[i + 3];
-            if ((b1 & 0xC0u) == 0x80u && (b2 & 0xC0u) == 0x80u && (b3 & 0xC0u) == 0x80u) {
-                uint32_t candidate = ((uint32_t)(b0 & 0x07u) << 18)
-                    | ((uint32_t)(b1 & 0x3Fu) << 12)
-                    | ((uint32_t)(b2 & 0x3Fu) << 6)
-                    | (uint32_t)(b3 & 0x3Fu);
-                if (candidate >= 0x10000u && candidate <= 0x10FFFFu) {
-                    cp = candidate;
-                    i += 4;
-                } else {
-                    i += 1;
-                }
-            } else {
-                i += 1;
-            }
-        } else {
-            i += 1;
-        }
-
-        if (cp <= 0xFFFFu) {
-            utf16[out_len++] = (jchar)cp;
-        } else {
-            uint32_t v = cp - 0x10000u;
-            utf16[out_len++] = (jchar)(0xD800u + (v >> 10));
-            utf16[out_len++] = (jchar)(0xDC00u + (v & 0x3FFu));
-        }
-    }
-
-    jstring result = (*env)->NewString(env, utf16, (jsize)out_len);
-    if (utf16 != stack_buf) {
-        free(utf16);
-    }
-    return result;
+    return (IronsideJniOwnedContext *)(uintptr_t)handle;
 }
 
-/*
- * Lossless Java UTF-16 -> standard RFC-3629 UTF-8 conversion using `GetStringChars`.
- * Avoids `GetStringUTFChars`, which emits Modified UTF-8 surrogate pairs rejected by Rust UTF-8.
- * Caller owns the returned heap buffer and MUST `free()` it.
- */
-uint8_t *ironside_jni_jstring_to_utf8(JNIEnv *env, jstring str, size_t *out_len) {
-    if (env == NULL || str == NULL || out_len == NULL) {
+static char *ironside_jni_dup_cstr(const char *src) {
+    if (src == NULL) {
         return NULL;
     }
-    *out_len = 0;
-    jsize utf16_len_signed = (*env)->GetStringLength(env, str);
-    if (utf16_len_signed < 0) {
+    size_t len = strlen(src);
+    char *copy = (char *)malloc(len + 1u);
+    if (copy == NULL) {
         return NULL;
     }
-    size_t utf16_len = (size_t)utf16_len_signed;
-    if (utf16_len == 0) {
-        uint8_t *empty = (uint8_t *)malloc(1);
-        if (empty != NULL) {
-            empty[0] = '\0';
-        }
-        return empty;
-    }
-    if (utf16_len > (SIZE_MAX - 1u) / 3u) {
-        return NULL;
-    }
-
-    const jchar *chars = (*env)->GetStringChars(env, str, NULL);
-    if (chars == NULL) {
-        return NULL;
-    }
-
-    uint8_t *utf8 = (uint8_t *)malloc(utf16_len * 3u + 1u);
-    if (utf8 == NULL) {
-        (*env)->ReleaseStringChars(env, str, chars);
-        return NULL;
-    }
-
-    size_t pos = 0;
-    for (size_t i = 0; i < utf16_len; ++i) {
-        uint32_t unit = (uint32_t)chars[i];
-        uint32_t cp;
-        if (unit >= 0xD800u && unit <= 0xDBFFu) {
-            if (i + 1 < utf16_len) {
-                uint32_t low = (uint32_t)chars[i + 1];
-                if (low >= 0xDC00u && low <= 0xDFFFu) {
-                    cp = 0x10000u + (((unit - 0xD800u) << 10) | (low - 0xDC00u));
-                    ++i;
-                } else {
-                    cp = 0xFFFDu;
-                }
-            } else {
-                cp = 0xFFFDu;
-            }
-        } else if (unit >= 0xDC00u && unit <= 0xDFFFu) {
-            cp = 0xFFFDu;
-        } else {
-            cp = unit;
-        }
-
-        if (cp <= 0x7Fu) {
-            utf8[pos++] = (uint8_t)cp;
-        } else if (cp <= 0x7FFu) {
-            utf8[pos++] = (uint8_t)(0xC0u | (cp >> 6));
-            utf8[pos++] = (uint8_t)(0x80u | (cp & 0x3Fu));
-        } else if (cp <= 0xFFFFu) {
-            utf8[pos++] = (uint8_t)(0xE0u | (cp >> 12));
-            utf8[pos++] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
-            utf8[pos++] = (uint8_t)(0x80u | (cp & 0x3Fu));
-        } else {
-            utf8[pos++] = (uint8_t)(0xF0u | (cp >> 18));
-            utf8[pos++] = (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu));
-            utf8[pos++] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
-            utf8[pos++] = (uint8_t)(0x80u | (cp & 0x3Fu));
-        }
-    }
-
-    (*env)->ReleaseStringChars(env, str, chars);
-    utf8[pos] = '\0';
-    *out_len = pos;
-    return utf8;
+    memcpy(copy, src, len + 1u);
+    return copy;
 }
 
-static int32_t map_android_action_to_phase(jint action_masked) {
-    switch (action_masked & 0xff) {
-        case 0: /* MotionEvent.ACTION_DOWN */
-        case 5: /* MotionEvent.ACTION_POINTER_DOWN */
-            return 0;
-        case 2: /* MotionEvent.ACTION_MOVE */
-            return 1;
-        case 1: /* MotionEvent.ACTION_UP */
-        case 6: /* MotionEvent.ACTION_POINTER_UP */
-            return 2;
-        case 3: /* MotionEvent.ACTION_CANCEL */
-            return 3;
-        default:
-            return -1;
-    }
+static void ironside_jni_free_host_string(char *ptr) {
+    free(ptr);
 }
 
 static void release_native_window(IronsideJniContext *ctx) {
@@ -296,6 +123,86 @@ static void ironside_jni_on_haptic(int32_t kind_code, void *user_data) {
     }
 }
 
+static char *ironside_jni_on_os_capability(
+    const uint8_t *req_ptr,
+    size_t req_len,
+    void *user_data
+) {
+    IronsideJniCallbackCtx *cb = (IronsideJniCallbackCtx *)user_data;
+    if (cb == NULL || cb->vm == NULL || cb->activity_global == NULL || cb->method_id == NULL) {
+        return NULL;
+    }
+    if (req_len > 0 && req_ptr == NULL) {
+        return NULL;
+    }
+    char *req_cstr = (char *)malloc(req_len + 1u);
+    if (req_cstr == NULL) {
+        return NULL;
+    }
+    if (req_len > 0) {
+        memcpy(req_cstr, req_ptr, req_len);
+    }
+    req_cstr[req_len] = '\0';
+
+    int did_attach = 0;
+    JNIEnv *env = acquire_jni_env(cb->vm, &did_attach);
+    if (env == NULL) {
+        free(req_cstr);
+        return ironside_jni_dup_cstr(
+            "{\"ok\":false,\"code\":\"unavailable\",\"error\":\"failed to attach JNI thread\"}"
+        );
+    }
+
+    jstring jreq = ironside_jni_utf8_to_jstring(env, req_cstr);
+    free(req_cstr);
+    if (jreq == NULL || (*env)->ExceptionCheck(env)) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        if (jreq != NULL) {
+            (*env)->DeleteLocalRef(env, jreq);
+        }
+        if (did_attach) {
+            (*cb->vm)->DetachCurrentThread(cb->vm);
+        }
+        return ironside_jni_dup_cstr(
+            "{\"ok\":false,\"code\":\"internal\",\"error\":\"failed to encode JNI capability request\"}"
+        );
+    }
+
+    jobject jresp_obj = (*env)->CallObjectMethod(env, cb->activity_global, cb->method_id, jreq);
+    (*env)->DeleteLocalRef(env, jreq);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        if (jresp_obj != NULL) {
+            (*env)->DeleteLocalRef(env, jresp_obj);
+        }
+        if (did_attach) {
+            (*cb->vm)->DetachCurrentThread(cb->vm);
+        }
+        return ironside_jni_dup_cstr(
+            "{\"ok\":false,\"code\":\"internal\",\"error\":\"android os capability handler threw exception\"}"
+        );
+    }
+
+    char *resp_cstr = NULL;
+    if (jresp_obj != NULL) {
+        size_t resp_len = 0;
+        uint8_t *utf8 = ironside_jni_jstring_to_utf8(env, (jstring)jresp_obj, &resp_len);
+        (void)resp_len;
+        (*env)->DeleteLocalRef(env, jresp_obj);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        resp_cstr = (char *)utf8;
+    }
+
+    if (did_attach) {
+        (*cb->vm)->DetachCurrentThread(cb->vm);
+    }
+    return resp_cstr;
+}
+
 /*
  * Exact-once destructor invoked by Rust after `KernelSubscription` drops and all in-flight
  * callbacks return. Deletes the JNI `GlobalRef` and frees the callback context.
@@ -358,18 +265,88 @@ static IronsideJniCallbackCtx *alloc_activity_callback_ctx(
     return cb;
 }
 
+static int32_t clear_os_capability_handler(IronsideJniOwnedContext *owned) {
+    if (owned == NULL) {
+        return -1;
+    }
+    int32_t rc = 0;
+    if (owned->base.app != NULL) {
+        rc = ironside_app_set_os_capability_handler(owned->base.app, NULL, NULL, NULL);
+    }
+    if (owned->os_cap_cb != NULL) {
+        ironside_jni_release_callback_ctx(owned->os_cap_cb);
+        owned->os_cap_cb = NULL;
+    }
+    return rc;
+}
+
 jlong ironside_jni_wrap_app_handle(IronsideAppHandle *app) {
     if (app == NULL) {
         return 0;
     }
-    IronsideJniContext *ctx = (IronsideJniContext *)calloc(1, sizeof(*ctx));
-    if (ctx == NULL) {
+    IronsideJniOwnedContext *owned = (IronsideJniOwnedContext *)calloc(1, sizeof(*owned));
+    if (owned == NULL) {
         ironside_app_destroy(app);
         return 0;
     }
-    ctx->app = app;
-    ctx->window = NULL;
-    return (jlong)(uintptr_t)ctx;
+    owned->base.app = app;
+    owned->base.window = NULL;
+    owned->os_cap_cb = NULL;
+    return (jlong)(uintptr_t)&owned->base;
+}
+
+JNIEXPORT jint JNICALL
+Java_ai_yundu_ironside_IronsideActivity_nativeRegisterOsCapabilityHandler(
+    JNIEnv *env,
+    jobject thiz,
+    jlong handle,
+    jobject activity
+) {
+    (void)thiz;
+    IronsideJniOwnedContext *owned = owned_ctx_from_handle(handle);
+    if (owned == NULL || owned->base.app == NULL) {
+        return -1;
+    }
+    IronsideJniCallbackCtx *cb = alloc_activity_callback_ctx(
+        env,
+        activity,
+        "executeNativeOsCapabilityJson",
+        "(Ljava/lang/String;)Ljava/lang/String;"
+    );
+    if (cb == NULL) {
+        IRONSIDE_LOGE("Failed to allocate JNI OS capability callback context");
+        return -1;
+    }
+    int32_t rc = ironside_app_set_os_capability_handler(
+        owned->base.app,
+        ironside_jni_on_os_capability,
+        ironside_jni_free_host_string,
+        cb
+    );
+    if (rc != 0) {
+        ironside_jni_release_callback_ctx(cb);
+        return (jint)rc;
+    }
+    if (owned->os_cap_cb != NULL) {
+        ironside_jni_release_callback_ctx(owned->os_cap_cb);
+    }
+    owned->os_cap_cb = cb;
+    return 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_ai_yundu_ironside_IronsideActivity_nativeClearOsCapabilityHandler(
+    JNIEnv *env,
+    jobject thiz,
+    jlong handle
+) {
+    (void)env;
+    (void)thiz;
+    IronsideJniOwnedContext *owned = owned_ctx_from_handle(handle);
+    if (owned == NULL || owned->base.app == NULL) {
+        return -1;
+    }
+    return (jint)clear_os_capability_handler(owned);
 }
 
 JNIEXPORT void JNICALL
@@ -522,134 +499,6 @@ Java_ai_yundu_ironside_IronsideActivity_nativeResize(
 }
 
 JNIEXPORT jint JNICALL
-Java_ai_yundu_ironside_IronsideActivity_nativeOnTouch(
-    JNIEnv *env,
-    jobject thiz,
-    jlong handle,
-    jint action_masked,
-    jfloat x,
-    jfloat y
-) {
-    (void)env;
-    (void)thiz;
-    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
-    if (ctx == NULL || ctx->app == NULL) {
-        return -1;
-    }
-    int32_t phase = map_android_action_to_phase(action_masked);
-    if (phase < 0) {
-        return 0;
-    }
-    return (jint)ironside_app_on_touch(ctx->app, phase, (float)x, (float)y);
-}
-
-JNIEXPORT jint JNICALL
-Java_ai_yundu_ironside_IronsideActivity_nativeOnTouchAt(
-    JNIEnv *env,
-    jobject thiz,
-    jlong handle,
-    jint action_masked,
-    jfloat x,
-    jfloat y,
-    jlong timestamp_ms
-) {
-    (void)env;
-    (void)thiz;
-    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
-    if (ctx == NULL || ctx->app == NULL) {
-        return -1;
-    }
-    int32_t phase = map_android_action_to_phase(action_masked);
-    if (phase < 0) {
-        return 0;
-    }
-    uint64_t ts = timestamp_ms > 0 ? (uint64_t)timestamp_ms : 0u;
-    return (jint)ironside_app_on_touch_at(ctx->app, phase, (float)x, (float)y, ts);
-}
-
-JNIEXPORT jint JNICALL
-Java_ai_yundu_ironside_IronsideActivity_nativeOnMultiTouch(
-    JNIEnv *env,
-    jobject thiz,
-    jlong handle,
-    jlong pointer_id,
-    jint action_masked,
-    jfloat x,
-    jfloat y,
-    jlong timestamp_ms
-) {
-    (void)env;
-    (void)thiz;
-    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
-    if (ctx == NULL || ctx->app == NULL) {
-        return -1;
-    }
-    int32_t phase = map_android_action_to_phase(action_masked);
-    if (phase < 0) {
-        return 0;
-    }
-    uint64_t pid = pointer_id >= 0 ? (uint64_t)pointer_id : 0u;
-    uint64_t ts = timestamp_ms > 0 ? (uint64_t)timestamp_ms : 0u;
-    return (jint)ironside_app_on_multi_touch(ctx->app, pid, phase, (float)x, (float)y, ts);
-}
-
-JNIEXPORT jint JNICALL
-Java_ai_yundu_ironside_IronsideActivity_nativeSetSafeAreaInsets(
-    JNIEnv *env,
-    jobject thiz,
-    jlong handle,
-    jfloat top,
-    jfloat right,
-    jfloat bottom,
-    jfloat left
-) {
-    (void)env;
-    (void)thiz;
-    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
-    if (ctx == NULL || ctx->app == NULL) {
-        return -1;
-    }
-    return (jint)ironside_app_set_safe_area_insets(
-        ctx->app,
-        (float)top,
-        (float)right,
-        (float)bottom,
-        (float)left
-    );
-}
-
-JNIEXPORT jfloat JNICALL
-Java_ai_yundu_ironside_IronsideActivity_nativeSetSoftKeyboardHeight(
-    JNIEnv *env,
-    jobject thiz,
-    jlong handle,
-    jfloat logical_height
-) {
-    (void)env;
-    (void)thiz;
-    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
-    if (ctx == NULL || ctx->app == NULL) {
-        return -1.0f;
-    }
-    return (jfloat)ironside_app_set_soft_keyboard_height(ctx->app, (float)logical_height);
-}
-
-JNIEXPORT jboolean JNICALL
-Java_ai_yundu_ironside_IronsideActivity_nativeSoftKeyboardVisible(
-    JNIEnv *env,
-    jobject thiz,
-    jlong handle
-) {
-    (void)env;
-    (void)thiz;
-    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
-    if (ctx == NULL || ctx->app == NULL) {
-        return JNI_FALSE;
-    }
-    return ironside_app_soft_keyboard_visible(ctx->app) == 1 ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT jint JNICALL
 Java_ai_yundu_ironside_IronsideActivity_nativeAdvanceTime(
     JNIEnv *env,
     jobject thiz,
@@ -679,36 +528,6 @@ Java_ai_yundu_ironside_IronsideActivity_nativeNextDeadlineMs(
         return -1;
     }
     return (jlong)ironside_app_next_deadline_ms(ctx->app);
-}
-
-JNIEXPORT jint JNICALL
-Java_ai_yundu_ironside_IronsideActivity_nativeOrientation(
-    JNIEnv *env,
-    jobject thiz,
-    jlong handle
-) {
-    (void)env;
-    (void)thiz;
-    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
-    if (ctx == NULL || ctx->app == NULL) {
-        return -1;
-    }
-    return (jint)ironside_app_orientation(ctx->app);
-}
-
-JNIEXPORT jfloat JNICALL
-Java_ai_yundu_ironside_IronsideActivity_nativeOverscrollY(
-    JNIEnv *env,
-    jobject thiz,
-    jlong handle
-) {
-    (void)env;
-    (void)thiz;
-    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
-    if (ctx == NULL || ctx->app == NULL) {
-        return 0.0f;
-    }
-    return (jfloat)ironside_app_overscroll_y(ctx->app);
 }
 
 JNIEXPORT jint JNICALL
@@ -752,15 +571,16 @@ Java_ai_yundu_ironside_IronsideActivity_nativeDestroy(
 ) {
     (void)env;
     (void)thiz;
-    IronsideJniContext *ctx = ironside_jni_ctx_from_handle(handle);
-    if (ctx == NULL) {
+    IronsideJniOwnedContext *owned = owned_ctx_from_handle(handle);
+    if (owned == NULL) {
         return;
     }
-    if (ctx->app != NULL) {
+    (void)clear_os_capability_handler(owned);
+    if (owned->base.app != NULL) {
         /* Unsubscribes callbacks (invoking release_fn) and drops GPU surface first. */
-        ironside_app_destroy(ctx->app);
-        ctx->app = NULL;
+        ironside_app_destroy(owned->base.app);
+        owned->base.app = NULL;
     }
-    release_native_window(ctx);
-    free(ctx);
+    release_native_window(&owned->base);
+    free(owned);
 }

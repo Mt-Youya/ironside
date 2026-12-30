@@ -2459,6 +2459,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
+name = "ironside"
+version = "0.6.0"
+dependencies = [
+ "ironside-core",
+ "ironside-engine",
+ "ironside-kernel",
+ "ironside-platform",
+ "ironside-protocol",
+ "ironside-reactivity",
+ "ironside-render-gpu",
+ "ironside-render-software",
+ "ironside-render-terminal",
+ "ironside-widget",
+ "ironside-widget-macros",
+ "serde_json",
+ "winit",
+]
+
+[[package]]
 name = "ironside-cli"
 version = "0.6.0"
 dependencies = [

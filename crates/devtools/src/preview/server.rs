@@ -15,8 +15,8 @@ use ironside_debug::{debug_counter, debug_span};
 
 use super::asset_cache::PreviewAssetRegistry;
 use super::protocol::{
-    PreviewEncoding, PreviewHostMsg, PreviewInputEvent, PreviewNativeControlItem, PreviewUri,
-    ViewportMetrics, write_frame,
+    PreviewEncoding, PreviewErrorCode, PreviewHostMsg, PreviewInputEvent, PreviewNativeControlItem,
+    PreviewUri, ViewportMetrics, write_frame,
 };
 use super::session::{SharedServerState, handle_client_connection};
 use super::{generate_session_token, validate_session_token};
@@ -39,6 +39,9 @@ pub struct PreviewServerConfig {
     pub usb_only: bool,
     /// Explicitly permits wildcard binding (`0.0.0.0` / `::`). Disabled by default.
     pub allow_wildcard_bind: bool,
+    /// Explicitly permits experimental platforms (`android`, `harmonyos`) that also declare
+    /// `supports_remote_scene = true` (ADR-0053). Disabled by default.
+    pub allow_experimental_platforms: bool,
     pub hello_timeout: Duration,
     pub heartbeat_interval: Duration,
     pub idle_timeout: Duration,
@@ -52,6 +55,7 @@ impl Default for PreviewServerConfig {
             token: None,
             usb_only: false,
             allow_wildcard_bind: false,
+            allow_experimental_platforms: false,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
             heartbeat_interval: DEFAULT_HEARTBEAT_INTERVAL,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
@@ -133,8 +137,11 @@ impl PreviewServer {
 
         let state = Arc::new(SharedServerState {
             token,
+            allow_experimental_platforms: config.allow_experimental_platforms,
             next_session_id: AtomicU64::new(1),
             next_frame_seq: AtomicU64::new(1),
+            rejected_handshakes: AtomicU64::new(0),
+            last_rejection: Mutex::new(None),
             clients: Mutex::new(HashMap::new()),
             events: Mutex::new(VecDeque::new()),
             assets: Mutex::new(PreviewAssetRegistry::new()),
@@ -188,6 +195,25 @@ impl PreviewServer {
 
     pub fn connected_client_count(&self) -> usize {
         self.state.clients.lock().map(|c| c.len()).unwrap_or(0)
+    }
+
+    /// Returns how many incoming connections were rejected at handshake time.
+    pub fn rejected_handshake_count(&self) -> u64 {
+        self.state.rejected_handshakes.load(Ordering::SeqCst)
+    }
+
+    /// Returns the most recent handshake rejection `(code, message)`, if any.
+    pub fn last_rejection(&self) -> Option<(PreviewErrorCode, String)> {
+        self.state
+            .last_rejection
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    }
+
+    /// Returns whether experimental platforms (`android`, `harmonyos`) are permitted on this server.
+    pub fn allow_experimental_platforms(&self) -> bool {
+        self.state.allow_experimental_platforms
     }
 
     /// Returns the most recently reported viewport of any connected client.

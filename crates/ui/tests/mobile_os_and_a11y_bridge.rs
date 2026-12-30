@@ -146,3 +146,134 @@ fn mobile_bridge_gates_incremental_a11y_and_governs_all_eight_os_capabilities() 
     );
     unsafe { ironside_app_destroy(handle) };
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn a11y_exposes_stable_semantic_keys_when_screen_reader_off_and_preserves_focus_on_unrelated_updates()
+ {
+    use ironside_core::a11y::{A11ySnapshotDto, A11yTreeUpdateDto, apply_a11y_update};
+    use ironside_core::agent::{ActionRequest, Actor};
+    use ironside_ui::mobile_bridge::{
+        ironside_app_attach_headless, ironside_app_dispatch_a11y_action_json,
+        ironside_app_export_a11y_snapshot_json, ironside_app_revision, ironside_app_sync_if_dirty,
+    };
+    use serde_json::json;
+
+    let handle = ironside_app_create_todo_kernel();
+    assert!(!handle.is_null());
+    assert_eq!(
+        unsafe { ironside_app_attach_headless(handle, 400, 640, 2.0) },
+        0
+    );
+
+    // 1. With VoiceOver / screen-reader gating OFF (0), incremental update stream stays silent
+    //    while full SemanticKey snapshot export & assistive activation remain fully operational
+    //    for UI automation (XCUITest / Appium).
+    assert_eq!(
+        unsafe { ironside_app_set_screen_reader_active(handle, 0) },
+        0
+    );
+    assert!(take_c_string(unsafe { ironside_app_export_a11y_update_json(handle) }).is_none());
+
+    let snap_raw = take_c_string(unsafe { ironside_app_export_a11y_snapshot_json(handle) })
+        .expect("full a11y snapshot must remain queryable when VoiceOver is off");
+    let snap: A11ySnapshotDto = serde_json::from_str(&snap_raw).expect("decode A11ySnapshotDto");
+    let input_node = snap
+        .nodes
+        .iter()
+        .find(|n| n.native_identifier() == Some("todo/input"))
+        .expect("stable SemanticKey todo/input must be exposed when VoiceOver is off");
+    let toggle_node = snap
+        .nodes
+        .iter()
+        .find(|n| n.native_identifier() == Some("todo/list/item:1/toggle"))
+        .expect("stable SemanticKey todo/list/item:1/toggle must be exposed when VoiceOver is off");
+    let input_stable_id = input_node.id;
+    assert_eq!(
+        toggle_node.native_identifier(),
+        Some("todo/list/item:1/toggle")
+    );
+
+    let rev_before = unsafe { ironside_app_revision(handle) };
+    let click_req = r#"{"target_key":"todo/list/item:1/toggle","action":"click"}"#;
+    assert_eq!(
+        unsafe {
+            ironside_app_dispatch_a11y_action_json(handle, click_req.as_ptr(), click_req.len())
+        },
+        0,
+        "automation click by stable SemanticKey must succeed with VoiceOver disabled"
+    );
+    assert!(
+        unsafe { ironside_app_revision(handle) } > rev_before,
+        "activating todo/list/item:1/toggle must mutate kernel revision"
+    );
+
+    // 2. Focus a stable node and apply an unrelated background mutation -> incremental update
+    //    keeps focus_id stable without focus drift and matches full snapshot equivalence.
+    assert_eq!(
+        unsafe { ironside_app_set_screen_reader_active(handle, 1) },
+        0
+    );
+    let bootstrap_raw = take_c_string(unsafe { ironside_app_export_a11y_update_json(handle) })
+        .expect("initial bootstrap update");
+    let bootstrap: A11yTreeUpdateDto = serde_json::from_str(&bootstrap_raw).unwrap();
+    assert!(bootstrap.is_full_tree);
+    let mut reconstructed = apply_a11y_update(None, &bootstrap);
+
+    let focus_req = r#"{"target_key":"todo/input","action":"focus"}"#;
+    assert_eq!(
+        unsafe {
+            ironside_app_dispatch_a11y_action_json(handle, focus_req.as_ptr(), focus_req.len())
+        },
+        0
+    );
+    let focus_raw = take_c_string(unsafe { ironside_app_export_a11y_update_json(handle) })
+        .expect("focus delta update");
+    let focus_delta: A11yTreeUpdateDto = serde_json::from_str(&focus_raw).unwrap();
+    assert!(!focus_delta.is_full_tree);
+    assert!(focus_delta.focus_changed);
+    assert_eq!(focus_delta.focus_id, Some(input_stable_id));
+    reconstructed = apply_a11y_update(Some(&reconstructed), &focus_delta);
+
+    // Agent toggles an unrelated todo item -> focus on `todo/input` (and its active EditLease)
+    // must NOT drift.
+    let kernel = unsafe { &*handle }.kernel_handle().expect("kernel");
+    kernel
+        .dispatch(ActionRequest::new(
+            Actor::agent("a11y-bot").with_session("s"),
+            "todo.toggle",
+            json!({ "id": 2 }),
+        ))
+        .wait()
+        .expect("agent toggle unrelated item");
+    assert_eq!(unsafe { ironside_app_sync_if_dirty(handle) }, 1);
+
+    let delta_raw = take_c_string(unsafe { ironside_app_export_a11y_update_json(handle) })
+        .expect("incremental update for unrelated node");
+    let delta: A11yTreeUpdateDto = serde_json::from_str(&delta_raw).unwrap();
+    assert!(!delta.is_full_tree);
+    assert!(
+        !delta.focus_changed,
+        "updating unrelated nodes must not perturb existing focus"
+    );
+    assert_eq!(
+        delta.focus_id,
+        Some(input_stable_id),
+        "focus_id must remain anchored on todo/input"
+    );
+    reconstructed = apply_a11y_update(Some(&reconstructed), &delta);
+
+    let latest_full_raw =
+        take_c_string(unsafe { ironside_app_export_a11y_snapshot_json(handle) }).unwrap();
+    let latest_full: A11ySnapshotDto = serde_json::from_str(&latest_full_raw).unwrap();
+    assert_eq!(reconstructed.focus_id, latest_full.focus_id);
+    assert_eq!(reconstructed.nodes.len(), latest_full.nodes.len());
+    assert!(
+        reconstructed
+            .nodes
+            .iter()
+            .any(|n| n.id == input_stable_id && n.native_identifier() == Some("todo/input"))
+    );
+
+    unsafe { ironside_app_destroy(handle) };
+}

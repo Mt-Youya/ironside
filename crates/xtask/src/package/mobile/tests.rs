@@ -38,6 +38,14 @@ fn mobile_args(target: &str, name: &str, out: &Path, extra: &[&str]) -> PackageA
     }
 }
 
+fn expected_zero_debug_residue(candidates: &[PathBuf]) -> &'static str {
+    if candidates.iter().any(|p| p.is_file()) {
+        "\"zero_debug_residue\": \"verified\""
+    } else {
+        "\"zero_debug_residue\": \"pending_binary_build\""
+    }
+}
+
 #[test]
 fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     let root = workspace_root().expect("workspace root");
@@ -76,10 +84,13 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
             "iOS manifest missing {expected}"
         );
     }
+    let ios_expected_residue = expected_zero_debug_residue(&[
+        root.join("target/aarch64-apple-ios/release/libironside_ui.a"),
+        root.join("target/aarch64-apple-ios-sim/release/libironside_ui.a"),
+    ]);
     assert!(
-        ios_json.contains("\"zero_debug_residue\": \"verified\"")
-            || ios_json.contains("\"zero_debug_residue\": \"pending_binary_build\""),
-        "iOS manifest must report verified or pending_binary_build debug residue status"
+        ios_json.contains(ios_expected_residue),
+        "iOS manifest missing {ios_expected_residue}"
     );
 
     let android_args = mobile_args(
@@ -131,6 +142,10 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     assert!(manifest.contains("android:scheme=\"ironside\""));
     let android_json =
         fs::read_to_string(android_report.output_path.join("artifact-manifest.json")).unwrap();
+    let android_expected_residue = expected_zero_debug_residue(&[
+        root.join("target/aarch64-linux-android/release/libironside_ui.so"),
+        root.join("target/x86_64-linux-android/release/libironside_ui.so"),
+    ]);
     for expected in [
         "platform-shells/scripts/build-android.sh",
         "src/main/cpp/ironside_jni_internal.h",
@@ -138,7 +153,7 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
         ".aar",
         ".apk",
         "arm64-v8a",
-        "\"zero_debug_residue\": \"pending_binary_build\"",
+        android_expected_residue,
     ] {
         assert!(
             android_json.contains(expected),
@@ -175,6 +190,9 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
     assert!(ohos_report.output_path.join("libs/arm64-v8a").is_dir());
     let ohos_json =
         fs::read_to_string(ohos_report.output_path.join("artifact-manifest.json")).unwrap();
+    let ohos_expected_residue = expected_zero_debug_residue(&[
+        root.join("target/aarch64-unknown-linux-ohos/release/libironside_ui.so")
+    ]);
     for expected in [
         "hvigorw",
         "src/main/cpp/ironside_napi_internal.h",
@@ -182,7 +200,7 @@ fn stages_mobile_targets_with_unified_scripts_and_structured_manifests() {
         ".har",
         ".hap",
         "build-profile.json5",
-        "\"zero_debug_residue\": \"pending_binary_build\"",
+        ohos_expected_residue,
     ] {
         assert!(
             ohos_json.contains(expected),

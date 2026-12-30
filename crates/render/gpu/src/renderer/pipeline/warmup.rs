@@ -1,4 +1,13 @@
-//! Impeller-style eager PSO warm-up eliminating first-frame shader compilation jank.
+//! Opt-in extended blend PSO warm-up and startup compilation policy (ADR-0051, ADR-0053).
+//!
+//! By default, [`GpuRenderer`] eagerly compiles only the [`CORE_PIPELINE_COUNT`] core pipelines
+//! during initialization, while the 8 extended blend pipelines (`Multiply`, `Screen`, `Darken`,
+//! `Lighten` for rect and vector passes) remain lazily compiled on first use.
+//!
+//! Per ADR-0051 and ADR-0053, platform hosts must **not** blindly pre-warm extended blend
+//! pipelines on every default startup path; instead, hosts decide whether to call
+//! [`GpuRenderer::warm_up_pipelines`] based on measured cold-start latency, memory overhead, and
+//! first-use blend-jank telemetry on the target device.
 
 use super::super::GpuRenderer;
 
@@ -31,10 +40,18 @@ impl PipelineWarmupReport {
 }
 
 impl GpuRenderer {
-    /// Impeller-style PSO warm-up: eagerly compiles all remaining extended blend pipelines
+    /// Opt-in extended blend PSO warm-up: eagerly compiles all remaining extended blend pipelines
     /// (`Multiply`, `Screen`, `Darken`, `Lighten` for both rect and vector passes) alongside the
-    /// already-compiled core pipelines (`rect`, `vector`, `glyph`, `image`, `yuv`, `blur`,
-    /// `composite`, `backdrop`) and persists the updated `PipelineCache` snapshot to disk.
+    /// [`CORE_PIPELINE_COUNT`] core pipelines compiled at renderer construction (`rect_alpha`,
+    /// `vector_alpha`, `glyph_mask`, `glyph_color`, `image`, `yuv`, `blur`, `composite`,
+    /// `backdrop`), and persists the updated `PipelineCache` snapshot to disk.
+    ///
+    /// # Host Startup Policy (ADR-0051 / ADR-0053)
+    ///
+    /// Core pipelines are always created during [`GpuRenderer`] initialization, whereas extended
+    /// blend pipelines compile lazily on first use by default. Platform hosts should opt into
+    /// calling `warm_up_pipelines()` only when measured target-device cold-start, memory, and
+    /// first-use blend-jank profiles justify paying the upfront compilation cost.
     ///
     /// Calling this method multiple times is strictly idempotent: subsequent calls compile zero
     /// new pipelines (`report.newly_compiled == 0`) and perform zero redundant disk writes.

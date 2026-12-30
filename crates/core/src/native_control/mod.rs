@@ -1,15 +1,24 @@
-//! Unified cross-platform Native Control Binding specification (ADR-0041).
+//! Unified cross-platform Native Control Binding specification (ADR-0041 / ADR-0050 / ADR-0054).
 //!
 //! Defines the 6 standard native control descriptors shared across desktop (macOS/Windows/Linux)
-//! and mobile (iOS/Android/HarmonyOS) hosts without leaking any OS SDK dependency into Layer 2.
-//! Business code opts into OS-native rendering via `.native()`; omitting `.native()` keeps
-//! default GPU Renderer drawing.
+//! and mobile (iOS/Android/HarmonyOS) hosts without leaking any OS SDK dependency into Layer 2,
+//! together with the dual-check (`mount_instance_id` + monotonic `event_sequence` / `sync_revision`)
+//! stale write-back guard.
+
+pub mod guard;
+#[cfg(test)]
+mod tests;
 
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::Rect;
 use crate::style::Color;
 use crate::types::WidgetId;
+
+pub use guard::{
+    ControlGuardDecision, InputSequenceGuard, NativeControlGuard, SnapshotApplyDecision,
+    UnmountedControl,
+};
 
 /// Soft-keyboard / input-method presentation hint shared by `TextInput` and `TextArea`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -149,6 +158,14 @@ pub struct NativeControlDescriptor {
     pub is_dark: bool,
     /// Monotonic revision used by platform hosts for loop-free echo suppression.
     pub sync_revision: u64,
+    /// Monotonic mount-instance handle incremented on every fresh mount or remount at the same
+    /// widget slot / `SemanticKey` (ADR-0050 / ADR-0054). `0` indicates unspecified (legacy).
+    #[serde(default)]
+    pub mount_instance_id: u64,
+    /// Highest inbound `event_sequence` acknowledged by Rust for this mount instance (Fabric
+    /// `mostRecentEventCount` semantics) so hosts suppress stale write-backs while typing.
+    #[serde(default)]
+    pub event_sequence: u64,
 }
 
 impl NativeControlDescriptor {
@@ -159,6 +176,8 @@ impl NativeControlDescriptor {
             accent_color: None,
             is_dark: false,
             sync_revision: 0,
+            mount_instance_id: 0,
+            event_sequence: 0,
         }
     }
 
@@ -179,6 +198,16 @@ impl NativeControlDescriptor {
 
     pub fn with_sync_revision(mut self, revision: u64) -> Self {
         self.sync_revision = revision;
+        self
+    }
+
+    pub fn with_mount_instance_id(mut self, mount_instance_id: u64) -> Self {
+        self.mount_instance_id = mount_instance_id;
+        self
+    }
+
+    pub fn with_event_sequence(mut self, event_sequence: u64) -> Self {
+        self.event_sequence = event_sequence;
         self
     }
 }
@@ -241,6 +270,14 @@ impl NativeControlSnapshot {
 
     pub const fn sync_revision(&self) -> u64 {
         self.descriptor.sync_revision
+    }
+
+    pub const fn mount_instance_id(&self) -> u64 {
+        self.descriptor.mount_instance_id
+    }
+
+    pub const fn event_sequence(&self) -> u64 {
+        self.descriptor.event_sequence
     }
 }
 
@@ -309,6 +346,40 @@ impl NativeControlEvent {
             | Self::SelectionChanged { revision, .. }
             | Self::SwitchToggled { revision, .. } => Some(*revision),
             Self::Submitted { .. } | Self::Focused { .. } | Self::Blurred { .. } => None,
+        }
+    }
+}
+
+/// Forward- and backward-compatible JSON envelope attaching `mount_instance_id` and
+/// `event_sequence` onto any [`NativeControlEvent`] without breaking legacy payloads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NativeControlEventEnvelope {
+    #[serde(flatten)]
+    pub event: NativeControlEvent,
+    #[serde(default)]
+    pub mount_instance_id: u64,
+    #[serde(default)]
+    pub event_sequence: u64,
+}
+
+impl NativeControlEventEnvelope {
+    pub fn new(event: NativeControlEvent, mount_instance_id: u64, event_sequence: u64) -> Self {
+        Self {
+            event,
+            mount_instance_id,
+            event_sequence,
+        }
+    }
+
+    /// Returns the effective monotonic sequence number, preferring explicit `event_sequence`
+    /// and falling back to the legacy `revision` field when present.
+    pub const fn effective_sequence(&self) -> u64 {
+        if self.event_sequence > 0 {
+            self.event_sequence
+        } else if let Some(rev) = self.event.revision() {
+            rev
+        } else {
+            0
         }
     }
 }

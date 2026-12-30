@@ -13,6 +13,9 @@ pub mod preview_client;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
+
+use ironside_core::native_control::{InputSequenceGuard, NativeControlGuard};
 use ironside_engine::runtime::Key;
 use ironside_kernel::KernelHandle;
 
@@ -61,6 +64,8 @@ pub use lifecycle::{
 /// Opaque UI-thread-affine handle exposed to iOS/Swift, Android JNI, HarmonyOS N-API, and C hosts.
 pub struct IronsideAppHandle {
     controller: AppController,
+    control_guard: RefCell<NativeControlGuard>,
+    ime_guard: RefCell<InputSequenceGuard>,
 }
 
 impl IronsideAppHandle {
@@ -68,7 +73,11 @@ impl IronsideAppHandle {
     ///
     /// The returned pointer must eventually be released via [`ironside_app_destroy`].
     pub fn from_controller(controller: AppController) -> *mut Self {
-        Box::into_raw(Box::new(Self { controller }))
+        Box::into_raw(Box::new(Self {
+            controller,
+            control_guard: RefCell::new(NativeControlGuard::new()),
+            ime_guard: RefCell::new(InputSequenceGuard::new()),
+        }))
     }
 
     /// Returns a clone of the attached [`KernelHandle`], if this handle runs in Agent Kernel mode.

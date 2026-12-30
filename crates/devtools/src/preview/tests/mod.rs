@@ -1,5 +1,7 @@
 //! End-to-end loopback TCP tests for ADR-0042 Remote `RenderScene` preview.
 
+mod handshake;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -110,7 +112,9 @@ fn multi_client_broadcast_coalesces_1_slot_and_deduplicates_assets() {
         addr,
         token,
         viewport: ViewportMetrics {
-            platform: "android".to_string(),
+            platform: "ipados".to_string(),
+            logical_width: 820.0,
+            logical_height: 1180.0,
             ..ViewportMetrics::default()
         },
         asset_cache_capacity: 32,

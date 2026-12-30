@@ -18,10 +18,13 @@
 		A10000090000000000000009 /* IronsideTextInputBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000130000000000000013 /* IronsideTextInputBridge.swift */; };
 		A10000100000000000000010 /* IronsidePlatformViewDtos.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000140000000000000014 /* IronsidePlatformViewDtos.swift */; };
 		A10000110000000000000011 /* IronsidePlatformViewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000150000000000000015 /* IronsidePlatformViewHost.swift */; };
-		A10000120000000000000012 /* IronsideGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000160000000000000016 /* IronsideGlassTabBar.swift */; };
+		A10000120000000000000012 /* App/IronsideGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000160000000000000016 /* App/IronsideGlassTabBar.swift */; };
 		A10000130000000000000013 /* IronsidePreviewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000170000000000000017 /* IronsidePreviewHost.swift */; };
 		A10000210000000000000021 /* IronsideDeviceSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000210000000000000021 /* IronsideDeviceSelfTest.swift */; };
 		A10000140000000000000014 /* IronsideOsCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000190000000000000019 /* IronsideOsCapabilities.swift */; };
+		A10000220000000000000022 /* IronsideOsCapabilitiesSecurity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000220000000000000022 /* IronsideOsCapabilitiesSecurity.swift */; };
+		A10000230000000000000023 /* IronsideOsCapabilitiesSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000230000000000000023 /* IronsideOsCapabilitiesSharing.swift */; };
+		A10000240000000000000024 /* IronsideOsCapabilitiesDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000240000000000000024 /* IronsideOsCapabilitiesDevice.swift */; };
 		A10000150000000000000015 /* IronsideNativeIslandHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000200000000000000020 /* IronsideNativeIslandHost.swift */; };
 /* End PBXBuildFile section */
 
@@ -41,11 +44,14 @@
 		B10000130000000000000013 /* IronsideTextInputBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideTextInputBridge.swift; sourceTree = "<group>"; };
 		B10000140000000000000014 /* IronsidePlatformViewDtos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePlatformViewDtos.swift; sourceTree = "<group>"; };
 		B10000150000000000000015 /* IronsidePlatformViewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePlatformViewHost.swift; sourceTree = "<group>"; };
-		B10000160000000000000016 /* IronsideGlassTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideGlassTabBar.swift; sourceTree = "<group>"; };
+		B10000160000000000000016 /* App/IronsideGlassTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/IronsideGlassTabBar.swift; sourceTree = "<group>"; };
 		B10000170000000000000017 /* IronsidePreviewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsidePreviewHost.swift; sourceTree = "<group>"; };
 		B10000210000000000000021 /* IronsideDeviceSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideDeviceSelfTest.swift; sourceTree = "<group>"; };
 		B10000180000000000000018 /* App/Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = App/Info-Debug.plist; sourceTree = "<group>"; };
 		B10000190000000000000019 /* IronsideOsCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideOsCapabilities.swift; sourceTree = "<group>"; };
+		B10000220000000000000022 /* IronsideOsCapabilitiesSecurity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideOsCapabilitiesSecurity.swift; sourceTree = "<group>"; };
+		B10000230000000000000023 /* IronsideOsCapabilitiesSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideOsCapabilitiesSharing.swift; sourceTree = "<group>"; };
+		B10000240000000000000024 /* IronsideOsCapabilitiesDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideOsCapabilitiesDevice.swift; sourceTree = "<group>"; };
 		B10000200000000000000020 /* IronsideNativeIslandHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IronsideNativeIslandHost.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -82,10 +88,13 @@
 				B10000130000000000000013 /* IronsideTextInputBridge.swift */,
 				B10000140000000000000014 /* IronsidePlatformViewDtos.swift */,
 				B10000150000000000000015 /* IronsidePlatformViewHost.swift */,
-				B10000160000000000000016 /* IronsideGlassTabBar.swift */,
+				B10000160000000000000016 /* App/IronsideGlassTabBar.swift */,
 				B10000170000000000000017 /* IronsidePreviewHost.swift */,
 				B10000210000000000000021 /* IronsideDeviceSelfTest.swift */,
 				B10000190000000000000019 /* IronsideOsCapabilities.swift */,
+				B10000220000000000000022 /* IronsideOsCapabilitiesSecurity.swift */,
+				B10000230000000000000023 /* IronsideOsCapabilitiesSharing.swift */,
+				B10000240000000000000024 /* IronsideOsCapabilitiesDevice.swift */,
 				B10000200000000000000020 /* IronsideNativeIslandHost.swift */,
 				B10000050000000000000005 /* IronsideBridge.h */,
 				B10000060000000000000006 /* App/Info.plist */,
@@ -174,10 +183,13 @@
 				A10000090000000000000009 /* IronsideTextInputBridge.swift in Sources */,
 				A10000100000000000000010 /* IronsidePlatformViewDtos.swift in Sources */,
 				A10000110000000000000011 /* IronsidePlatformViewHost.swift in Sources */,
-				A10000120000000000000012 /* IronsideGlassTabBar.swift in Sources */,
+				A10000120000000000000012 /* App/IronsideGlassTabBar.swift in Sources */,
 				A10000130000000000000013 /* IronsidePreviewHost.swift in Sources */,
 				A10000210000000000000021 /* IronsideDeviceSelfTest.swift in Sources */,
 				A10000140000000000000014 /* IronsideOsCapabilities.swift in Sources */,
+				A10000220000000000000022 /* IronsideOsCapabilitiesSecurity.swift in Sources */,
+				A10000230000000000000023 /* IronsideOsCapabilitiesSharing.swift in Sources */,
+				A10000240000000000000024 /* IronsideOsCapabilitiesDevice.swift in Sources */,
 				A10000150000000000000015 /* IronsideNativeIslandHost.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -192,7 +204,10 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				SDKROOT = iphoneos;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = (
+					DEBUG,
+					IRONSIDE_PREVIEW_CLIENT,
+				);
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 			};

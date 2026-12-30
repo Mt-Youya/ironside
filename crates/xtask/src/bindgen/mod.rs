@@ -95,6 +95,19 @@ pub(crate) fn render_all_bindings(root: &Path) -> Result<Vec<(String, String)>, 
     ])
 }
 
+fn first_diff_line(expected: &str, actual: &str) -> usize {
+    let mut exp_lines = expected.lines();
+    let mut act_lines = actual.lines();
+    let mut line_no = 1usize;
+    loop {
+        match (exp_lines.next(), act_lines.next()) {
+            (Some(e), Some(a)) if e == a => line_no += 1,
+            (None, None) => return line_no,
+            _ => return line_no,
+        }
+    }
+}
+
 pub(crate) fn execute_bindgen(root: &Path, args: &BindgenArgs) -> Result<Vec<PathBuf>, String> {
     let outputs = render_all_bindings(root)?;
     let mut touched = Vec::with_capacity(outputs.len());
@@ -105,7 +118,12 @@ pub(crate) fn execute_bindgen(root: &Path, args: &BindgenArgs) -> Result<Vec<Pat
         if args.check {
             match fs::read_to_string(&abs) {
                 Ok(actual) if actual == expected => {}
-                Ok(_) => drifted.push(format!("{rel} (内容与 abi_schema.rs 漂移)")),
+                Ok(actual) => {
+                    let line = first_diff_line(&expected, &actual);
+                    drifted.push(format!(
+                        "{rel} (内容与 abi_schema.rs 漂移, first diff at line {line})"
+                    ));
+                }
                 Err(_) => drifted.push(format!("{rel} (文件缺失)")),
             }
         } else {

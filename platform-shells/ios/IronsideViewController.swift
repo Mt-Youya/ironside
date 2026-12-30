@@ -21,9 +21,12 @@ public final class IronsideViewController: UIViewController {
     private var accessibilityBridge: IronsideAccessibilityBridge?
     private var systemCapabilities: IronsideSystemCapabilities?
     public private(set) var osCapabilitiesBridge: IronsideOsCapabilitiesHost?
+    /// Optional app-shell hook invoked once the embedder's root view is ready for custom overlays.
+    public var onHostViewReady: ((UIView, IronsideViewController) -> Void)?
+    /// Optional app-shell hook notified whenever `.native()` overlay visibility changes.
+    public var onVisibleNativeControlsChanged: ((Bool) -> Void)?
     private var pendingIncomingUrls: [URL] = []
-    private var glassTabBar: IronsideGlassTabBar?
-    private var tabBarRevision: UInt64 = 0
+    private var nativeSelectionRevision: UInt64 = 0
     private var needsRender: Bool = false
     #if DEBUG
     private var previewHost: IronsidePreviewHost?
@@ -69,9 +72,35 @@ public final class IronsideViewController: UIViewController {
             onDidDispatchEvent: { [weak self] in self?.scheduleRender() },
             onNativeFocusChanged: { [weak self] focused in if focused { self?.textInputBridge.syncFirstResponder(nativeControlFocused: true) } }
         )
+        #if DEBUG
+        pvHost.onOutboundControlEvent = { [weak self] payload in
+            guard let self, let preview = self.previewHost, preview.isConnected else { return false }
+            if let wid = (payload["widget_id"] as? NSNumber)?.uint64Value {
+                let mountId = (payload["mount_instance_id"] as? NSNumber)?.uint64Value ?? 0
+                let baseSyncRev = self.platformViewHost?.lastAppliedSyncRevision(for: wid) ?? 0
+                if baseSyncRev > 0 {
+                    preview.nativeSyncGuard.recordLocalEdit(
+                        widgetId: wid,
+                        mountInstanceId: mountId,
+                        baseSyncRevision: baseSyncRev
+                    )
+                }
+            }
+            preview.enqueueInputEvent(.nativeControlJson(payload))
+            preview.flushInputBatchIfNeeded()
+            return true
+        }
+        #endif
         platformViewHost = pvHost
         keyboardAnimator = IronsideKeyboardInsetAnimator(hostView: view) { [weak self] height in
-            guard let self, let handle = self.appHandle else { return }
+            guard let self else { return }
+            #if DEBUG
+            if let preview = self.previewHost, preview.isConnected {
+                preview.enqueueInputEvent(.keyboardHeight(Float(height)))
+                preview.flushInputBatchIfNeeded()
+            }
+            #endif
+            guard let handle = self.appHandle else { return }
             _ = ironside_app_set_soft_keyboard_height(handle, Float(height))
             self.scheduleRender()
         }
@@ -87,15 +116,7 @@ public final class IronsideViewController: UIViewController {
         }
 
         metalView.onDisplayLinkTick = { [weak self] in self?.handleDisplayLinkTick() }
-        if registeredAppName == nil || registeredAppName == "daypulse" {
-            glassTabBar = IronsideGlassTabBar.install(in: view) { [weak self] tabValue in
-                guard let self, let handle = self.appHandle else { return }
-                self.tabBarRevision &+= 1
-                let json = "{\"event\":\"selection_changed\",\"widget_id\":0,\"value\":\"\(tabValue)\",\"revision\":\(self.tabBarRevision)}"
-                _ = IronsideControlPlane.dispatchNativeControlEventJson(handle, eventJson: json)
-                self.scheduleRender()
-            }
-        }
+        onHostViewReady?(view, self)
         observeLifecycleNotifications()
         metalView.ensureDisplayLinkRunning()
         #if DEBUG
@@ -133,6 +154,23 @@ public final class IronsideViewController: UIViewController {
             pendingIncomingUrls.append(url)
         }
         renderFrameAndSync()
+    }
+
+    /// Dispatches a generic native control `selection_changed` event to the Rust engine.
+    public func dispatchNativeControlSelection(widgetId: UInt64 = 0, value: String) {
+        guard let handle = appHandle else { return }
+        nativeSelectionRevision &+= 1
+        let payload: [String: Any] = [
+            "event": "selection_changed",
+            "widget_id": widgetId,
+            "value": value,
+            "revision": nativeSelectionRevision,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        _ = IronsideControlPlane.dispatchNativeControlEventJson(handle, eventJson: json)
+        scheduleRender()
     }
 
     /// Native 8-domain OS capability callback entry invoked synchronously by Rust `AppController`.
@@ -261,7 +299,7 @@ public final class IronsideViewController: UIViewController {
         guard let handle = appHandle, ironside_app_state(handle) == 2 else { return }
         _ = ironside_app_render_frame(handle)
         platformViewHost?.syncFromEngine()
-        glassTabBar?.setDrawerHidden(platformViewHost?.hasVisibleControls ?? false)
+        onVisibleNativeControlsChanged?(platformViewHost?.hasVisibleControls ?? false)
         accessibilityBridge?.refresh(handle: handle)
         setNeedsStatusBarAppearanceUpdate()
     }
@@ -331,10 +369,7 @@ public final class IronsideViewController: UIViewController {
             appHandle: { [weak self] in self?.appHandle },
             renderFrameAndSync: { [weak self] in self?.renderFrameAndSync() },
             selectTab: { [weak self] tabValue in
-                guard let self, let handle = self.appHandle else { return }
-                self.tabBarRevision &+= 1
-                let json = "{\"event\":\"selection_changed\",\"widget_id\":0,\"value\":\"\(tabValue)\",\"revision\":\(self.tabBarRevision)}"
-                _ = IronsideControlPlane.dispatchNativeControlEventJson(handle, eventJson: json)
+                self?.dispatchNativeControlSelection(value: tabValue)
             },
             hasVisibleNativeControls: { [weak self] in self?.platformViewHost?.hasVisibleControls ?? false },
             textInputBridge: { [weak self] in self?.textInputBridge ?? IronsideTextInputBridge(frame: .zero) },
@@ -398,16 +433,21 @@ public final class IronsideViewController: UIViewController {
             guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
             return ironside_preview_render_scene_json(handle, ptr, payload.count)
         }
-        #else
-        let rc: Int32 = 0
-        _ = handle
-        #endif
-        if rc == 0, let client = previewHost {
+        guard let client = previewHost else { return }
+        if rc == 0 {
             platformViewHost?.syncFromRemoteControls(frame.nativeControls, syncGuard: client.nativeSyncGuard)
-            glassTabBar?.setDrawerHidden(platformViewHost?.hasVisibleControls ?? false)
+            onVisibleNativeControlsChanged?(platformViewHost?.hasVisibleControls ?? false)
             let gpuUs = UInt64(max(0.0, (CACurrentMediaTime() - startTime) * 1_000_000.0))
             client.reportFrameMetrics(frameSeq: frame.frameSeq, gpuFrameUs: gpuUs)
+        } else {
+            client.disconnect(reason: "Preview Error (render_failed): ironside_preview_render_scene_json returned \(rc)")
         }
+        #else
+        _ = startTime
+        previewHost?.disconnect(
+            reason: "Preview Error (renderer_capability_missing): build without IRONSIDE_PREVIEW_CLIENT cannot render remote RenderScene"
+        )
+        #endif
     }
     #endif
 }

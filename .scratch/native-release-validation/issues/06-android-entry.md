@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+[ADR-0049](../../../docs/adr/0049-distributable-starters-and-native-entrypoints.md) 排期　后续排期。恢复时先核对工具链诊断、ARM64 安装和图标默认启动。
+
 关联七端原生版本验收规格，用户故事 6、10、17。遵循 ADR-0046、ADR-0047。
 
 - [ ] 在对应物理设备上安装候选，从重置初态通过系统界面执行 04，核对标题、记录数、总时长和草稿。禁止直接派发 Action 替代系统输入。

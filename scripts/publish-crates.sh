@@ -16,6 +16,7 @@ ORDER=(
   ironside-render-software
   ironside-render-terminal
   ironside-widget
+  ironside
   ironside-devtools
   ironside-cli
 )
@@ -31,7 +32,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/publish-crates.sh [--check|--publish]
 
-  --check    Package all 16 publishable crates without uploading (default)
+  --check    Package all 17 publishable crates without uploading (default)
   --publish  Publish crates to crates.io in topological order; abort on first failure
 EOF
 }
@@ -50,7 +51,7 @@ case "$mode" in
       echo "==> Publishing ${crate}"
       cargo publish -p "$crate" --locked
     done
-    echo "All 16 publishable crates published."
+    echo "All 17 publishable crates published."
     ;;
   -h|--help)
     usage

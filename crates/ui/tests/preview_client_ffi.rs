@@ -93,3 +93,74 @@ fn preview_client_ffi_hydrates_vectors_uploads_rgba_and_renders_scene() {
 
     unsafe { ironside_app_destroy(handle) };
 }
+
+#[test]
+fn ios_debug_enables_preview_client_while_release_and_experimental_platforms_fail_loud() {
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root");
+
+    let ios_vc =
+        std::fs::read_to_string(root.join("platform-shells/ios/IronsideViewController.swift"))
+            .expect("read IronsideViewController.swift");
+    assert!(
+        ios_vc.contains("ironside_preview_render_scene_json"),
+        "iOS view controller must wire real preview-client render FFI"
+    );
+    assert!(
+        !ios_vc.contains("let rc: Int32 = 0"),
+        "iOS view controller must not fake rc == 0 when IRONSIDE_PREVIEW_CLIENT is disabled"
+    );
+    assert!(
+        ios_vc.contains("renderer_capability_missing"),
+        "iOS view controller must fail-loud without IRONSIDE_PREVIEW_CLIENT"
+    );
+
+    let ios_preview =
+        std::fs::read_to_string(root.join("platform-shells/ios/IronsidePreviewHost.swift"))
+            .expect("read IronsidePreviewHost.swift");
+    assert!(ios_preview.contains("\"supports_remote_scene\": supportsRemoteScene"));
+    assert!(ios_preview.contains("#if IRONSIDE_PREVIEW_CLIENT"));
+
+    let project_yml =
+        std::fs::read_to_string(root.join("platform-shells/ios/project.yml")).expect("project.yml");
+    assert!(project_yml.contains("DEBUG IRONSIDE_PREVIEW_CLIENT"));
+
+    let pbxproj = std::fs::read_to_string(
+        root.join("platform-shells/ios/IronsideDemoApp.xcodeproj/project.pbxproj"),
+    )
+    .expect("project.pbxproj");
+    assert!(pbxproj.contains("IRONSIDE_PREVIEW_CLIENT"));
+
+    let release_plist = std::fs::read_to_string(root.join("platform-shells/ios/App/Info.plist"))
+        .expect("Info.plist");
+    assert!(!release_plist.contains("NSCameraUsageDescription"));
+    assert!(!release_plist.contains("NSLocalNetworkUsageDescription"));
+    assert!(!release_plist.contains("IRONSIDE_PREVIEW"));
+
+    let android_host = std::fs::read_to_string(root.join(
+        "platform-shells/android/app/src/debug/java/ai/yundu/ironside/IronsidePreviewHost.kt",
+    ))
+    .expect("IronsidePreviewHost.kt");
+    assert!(android_host.contains(".put(\"supports_remote_scene\", false)"));
+
+    let android_act =
+        std::fs::read_to_string(root.join("platform-shells/android/IronsideActivity.kt"))
+            .expect("IronsideActivity.kt");
+    assert!(android_act.contains("renderer_capability_missing"));
+
+    let ohos_host = std::fs::read_to_string(
+        root.join("platform-shells/harmonyos/entry/src/debug/ets/IronsidePreviewHost.ets"),
+    )
+    .expect("IronsidePreviewHost.ets");
+    assert!(ohos_host.contains("supports_remote_scene: false"));
+
+    let ohos_view = std::fs::read_to_string(
+        root.join("platform-shells/harmonyos/ironside/src/main/ets/IronsideHostView.ets"),
+    )
+    .expect("IronsideHostView.ets");
+    assert!(ohos_view.contains("renderer_capability_missing"));
+}

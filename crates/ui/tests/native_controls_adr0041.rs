@@ -33,7 +33,7 @@ use ironside_ui::mobile_bridge::{
     IronsideAppHandle, ironside_app_destroy, ironside_app_dispatch_native_control_event_json,
     ironside_app_export_native_controls_json, ironside_app_on_memory_warning,
     ironside_app_preferred_status_bar_style, ironside_app_set_dynamic_type_scale,
-    ironside_app_set_reduce_motion, ironside_string_free,
+    ironside_app_set_reduce_motion, ironside_app_sync_if_dirty, ironside_string_free,
 };
 use ironside_widget::{
     DatePicker, NumberInput, Select, SelectOption, SimpleDate, Switch, TextInput, TextInputMode,
@@ -735,4 +735,387 @@ fn daypulse_shelf_layout_native_session_form_and_layer_b_cffi_roundtrip() {
     assert_eq!(state_sig.get().sessions.len(), sessions_before + 1);
     assert_eq!(state_sig.get().sessions[0].title, "Vinyl Spin");
     assert_eq!(state_sig.get().sessions[0].duration_min, 45);
+}
+
+#[allow(unsafe_code)]
+unsafe fn export_controls_json(handle: *const IronsideAppHandle) -> Vec<serde_json::Value> {
+    let raw = unsafe { ironside_app_export_native_controls_json(handle) };
+    assert!(!raw.is_null());
+    let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_string();
+    unsafe { ironside_string_free(raw) };
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn first_open_form_and_immediate_edit_export_fresh_native_control_snapshots_after_dirty_sync() {
+    // 1. Daypulse first-open sheet + immediate host edits without an intervening `render_frame()`.
+    let app = DaypulseApp::new();
+    let state_sig = app.state_signal();
+    let mut ctrl = mount_headless(app, 1179, 2556, 3.0);
+    ctrl.set_safe_area_insets(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+    let _ = ctrl.render_frame();
+
+    let handle = IronsideAppHandle::from_controller(ctrl);
+    #[allow(unsafe_code)]
+    unsafe {
+        assert_eq!(ironside_app_sync_if_dirty(handle), 0);
+        assert!(export_controls_json(handle).is_empty());
+
+        // First open of the New Session form (dirty signal mutation, no render_frame yet).
+        state_sig.update(|s| {
+            s.switch_tab(DaypulseTab::Today);
+            s.toggle_log_sheet();
+            for _ in 0..8 {
+                s.step_animations(100);
+            }
+        });
+
+        // Without dirty sync, the exported snapshot is still stale/empty.
+        assert!(export_controls_json(handle).is_empty());
+
+        // Following the generated N-API order (`sync_if_dirty` -> `export_native_controls_json`)
+        // immediately surfaces all 4 `.native()` form controls with valid layout rects.
+        assert_eq!(ironside_app_sync_if_dirty(handle), 1);
+        let opened = export_controls_json(handle);
+        assert_eq!(opened.len(), 4);
+        assert!(opened.iter().all(|c| {
+            c["visible"].as_bool() == Some(true)
+                && c["width"].as_f64().unwrap_or(0.0) > 0.0
+                && c["height"].as_f64().unwrap_or(0.0) > 0.0
+        }));
+
+        let id_of = |items: &[serde_json::Value], kind: &str| {
+            items
+                .iter()
+                .find(|v| v["descriptor"]["kind"]["kind"].as_str() == Some(kind))
+                .unwrap_or_else(|| panic!("missing native control kind `{kind}`"))["id"]
+                .as_u64()
+                .unwrap()
+        };
+        let (tid, nid, did, sid) = (
+            id_of(&opened, "text_input"),
+            id_of(&opened, "number_input"),
+            id_of(&opened, "date_picker"),
+            id_of(&opened, "switch"),
+        );
+
+        // Immediately edit controls via C-FFI and read back snapshots without `render_frame()`.
+        for payload in [
+            format!(
+                r#"{{"event":"text_changed","widget_id":{tid},"value":"Morning Pages","revision":1}}"#
+            ),
+            format!(r#"{{"event":"number_changed","widget_id":{nid},"value":55.0,"revision":1}}"#),
+            format!(
+                r#"{{"event":"date_changed","widget_id":{did},"year":2026,"month":12,"day":30,"revision":1}}"#
+            ),
+            format!(
+                r#"{{"event":"switch_toggled","widget_id":{sid},"checked":false,"revision":1}}"#
+            ),
+        ] {
+            assert_eq!(
+                ironside_app_dispatch_native_control_event_json(
+                    handle,
+                    payload.as_ptr(),
+                    payload.len()
+                ),
+                1
+            );
+        }
+
+        let _ = ironside_app_sync_if_dirty(handle);
+        let after_edit = export_controls_json(handle);
+        assert_eq!(after_edit.len(), 4);
+        let find_kind = |kind: &str| {
+            &after_edit
+                .iter()
+                .find(|v| v["descriptor"]["kind"]["kind"].as_str() == Some(kind))
+                .unwrap()["descriptor"]["kind"]
+        };
+        assert_eq!(
+            find_kind("text_input")["value"].as_str(),
+            Some("Morning Pages")
+        );
+        assert!((find_kind("number_input")["value"].as_f64().unwrap() - 55.0).abs() < 1e-6);
+        assert_eq!(find_kind("date_picker")["year"].as_i64(), Some(2026));
+        assert_eq!(find_kind("date_picker")["month"].as_u64(), Some(12));
+        assert_eq!(find_kind("date_picker")["day"].as_u64(), Some(30));
+        assert_eq!(find_kind("switch")["checked"].as_bool(), Some(false));
+
+        ironside_app_destroy(handle);
+    }
+
+    // 2. External/Agent Signal mutation after mount -> immediate `sync_if_dirty` + export reflects
+    //    updated values without calling `render_frame()`.
+    let email = make_editor("before@ironside.dev");
+    let amount = Signal::new(20.0);
+    let remind = Signal::new(true);
+    let form_ctrl = mount_headless(
+        AllSixForm {
+            use_native: true,
+            email,
+            submitted: Signal::new(String::new()),
+            password: make_editor("pw"),
+            amount,
+            notes: make_editor("notes"),
+            date: Signal::new(SimpleDate::new(2026, 12, 25)),
+            category: Signal::new("reading".to_string()),
+            remind,
+        },
+        400,
+        600,
+        1.0,
+    );
+    let form_handle = IronsideAppHandle::from_controller(form_ctrl);
+    #[allow(unsafe_code)]
+    unsafe {
+        let before = export_controls_json(form_handle);
+        assert_eq!(
+            before[0]["descriptor"]["kind"]["value"].as_str(),
+            Some("before@ironside.dev")
+        );
+
+        email.update(|ed| {
+            ed.text = "after@ironside.dev".to_string();
+            ed.cursor_position = ed.text.len();
+        });
+        amount.set(125.0);
+        remind.set(false);
+
+        // Before `sync_if_dirty`, the exported snapshot still reflects pre-mutation values.
+        let stale = export_controls_json(form_handle);
+        assert_eq!(
+            stale[0]["descriptor"]["kind"]["value"].as_str(),
+            Some("before@ironside.dev")
+        );
+
+        assert_eq!(ironside_app_sync_if_dirty(form_handle), 1);
+        let updated = export_controls_json(form_handle);
+        assert_eq!(
+            updated[0]["descriptor"]["kind"]["value"].as_str(),
+            Some("after@ironside.dev")
+        );
+        let updated_num = updated
+            .iter()
+            .find(|v| v["descriptor"]["kind"]["kind"].as_str() == Some("number_input"))
+            .unwrap();
+        assert!(
+            (updated_num["descriptor"]["kind"]["value"].as_f64().unwrap() - 125.0).abs() < 1e-6
+        );
+        let updated_switch = updated
+            .iter()
+            .find(|v| v["descriptor"]["kind"]["kind"].as_str() == Some("switch"))
+            .unwrap();
+        assert_eq!(
+            updated_switch["descriptor"]["kind"]["checked"].as_bool(),
+            Some(false)
+        );
+
+        ironside_app_destroy(form_handle);
+    }
+}
+
+#[test]
+fn remount_same_semantic_key_rejects_stale_mount_instance_and_sequence_and_releases_edit_lease() {
+    use ironside_core::agent::Actor;
+    use ironside_core::semantic::SemanticKey;
+    use ironside_kernel::{AgentKernel, KernelHandle};
+    use ironside_ui::mobile_bridge::ironside_app_on_background;
+    use ironside_ui::todo_app::{TodoKernelApp, todo_default_kernel_config};
+    use ironside_widget::semantic_surface::{SemanticRenderMetrics, ViewOverrideRegistry};
+
+    let kernel = AgentKernel::mount_with_config(
+        TodoKernelApp::with_sample_items(),
+        todo_default_kernel_config(),
+    )
+    .expect("mount todo kernel");
+    let kernel_handle = KernelHandle::spawn(kernel);
+
+    let mounted = Signal::new(true);
+    let editor = make_editor("初始草稿");
+    let input_key = SemanticKey::new("todo/input").expect("valid semantic key");
+
+    let mut overrides = ViewOverrideRegistry::new();
+    let mounted_sig = mounted;
+    let editor_sig = editor;
+    let key_for_override = input_key.clone();
+    overrides.register(input_key.clone(), move |_node, _vctx| {
+        if mounted_sig.get() {
+            WidgetNode::component(
+                TextInput::new(editor_sig)
+                    .semantic_key(key_for_override.clone())
+                    .width(260.0)
+                    .native(),
+            )
+        } else {
+            WidgetNode::container(vec![WidgetNode::text("Unmounted")]).with_style(Style {
+                width: Some(260.0),
+                height: Some(36.0),
+                ..Style::empty()
+            })
+        }
+    });
+
+    let mut ctrl = AppController::new();
+    ctrl.start_with_kernel(
+        kernel_handle.clone(),
+        Actor::human("mobile-user").with_session("mobile"),
+        SemanticRenderMetrics::mobile(),
+        overrides,
+    );
+    ctrl.attach_headless_surface(400, 640, 1.0)
+        .expect("attach headless");
+    let _ = ctrl.render_frame();
+
+    let handle = IronsideAppHandle::from_controller(ctrl);
+    #[allow(unsafe_code)]
+    unsafe {
+        // 1. First mount exports monotonic mount_instance_id >= 1.
+        let mount1_snaps = export_controls_json(handle);
+        assert_eq!(mount1_snaps.len(), 1);
+        let wid1 = mount1_snaps[0]["id"].as_u64().unwrap();
+        let mount1_id = mount1_snaps[0]["descriptor"]["mount_instance_id"]
+            .as_u64()
+            .unwrap();
+        assert!(mount1_id >= 1);
+
+        // Focus + sequence 1 & 2 edits acquire real EditLease and update editor.
+        let dispatch = |payload: &str| {
+            ironside_app_dispatch_native_control_event_json(handle, payload.as_ptr(), payload.len())
+        };
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"focused","widget_id":{wid1},"mount_instance_id":{mount1_id},"event_sequence":1}}"#
+            )),
+            1
+        );
+        assert!(
+            kernel_handle
+                .snapshot()
+                .wait()
+                .active_leases
+                .iter()
+                .any(|l| l.target == input_key),
+            "focusing .native() control bound to SemanticKey must acquire EditLease"
+        );
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"text_changed","widget_id":{wid1},"value":"第一次输入","revision":2,"mount_instance_id":{mount1_id},"event_sequence":2}}"#
+            )),
+            1
+        );
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"text_changed","widget_id":{wid1},"value":"最新输入","revision":3,"mount_instance_id":{mount1_id},"event_sequence":3}}"#
+            )),
+            1
+        );
+        assert_eq!(editor.get().text, "最新输入");
+
+        // Replaying out-of-order stale sequence (seq=2 < latest=3) is silently dropped.
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"text_changed","widget_id":{wid1},"value":"迟到旧序号","revision":2,"mount_instance_id":{mount1_id},"event_sequence":2}}"#
+            )),
+            0
+        );
+        assert_eq!(editor.get().text, "最新输入");
+
+        // Export acknowledges latest accepted event_sequence == 3.
+        let acked = export_controls_json(handle);
+        assert_eq!(acked[0]["descriptor"]["event_sequence"].as_u64(), Some(3));
+
+        // 2. Unmount same SemanticKey control -> retires mount1_id and releases EditLease.
+        mounted.set(false);
+        assert_eq!(ironside_app_sync_if_dirty(handle), 1);
+        assert!(export_controls_json(handle).is_empty());
+        assert!(
+            kernel_handle.snapshot().wait().active_leases.is_empty(),
+            "unmounting .native() control must release its EditLease"
+        );
+
+        // Late callback arriving after unmount is rejected.
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"text_changed","widget_id":{wid1},"value":"卸载后回调","revision":4,"mount_instance_id":{mount1_id},"event_sequence":4}}"#
+            )),
+            0
+        );
+        assert_eq!(editor.get().text, "最新输入");
+
+        // 3. Remount the exact same SemanticKey -> strictly incremented mount_instance_id.
+        mounted.set(true);
+        assert_eq!(ironside_app_sync_if_dirty(handle), 1);
+        let mount2_snaps = export_controls_json(handle);
+        assert_eq!(mount2_snaps.len(), 1);
+        let wid2 = mount2_snaps[0]["id"].as_u64().unwrap();
+        let mount2_id = mount2_snaps[0]["descriptor"]["mount_instance_id"]
+            .as_u64()
+            .unwrap();
+        assert!(
+            mount2_id > mount1_id,
+            "remounting same SemanticKey must bump mount_instance_id ({mount2_id} > {mount1_id})"
+        );
+
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"focused","widget_id":{wid2},"mount_instance_id":{mount2_id},"event_sequence":1}}"#
+            )),
+            1
+        );
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"text_changed","widget_id":{wid2},"value":"重挂载新内容","revision":2,"mount_instance_id":{mount2_id},"event_sequence":2}}"#
+            )),
+            1
+        );
+        assert_eq!(editor.get().text, "重挂载新内容");
+        assert!(
+            kernel_handle
+                .snapshot()
+                .wait()
+                .active_leases
+                .iter()
+                .any(|l| l.target == input_key)
+        );
+
+        // Replay stale mount1_id callbacks (even with higher event_sequence=99): MUST be dropped.
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"text_changed","widget_id":{wid2},"value":"旧实例幽灵覆盖","revision":99,"mount_instance_id":{mount1_id},"event_sequence":99}}"#
+            )),
+            0
+        );
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"blurred","widget_id":{wid2},"mount_instance_id":{mount1_id},"event_sequence":100}}"#
+            )),
+            0
+        );
+        assert_eq!(editor.get().text, "重挂载新内容");
+        assert!(
+            kernel_handle
+                .snapshot()
+                .wait()
+                .active_leases
+                .iter()
+                .any(|l| l.target == input_key),
+            "stale blur from old mount instance must not steal focus or release new EditLease"
+        );
+
+        // 4. Background transition releases EditLease and invalidates active mount_instance_id.
+        assert_eq!(ironside_app_on_background(handle), 0);
+        assert!(
+            kernel_handle.snapshot().wait().active_leases.is_empty(),
+            "backgrounding must release all active EditLeases"
+        );
+        assert_eq!(
+            dispatch(&format!(
+                r#"{{"event":"text_changed","widget_id":{wid2},"value":"后台迟到写回","revision":101,"mount_instance_id":{mount2_id},"event_sequence":101}}"#
+            )),
+            0
+        );
+        assert_eq!(editor.get().text, "重挂载新内容");
+
+        ironside_app_destroy(handle);
+    }
 }

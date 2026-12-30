@@ -1,3 +1,4 @@
+import Foundation
 import UIKit
 #if canImport(CIronsideBridge)
 import CIronsideBridge
@@ -37,7 +38,8 @@ private final class IronsideTextSelectionRect: UITextSelectionRect {
 
 /// Dedicated transparent pass-through `UIView` responder backing `UITextInput` for GPU-drawn
 /// text inputs, preserving Liquid Glass globe/dictation dock visibility, CJK candidate commit,
-/// dynamic keyboard/return-key types, and native `UIEditMenuInteraction`.
+/// dynamic keyboard/return-key types, native `UIEditMenuInteraction`, exact range replacement,
+/// real glyph hit-testing, bidirectional `selectAll`, and dual-check sequence guards.
 final class IronsideTextInputBridge: UIView, UITextInput {
     var appHandle: OpaquePointer?
     var onDidMutate: (() -> Void)?
@@ -59,7 +61,11 @@ final class IronsideTextInputBridge: UIView, UITextInput {
 
     private var markedTextBuffer: String = ""
     private var selectedOffsetRange: NSRange = NSRange(location: 0, length: 0)
+    private var activeMountInstanceId: UInt64 = 0
+    private var lastEmittedEventSequence: UInt64 = 0
+    private var isApplyingInternalSelection: Bool = false
     private var editMenuStorage: AnyObject?
+    private let decoder = JSONDecoder()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -158,26 +164,54 @@ final class IronsideTextInputBridge: UIView, UITextInput {
         else { return }
         UISelectionFeedbackGenerator().selectionChanged()
         if #available(iOS 16.0, *), let menu = editMenuStorage as? UIEditMenuInteraction,
-           let hostView = superview {
+           let hostView = superview
+        {
             let pt = recognizer.location(in: hostView)
             menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: pt))
         }
     }
 
-    // MARK: - UITextInput Core
+    // MARK: - Guarded Context & Control-Plane Dispatch
 
-    private func queryContext(before: Int = 256, after: Int = 256) -> ImeTextContextDto? {
-        guard let handle = appHandle else { return nil }
-        return IronsideControlPlane.imeTextContext(handle, maxBeforeChars: before, maxAfterChars: after)
+    private func queryExtendedContext(before: Int = 256, after: Int = 256) -> ExtendedImeContextDto? {
+        guard let handle = appHandle,
+              let owned = IronsideOwnedCString(raw: ironside_app_ime_text_context_json(handle, max(0, before), max(0, after))),
+              let data = owned.utf8Data,
+              let ctx = try? decoder.decode(ExtendedImeContextDto.self, from: data)
+        else { return nil }
+        if ctx.mountInstanceId > 0, ctx.mountInstanceId != activeMountInstanceId {
+            activeMountInstanceId = ctx.mountInstanceId
+            lastEmittedEventSequence = ctx.eventSequence
+            markedTextBuffer = ""
+        }
+        return ctx
+    }
+
+    @discardableResult
+    private func dispatchImeCommand(_ payload: [String: Any]) -> Int32 {
+        guard let handle = appHandle else { return -1 }
+        if activeMountInstanceId == 0 {
+            _ = queryExtendedContext(before: 1, after: 1)
+        }
+        lastEmittedEventSequence &+= 1
+        if lastEmittedEventSequence == 0 { lastEmittedEventSequence = 1 }
+        var enriched = payload
+        enriched["mount_instance_id"] = activeMountInstanceId
+        enriched["event_sequence"] = lastEmittedEventSequence
+        guard let data = try? JSONSerialization.data(withJSONObject: enriched),
+              let json = String(data: data, encoding: .utf8)
+        else { return -1 }
+        return IronsideControlPlane.dispatchNativeControlEventJson(handle, eventJson: json)
     }
 
     private func fullText() -> String {
-        guard let ctx = queryContext() else { return markedTextBuffer }
-        return ctx.textBefore + ctx.textAfter
+        queryExtendedContext()?.fullText ?? markedTextBuffer
     }
 
+    // MARK: - UITextInput Core
+
     var hasText: Bool {
-        if let ctx = queryContext(before: 1, after: 1) {
+        if let ctx = queryExtendedContext(before: 1, after: 1) {
             return !ctx.textBefore.isEmpty || !ctx.textAfter.isEmpty
                 || !(ctx.composingText?.isEmpty ?? true)
         }
@@ -205,7 +239,8 @@ final class IronsideTextInputBridge: UIView, UITextInput {
         inputDelegate?.textWillChange(self)
         if !markedTextBuffer.isEmpty {
             markedTextBuffer.removeLast()
-            _ = IronsideControlPlane.onImePreedit(handle, text: markedTextBuffer, cursorStart: Int32(markedTextBuffer.utf8.count), cursorEnd: Int32(markedTextBuffer.utf8.count))
+            let byteEnd = Int32(markedTextBuffer.utf8.count)
+            _ = IronsideControlPlane.onImePreedit(handle, text: markedTextBuffer, cursorStart: byteEnd, cursorEnd: byteEnd)
         } else {
             _ = IronsideControlPlane.backspace(handle)
         }
@@ -221,9 +256,10 @@ final class IronsideTextInputBridge: UIView, UITextInput {
 
     var selectedTextRange: UITextRange? {
         get {
-            if let ctx = queryContext() {
-                let s = max(0, ctx.selectionUtf16Start - ctx.windowStartUtf16)
-                let e = max(s, ctx.selectionUtf16End - ctx.windowStartUtf16)
+            if let ctx = queryExtendedContext() {
+                let s = ctx.clampToWindow(ctx.selectionUtf16Start)
+                let e = max(s, ctx.clampToWindow(ctx.selectionUtf16End))
+                selectedOffsetRange = NSRange(location: s, length: e - s)
                 return IronsideTextRange(startOffset: s, endOffset: e)
             }
             return IronsideTextRange(
@@ -233,7 +269,17 @@ final class IronsideTextInputBridge: UIView, UITextInput {
         }
         set {
             guard let r = newValue as? IronsideTextRange else { return }
-            selectedOffsetRange = NSRange(location: r.startOffset, length: r.endOffset - r.startOffset)
+            let nextRange = NSRange(location: r.startOffset, length: r.endOffset - r.startOffset)
+            let changed = nextRange != selectedOffsetRange
+            selectedOffsetRange = nextRange
+            guard changed, !isApplyingInternalSelection, appHandle != nil else { return }
+            let winStart = queryExtendedContext()?.windowStartUtf16 ?? 0
+            _ = dispatchImeCommand([
+                "event": "ime_set_selection",
+                "start_utf16": winStart + r.startOffset,
+                "end_utf16": winStart + r.endOffset,
+            ])
+            onDidMutate?()
         }
     }
 
@@ -242,19 +288,16 @@ final class IronsideTextInputBridge: UIView, UITextInput {
         inputDelegate?.textWillChange(self)
         let text = markedText ?? ""
         markedTextBuffer = text
-        let utf16 = text.utf16
-        let startUtf16 = max(0, min(selectedRange.location, utf16.count))
-        let endUtf16 = max(startUtf16, min(selectedRange.location + selectedRange.length, utf16.count))
-        let startIdx = utf16.index(utf16.startIndex, offsetBy: startUtf16)
-        let endIdx = utf16.index(utf16.startIndex, offsetBy: endUtf16)
-        let cursorStart = Int32(String(text[..<startIdx]).utf8.count)
-        let cursorEnd = Int32(String(text[..<endIdx]).utf8.count)
+        let cursorStart = Int32(IronsideTextBridgeLogic.utf16ToUtf8Offset(in: text, utf16Offset: selectedRange.location))
+        let cursorEnd = Int32(IronsideTextBridgeLogic.utf16ToUtf8Offset(in: text, utf16Offset: selectedRange.location + selectedRange.length))
         _ = IronsideControlPlane.onImePreedit(handle, text: text, cursorStart: cursorStart, cursorEnd: cursorEnd)
         inputDelegate?.textDidChange(self)
         onDidMutate?()
     }
 
     func cancelMarkedTextForBackground() {
+        activeMountInstanceId = 0
+        lastEmittedEventSequence = 0
         guard let handle = appHandle, !markedTextBuffer.isEmpty else { return }
         markedTextBuffer = ""
         _ = IronsideControlPlane.onImePreedit(handle, text: "", cursorStart: 0, cursorEnd: 0)
@@ -278,7 +321,27 @@ final class IronsideTextInputBridge: UIView, UITextInput {
         return String(utf16CodeUnits: Array(utf16[s..<e]), count: e - s)
     }
 
-    func replace(_ range: UITextRange, withText text: String) { insertText(text) }
+    func replace(_ range: UITextRange, withText text: String) {
+        guard let r = range as? IronsideTextRange, let handle = appHandle else { return }
+        inputDelegate?.textWillChange(self)
+        if !markedTextBuffer.isEmpty {
+            markedTextBuffer = ""
+            _ = IronsideControlPlane.onImePreedit(handle, text: "", cursorStart: 0, cursorEnd: 0)
+        }
+        let winStart = queryExtendedContext()?.windowStartUtf16 ?? 0
+        _ = dispatchImeCommand([
+            "event": "ime_replace_range",
+            "start_utf16": winStart + r.startOffset,
+            "end_utf16": winStart + r.endOffset,
+            "text": text,
+        ])
+        isApplyingInternalSelection = true
+        selectedOffsetRange = NSRange(location: max(0, r.startOffset + text.utf16.count), length: 0)
+        isApplyingInternalSelection = false
+        inputDelegate?.textDidChange(self)
+        onDidMutate?()
+    }
+
     var beginningOfDocument: UITextPosition { IronsideTextPosition(offset: 0) }
     var endOfDocument: UITextPosition { IronsideTextPosition(offset: fullText().utf16.count) }
 
@@ -316,22 +379,60 @@ final class IronsideTextInputBridge: UIView, UITextInput {
     }
 
     func characterRange(byExtending position: UITextPosition, in direction: UITextLayoutDirection) -> UITextRange? {
-        textRange(from: position, to: position)
+        guard let p = position as? IronsideTextPosition else { return nil }
+        let len = fullText().utf16.count
+        if direction == .left || direction == .up {
+            return IronsideTextRange(startOffset: 0, endOffset: min(p.offset, len))
+        }
+        return IronsideTextRange(startOffset: min(p.offset, len), endOffset: len)
     }
 
     func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> NSWritingDirection { .natural }
     func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
 
-    func firstRect(for range: UITextRange) -> CGRect { caretRect(for: range.start) }
+    func firstRect(for range: UITextRange) -> CGRect {
+        guard let r = range as? IronsideTextRange, let ctx = queryExtendedContext() else { return .zero }
+        return IronsideTextBridgeLogic.firstRect(forStart: r.startOffset, end: r.endOffset, in: ctx)
+    }
 
     func caretRect(for position: UITextPosition) -> CGRect {
-        guard let handle = appHandle, let rect = IronsideControlPlane.imeCaretRect(handle)
-        else { return CGRect(x: 16, y: 120, width: 2, height: 22) }
-        return CGRect(x: CGFloat(rect.x), y: CGFloat(rect.y), width: max(2, CGFloat(rect.width)), height: max(18, CGFloat(rect.height)))
+        guard let p = position as? IronsideTextPosition else { return .zero }
+        if let ctx = queryExtendedContext() {
+            return IronsideTextBridgeLogic.caretRect(for: p.offset, in: ctx)
+        }
+        guard let handle = appHandle, let rect = IronsideControlPlane.imeCaretRect(handle) else {
+            return .zero
+        }
+        return CGRect(x: CGFloat(rect.x), y: CGFloat(rect.y), width: max(2, CGFloat(rect.width)), height: max(14, CGFloat(rect.height)))
     }
 
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        guard let ctx = queryContext(), !ctx.selectionRects.isEmpty else { return [] }
+        guard let ctx = queryExtendedContext() else { return [] }
+        if let r = range as? IronsideTextRange {
+            let start = r.startOffset
+            let end = r.endOffset
+            if start >= end { return [] }
+            let matching = ctx.glyphRects.filter { $0.utf16End > start && $0.utf16Start < end }
+            if !matching.isEmpty {
+                var out: [UITextSelectionRect] = []
+                out.reserveCapacity(matching.count)
+                for (idx, g) in matching.enumerated() {
+                    let frame = CGRect(
+                        x: CGFloat(g.x),
+                        y: CGFloat(g.y),
+                        width: CGFloat(g.width),
+                        height: CGFloat(g.height)
+                    )
+                    out.append(IronsideTextSelectionRect(
+                        rect: frame,
+                        containsStart: idx == 0,
+                        containsEnd: idx == matching.count - 1
+                    ))
+                }
+                return out
+            }
+        }
+        guard !ctx.selectionRects.isEmpty else { return [] }
         return ctx.selectionRects.enumerated().map { idx, r in
             IronsideTextSelectionRect(
                 rect: CGRect(x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height)),
@@ -341,18 +442,39 @@ final class IronsideTextInputBridge: UIView, UITextInput {
         }
     }
 
-    func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
-    func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? { range.end }
-    func characterRange(at point: CGPoint) -> UITextRange? { nil }
+    func closestPosition(to point: CGPoint) -> UITextPosition? {
+        guard let ctx = queryExtendedContext() else { return nil }
+        let offset = IronsideTextBridgeLogic.closestUtf16Offset(
+            to: point,
+            glyphRects: ctx.glyphRects,
+            textUtf16Length: ctx.windowUtf16Length
+        )
+        return IronsideTextPosition(offset: offset)
+    }
+
+    func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
+        guard let r = range as? IronsideTextRange else { return nil }
+        guard let nearest = closestPosition(to: point) as? IronsideTextPosition else {
+            return IronsideTextPosition(offset: r.startOffset)
+        }
+        return IronsideTextPosition(offset: max(r.startOffset, min(nearest.offset, r.endOffset)))
+    }
+
+    func characterRange(at point: CGPoint) -> UITextRange? {
+        guard let ctx = queryExtendedContext(),
+              let hit = IronsideTextBridgeLogic.characterUtf16Range(at: point, glyphRects: ctx.glyphRects)
+        else { return nil }
+        return IronsideTextRange(startOffset: hit.start, endOffset: hit.end)
+    }
 
     override func copy(_ sender: Any?) {
-        if let text = queryContext()?.selectedText, !text.isEmpty {
+        if let text = queryExtendedContext()?.selectedText, !text.isEmpty {
             UIPasteboard.general.string = text
         }
     }
 
     override func cut(_ sender: Any?) {
-        guard let text = queryContext()?.selectedText, !text.isEmpty else { return }
+        guard let text = queryExtendedContext()?.selectedText, !text.isEmpty else { return }
         UIPasteboard.general.string = text
         deleteBackward()
     }
@@ -365,7 +487,12 @@ final class IronsideTextInputBridge: UIView, UITextInput {
 
     override func selectAll(_ sender: Any?) {
         let len = fullText().utf16.count
-        selectedTextRange = IronsideTextRange(startOffset: 0, endOffset: len)
+        inputDelegate?.selectionWillChange(self)
+        _ = dispatchImeCommand(["event": "ime_select_all"])
+        isApplyingInternalSelection = true
+        selectedOffsetRange = NSRange(location: 0, length: len)
+        isApplyingInternalSelection = false
+        inputDelegate?.selectionDidChange(self)
         onDidMutate?()
     }
 }

@@ -73,6 +73,7 @@ pub struct NativeIslandManager<H: NativeViewHost> {
     live: HashMap<WidgetId, LiveIsland>,
     live_custom: HashMap<WidgetId, LiveCustomView>,
     live_controls: HashMap<WidgetId, control_binding::LiveNativeControl>,
+    next_control_mount_id: u64,
     native_focused: Option<WidgetId>,
 }
 
@@ -83,6 +84,7 @@ impl<H: NativeViewHost> NativeIslandManager<H> {
             live: HashMap::new(),
             live_custom: HashMap::new(),
             live_controls: HashMap::new(),
+            next_control_mount_id: 0,
             native_focused: None,
         }
     }

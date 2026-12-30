@@ -2,6 +2,7 @@
 //! high-frequency input coalescing, `.native()` cursor echo suppression, and LRU asset caching.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::net::TcpStream;
 use std::time::Duration;
 
@@ -9,8 +10,8 @@ use ironside_core::scene::RenderScene;
 
 use super::asset_cache::{AssetPayload, PreviewAssetKey, PreviewAssetLru};
 use super::protocol::{
-    PREVIEW_PROTOCOL_VERSION, PreviewClientDebugEvent, PreviewClientMsg, PreviewEncoding,
-    PreviewErrorCode, PreviewHostMsg, PreviewInputEvent, PreviewNativeControlItem,
+    PREVIEW_PROTOCOL_VERSION, PreviewClientCapabilities, PreviewClientDebugEvent, PreviewClientMsg,
+    PreviewEncoding, PreviewErrorCode, PreviewHostMsg, PreviewInputEvent, PreviewNativeControlItem,
     PreviewPointerKind, ViewportMetrics, read_frame, write_frame,
 };
 
@@ -22,6 +23,52 @@ pub struct PreviewClientConfig {
     pub viewport: ViewportMetrics,
     pub asset_cache_capacity: usize,
 }
+
+/// Structured Fail-Loud handshake error carrying protocol error code and UI-ready diagnostic text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewHandshakeError {
+    pub code: Option<PreviewErrorCode>,
+    pub message: String,
+}
+
+impl PreviewHandshakeError {
+    pub const fn code(&self) -> Option<PreviewErrorCode> {
+        self.code
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Formats a clear diagnostic banner suitable for rendering in mobile/desktop error UI.
+    pub fn user_facing_message(&self) -> String {
+        match self.code {
+            Some(PreviewErrorCode::RendererCapabilityMissing) => format!(
+                "Live Preview unavailable ({}): {} — rebuild client with `preview-client` renderer enabled.",
+                PreviewErrorCode::RendererCapabilityMissing,
+                self.message
+            ),
+            Some(PreviewErrorCode::ExperimentalPlatformDisabled) => format!(
+                "Live Preview gated ({}): {}",
+                PreviewErrorCode::ExperimentalPlatformDisabled,
+                self.message
+            ),
+            Some(code) => format!("Live Preview handshake rejected ({code}): {}", self.message),
+            None => format!("Live Preview connection failed: {}", self.message),
+        }
+    }
+}
+
+impl fmt::Display for PreviewHandshakeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.code {
+            Some(code) => write!(f, "preview handshake rejected ({code:?}): {}", self.message),
+            None => f.write_str(&self.message),
+        }
+    }
+}
+
+impl std::error::Error for PreviewHandshakeError {}
 
 /// Latest coalesced scene frame ready for rendering on the mobile client.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,10 +196,23 @@ pub struct PreviewClient {
 }
 
 impl PreviewClient {
-    /// Connects to a `PreviewServer` and performs the versioned Token handshake.
+    /// Connects to a `PreviewServer` declaring a verified `preview-client` remote `RenderScene`
+    /// renderer and performs the versioned Token + capability handshake.
     pub fn connect(config: PreviewClientConfig) -> Result<Self, String> {
-        let mut stream = TcpStream::connect(&config.addr)
-            .map_err(|e| format!("failed to connect to preview host {}: {e}", config.addr))?;
+        Self::connect_with_capabilities(config, PreviewClientCapabilities::remote_scene_enabled())
+            .map_err(|err| err.to_string())
+    }
+
+    /// Connects to a `PreviewServer` with explicit [`PreviewClientCapabilities`], returning a
+    /// structured [`PreviewHandshakeError`] suitable for client error banners on rejection.
+    pub fn connect_with_capabilities(
+        config: PreviewClientConfig,
+        capabilities: PreviewClientCapabilities,
+    ) -> Result<Self, PreviewHandshakeError> {
+        let mut stream = TcpStream::connect(&config.addr).map_err(|e| PreviewHandshakeError {
+            code: None,
+            message: format!("failed to connect to preview relay {}: {e}", config.addr),
+        })?;
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
 
@@ -161,11 +221,21 @@ impl PreviewClient {
             supported_encodings: vec![PreviewEncoding::Json],
             token: config.token,
             viewport: config.viewport,
+            supports_remote_scene: capabilities.remote_scene_renderer,
+            capabilities,
         };
-        write_frame(&mut stream, &hello, PreviewEncoding::Json)?;
+        write_frame(&mut stream, &hello, PreviewEncoding::Json).map_err(|message| {
+            PreviewHandshakeError {
+                code: None,
+                message,
+            }
+        })?;
 
-        let (reply, _) = read_frame::<_, PreviewHostMsg>(&mut stream)
-            .map_err(|e| format!("failed to read HelloAck: {e}"))?;
+        let (reply, _) =
+            read_frame::<_, PreviewHostMsg>(&mut stream).map_err(|e| PreviewHandshakeError {
+                code: None,
+                message: format!("failed to read HelloAck: {e}"),
+            })?;
         match reply {
             PreviewHostMsg::HelloAck {
                 protocol_version,
@@ -182,10 +252,14 @@ impl PreviewClient {
                 asset_fetch_count: 0,
                 sync_guard: NativeControlSyncGuard::new(),
             }),
-            PreviewHostMsg::Error { code, message } => {
-                Err(format!("preview handshake rejected ({code:?}): {message}"))
-            }
-            other => Err(format!("unexpected handshake reply: {other:?}")),
+            PreviewHostMsg::Error { code, message } => Err(PreviewHandshakeError {
+                code: Some(code),
+                message,
+            }),
+            other => Err(PreviewHandshakeError {
+                code: None,
+                message: format!("unexpected handshake reply: {other:?}"),
+            }),
         }
     }
 

@@ -97,9 +97,18 @@ impl GpuRenderer {
         }
     }
 
-    /// Imports an external hardware texture (zero-copy Metal `IOSurface` on macOS/iOS, Vulkan
-    /// `DMA-BUF` / `AHardwareBuffer` on Linux/Android, or DX12/DXGI on Windows when supported,
-    /// falling back to `fallback_rgba` otherwise).
+    /// Imports an external hardware RGBA/BGRA texture with explicit zero-copy vs upload-fallback
+    /// reporting (ADR-0031, ADR-0053).
+    ///
+    /// - **Verified Zero-Copy** (`ExternalTextureImportMode::ZeroCopyHardware`): macOS / iOS Metal
+    ///   `IOSurface` (`ExternalTexturePlatform::MacOsIosSurface`).
+    /// - **Explicit Upload Fallback** (`ExternalTextureImportMode::UploadFallback(reason)`):
+    ///   Linux `DMA-BUF`, Windows DXGI, Android `AHardwareBuffer`, HarmonyOS `OH_NativeBuffer`,
+    ///   and `HeadlessSimulated`. When `fallback_rgba` is `None`, returns `Err` naming the
+    ///   platform tier and structured reason while still firing the release guard exact-once.
+    ///
+    /// Promoting any new platform to Verified Zero-Copy requires real native handle import,
+    /// target-platform GPU pixel readback tests, and exact-once release verification.
     pub fn import_external_texture(
         &mut self,
         id: ImageId,
@@ -109,8 +118,14 @@ impl GpuRenderer {
         self.import_external_rgba_texture(id, handle, fallback_rgba)
     }
 
-    /// Imports a dual-plane `NV12` / `P010` hardware video surface (zero-copy HAL when available,
-    /// falling back to `fallback_planes` CPU upload otherwise).
+    /// Imports a dual-plane `NV12` / `P010` hardware video surface with explicit zero-copy vs
+    /// upload-fallback reporting (ADR-0031, ADR-0053).
+    ///
+    /// Only macOS / iOS Metal `IOSurface` currently supports verified zero-copy import
+    /// (`ExternalTextureImportMode::ZeroCopyHardware`). Linux, Windows, Android, HarmonyOS, and
+    /// simulated handles report `ExternalTextureImportMode::UploadFallback(reason)` when
+    /// `fallback_planes` are provided, or return a diagnostic `Err` (firing the release guard
+    /// exact-once) when `fallback_planes` is `None`.
     pub fn import_external_yuv_texture(
         &mut self,
         id: ImageId,
@@ -136,8 +151,9 @@ impl GpuRenderer {
         )
     }
 
-    /// Imports an external hardware RGBA texture handle, seamlessly falling back to `fallback_rgba`
-    /// when native zero-copy HAL import is unavailable on the current adapter/platform.
+    /// Imports an external hardware RGBA/BGRA texture handle via verified Apple Metal `IOSurface`
+    /// zero-copy HAL on macOS/iOS, or uploads `fallback_rgba` and returns
+    /// `ExternalTextureImportMode::UploadFallback(reason)` on explicit upload fallback platforms.
     ///
     /// The handle's [`ExternalTextureReleaseGuard`] is guaranteed to fire exact-once after all
     /// referencing GPU submissions complete and the entry is removed, replaced, or dropped.

@@ -18,7 +18,7 @@ struct EditSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CoalesceOp {
+pub(super) enum CoalesceOp {
     None,
     Insert(usize),
     DeleteBackward(usize),
@@ -36,7 +36,7 @@ pub struct TextEditor {
     pub preedit_cursor: Option<(usize, usize)>,
     undo_stack: VecDeque<EditSnapshot>,
     redo_stack: Vec<EditSnapshot>,
-    last_op: CoalesceOp,
+    pub(super) last_op: CoalesceOp,
 }
 
 impl TextEditor {
@@ -395,7 +395,7 @@ impl TextEditor {
         }
     }
 
-    fn collapse_selection(&mut self) {
+    pub(super) fn collapse_selection(&mut self) {
         self.selection_start = self.cursor_position;
         self.selection_end = self.cursor_position;
     }
@@ -409,7 +409,7 @@ impl TextEditor {
         }
     }
 
-    fn clamp_boundary(&self, mut pos: usize) -> usize {
+    pub(super) fn clamp_boundary(&self, mut pos: usize) -> usize {
         pos = pos.min(self.text.len());
         while pos > 0 && !self.text.is_char_boundary(pos) {
             pos -= 1;
@@ -434,7 +434,7 @@ impl TextEditor {
         self.clear_preedit();
     }
 
-    fn push_undo(&mut self) {
+    pub(super) fn push_undo(&mut self) {
         self.push_undo_snapshot(self.snapshot());
         self.redo_stack.clear();
     }

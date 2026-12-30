@@ -213,12 +213,17 @@ class IronsidePreviewHost(
             val inp = DataInputStream(sock.getInputStream())
             output = out
 
+            val capabilities = JSONObject()
+                .put("remote_scene_renderer", false)
+                .put("experimental_opt_in", false)
             val hello = JSONObject()
                 .put("kind", "hello")
                 .put("protocol_version", PROTOCOL_VERSION)
                 .put("supported_encodings", JSONArray().put("json"))
                 .put("token", uri.token)
                 .put("viewport", viewportJson)
+                .put("supports_remote_scene", false)
+                .put("capabilities", capabilities)
             writeFrame(out, hello)
             connected.set(true)
             startHeartbeat()

@@ -4,15 +4,26 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use ironside_core::component::{BuildContext, WidgetNode};
+use ironside_core::agent::{
+    ActionDescriptor, ActionError, ActionRequest, ActionRisk, Actor, ActorKind, ActorSelector,
+    CapabilityPolicy, CapabilityRule,
+};
 use ironside_core::i18n::LocaleId;
+use ironside_core::semantic::{
+    SemanticKey, SemanticNodeDraft, SemanticRole, SemanticTree, SemanticTreeBuilder,
+    SemanticTreeError,
+};
 use ironside_core::style::Color;
 use ironside_core::theme::ThemeTokens;
-use ironside_core::types::WidgetId;
+use ironside_kernel::{AgentKernel, KernelApp, KernelAppMetadata, KernelConfig};
+use serde_json::{Value, json};
 
 use super::assets::{AssetHotReloader, AssetKind};
 use super::parsers::{AssetPayload, parse_i18n_json, parse_theme_tokens_json};
-use super::patch::{HotPatchError, HotPatchTable, PatchMismatchReason, TypeLayoutFingerprint};
+use super::restart::{
+    RESTART_SNAPSHOT_SCHEMA_VERSION, RecordedAction, RestartRestoreOutcome, RestartSnapshot,
+    TransientUiState,
+};
 use super::watcher::{FilePollWatcher, MAX_POLL_INTERVAL_BUDGET};
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -25,6 +36,95 @@ fn temp_dir(tag: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp test dir");
     dir
+}
+
+#[derive(Default)]
+struct MiniCounterApp {
+    count: i64,
+    notes: Vec<String>,
+}
+
+impl KernelApp for MiniCounterApp {
+    fn metadata(&self) -> KernelAppMetadata {
+        KernelAppMetadata::new("mini.counter", "Mini Counter", "0.1.0")
+    }
+
+    fn actions(&self) -> Vec<ActionDescriptor> {
+        vec![
+            ActionDescriptor::new(
+                "counter.add",
+                "Add Delta",
+                "Add integer delta to counter",
+                ActionRisk::Write,
+                json!({ "type": "object", "required": ["delta"] }),
+            ),
+            ActionDescriptor::new(
+                "counter.note",
+                "Append Note",
+                "Append note text",
+                ActionRisk::Write,
+                json!({ "type": "object", "required": ["text"] }),
+            ),
+        ]
+    }
+
+    fn execute(&mut self, request: &ActionRequest) -> Result<Value, ActionError> {
+        match request.action.as_str() {
+            "counter.add" => {
+                let delta = request
+                    .params
+                    .get("delta")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| ActionError::InvalidParams {
+                        reason: "counter.add requires integer parameter `delta`".to_string(),
+                    })?;
+                self.count += delta;
+                Ok(json!({ "count": self.count }))
+            }
+            "counter.note" => {
+                let text = request
+                    .params
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| ActionError::InvalidParams {
+                        reason: "counter.note requires string parameter `text`".to_string(),
+                    })?;
+                self.notes.push(text.to_string());
+                Ok(json!({ "notes": self.notes.len() }))
+            }
+            other => Err(ActionError::UnknownAction {
+                action: other.to_string(),
+            }),
+        }
+    }
+
+    fn project_semantic_tree(&self) -> Result<SemanticTree, SemanticTreeError> {
+        let mut b = SemanticTreeBuilder::new();
+        b.set_root(
+            SemanticNodeDraft::new(SemanticKey::new("app/counter")?, SemanticRole::Region)
+                .with_label(format!("count={}", self.count))
+                .with_value(format!("{}:{}", self.count, self.notes.join(","))),
+        )?;
+        b.build()
+    }
+}
+
+fn mount_mini_kernel() -> Result<AgentKernel<MiniCounterApp>, String> {
+    let mut policy = CapabilityPolicy::default_deny();
+    policy.add_rule(
+        CapabilityRule::allow(ActorSelector::Kind {
+            kind: ActorKind::Human,
+        })
+        .with_action_pattern("counter.*"),
+    );
+    AgentKernel::mount_with_config(
+        MiniCounterApp::default(),
+        KernelConfig {
+            policy,
+            ..KernelConfig::default()
+        },
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[test]
@@ -40,7 +140,6 @@ fn theme_json_parser_supports_hex_rgba_base_and_rejects_unknown_fields() {
     assert_eq!(tokens.accent_primary, Color::rgb(0x10, 0xb9, 0x81));
     assert_eq!(tokens.surface_canvas, Color::rgb(12, 34, 56));
     assert_eq!(tokens.border_focus, Color::rgba(255, 128, 0, 200));
-    // Inherited from light base.
     assert_eq!(tokens.text_primary, ThemeTokens::light().text_primary);
 
     let bad_field = r##"{ "nonexistent_token": "#ffffff" }"##.as_bytes();
@@ -101,7 +200,6 @@ fn asset_hot_reloader_isolates_corrupted_svg_and_png_while_keeping_last_good() {
     reloader.watch_asset_file("badge", &img_path).unwrap();
     assert_eq!(reloader.assets_signal().get().len(), 2);
 
-    // Corrupt SVG and truncated PNG must fail safely without losing last-known-good payloads.
     fs::write(&icon_path, "<svg broken without close").unwrap();
     fs::write(&img_path, b"not-a-png").unwrap();
     let summary = reloader.poll_once();
@@ -142,7 +240,8 @@ fn background_file_poll_watcher_detects_write_within_budget() {
         },
     );
 
-    thread_sleep_write(&token_path, r##"{ "accent_primary": "#445566" }"##);
+    std::thread::sleep(Duration::from_millis(15));
+    fs::write(&token_path, r##"{ "accent_primary": "#445566" }"##).unwrap();
     let deadline = Instant::now() + Duration::from_millis(250);
     while hits.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
@@ -156,101 +255,101 @@ fn background_file_poll_watcher_detects_write_within_budget() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn thread_sleep_write(path: &PathBuf, content: &str) {
-    std::thread::sleep(Duration::from_millis(15));
-    fs::write(path, content).unwrap();
-}
-
 #[test]
-fn type_layout_fingerprint_diffs_all_incompatibilities() {
-    #[repr(C)]
-    struct StateA {
-        a: u32,
-    }
-    #[repr(C)]
-    struct StateB {
-        a: u32,
-        b: u64,
-    }
+fn restart_snapshot_captures_replays_falls_back_on_schema_change_and_cold_resets() {
+    let dir = temp_dir("restart");
+    let snap_path = dir.join("dev-reload-state.json");
 
-    let fp_a = TypeLayoutFingerprint::of::<StateA>(1, "build_v1");
-    let fp_same = TypeLayoutFingerprint::of::<StateA>(1, "build_v1");
-    assert_eq!(fp_a.diff_reason(&fp_same), None);
-
-    let fp_abi = TypeLayoutFingerprint::of::<StateA>(2, "build_v1");
-    assert_eq!(
-        fp_a.diff_reason(&fp_abi),
-        Some(PatchMismatchReason::AbiVersionChanged {
-            expected: 1,
-            actual: 2
-        })
-    );
-
-    let fp_size = TypeLayoutFingerprint::of::<StateB>(1, "build_v1");
-    assert!(matches!(
-        fp_a.diff_reason(&fp_size),
-        Some(PatchMismatchReason::SizeChanged { .. })
-    ));
-
-    let fp_align = TypeLayoutFingerprint::from_layout(
-        std::any::type_name::<StateA>(),
-        std::mem::size_of::<StateA>(),
-        16,
-        1,
-        "build_v1",
-    );
-    assert!(matches!(
-        fp_a.diff_reason(&fp_align),
-        Some(PatchMismatchReason::AlignChanged { .. })
-    ));
-
-    let fp_sig = TypeLayoutFingerprint::of::<StateA>(1, "build_v2_extra_arg");
-    assert_eq!(
-        fp_a.diff_reason(&fp_sig),
-        Some(PatchMismatchReason::SignatureChanged)
-    );
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn hot_patch_table_rejects_empty_and_unknown_slots_and_dispatches() {
-    struct CounterState {
-        value: usize,
-    }
-    fn view_v1(state: &CounterState, _ctx: &mut BuildContext) -> WidgetNode {
-        WidgetNode::text(format!("v1:{}", state.value))
-    }
-    fn view_v2(state: &CounterState, _ctx: &mut BuildContext) -> WidgetNode {
-        WidgetNode::text(format!("v2:{}", state.value))
-    }
-
-    let table = HotPatchTable::new();
-    let fp = TypeLayoutFingerprint::of::<CounterState>(1, "counter_view");
-
-    assert_eq!(
-        table.register("   ", view_v1, fp),
-        Err(HotPatchError::EmptySlotName)
-    );
-    assert!(matches!(
-        table.apply_patch("missing", view_v2, fp),
-        Err(HotPatchError::UnknownSlot(_))
-    ));
-
-    table.register("counter", view_v1, fp).unwrap();
-    let mut ctx = BuildContext::new(WidgetId::new(1));
-    let node1 = table
-        .invoke("counter", &CounterState { value: 7 }, &mut ctx)
+    // 1. Capture live Action Log + transient UI state and replay cleanly across restart.
+    let mut kernel = mount_mini_kernel().unwrap();
+    kernel
+        .dispatch(ActionRequest::new(
+            Actor::human("dev"),
+            "counter.add",
+            json!({ "delta": 5 }),
+        ))
         .unwrap();
-    assert!(format!("{node1:?}").contains("v1:7"));
+    kernel
+        .dispatch(ActionRequest::new(
+            Actor::human("dev"),
+            "counter.note",
+            json!({ "text": "keep across restart" }),
+        ))
+        .unwrap();
+    let ui = TransientUiState {
+        active_route: "history".into(),
+        scroll_offset_y: 240.5,
+        draft_text: "unsent draft".into(),
+    };
+    let captured = RestartSnapshot::capture_from_kernel(&kernel, ui.clone()).unwrap();
+    assert_eq!(captured.schema_version, RESTART_SNAPSHOT_SCHEMA_VERSION);
+    assert_eq!(captured.kernel_revision, 2);
+    assert_eq!(captured.action_log_tail.len(), 2);
+    captured.save_atomic(&snap_path).unwrap();
 
-    let outcome = table.apply_patch("counter", view_v2, fp).unwrap();
-    assert!(matches!(
+    let (restored_kernel, outcome) =
+        RestartSnapshot::restore_or_cold_fallback(&snap_path, mount_mini_kernel).unwrap();
+    assert_eq!(restored_kernel.revision().value(), 2);
+    assert_eq!(restored_kernel.app().count, 5);
+    assert_eq!(restored_kernel.app().notes, vec!["keep across restart"]);
+    assert_eq!(
         outcome,
-        super::patch::HotPatchOutcome::PatchedInPlace { generation: 1, .. }
+        RestartRestoreOutcome::Restored {
+            replayed_actions: 2,
+            kernel_revision: 2,
+            ui,
+        }
+    );
+
+    // 2. Mid-replay Action parameter schema change discards partial replay and falls back cleanly.
+    let incompatible = RestartSnapshot {
+        action_log_tail: vec![
+            RecordedAction::new("counter.add", json!({ "delta": 10 })),
+            RecordedAction::new("counter.note", json!({ "renamed_body": "v2 schema" })),
+        ],
+        ..captured
+    };
+    incompatible.save_atomic(&snap_path).unwrap();
+
+    let (clean_kernel, fallback) =
+        RestartSnapshot::restore_or_cold_fallback(&snap_path, mount_mini_kernel).unwrap();
+    assert_eq!(clean_kernel.revision().value(), 0);
+    assert_eq!(clean_kernel.app().count, 0);
+    assert!(clean_kernel.app().notes.is_empty());
+    assert!(!snap_path.exists(), "incompatible snapshot must be cleared");
+    assert!(matches!(
+        fallback,
+        RestartRestoreOutcome::ColdFallback {
+            failed_action: Some(ref act),
+            ref diagnostic,
+            ..
+        } if act == "counter.note" && diagnostic.contains("counter.note")
     ));
-    let node2 = table
-        .invoke("counter", &CounterState { value: 7 }, &mut ctx)
+
+    // 3. Unsupported schema_version falls back cleanly without failing startup.
+    fs::write(&snap_path, r#"{ "schema_version": 99 }"#).unwrap();
+    let (clean_after_ver, ver_fallback) =
+        RestartSnapshot::restore_or_cold_fallback(&snap_path, mount_mini_kernel).unwrap();
+    assert_eq!(clean_after_ver.revision().value(), 0);
+    assert!(matches!(
+        ver_fallback,
+        RestartRestoreOutcome::ColdFallback {
+            failed_action: None,
+            ..
+        }
+    ));
+
+    // 4. One-click cold reset removes snapshot and returns clean state.
+    RestartSnapshot::capture_from_kernel(&restored_kernel, TransientUiState::default())
+        .unwrap()
+        .save_atomic(&snap_path)
         .unwrap();
-    assert!(format!("{node2:?}").contains("v2:7"));
-    assert_eq!(HotPatchTable::marker(), "ironside_hot_patch_table_v1");
+    assert!(snap_path.exists());
+    let (reset_kernel, reset_ui) =
+        RestartSnapshot::cold_reset(&snap_path, mount_mini_kernel).unwrap();
+    assert!(!snap_path.exists());
+    assert_eq!(reset_kernel.revision().value(), 0);
+    assert_eq!(reset_ui, TransientUiState::default());
+
+    let _ = fs::remove_dir_all(&dir);
 }

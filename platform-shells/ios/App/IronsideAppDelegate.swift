@@ -28,6 +28,7 @@ final class IronsideAppDelegate: UIResponder, UIApplicationDelegate {
 
 final class IronsideSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var daypulseTabBar: IronsideGlassTabBar?
 
     func scene(
         _ scene: UIScene,
@@ -37,6 +38,14 @@ final class IronsideSceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
         let rootVC = IronsideViewController(registeredAppName: "daypulse")
+        rootVC.onHostViewReady = { [weak self] hostView, controller in
+            self?.daypulseTabBar = IronsideGlassTabBar.install(in: hostView) { [weak controller] tabValue in
+                controller?.dispatchNativeControlSelection(value: tabValue)
+            }
+        }
+        rootVC.onVisibleNativeControlsChanged = { [weak self] hasVisible in
+            self?.daypulseTabBar?.setDrawerHidden(hasVisible)
+        }
         for urlContext in connectionOptions.urlContexts {
             rootVC.handleIncomingUrl(urlContext.url)
         }

@@ -5,8 +5,9 @@ use ironside_core::geometry::{Rect, Size};
 use ironside_core::scene::{Clip, Color, DrawCall, ImageId, RenderScene};
 use ironside_core::style::CornerRadii;
 use ironside_render_gpu::{
-    ExternalTextureHandle, ExternalTextureImportMode, ExternalTexturePlatform,
-    ExternalTextureReleaseGuard, GpuRenderer, YuvColorRange, YuvColorSpace, YuvFrameDescriptor,
+    ExternalTextureFallbackReason, ExternalTextureHandle, ExternalTextureImportMode,
+    ExternalTexturePlatform, ExternalTextureReleaseGuard, ExternalTextureZeroCopyTier, GpuRenderer,
+    YuvColorRange, YuvColorSpace, YuvFrameDescriptor,
 };
 
 #[cfg(target_os = "macos")]

@@ -13,7 +13,9 @@ mod session;
 mod tests;
 
 pub use asset_cache::{AssetPayload, PreviewAssetKey, PreviewAssetLru, PreviewAssetRegistry};
-pub use client::{NativeControlSyncGuard, PreviewClient, PreviewClientConfig};
+pub use client::{
+    NativeControlSyncGuard, PreviewClient, PreviewClientConfig, PreviewHandshakeError,
+};
 pub use hardware::{
     DEFAULT_HARDWARE_BAUD, HardwarePreviewRelay, HardwarePreviewTransport, SerialPortInfo,
     SerialPortTransport, SimulatedHardwareBridge, TcpHardwareTransport, discover_serial_ports,
@@ -25,11 +27,32 @@ pub use ipc::{
 };
 pub use protocol::{
     MAX_FRAME_PAYLOAD_BYTES, PREVIEW_FRAME_MAGIC, PREVIEW_PROTOCOL_VERSION,
-    PreviewClientDebugEvent, PreviewClientMsg, PreviewEncoding, PreviewErrorCode, PreviewHostMsg,
-    PreviewInputEvent, PreviewNativeControlItem, PreviewPointerKind, PreviewUri, ViewportMetrics,
-    decode_frame, encode_frame, read_frame, write_frame,
+    PreviewClientCapabilities, PreviewClientDebugEvent, PreviewClientMsg, PreviewEncoding,
+    PreviewErrorCode, PreviewHostMsg, PreviewInputEvent, PreviewNativeControlItem,
+    PreviewPointerKind, PreviewUri, ViewportMetrics, decode_frame, encode_frame, read_frame,
+    write_frame,
 };
 pub use server::{PreviewClientEvent, PreviewServer, PreviewServerConfig};
+
+/// Environment variable allowing experimental preview platforms (`android`, `harmonyos`) on the
+/// host relay prior to iOS Phase 1 sign-off (ADR-0053). Disabled by default.
+pub const ENV_PREVIEW_ALLOW_EXPERIMENTAL_PLATFORMS: &str =
+    "IRONSIDE_PREVIEW_ALLOW_EXPERIMENTAL_PLATFORMS";
+
+/// Returns `true` when `ENV_PREVIEW_ALLOW_EXPERIMENTAL_PLATFORMS` explicitly opts into
+/// experimental Android / HarmonyOS preview sessions.
+pub fn env_allow_experimental_platforms() -> bool {
+    std::env::var(ENV_PREVIEW_ALLOW_EXPERIMENTAL_PLATFORMS)
+        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
+}
+
+/// Returns `true` when `platform` is gated as an experimental preview target under ADR-0053.
+pub fn is_experimental_preview_platform(platform: &str) -> bool {
+    matches!(
+        platform.trim().to_ascii_lowercase().as_str(),
+        "android" | "harmonyos" | "ohos" | "openharmony"
+    )
+}
 
 /// Minimum length (in hex characters) required for a 128-bit ephemeral session token.
 pub const MIN_SESSION_TOKEN_LEN: usize = 32;

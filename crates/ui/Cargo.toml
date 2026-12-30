@@ -14,6 +14,7 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 
 [features]
 default = [
+  "a11y-accesskit",
   "app-controller",
   "bitmap",
   "desktop-clipboard",
