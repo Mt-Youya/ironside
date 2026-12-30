@@ -1,13 +1,13 @@
-// IronsideGlassTabBar.ets
-// Native HarmonyOS translucent frosted-glass floating pill TabBar matching iOS `IronsideGlassTabBar`.
+// DaypulseGlassTabBar.ets
+// Daypulse showcase floating frosted-glass pill TabBar hosted by the HarmonyOS entry app shell.
 
-export interface HarmonyTabItem {
+export interface DaypulseTabItem {
   id: string;
   title: string;
   isAction: boolean;
 }
 
-const DAYPULSE_TABS: HarmonyTabItem[] = [
+const DAYPULSE_TABS: DaypulseTabItem[] = [
   { id: 'tab:today', title: 'Today', isAction: false },
   { id: 'tab:sheet', title: '+', isAction: true },
   { id: 'tab:shelf', title: 'My shelf', isAction: false },
@@ -15,7 +15,7 @@ const DAYPULSE_TABS: HarmonyTabItem[] = [
 ];
 
 @Component
-export struct IronsideGlassTabBar {
+export struct DaypulseGlassTabBar {
   @Prop activeTabId: string = 'tab:today';
   @Prop hidden: boolean = false;
   @Prop safeBottomVp: number = 24;
@@ -27,7 +27,7 @@ export struct IronsideGlassTabBar {
       Row({ space: 6 }) {
         ForEach(
           DAYPULSE_TABS,
-          (item: HarmonyTabItem) => {
+          (item: DaypulseTabItem) => {
             if (item.isAction) {
               Button(item.title)
                 .type(ButtonType.Circle)
@@ -62,7 +62,7 @@ export struct IronsideGlassTabBar {
                 })
             }
           },
-          (item: HarmonyTabItem) => item.id
+          (item: DaypulseTabItem) => item.id
         )
       }
       .padding({ left: 8, right: 8, top: 6, bottom: 6 })

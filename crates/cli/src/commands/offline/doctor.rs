@@ -30,6 +30,10 @@ pub fn run<O: Write, E: Write>(
         "no_color": no_color_enabled(),
         "auth_required": false,
         "offline_ready": true,
+        "readiness_model": ["buildable", "packageable", "device_ready"],
+        "supported_targets": [
+            "desktop", "macos", "linux", "windows", "ios", "android", "harmonyos", "esp32", "embedded"
+        ],
         "discovery": {
             "dir": discovery_path,
             "live_app_count": discovered_apps.len(),
@@ -42,7 +46,8 @@ pub fn run<O: Write, E: Write>(
          - MCP protocol: {} (supported: {})\n\
          - JSON Schema: {} ({} core schemas)\n\
          - Streamable HTTP transport: {}\n\
-         - Discovery dir: {} ({} live app(s))\n",
+         - Discovery dir: {} ({} live app(s))\n\
+         - Target diagnostics: use `is doctor --target <desktop|ios|android|harmonyos|esp32>` for buildable / packageable / device_ready checks\n",
         env!("CARGO_PKG_VERSION"),
         MCP_PROTOCOL_VERSION,
         MCP_SUPPORTED_VERSIONS.join(", "),

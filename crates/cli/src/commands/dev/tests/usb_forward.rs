@@ -169,6 +169,38 @@ fn usb_forward_guard_manages_ios_android_and_harmony_tunnels_and_cleans_up_on_dr
 }
 
 #[test]
+fn harmony_rport_guard_tracks_and_cleans_up_connected_device_on_drop() {
+    let backend = MockUsbBackend {
+        has_hdc: true,
+        hdc_targets: Ok(vec!["88Z9K26525025969".into()]),
+        ..MockUsbBackend::default()
+    };
+    {
+        let guard = UsbForwardGuard::start(8123, &backend);
+        assert!(guard.status().harmony_active);
+        assert_eq!(
+            guard.status().harmony_targets,
+            vec!["88Z9K26525025969".to_string()]
+        );
+        assert!(
+            guard
+                .status()
+                .messages
+                .iter()
+                .any(|m| m.contains("hdc -t 88Z9K26525025969 rport tcp:8123 tcp:8123"))
+        );
+        assert_eq!(
+            *backend.hdc_started.lock().unwrap(),
+            vec![("88Z9K26525025969".into(), 8123)]
+        );
+    }
+    assert_eq!(
+        *backend.hdc_removed.lock().unwrap(),
+        vec![("88Z9K26525025969".into(), 8123)]
+    );
+}
+
+#[test]
 fn usb_forward_guard_degrades_gracefully_for_missing_tools_and_hdc_errors() {
     // 1. All tools missing -> manual fallback hints for iOS, Android, and HarmonyOS.
     let empty = MockUsbBackend::default();

@@ -1,6 +1,8 @@
-//! Unified `is doctor --target`, `is run`, `is dev`, and `is package` orchestration (ADR-0034).
+//! Unified `is doctor --target`, `is run`, `is dev`, and `is package` orchestration
+//! (ADR-0034 / ADR-0053).
 
 pub mod adapter;
+pub(crate) mod harmonyos;
 mod loop_runner;
 pub mod preview_relay;
 pub mod qr;
@@ -12,8 +14,10 @@ pub mod watch;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use ironside_protocol::cli::EXIT_OK;
+use ironside_protocol::cli::{EXIT_OK, EXIT_USAGE_OR_CONTRACT};
 use serde_json::json;
 
 use crate::cli::args::{DevTarget, HardwareTransportArg};
@@ -24,7 +28,11 @@ use preview_relay::{
     PreviewRelayConfig, PreviewRelayHandle, detect_custom_native_bridges,
     format_custom_bridge_fallback_notice,
 };
-use reload::{DevReloadSnapshot, load_reload_snapshot, save_reload_snapshot};
+use reload::{SnapshotRestoreStatus, env_cold_reset_requested, prepare_dev_snapshot};
+
+/// Canonical honest development reload mode identifier per ADR-0053:
+/// Level 1 `<= 50ms` external asset/token/i18n hot reload + Action-Log state-preserving restart.
+pub const HONEST_DEV_RELOAD_MODE: &str = "level1-assets+action-log-restart";
 
 /// Options parsed for `is dev`.
 #[derive(Debug, Clone)]
@@ -37,6 +45,7 @@ pub struct DevCommandOptions {
     pub host: Option<String>,
     pub port: u16,
     pub usb: bool,
+    /// Deprecated & withdrawn per ADR-0053; kept solely to fail loudly if legacy callers pass it.
     pub hotpatch: bool,
     pub package: Option<String>,
     pub bin: Option<String>,
@@ -94,7 +103,9 @@ pub fn run_target_doctor_with<O: Write, E: Write>(
     if report.ready {
         ctx.succeed("doctor", json!(report), &human)
     } else {
-        let _ = write!(ctx.stdout, "{human}");
+        if !ctx.as_json {
+            let _ = write!(ctx.stdout, "{human}");
+        }
         ctx.fail(
             "doctor",
             EXIT_DEV_FAILURE,
@@ -148,25 +159,54 @@ pub fn dev_app_with<O: Write, E: Write>(
     adapter: &dyn TargetToolchainAdapter,
     root: &Path,
 ) -> u8 {
+    dev_app_with_control(
+        ctx,
+        dev_opts,
+        env_cold_reset_requested(),
+        None,
+        adapter,
+        root,
+    )
+}
+
+pub(crate) fn dev_app_with_control<O: Write, E: Write>(
+    ctx: &mut IoContext<'_, O, E>,
+    dev_opts: DevCommandOptions,
+    cold_reset: bool,
+    live_reset_trigger: Option<Arc<AtomicBool>>,
+    adapter: &dyn TargetToolchainAdapter,
+    root: &Path,
+) -> u8 {
+    if dev_opts.hotpatch {
+        return ctx.fail(
+            "dev",
+            EXIT_USAGE_OR_CONTRACT,
+            "hotpatch_withdrawn",
+            "`--hotpatch` (self-built dylib Level 2 sub-500ms hot-patching) was withdrawn per ADR-0053; `is dev` runs Level 1 <=50ms external asset/token/i18n hot reload plus Action-Log state-preserving incremental restart",
+            Some("Run `is dev` without `--hotpatch`."),
+            Some(json!({
+                "adr": "ADR-0053",
+                "supported_mode": HONEST_DEV_RELOAD_MODE,
+            })),
+        );
+    }
+
     if matches!(dev_opts.target, DevTarget::Esp32 | DevTarget::Embedded) {
         return crate::commands::hardware::toolchain::run_hardware_dev_session(
             ctx, &dev_opts, root,
         );
     }
+
     let state_path = dev_opts
         .state_file
         .unwrap_or_else(|| root.join(".scratch/dev-reload-state.json"));
-    let restored = match load_reload_snapshot(&state_path) {
-        Ok(Some(snap)) => snap,
-        Ok(None) => {
-            let fresh = DevReloadSnapshot::default();
-            let _ = save_reload_snapshot(&state_path, &fresh);
-            fresh
-        }
+    let restore_status = match prepare_dev_snapshot(&state_path, cold_reset, ctx.stderr) {
+        Ok(status) => status,
         Err(err) => {
             return ctx.fail("dev", EXIT_DEV_FAILURE, "dev_reload_error", err, None, None);
         }
     };
+    let restored = restore_status.snapshot();
 
     let mut relay = if dev_opts.qr {
         match PreviewRelayHandle::start(PreviewRelayConfig {
@@ -235,7 +275,9 @@ pub fn dev_app_with<O: Write, E: Write>(
             }
         }
         if !dev_opts.once {
-            let _ = handle.notify_rebuilding("rebuilding workspace");
+            let _ = handle.notify_rebuilding(
+                "rebuilding workspace (incremental Rust compile + Action-Log state-preserving restart)",
+            );
         }
     }
 
@@ -264,21 +306,6 @@ pub fn dev_app_with<O: Write, E: Write>(
         }
     }
 
-    if dev_opts.hotpatch {
-        for step in &mut steps {
-            if step.program == "cargo"
-                && !step.args.iter().any(|a| a == "hot-reload")
-                && step
-                    .args
-                    .first()
-                    .is_some_and(|a| a == "run" || a == "build")
-            {
-                step.args.push("--features".to_string());
-                step.args.push("hot-reload".to_string());
-            }
-        }
-    }
-
     if dev_opts.once {
         let mut human = String::new();
         for (idx, step) in steps.iter().enumerate() {
@@ -291,25 +318,28 @@ pub fn dev_app_with<O: Write, E: Write>(
                 step.args.join(" ")
             ));
         }
-        let hotpatch_mode = if dev_opts.hotpatch {
-            "level2-hotpatch (<500ms jump-table + ABI fallback)"
-        } else {
-            "level1-assets+state-preserving-restart"
-        };
+        let is_cold_fallback = restore_status.cold_fallback_reason().is_some();
+        let is_cold_reset = matches!(restore_status, SnapshotRestoreStatus::ColdReset(_));
         human.push_str(&format!(
-            "State-preserving dev reload ready (mode={hotpatch_mode}, route=`{}`, revision={}, state={})\n",
+            "State-preserving dev reload ready (mode={HONEST_DEV_RELOAD_MODE}, route=`{}`, revision={}, state={})\n",
             restored.active_route,
             restored.kernel_revision,
             state_path.display()
         ));
         let mut payload = json!({
             "dry_run": true,
-            "hotpatch": dev_opts.hotpatch,
-            "hot_reload_mode": hotpatch_mode,
+            "hot_reload_mode": HONEST_DEV_RELOAD_MODE,
+            "level1_asset_hot_reload": true,
+            "action_log_state_preserving_restart": true,
             "steps": steps,
             "reload_route": restored.active_route,
             "reload_revision": restored.kernel_revision,
+            "cold_reset": is_cold_reset,
+            "cold_fallback": is_cold_fallback,
         });
+        if let Some(reason) = restore_status.cold_fallback_reason() {
+            payload["cold_fallback_reason"] = json!(reason);
+        }
         if let Some(handle) = &relay {
             payload["preview_relay"] = json!({
                 "uri": handle.uri_string(),
@@ -325,9 +355,17 @@ pub fn dev_app_with<O: Write, E: Write>(
 
     let code = if let Some(handle) = &mut relay {
         let watch_root = dev_opts.watch.clone().unwrap_or_else(|| root.to_path_buf());
-        let mut watcher =
-            watch::WorkspaceWatcher::new(watch_root, watch::DEFAULT_DEBOUNCE, dev_opts.hotpatch);
-        let rc = loop_runner::run_qr_dev_loop(ctx, &steps, adapter, root, handle, &mut watcher);
+        let mut watcher = watch::WorkspaceWatcher::new(watch_root, watch::DEFAULT_DEBOUNCE);
+        let rc = loop_runner::run_qr_dev_loop(
+            ctx,
+            &steps,
+            adapter,
+            root,
+            handle,
+            &mut watcher,
+            &state_path,
+            live_reset_trigger,
+        );
         handle.stop();
         rc
     } else {
@@ -336,7 +374,7 @@ pub fn dev_app_with<O: Write, E: Write>(
     if !ctx.as_json && code == EXIT_OK {
         let _ = writeln!(
             ctx.stdout,
-            "State-preserving dev reload ready (route=`{}`, revision={}, state={})",
+            "State-preserving dev reload ready (mode={HONEST_DEV_RELOAD_MODE}, route=`{}`, revision={}, state={})",
             restored.active_route,
             restored.kernel_revision,
             state_path.display()

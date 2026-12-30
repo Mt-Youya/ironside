@@ -86,30 +86,48 @@ pub fn probe_embedded_doctor(target: DevTarget, workspace_root: &Path) -> Target
         fix_hint: None,
     });
 
-    let has_espflash = has_binary("espflash");
-    let has_probe_rs = has_binary("probe-rs");
     let is_esp32 = matches!(target, DevTarget::Esp32);
+    let standalone_manifest =
+        workspace_root.join("platform-shells/embedded/esp32/standalone-esp-idf/Cargo.toml");
+    let has_standalone_manifest = standalone_manifest.is_file();
     checks.push(DoctorCheck {
         name: if is_esp32 {
-            "espflash_cli_optional"
+            "esp32_standalone_manifest"
         } else {
-            "flasher_cli_optional"
+            "embedded_standalone_manifest"
         }
         .into(),
-        ok: true,
-        detail: if has_espflash {
-            "espflash installed (physical ESP32 one-time bridge & release flashing ready)".into()
-        } else if has_probe_rs {
-            "probe-rs installed (generic MCU flashing ready)".into()
+        ok: has_standalone_manifest,
+        detail: if has_standalone_manifest {
+            format!("standalone firmware manifest found at {}", standalone_manifest.display())
         } else {
-            "espflash/probe-rs not installed; offline `sim://` virtual display preview is ready immediately".into()
+            "platform-shells/embedded/esp32/standalone-esp-idf/Cargo.toml not found under workspace".into()
         },
-        fix_hint: (!has_espflash && !has_probe_rs).then(|| {
-            "For physical ESP32 flashing: `cargo install espflash --locked` (or `cargo install espup && espup install`)".into()
+        fix_hint: (!has_standalone_manifest).then(|| {
+            "Run from the Ironside workspace root or initialize firmware via `is hardware init-bridge`.".into()
+        }),
+    });
+
+    let has_espflash = has_binary("espflash");
+    let has_probe_rs = has_binary("probe-rs");
+    let has_flasher = has_espflash || has_probe_rs;
+    checks.push(DoctorCheck {
+        name: if is_esp32 { "espflash_cli" } else { "flasher_cli" }.into(),
+        ok: has_flasher,
+        detail: if has_espflash {
+            "espflash installed (physical ESP32 firmware packaging & flashing ready)".into()
+        } else if has_probe_rs {
+            "probe-rs installed (generic MCU firmware packaging & flashing ready)".into()
+        } else {
+            "espflash/probe-rs not installed (required for physical MCU firmware flashing; offline `sim://` virtual display preview remains available)".into()
+        },
+        fix_hint: (!has_flasher).then(|| {
+            "Install physical flasher CLI: `cargo install espflash --locked` (or `cargo install espup && espup install`)".into()
         }),
     });
 
     let ports = discover_serial_ports();
+    let has_physical_board = !ports.is_empty();
     let mut detected_devices: Vec<String> = ports
         .iter()
         .map(|p| {
@@ -120,18 +138,38 @@ pub fn probe_embedded_doctor(target: DevTarget, workspace_root: &Path) -> Target
             )
         })
         .collect();
+    checks.push(DoctorCheck {
+        name: if is_esp32 {
+            "esp32_physical_device"
+        } else {
+            "embedded_physical_device"
+        }
+        .into(),
+        ok: has_physical_board,
+        detail: if has_physical_board {
+            format!(
+                "{} physical USB serial MCU board(s) detected: {}",
+                detected_devices.len(),
+                detected_devices.join(", ")
+            )
+        } else {
+            "buildable for offline `sim://` virtual display preview, but no physical USB serial MCU board detected".into()
+        },
+        fix_hint: (!has_physical_board).then(|| {
+            "Connect an ESP32/MCU board via USB-CDC/UART, or develop offline with `is dev --target esp32 --device sim-st7789`.".into()
+        }),
+    });
     if detected_devices.is_empty() {
         for sim in discover_devices(Some(HardwareTransportKind::Simulated), &cfg) {
             detected_devices.push(format!("{} [{}]", sim.id, sim.endpoint));
         }
     }
 
-    TargetDoctorReport {
-        target: target.as_str().into(),
-        ready: checks.iter().all(|c| c.ok),
-        checks,
-        detected_devices,
-    }
+    // Offline `sim://` development loop works as soon as Rust + embedded crate are buildable,
+    // while `readiness.packageable` and `readiness.device_ready` honestly report physical flashing
+    // and board connectivity state.
+    let buildable = cargo_ok && (has_embedded_crate || cfg!(feature = "http"));
+    TargetDoctorReport::from_checks_with_ready(target, checks, detected_devices, Some(buildable))
 }
 
 /// Plans `is run --target esp32|embedded` for standalone MCU production firmware builds.

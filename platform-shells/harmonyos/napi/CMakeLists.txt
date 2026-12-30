@@ -20,6 +20,10 @@ add_library(
     ironside_napi
     SHARED
         ironside_napi.c
+        ironside_napi_os_cap.c
+        ironside_napi_surface.c
+        ironside_napi_arkui_node.c
+        ironside_napi_arkui_node_ops.c
         "${CMAKE_CURRENT_SOURCE_DIR}/../ironside/src/main/cpp/ironside_control_napi_gen.c"
 )
 

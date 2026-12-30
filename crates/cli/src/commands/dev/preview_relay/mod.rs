@@ -2,6 +2,8 @@
 //! fallback detection (Tickets 02 & 07 / ADR-0042).
 
 mod helpers;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -12,10 +14,12 @@ use ironside_core::scene::ImageId;
 use ironside_core::scene::RenderScene;
 use ironside_devtools::attach::{DebugModeConfig, DebugModeGuard};
 #[cfg(test)]
+use ironside_devtools::preview::PreviewErrorCode;
+#[cfg(test)]
 use ironside_devtools::preview::PreviewNativeControlItem;
 use ironside_devtools::preview::{
     AppToRelayMsg, PreviewClientEvent, PreviewIpcHost, PreviewServer, PreviewServerConfig,
-    PreviewUri, RelayToAppMsg, ViewportMetrics,
+    PreviewUri, RelayToAppMsg, ViewportMetrics, env_allow_experimental_platforms,
 };
 
 use super::qr::QrCode;
@@ -56,7 +60,18 @@ pub struct PreviewRelayHandle {
 impl PreviewRelayHandle {
     /// Starts the preview relay server, loopback IPC host, optional stable Discovery endpoint,
     /// generates the `ironside-dev://` URI, and encodes its QR.
+    ///
+    /// Experimental mobile platforms (`android`, `harmonyos`) stay gated unless
+    /// `IRONSIDE_PREVIEW_ALLOW_EXPERIMENTAL_PLATFORMS=1` is set (ADR-0053).
     pub fn start(config: PreviewRelayConfig) -> Result<Self, String> {
+        Self::start_with_policy(config, env_allow_experimental_platforms())
+    }
+
+    /// Starts the preview relay with an explicit experimental-platform policy override.
+    pub fn start_with_policy(
+        config: PreviewRelayConfig,
+        allow_experimental_platforms: bool,
+    ) -> Result<Self, String> {
         let advertise_host = if config.usb {
             "127.0.0.1".to_string()
         } else {
@@ -85,6 +100,7 @@ impl PreviewRelayHandle {
             token: config.token,
             usb_only: config.usb,
             allow_wildcard_bind: config.allow_wildcard_bind,
+            allow_experimental_platforms,
             ..PreviewServerConfig::default()
         };
         let server = if config.discovery_dir.is_some() || config.app_name.is_some() {
@@ -217,29 +233,7 @@ impl PreviewRelayHandle {
                 {
                     continue;
                 }
-                let ipc_msg = match ev {
-                    PreviewClientEvent::Connected {
-                        session_id,
-                        viewport,
-                    } => RelayToAppMsg::SessionConnected {
-                        session_id,
-                        viewport,
-                    },
-                    PreviewClientEvent::ViewportChanged {
-                        session_id,
-                        viewport,
-                    } => RelayToAppMsg::ViewportChanged {
-                        session_id,
-                        viewport,
-                    },
-                    PreviewClientEvent::InputBatch { session_id, events } => {
-                        RelayToAppMsg::InputBatch { session_id, events }
-                    }
-                    PreviewClientEvent::ResetRequested { .. } => RelayToAppMsg::ResetState,
-                    PreviewClientEvent::Disconnected { session_id } => {
-                        RelayToAppMsg::SessionDisconnected { session_id }
-                    }
-                };
+                let ipc_msg = RelayToAppMsg::from_client_event(ev);
                 if self.ipc.send_to_app(&ipc_msg).is_ok() {
                     forwarded += 1;
                 } else {
@@ -291,6 +285,21 @@ impl PreviewRelayHandle {
     }
 
     #[cfg(test)]
+    pub fn allow_experimental_platforms(&self) -> bool {
+        self.server.allow_experimental_platforms()
+    }
+
+    #[cfg(test)]
+    pub fn rejected_handshake_count(&self) -> u64 {
+        self.server.rejected_handshake_count()
+    }
+
+    #[cfg(test)]
+    pub fn last_rejection(&self) -> Option<(PreviewErrorCode, String)> {
+        self.server.last_rejection()
+    }
+
+    #[cfg(test)]
     pub fn connected_client_count(&self) -> usize {
         self.server.connected_client_count()
     }
@@ -320,9 +329,14 @@ impl PreviewRelayHandle {
     /// Formats the human-readable startup banner containing the URI, QR code, and optional USB hints.
     pub fn format_banner(&self) -> String {
         let mut out = String::new();
-        out.push_str("Ironside Live Preview Relay (ADR-0042)\n");
+        out.push_str("Ironside Live Preview Relay (ADR-0042 / ADR-0053 Fail-Loud)\n");
         out.push_str(&format!("  URI:  {}\n", self.uri_string()));
         out.push_str(&format!("  Port: {}\n", self.local_port()));
+        if !self.server.allow_experimental_platforms() {
+            out.push_str(
+                "  Gate: iOS Phase 1 (Android/HarmonyOS gated as experimental; real preview-client renderer required)\n",
+            );
+        }
         out.push_str(&self.qr_terminal);
         if self.usb {
             out.push_str(&format_usb_forwarding_hints(self.local_port()));

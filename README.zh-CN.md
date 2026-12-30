@@ -22,30 +22,30 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生七端 Rust-fi
 - **Renderer Independent**：组件模型、语义默认渲染映射面与 `RenderScene` 同具体 Renderer 解耦
 - **GPU First + Native Island**：默认采用 GPU 自绘（`wgpu` + `cosmic-text`），按需通过 Native View Island 混合原生控件
 - **Terminal Is First-class**：独立的 Terminal Cell Renderer 后端（`crossterm` + `CellBuffer`），支持外部异步唤醒同步
-- **清晰分层模块化**：20 包 Cargo Workspace（v0.6.0），五大渲染后端统一收敛于 `crates/render/`，严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端与 `#![no_std]` `ironside-render-embedded`）
+- **清晰分层模块化**：21 包 Cargo Workspace（v0.6.0），五大渲染后端统一收敛于 `crates/render/`，提供轻量可发布单一公开入口（`crates/ironside`），严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端与 `#![no_std]` `ironside-render-embedded`）
 - **Plugin System**：正式的运行期插件协议、清单模型与统一的默认拒绝 `Capability` 治理
 
 ## 目标平台
 
-完整实证能力矩阵（`Verified` / `Partial` / `Scaffold` / `Unsupported`）见 [FEATURE_MATRIX.md](FEATURE_MATRIX.md)。
+能力等级（`Verified` / `Partial` / `Scaffold` / `Unsupported`，ADR-0046）与维护分级承诺（`Tier 1` / `Tier 2` / `Tier 3`，ADR-0052）仅在 [FEATURE_MATRIX.md](FEATURE_MATRIX.md) 维护；下表仅为摘要并链接该单一来源。
 
-| 平台                                   | 状态        | Renderer / 架构边界                                              |
-| -------------------------------------- | ----------- | ---------------------------------------------------------------- |
-| Headless / CLI / MCP                   | Verified    | Agent Kernel + Protocol Adapter                                  |
-| Windows                                | Verified    | GPU（`wgpu` DX12/Vulkan）/ CPU `SoftwareRenderer` / Win32 Native Island |
-| macOS                                  | Verified    | GPU（`wgpu` Metal）/ CPU `SoftwareRenderer` / AppKit Native Island |
-| Linux                                  | Verified    | GPU（`wgpu` Vulkan）/ CPU `SoftwareRenderer` / Wayland 与 X11 Native Island |
-| Terminal                               | Verified    | Terminal Cell（`crossterm` + `CellBuffer`）                      |
-| 无头 WebAssembly（`wasm32-wasip2`）    | Verified    | 无头内核单测与 Wasmtime 插件沙箱（零浏览器 DOM）                 |
-| iOS                                    | Partial     | GPU（Metal 120Hz + CoreText `hvgl`）/ UIKit（58 符号分层 ABI；物理 iPhone 17 Pro `xctrace` 实测通过） |
-| Android                                | Scaffold    | GPU / Native（多模块 Gradle APK+AAR + 生成 Layer B Kotlin/JNI 58 符号对齐 + `NotoSansCJK` 内存映射） |
-| HarmonyOS                              | Scaffold    | GPU / ArkUI `XComponent`（DevEco HAP+HAR + 生成 Layer B ArkTS/N-API 58 符号对齐 + `HarmonyOS_Sans_SC` 内存映射） |
-| Embedded MCU（ESP32-S3 / ESP32-C3）    | Partial     | `#![no_std]` `ironside-render-embedded`（MIPI DBI-2 RGB565 / SSD1306 Mono1、2 KB 分块流式光栅化、COBS+CRC-32 BinaryV1 零重烧实时预览） |
-| Web 浏览器端 / DOM 生产交付            | Unsupported | 明确不支持生产交付（`wasm-debug-host` 仅限开发调试；Native Atom AOT） |
+| 平台                                   | 状态        | 维护分级     | Renderer / 架构边界                                              |
+| -------------------------------------- | ----------- | ------------ | ---------------------------------------------------------------- |
+| Headless / CLI / MCP                   | Verified    | Tier 1       | Agent Kernel + Protocol Adapter                                  |
+| Windows                                | Verified    | Tier 1       | GPU（`wgpu` DX12/Vulkan）/ CPU `SoftwareRenderer` / Win32 Native Island / 桌面默认 `a11y-accesskit` |
+| macOS                                  | Verified    | Tier 1       | GPU（`wgpu` Metal）/ CPU `SoftwareRenderer` / AppKit Native Island / 桌面默认 `a11y-accesskit` |
+| Linux                                  | Verified    | Tier 1       | GPU（`wgpu` Vulkan）/ CPU `SoftwareRenderer` / Wayland 与 X11 Native Island / 桌面默认 `a11y-accesskit` |
+| Terminal                               | Verified    | Tier 1       | Terminal Cell（`crossterm` + `CellBuffer`）                      |
+| 无头 WebAssembly（`wasm32-wasip2`）    | Verified    | Tier 1       | 无头内核单测与 Wasmtime 插件沙箱（零浏览器 DOM）                 |
+| iOS                                    | Partial     | Tier 1       | GPU（Metal 120Hz + CoreText `hvgl`）/ UIKit（58 符号分层 ABI；物理 iPhone 17 Pro `xctrace` 实测通过） |
+| Android                                | Scaffold    | Tier 2       | GPU / Native（多模块 Gradle APK+AAR + 生成 Layer B Kotlin/JNI 58 符号对齐 + `NotoSansCJK` 内存映射） |
+| HarmonyOS                              | Partial     | Tier 2       | GPU / ArkUI（`OHNativeWindow` + DevEco HAP+HAR + 生成 Layer B ArkTS/N-API 58 符号对齐 + `HarmonyOS_Sans_SC` 内存映射） |
+| Embedded MCU（ESP32-S3 / ESP32-C3）    | Partial     | Tier 3       | `#![no_std]` `ironside-render-embedded`（MIPI DBI-2 RGB565 / SSD1306 Mono1、2 KB 分块流式光栅化、COBS+CRC-32 BinaryV1 零重烧实时预览） |
+| Web 浏览器端 / DOM 生产交付            | Unsupported | Out of Scope | 明确不支持生产交付（`wasm-debug-host` 仅限开发调试；Native Atom AOT） |
 
 ## 项目结构
 
-按功能域组织的 20 包 Cargo Workspace，五大渲染后端统一收敛于 `crates/render/`（ADR-0045），严格执行五层单向依赖（详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
+按功能域组织的 21 包 Cargo Workspace，五大渲染后端统一收敛于 `crates/render/`（ADR-0045），严格执行五层单向依赖（详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
 
 ```text
 crates/
@@ -56,7 +56,7 @@ crates/
 ├── engine/           # 第 3 层 · ironside-engine：核心引擎（runtime、组件持久状态、Taffy layout、Hit Test、SceneBuilder、dirty_diff、memory_renderer）
 ├── platform/         # 第 4 层 · ironside-platform：平台宿主（可选 winit-host、Window、Surface、Native View Island、桌面系统服务与 AppUpdater）
 ├── render/           # 第 4 层 · 渲染后端家族统一分组（`crates/render/*`，ADR-0045）
-│   ├── gpu/          # 第 4 层 · ironside-render-gpu：wgpu（WGSL）+ cosmic-text GPU 自绘后端、独立渲染线程、PipelineCache 与零拷贝 YUV 媒体
+│   ├── gpu/          # 第 4 层 · ironside-render-gpu：wgpu（WGSL）+ cosmic-text GPU 自绘后端、独立渲染线程、PipelineCache 与 Apple Metal IOSurface 零拷贝 YUV 媒体（非 Apple 平台显式上传回退）
 │   ├── pdf/          # 第 4 层 · ironside-render-pdf：可选纯 Rust 可检索矢量 PDF 1.4 导出与原生打印桥接
 │   ├── embedded/     # 第 4 层 · ironside-render-embedded：`#![no_std]` 嵌入式渲染器、像素编码、COBS+CRC-32 BinaryV1 协议与可选 scene 光栅器
 │   ├── software/     # 第 4 层 · ironside-render-software：纯 Rust CPU tiny-skia + cosmic-text 软件兜底后端（局部脏区增量重绘）
@@ -65,6 +65,7 @@ crates/
 ├── widget-macros/    # 第 4 层 · ironside-widget-macros：声明式界面过程宏（仅编译期依赖）
 ├── plugins/          # 第 4 层 · ironside-plugins：插件协议、清单模型与统一 Capability 运行时
 ├── protocol/         # 第 4 层 · ironside-protocol：JSON Schema Draft 2020-12 校验、JSON-RPC 2.0 / MCP 2026-07-28 适配与无头 CLI
+├── ironside/         # 第 5 层 · ironside：轻量可发布单一公开入口（`prelude` / `rsx!` / `run_window` / `AppBuilder` / `DesktopSession` / `HeadlessSession` / 桌面默认 AccessKit）
 ├── ui/               # 第 5 层 · ironside-ui：工作区旗舰展示门面（DesktopHost / AppController / Daypulse / Gallery / 示例）
 ├── devtools/         # 第 5 层 · ironside-devtools：Debug Mode Sink、Perfetto 导出、TreeDoctor、时间旅行回放与 Unix/Named-Pipe 本地 Inspector
 ├── testing/          # 第 5 层 · ironside-testing：无头 TestHarness、跨后端视觉黄金图、模糊测试与公开基准套件
@@ -76,11 +77,11 @@ platform-shells/      # Android / iOS / HarmonyOS / ESP32 MCU（`bridge-esp-hal`
 
 ## 快速开始
 
-在仓库根目录启动[桌面计数器](crates/ui/examples/hello-rsx.rs)。点击一次 **Increment**，确认 **Count: 0** 变成 **Count: 1**，然后关闭窗口。
+在仓库根目录启动单一公开入口[桌面计数器](crates/ironside/examples/counter.rs)（`<= 25` 行代码，默认自带 AccessKit 无障碍）。点击一次 **Increment**，确认 **Count: 0** 变成 **Count: 1**，然后关闭窗口。
 
 ```bash
-# 1. hello-rsx
-cargo run -p ironside-ui --example hello-rsx --locked
+# 1. 单一公开入口计数器（`crates/ironside`）
+cargo run -p ironside --example counter --locked
 
 # 2. 60 秒一键自动体验 Agent-First 护城河（Semantic Tree + MCP 2026-07-28 + Default-Deny 审批拦截 + NDJSON 回放）
 bash scripts/demo-agent-first.sh
@@ -159,7 +160,7 @@ cargo publish --workspace --dry-run --locked
 
 ## 发布
 
-发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **16 个可发布 crate**（`ironside-reactivity`、`ironside-debug`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-render-embedded`、`ironside-render-gpu`、`ironside-render-pdf`、`ironside-render-software`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`、`ironside-devtools`、`ironside-cli`），4 个工作区内部/门面 crate（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
+发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **17 个可发布 crate**（`ironside-reactivity`、`ironside-debug`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-render-embedded`、`ironside-render-gpu`、`ironside-render-pdf`、`ironside-render-software`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`、`ironside`、`ironside-devtools`、`ironside-cli`），4 个工作区内部/门面 crate（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
 
 ```bash
 # 1. 本地演练（自动改版本、同步 Cargo.lock、跑完全量门禁与打包干跑，结束后自动还原）
@@ -176,11 +177,12 @@ cargo release 0.6.0 --push
 - [README.md](README.md)：英文版 README（默认）
 - [docs/AGENT_FIRST_SHOWCASE.md](docs/AGENT_FIRST_SHOWCASE.md)：3 条命令体验 Agent-First 旗舰样板（`workspace-pilot` 与 `daypulse`）
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md)：公开可复现 `--release` 运行时、GPU、内存与包体基准报告
-- [FEATURE_MATRIX.md](FEATURE_MATRIX.md)：七端实证能力矩阵
-- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)：20 包五层架构、依赖分层与编码规范
+- [FEATURE_MATRIX.md](FEATURE_MATRIX.md)：七端实证能力与 Tier 1/2/3 维护分级矩阵
+- [docs/STABILITY.md](docs/STABILITY.md)：17 个可发布 crate 的 SemVer 稳定度分层与弃用策略
+- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)：21 包五层架构、依赖分层与编码规范
 - [GLOSSARY.md](GLOSSARY.md)：核心领域术语表（权威定义）/ [docs/glossary.md](docs/glossary.md)（英文速查）
 - [docs/RELEASE.md](docs/RELEASE.md)：发版流程与一键 CLI 使用指南
-- [docs/adr/](docs/adr/)：架构决策记录（ADR-0001 ~ ADR-0046）
+- [docs/adr/](docs/adr/)：架构决策记录（ADR-0001 ~ ADR-0054）
 
 ## 许可证
 

@@ -44,7 +44,15 @@
 
 ## 3. 当前跨端真实进度与最近会话沉淀（详见 `FEATURE_MATRIX.md`）
 
+> **当前优先级（2026-12-30）**　按 [ADR-0049](docs/adr/0049-distributable-starters-and-native-entrypoints.md) 优先完成 [iOS 真机验收](.scratch/native-release-validation/issues/08-ios-device.md)，从仓内构建 Daypulse，按 [iOS 专项规格](.scratch/ios-daypulse-acceptance/spec.md) 验证输入、VoiceOver、后台恢复和实际呈现。三个脚手架待发布权限恢复，Android 后续排期，ESP32 固件和实测待开发板就绪。三项均不阻塞 iOS。
+
 > **2026-12-29 版本验收决策（已采纳，部分实施）**　[ADR-0046](docs/adr/0046-native-platform-release-evidence.md) 保留能力等级，按候选产物、配置和场景独立判定发布证据。[ADR-0047](docs/adr/0047-installed-app-and-board-validation.md) 以六端安装后的 Daypulse 和 MCU 实板分阶段验收，分开报告微基准与实际呈现。[实施规格](.scratch/native-release-validation/spec.md) 已登记。[验收工具](scripts/native_validation/README.md)已支持固定候选清单、按配置归并证据和归一化轨迹分析。尚未完成七端实测。下方单包入口与发包记录为历史描述，当前 Cargo 元数据中没有 `ironside` 包。
+>
+> **2026-12-30 鸿蒙嵌入与跨端定位决策（已采纳，待实施）**　[ADR-0048](docs/adr/0048-harmonyos-arkui-node-embedding-and-cross-platform-focus.md) 确立鸿蒙主嵌入路径改为 ArkUI C-API `NodeContent` + `ContentSlot` 节点挂载（`XComponent` Surface 保留为纹理/媒体与兼容回退）、ArkTS 壳瘦身与 ohpm HAR 分发、不与 ArkUI-X 正面竞争 ArkTS 移动三端的差异化定位（Rust 单一代码 + Agent-First + 七端）、生产态动态代码下发保持不支持，并按 ADR-0046/0047 优先收口文档一致性、鸿蒙/Android/ESP32 真机证据与 0.6.0 公开发布。
+>
+> **2026-12-30 跨平台交付决策（已采纳，待实施）**　[ADR-0049](docs/adr/0049-distributable-starters-and-native-entrypoints.md) 明确仓外模板、演示入口、宿主接线与固件交付条件。[ADR-0050](docs/adr/0050-unicode-editing-and-native-input.md) 统一 Unicode 编辑、输入法与辅助技术验证。[ADR-0051](docs/adr/0051-incremental-frame-work-and-correctness.md) 要求分段测量帧成本，以完整重建校验增量路径。依据见[跨平台对标](docs/CROSS_PLATFORM_REVIEW.md)。本次未调整平台支持等级。
+>
+> **2026-12-30 跨端战略收口与工程治理决策（已采纳，待实施）**　[ADR-0052](docs/adr/0052-tiered-platform-commitment-and-public-facade.md) 确立 Tier 1/2/3 三级平台维护与发版阻断承诺（Headless/Terminal/桌面三端/iOS 为 Tier 1，HarmonyOS/Android 为 Tier 2，MCU 协议独立发布且板端逐板认证为 Tier 3）、v0.6.0 与 Tier 1 证据收口前的新特性冻结及空壳零容忍红线、以及轻量单一公开入口与文档单源机器校验。[ADR-0053](docs/adr/0053-pragmatic-dev-loop-zero-copy-boundaries-and-default-a11y.md) 正式修订 ADR-0031/0038/0040/0042：撤回自研 `dylib` Level 2 热补丁回归 Level 1 令牌热载 + `Action Log` 保活重启，确立 **Live Preview** Fail-Loud 契约与 iOS 一期独占闭环，将零拷贝硬件媒体按实证分为已验证（Apple `IOSurface`）与显式上传回退，并将 `a11y-accesskit` 纳入桌面默认特性、维持 `v0.6.x`–`v0.7.x` 渲染主干稳态。[ADR-0054](docs/adr/0054-platform-embedder-governance-and-abi-integrity.md) 强制移动/鸿蒙 **Platform Embedder** 启动注册 OS 能力回调、确立生成 ABI 只读铁律与双模式（离线/SDK）C11 门禁、剥离通用宿主中的业务硬编码、引入单调事件序号防输入竞态、设定非 Rust 手写宿主文件 `<= 600` 行上限，并将 `is doctor` 与构建脚本依赖探测收口为单一真源。[实施规格](.scratch/platform-tiering-and-embedder-governance/spec.md) 已登记（`ready-for-agent`）。
 
 - **已验证（`Verified`）**：
   - Headless / CLI / MCP `2026-07-28`（`is`、`ironside-protocol`）
@@ -144,7 +152,7 @@
 | `GLOSSARY.md` | 全仓唯一领域术语真源（含 **Native Atom**、**Agent Kernel**、**SemanticKey**、**EditLease** 等） | 设计 API、写 ADR/文档时核对 |
 | `FEATURE_MATRIX.md` | 全平台与子系统实证能力矩阵（`Verified`/`Partial`/`Scaffold`/`Unsupported`） | 评估或更新平台支持状态时必核对 |
 | `docs/STABILITY.md` | 全部 15 个可发布 crate 的 Tier 1–3 1.0 SemVer 稳定度契约与弃用政策 | 评估公共 API 兼容性与发版时核对 |
-| `docs/adr/` | 架构决策记录（`001`–`0047`） | 重点看 `0013`（Agent Kernel）、`0021`–`0023`（GPU/响应式/解耦）、`0024`–`0027`（纯原生六端、iOS 120Hz、零 WebView/Native Atom、OS 原生集成）、`0028`–`0034`（Android/OHOS 真机、独立渲染线程/软件回退、声明式 ABI、零拷贝媒体与自动更新、移动交互保真与手势仲裁、多行文本与虚拟化列表、旗舰吃狗粮与 `is dev` CLI）、`0035`–`0043`（六端 OS 能力与移动 `Native View Island`、字形级排版与高刷动画、无头测试与视觉/性能门禁、高可读 API 与亚秒热重载、自适应导航与企业重组件/多窗打印、全六端 RTL 镜像与动态字号/ICU4X/无障碍合规、统一 `.native()` 原生控件规范与 6+1 模块化 iOS `Platform Embedder`、基于 Remote `RenderScene` 的移动端扫码真机预览 `Live Preview`、六端编译期 `Platform Slice` 裁剪与纯原生运行期按需懒加载、嵌入式 MCU 第七原生生产目标与免烧录硬件实时预览、渲染后端 crate 按 `crates/render/*` 分组） |
+| `docs/adr/` | 架构决策记录（`001`–`0054`） | 重点看 `0013`（Agent Kernel）、`0021`–`0023`（GPU/响应式/解耦）、`0024`–`0027`（纯原生六端、iOS 120Hz、零 WebView/Native Atom、OS 原生集成）、`0028`–`0034`（Android/OHOS 真机、独立渲染线程/软件回退、声明式 ABI、零拷贝媒体与自动更新、移动交互保真与手势仲裁、多行文本与虚拟化列表、旗舰吃狗粮与 `is dev` CLI）、`0035`–`0043`（六端 OS 能力与移动 `Native View Island`、字形级排版与高刷动画、无头测试与视觉/性能门禁、高可读 API 与亚秒热重载、自适应导航与企业重组件/多窗打印、全六端 RTL 镜像与动态字号/ICU4X/无障碍合规、统一 `.native()` 原生控件规范与 6+1 模块化 iOS `Platform Embedder`、基于 Remote `RenderScene` 的移动端扫码真机预览 `Live Preview`、六端编译期 `Platform Slice` 裁剪与纯原生运行期按需懒加载、嵌入式 MCU 第七原生生产目标与免烧录硬件实时预览、渲染后端 crate 按 `crates/render/*` 分组）、`0046`–`0048`（版本验收证据、安装后应用与实板验收、鸿蒙 ArkUI 节点嵌入与跨端差异化定位）、`0049`–`0051`（仓外交付、Unicode 编辑与增量渲染）、`0052`–`0054`（七端分级承诺与单一公开入口、热重载/Live Preview/零拷贝边界与默认桌面无障碍、Platform Embedder 治理与生成 ABI 完整性） |
 | `docs/avoiding-pitfalls-guide/` | 历史踩坑与避坑指南（CI、依赖、Agent 工作流、内核契约） | 遇到构建/发布/契约坑时先查 |
 | `docs/agents/` & `.scratch/<feature>/` | 本地 Markdown Issue Tracker、Spec、Triage 标签与 Xcode 工具链适配清单（`docs/agents/xcode-tooling.md`） | 拆解多步骤需求或进行 iOS/macOS Xcode 调试与验收时查阅 |
 | `platform-shells/` | iOS / Android / HarmonyOS 原生薄壳、47 符号 C-FFI 头文件与检查/构建脚本 | 移动端/鸿蒙开发必读 |

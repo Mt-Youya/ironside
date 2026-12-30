@@ -62,7 +62,7 @@ pub enum CliCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Start development loop with Action-Log-backed State-Preserving Dev Reload (zero JS/Web runtime).
+    /// Start honest dev loop: Level 1 <=50ms asset/token/i18n hot reload + Action-Log state-preserving incremental restart (zero JS/Web runtime).
     Dev {
         /// Target native platform.
         #[arg(long, value_enum, default_value_t = DevTarget::Desktop)]
@@ -70,7 +70,7 @@ pub enum CliCommand {
         /// Optional physical/simulator device identifier.
         #[arg(long)]
         device: Option<String>,
-        /// Optional path to persist dev reload snapshots.
+        /// Optional path to persist Action-Log + transient UI dev reload snapshots (set IRONSIDE_DEV_RESET_STATE=1 to cold-reset state on launch).
         #[arg(long)]
         state_file: Option<PathBuf>,
         /// Run a single dry-run plan verification cycle and exit.
@@ -88,8 +88,8 @@ pub enum CliCommand {
         /// Print wired USB forwarding hints (`iproxy` for iOS / `adb reverse` for Android).
         #[arg(long)]
         usb: bool,
-        /// Enable Level 2 desktop development view hot-patching (`--features hot-reload`, <500ms swap with ABI fallback).
-        #[arg(long)]
+        /// Withdrawn per ADR-0053 (kept hidden solely to emit an explicit fail-loud diagnostic).
+        #[arg(long, hide = true)]
         hotpatch: bool,
         /// Cargo package to run in dev mode (defaults to `ironside-ui` when omitted).
         #[arg(long)]

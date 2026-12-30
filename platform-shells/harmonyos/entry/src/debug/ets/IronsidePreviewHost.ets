@@ -155,6 +155,11 @@ export class IronsidePreviewHost {
         onRebuildingStatus: (reason: string | null) => {
           page.setPreviewRebuildingBanner(reason);
         },
+        onConnectionStateChanged: (connected: boolean, reason: string | null) => {
+          if (!connected && reason && reason.length > 0) {
+            page.setPreviewRebuildingBanner(reason);
+          }
+        },
       },
       debugEnabled,
     );
@@ -266,6 +271,11 @@ export class IronsidePreviewHost {
       supported_encodings: ['json'],
       token: parsed.token,
       viewport,
+      supports_remote_scene: false,
+      capabilities: {
+        remote_scene_renderer: false,
+        experimental_opt_in: false,
+      },
     });
   }
 

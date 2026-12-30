@@ -1,9 +1,9 @@
-//! Zero-dependency 150ms-debounced workspace file watcher for `is dev --qr` (ADR-0042 / Ticket 04).
+//! Zero-dependency 150ms-debounced workspace file watcher for `is dev --qr`
+//! (ADR-0042 / ADR-0053).
 //!
-//! Classifies changed paths into:
-//! - Level 1 asset/theme-token hot reload (`<= 50ms`, no child app restart),
-//! - Level 2 view hot-patch (`--hotpatch`), or
-//! - Incremental Rust rebuild + state-preserving restart.
+//! Classifies changed paths honestly into:
+//! - Level 1 external asset / theme-token / i18n hot reload (`<= 50ms`, no child app restart), or
+//! - Incremental Rust rebuild + `Action Log` state-preserving restart.
 
 use std::collections::HashMap;
 use std::fs;
@@ -30,14 +30,14 @@ const ASSET_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "svg", "json", "toml", "ttf", "otf",
 ];
 
-/// Classified reload action emitted after the debounce window settles.
+/// Classified reload action emitted after the debounce window settles (ADR-0053).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReloadKind {
-    /// Asset or theme-token files changed: hot-reload without restarting the business process.
+    /// External asset, theme-token, or i18n files changed: Level 1 hot reload without restarting
+    /// the child business process.
     Level1AssetHotReload(Vec<PathBuf>),
-    /// Rust source files changed while `--hotpatch` is enabled.
-    Level2HotPatch(Vec<PathBuf>),
-    /// Rust source or manifest files changed: incremental rebuild and state-preserving restart.
+    /// Rust source or Cargo manifest files changed: incremental rebuild and `Action Log`
+    /// state-preserving restart.
     IncrementalRebuild(Vec<PathBuf>),
 }
 
@@ -45,20 +45,18 @@ pub enum ReloadKind {
 pub struct WorkspaceWatcher {
     root: PathBuf,
     debounce: Duration,
-    hotpatch: bool,
     known_mtimes: HashMap<PathBuf, SystemTime>,
     pending_changes: Vec<PathBuf>,
     last_change_at: Option<Instant>,
 }
 
 impl WorkspaceWatcher {
-    pub fn new(root: PathBuf, debounce: Duration, hotpatch: bool) -> Self {
+    pub fn new(root: PathBuf, debounce: Duration) -> Self {
         let mut known_mtimes = HashMap::new();
         scan_dir(&root, &root, &mut known_mtimes);
         Self {
             root,
             debounce,
-            hotpatch,
             known_mtimes,
             pending_changes: Vec::new(),
             last_change_at: None,
@@ -102,7 +100,7 @@ impl WorkspaceWatcher {
             let mut paths = std::mem::take(&mut self.pending_changes);
             paths.sort();
             self.last_change_at = None;
-            return Some(classify_changes(paths, self.hotpatch));
+            return Some(classify_changes(paths));
         }
 
         None
@@ -110,18 +108,10 @@ impl WorkspaceWatcher {
 }
 
 /// Classifies a settled batch of changed relative paths into a [`ReloadKind`].
-pub fn classify_changes(paths: Vec<PathBuf>, hotpatch: bool) -> ReloadKind {
+pub fn classify_changes(paths: Vec<PathBuf>) -> ReloadKind {
     let all_assets = !paths.is_empty() && paths.iter().all(|p| is_asset_or_token_file(p));
     if all_assets {
-        return ReloadKind::Level1AssetHotReload(paths);
-    }
-    let any_manifest = paths.iter().any(|p| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n == "Cargo.toml" || n == "Cargo.lock")
-    });
-    if hotpatch && !any_manifest {
-        ReloadKind::Level2HotPatch(paths)
+        ReloadKind::Level1AssetHotReload(paths)
     } else {
         ReloadKind::IncrementalRebuild(paths)
     }
@@ -171,7 +161,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn watcher_ignores_build_dirs_debounces_150ms_and_classifies_reload_modes() {
+    fn watcher_ignores_build_dirs_debounces_150ms_and_classifies_honest_reload_modes() {
         let root = std::env::temp_dir().join(format!("ironside-watch-t04-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("src")).unwrap();
@@ -179,7 +169,7 @@ mod tests {
         fs::create_dir_all(root.join("assets")).unwrap();
         fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
 
-        let mut watcher = WorkspaceWatcher::new(root.clone(), DEFAULT_DEBOUNCE, false);
+        let mut watcher = WorkspaceWatcher::new(root.clone(), DEFAULT_DEBOUNCE);
         let t0 = Instant::now();
         // Changes under target/ must be ignored.
         fs::write(root.join("target/tmp.bin"), "ignored").unwrap();
@@ -195,17 +185,20 @@ mod tests {
             .expect("settled after 150ms");
         assert!(matches!(reload, ReloadKind::Level1AssetHotReload(_)));
 
-        // Rust source change classifies as Level2HotPatch when hotpatch=true, else IncrementalRebuild.
+        // Rust source, Cargo manifests, and mixed batches always trigger IncrementalRebuild.
         assert!(matches!(
-            classify_changes(vec![PathBuf::from("src/app.rs")], true),
-            ReloadKind::Level2HotPatch(_)
-        ));
-        assert!(matches!(
-            classify_changes(vec![PathBuf::from("src/app.rs")], false),
+            classify_changes(vec![PathBuf::from("src/app.rs")]),
             ReloadKind::IncrementalRebuild(_)
         ));
         assert!(matches!(
-            classify_changes(vec![PathBuf::from("Cargo.toml")], true),
+            classify_changes(vec![PathBuf::from("Cargo.toml")]),
+            ReloadKind::IncrementalRebuild(_)
+        ));
+        assert!(matches!(
+            classify_changes(vec![
+                PathBuf::from("assets/theme.json"),
+                PathBuf::from("src/view.rs"),
+            ]),
             ReloadKind::IncrementalRebuild(_)
         ));
 

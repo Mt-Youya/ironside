@@ -89,6 +89,11 @@ export class IronsidePreviewClient {
       supported_encodings: ['json'],
       token: parsed.token,
       viewport,
+      supports_remote_scene: false,
+      capabilities: {
+        remote_scene_renderer: false,
+        experimental_opt_in: false,
+      },
     });
   }
 

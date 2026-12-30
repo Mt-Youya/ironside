@@ -1,5 +1,5 @@
 // EntryAbility.ets
-// Pure-native HarmonyOS UIAbility entry hosting Ironside's ArkUI XComponent page (zero ArkWeb).
+// Pure-native HarmonyOS UIAbility entry hosting Ironside's ArkUI node/surface page (zero ArkWeb).
 
 import { AbilityConstant, Configuration, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';

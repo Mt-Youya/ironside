@@ -21,7 +21,11 @@ use super::super::adapter::{
     CommandStep, DoctorCheck, RunPlanOptions, RunningChildProcess, SystemToolchainAdapter,
     TargetDoctorReport, TargetToolchainAdapter,
 };
-use super::super::{DevCommandOptions, dev_app_with};
+use super::super::reload::{
+    DevReloadSnapshot, clear_reload_snapshot, load_reload_snapshot, reset_reload_snapshot,
+    save_reload_snapshot,
+};
+use super::super::{DevCommandOptions, dev_app_with, dev_app_with_control};
 
 struct ThreadChild {
     done: Arc<AtomicBool>,
@@ -294,10 +298,14 @@ fn qr_dev_loop_replays_sessions_for_delayed_child_and_across_watch_restart() {
     std::fs::write(root.join("src/app.rs"), "pub fn v() -> u32 { 2 }\n").unwrap();
 
     let mut saw_rebuilding = false;
+    let mut rebuilding_reason = String::new();
     let mut got_gen2 = false;
     for _ in 0..12 {
         match client.recv_next().expect("recv post-restart message") {
-            PreviewHostMsg::Rebuilding { .. } => saw_rebuilding = true,
+            PreviewHostMsg::Rebuilding { reason } => {
+                saw_rebuilding = true;
+                rebuilding_reason = reason;
+            }
             PreviewHostMsg::Frame { scene, .. } => {
                 if scene
                     .draw_calls
@@ -314,6 +322,12 @@ fn qr_dev_loop_replays_sessions_for_delayed_child_and_across_watch_restart() {
     assert!(
         saw_rebuilding,
         "mobile client must receive Rebuilding notice"
+    );
+    assert!(
+        rebuilding_reason.contains("Action-Log state-preserving restart")
+            && !rebuilding_reason.contains("hotpatch")
+            && !rebuilding_reason.contains("level-2"),
+        "rebuilding notice must honestly describe incremental restart, got: {rebuilding_reason}"
     );
     assert!(
         got_gen2,
@@ -350,6 +364,113 @@ fn qr_dev_loop_replays_sessions_for_delayed_child_and_across_watch_restart() {
     assert_eq!(exit_code, EXIT_OK);
     assert!(spawn_count.load(Ordering::SeqCst) >= 2);
     assert_eq!(inputs_gen2.load(Ordering::SeqCst), 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dev_snapshot_cold_fallback_on_schema_mismatch_and_one_click_cold_reset() {
+    let root = std::env::temp_dir().join(format!(
+        "ironside-dev-cold-fallback-reset-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let state_path = root.join("state.json");
+    let adapter = DelayedRestartAdapter {
+        spawn_count: Arc::new(AtomicUsize::new(0)),
+        connect_delay: Duration::ZERO,
+        received_inputs_on_gen2: Arc::new(AtomicUsize::new(0)),
+    };
+    let make_opts = || DevCommandOptions {
+        target: DevTarget::Desktop,
+        device: None,
+        state_file: Some(state_path.clone()),
+        once: true,
+        qr: false,
+        host: None,
+        port: 0,
+        usb: false,
+        hotpatch: false,
+        package: None,
+        bin: None,
+        example: Some("daypulse".into()),
+        allow_wildcard_bind: false,
+        transport: None,
+        baud: None,
+        display: None,
+        watch: None,
+    };
+
+    // 1. Incompatible Action-Log entry schema triggers diagnostic warning and safe cold fallback.
+    std::fs::write(
+        &state_path,
+        r#"{"schema_version":1,"kernel_revision":9,"active_route":"archive","scroll_offset_y":40.0,"draft_text":"x","action_log_tail":[{"renamed_only":1}]}"#,
+    )
+    .unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut ctx = IoContext::new(true, &mut out, &mut err);
+    let rc = dev_app_with(&mut ctx, make_opts(), &adapter, &root);
+    assert_eq!(rc, EXIT_OK);
+    let stderr_text = String::from_utf8(err).unwrap();
+    assert!(stderr_text.contains("warning[dev_reload_cold_fallback]"));
+    let env: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(env["data"]["cold_fallback"], true);
+    assert_eq!(env["data"]["reload_revision"], 0);
+    assert_eq!(env["data"]["reload_route"], "today");
+    assert_eq!(
+        load_reload_snapshot(&state_path).unwrap(),
+        Some(DevReloadSnapshot::default())
+    );
+
+    // 2. Unsupported schema_version also cold-falls back cleanly without aborting startup.
+    std::fs::write(&state_path, r#"{"schema_version":99,"kernel_revision":5,"active_route":"x","scroll_offset_y":0.0,"draft_text":"","action_log_tail":[]}"#).unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut ctx = IoContext::new(true, &mut out, &mut err);
+    assert_eq!(
+        dev_app_with(&mut ctx, make_opts(), &adapter, &root),
+        EXIT_OK
+    );
+    assert!(
+        String::from_utf8(err)
+            .unwrap()
+            .contains("schema_version: 99")
+    );
+
+    // 3. One-click cold reset clears persisted business Revision + route/scroll/draft cleanly.
+    save_reload_snapshot(
+        &state_path,
+        &DevReloadSnapshot {
+            schema_version: 1,
+            kernel_revision: 17,
+            active_route: "settings".into(),
+            scroll_offset_y: 256.0,
+            draft_text: "unsent draft".into(),
+            action_log_tail: vec![
+                serde_json::json!({ "action": "todo.add", "params": { "title": "a" } }),
+            ],
+        },
+    )
+    .unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut ctx = IoContext::new(true, &mut out, &mut err);
+    let rc = dev_app_with_control(&mut ctx, make_opts(), true, None, &adapter, &root);
+    assert_eq!(rc, EXIT_OK);
+    assert!(
+        String::from_utf8(err)
+            .unwrap()
+            .contains("info[dev_reload_cold_reset]")
+    );
+    let env: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(env["data"]["cold_reset"], true);
+    assert_eq!(env["data"]["reload_revision"], 0);
+    assert_eq!(env["data"]["reload_route"], "today");
+    assert_eq!(
+        reset_reload_snapshot(&state_path).unwrap(),
+        DevReloadSnapshot::default()
+    );
+    clear_reload_snapshot(&state_path).unwrap();
+    assert!(!state_path.exists());
 
     let _ = std::fs::remove_dir_all(&root);
 }
