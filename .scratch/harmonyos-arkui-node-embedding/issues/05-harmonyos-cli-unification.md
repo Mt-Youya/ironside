@@ -6,13 +6,13 @@
 
 **Status:** ready-for-agent
 
-**Completion:** resolved
+**Completion:** implemented（doctor 实跑 + 9 项单测 + 脚本包名修复；`is run` 端到端安装启动实跑待可用设备）
 
 关联 ADR-0048 决策 3。保留既有 `build-harmonyos.sh` 作为底层构建脚本，并保留 `is dev --usb` 的 `hdc rport` 反向端口转发与退出清理。
 
-- [x] `is doctor --target harmonyos` 与 `is run --target harmonyos`（及对应打包/安装入口）在干净环境完成 SDK/设备检查、编译、签名、安装、启动一条命令闭环。
+- [ ] `is doctor --target harmonyos` 与 `is run --target harmonyos`（及对应打包/安装入口）在干净环境完成 SDK/设备检查、编译、签名、安装、启动一条命令闭环（doctor 实跑与 run/package 计划单测通过；`is run` 实机/模拟器闭环未在可用设备上复跑）。
 - [x] 缺少 DevEco/SDK/签名或设备不可达时给出可执行错误提示；`hdc rport` 反向转发与退出清理保持可用。
-- [x] 底层构建脚本保留并被 CLI 调用，原有输出与构建产物无回归。
+- [x] 底层构建脚本保留并被 CLI 调用，原有输出与构建产物无回归（同时修复 `build-harmonyos.sh --run` 的启动包名，从 `AppScope/app.json5` 读取而非写死 `ai.yundu.ironside.demo`）。
 
 ## 验证记录
 

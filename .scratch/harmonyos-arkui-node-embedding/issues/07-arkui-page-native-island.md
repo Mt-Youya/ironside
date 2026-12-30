@@ -6,11 +6,11 @@
 
 **Status:** ready-for-agent
 
-**Completion:** resolved
+**Completion:** implemented（模拟器 API 24 验证；物理 API 26 复验随 Ticket 06）
 
 关联 ADR-0048 决策 4。延续 ADR-0035 / ADR-0041 的 Native View Island 语义，保持零 ArkWeb / DOM。
 
-- [x] 在 Ironside 应用中指定区域嵌入真实 ArkUI 页面/组件作为 Native Island，同一窗口内与 Ironside 自绘内容共存并可交互。
+- [x] 在 Ironside 应用中指定区域嵌入真实 ArkUI 页面/组件作为 Native Island，同一窗口内与 Ironside 自绘内容共存并可交互（模拟器 API 24 实证；物理 API 26 复验随 Ticket 06）。
 - [x] 验证焦点切换、遮挡/层级、前后台与销毁重建生命周期以及无障碍动作回传；非鸿蒙目标的 Native Island 行为不回退。
 - [x] 示例应用可演示双向混合，生产包审计保持零 ArkWeb / DOM。
 

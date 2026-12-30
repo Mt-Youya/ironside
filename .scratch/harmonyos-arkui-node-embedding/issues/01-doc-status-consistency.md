@@ -16,6 +16,6 @@
 
 ## 验证记录
 
-- `python3 scripts/check-quickstart.py`：通过（平台状态与维护分级 11 项一致、稳定度契约与 Cargo 元数据一致、ADR 范围一致、快速开始与包体入口一致）。
+- `python3 scripts/check-quickstart.py`：通过（平台状态与维护分级 11 项一致、稳定度契约与 Cargo 元数据一致、ADR 范围一致、快速开始与包体入口一致；当前整合工作区为 21 成员 / 17 可发布，随并行 ADR-0049/0052 演进，以 Cargo 元数据为准）。
 - `python3 -B scripts/test_check_quickstart.py`：14 项自测全部通过，覆盖 README/矩阵状态不一致、成员数/可发布数失配与入口失效反例。
-- CI `.github/workflows/ci.yml` 已执行上述检查。
+- CI `.github/workflows/ci.yml` 已执行上述检查。注意：检查必须基于包含 Cargo.toml/crates/ironside 的整合工作区或完整提交执行，单独切出本提交快照时曾因并行改动尚未提交而失败。

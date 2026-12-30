@@ -219,7 +219,9 @@ if [[ "$INSTALL_DEVICE" -eq 1 ]]; then
   echo "==> Installing $HAP_FILE to HarmonyOS device via $HDC_BIN..."
   "$HDC_BIN" install -r "$HAP_FILE"
   if [[ "$RUN_DEVICE" -eq 1 ]]; then
-    echo "==> Launching ai.yundu.ironside.demo / EntryAbility on HarmonyOS device..."
-    "$HDC_BIN" shell aa start -a EntryAbility -b ai.yundu.ironside.demo
+    BUNDLE_NAME="$(sed -n 's/.*"bundleName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$OHOS_DIR/AppScope/app.json5" | head -n 1)"
+    : "${BUNDLE_NAME:=com.yonjay.ironside}"
+    echo "==> Launching $BUNDLE_NAME / EntryAbility on HarmonyOS device..."
+    "$HDC_BIN" shell aa start -a EntryAbility -b "$BUNDLE_NAME"
   fi
 fi

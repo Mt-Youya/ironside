@@ -6,12 +6,12 @@
 
 **Status:** ready-for-agent
 
-**Completion:** resolved
+**Completion:** implemented（拆分完成；物理 API 26 行为复验随 Ticket 06）
 
 关联 ADR-0048 决策 2。Rust 源的 500 行规则不适用于 `.ets`，此处以职责边界与可验证行为为准。
 
 - [x] 鸿蒙 ArkTS 宿主不再由单一超大文件同时承载控件映射、宿主协调与无障碍回传；原生岛与 OS 能力模块同步按职责拆分，对外入口保持兼容。
-- [x] 拆分后 `devecocli check arkts` 零错误、`hvigorw assembleHap` 成功，物理设备上的渲染与触摸行为与拆分前一致。
+- [x] 拆分后 `devecocli check arkts` 零错误、`hvigorw assembleHap` 成功，设备上的渲染与触摸行为与拆分前一致（模拟器 API 24 实证；物理 API 26 复验随 Ticket 06）。
 - [x] 生产包审计仍为零 ArkWeb / DOM 依赖。
 
 ## 验证记录
