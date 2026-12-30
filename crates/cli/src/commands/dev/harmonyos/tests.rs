@@ -291,7 +291,7 @@ fn harmony_run_plan_includes_compile_sign_install_and_launch_steps() {
     assert_eq!(code, EXIT_OK);
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("[1/3]"));
-    assert!(text.contains("build-harmonyos.sh --hap --device --release"));
+    assert!(text.contains("build-harmonyos.sh --hap --device --flagship --release"));
     assert!(text.contains("install -r"));
     assert!(text.contains("aa start -a EntryAbility -b com.yonjay.ironside"));
 }

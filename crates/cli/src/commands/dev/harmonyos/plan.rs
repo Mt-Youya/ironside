@@ -147,7 +147,12 @@ pub(crate) fn build_harmonyos_run_steps(
     hdc_program: &str,
     env: Vec<(String, String)>,
 ) -> Vec<CommandStep> {
-    let mut build_args = vec![BUILD_SCRIPT.to_string(), "--hap".into(), "--device".into()];
+    let mut build_args = vec![
+        BUILD_SCRIPT.to_string(),
+        "--hap".into(),
+        "--device".into(),
+        "--flagship".into(),
+    ];
     if opts.release {
         build_args.push("--release".into());
     } else {
