@@ -14,9 +14,10 @@
 
 ## 阻塞事实
 
-- 物理设备 HUAWEI nova 16（`EMA-AL00U`，HarmonyOS `7.0.0.130`，API 26，序列号 `88Z9K26525025969`）此前已通过 USB 连接并可截屏；一次尝试启动参考应用时 `aa start` 返回 `10106102`（设备已锁屏，锁屏界面显示 PIN 键盘/人脸未识别，需用户人工解锁）。随后执行 `hdc list targets` 输出为 `[Empty]`，设备当前离线。
-- 当前系统无可用的 Kuikly 或 Flutter-OHOS 参考应用、无 `flutter`/`dart`/`kotlinc` 工具链；临时探测产物未保留在仓库或系统路径。
-- 因设备离线/锁屏与参考应用缺失，本轮未采集任何 Ironside/Kuikly/Flutter-OHOS 启动或滚动样本，未生成归一化轨迹或排名；Ticket 09 三项保持未勾选/待验。
+- 物理设备 HUAWEI nova 16（`EMA-AL00U`，HarmonyOS `7.0.0.130`，API 26，序列号 `88Z9K26525025969`）已重新稳定通过 USB 连接（`hdc list targets` 可见），用户解锁后已设置 `power-shell timeout -o 3600000` 保持亮屏；Ironside 候选 app 可 `aa start` 并进入 `10k` History 列表。
+- 已试采一段 `hitrace --trace_clock mono graphic window ace`：一次 300ms 上滑期间出现 447 次 `HwcPresentDisplay`（实际呈现帧），证明采集链路可用；但未形成 10 次冷/热启动与 >=1,000 帧的完整归一化轨迹，且 Kuikly / Flutter-OHOS 参考应用与工具链缺失，按 ADR-0047 仍不能做三方对照/排名。
+- 当前系统仍无可用的 Kuikly 或 Flutter-OHOS 参考应用、无 `flutter`/`dart`/`kotlinc` 工具链；临时探测产物未保留在仓库或系统路径。
+- 因 Kuikly / Flutter-OHOS 参考应用缺失（且 Ironside 启动/滚动全量采样尚未完成），本轮未生成三方归一化轨迹或排名；Ticket 09 三项保持未勾选/待验。
 
 ## 后续执行命令（设备复位后）
 
