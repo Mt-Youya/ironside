@@ -61,6 +61,20 @@ description: Ironside 二十一包 Cargo Workspace（render/* 分组）的五层
 
 ## 3. 提交前必跑质量门禁
 
+优先通过内置零外部依赖编排器 `cargo gate:*`（`.cargo/config.toml` → `ironside-xtask`）在本地一键复刻 `.github/workflows/ci.yml` 与 `.github/workflows/web.yml` 全套门禁（自动注入 `CARGO_INCREMENTAL=0` / `CARGO_PROFILE_DEV_DEBUG=0`，支持 `--json`、`--dry-run`、`--skip-android`）：
+
+```bash
+cargo gate:crates      # 对应 ci.yml `check`（fmt / xtask audit / macOS+Linux+Windows+WASM Clippy / 最小依赖树 / WASM+全工作区+7 项可选特性测试 / 示例 / bindgen / 移动离线契约）
+cargo gate:docs        # 对应 ci.yml `docs-check`
+cargo gate:native      # 对应 ci.yml `native-desktop`（平台全特性 / GPU+Software / budget / debug_mode_e2e / macOS iOS Sim 静态库）
+cargo gate:android     # 对应 ci.yml `android-check`（自动探测 ANDROID_HOME/NDK + APK/AAR）
+cargo gate:web         # 对应 web.yml `web`（apps/web: typecheck / test / build / oxlint）
+cargo gate             # 完整复刻 ci.yml（docs + crates + native + android）
+cargo gate:all         # 完整全仓门禁（ci.yml + web.yml）
+```
+
+如需拆步排查，可按以下原子命令执行：
+
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

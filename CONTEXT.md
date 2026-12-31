@@ -174,6 +174,15 @@
 ## 5. 常用验证与质量门禁速查
 
 ```bash
+# 一键本地 CI 门禁（与 .github/workflows/ci.yml & web.yml 1:1 对齐，自动设 CARGO_INCREMENTAL=0 / CARGO_PROFILE_DEV_DEBUG=0，支持 --json / --dry-run / --skip-android）
+cargo gate:crates      # ci.yml `check`（fmt / xtask audit / 全平台+WASM Clippy / 最小依赖树 / 全测试 / 示例 / bindgen / 移动离线契约）
+cargo gate:web         # web.yml `web`（apps/web: typecheck / test / build / oxlint）
+cargo gate:docs        # ci.yml `docs-check`
+cargo gate:native      # ci.yml `native-desktop`（含 budget 与 macOS iOS Sim 静态库）
+cargo gate:android     # ci.yml `android-check`（自动探测 ANDROID_HOME/NDK）
+cargo gate             # 完整复刻 ci.yml（docs + crates + native + android）
+cargo gate:all         # 全仓门禁（ci.yml + web.yml）
+
 # 基础格式、Clippy 与全工作区测试
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

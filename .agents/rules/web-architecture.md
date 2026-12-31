@@ -49,9 +49,13 @@ apps/web/src/
 
 ## 4. 提交前必跑前端门禁
 
-在 `apps/web/` 目录下执行以下全部检查，确保 **0 error、0 warning**，且与 `.github/workflows/ci.yml` 的 `web` Job 完全对齐：
+在仓库根目录直接运行一键门禁 `cargo gate:web`（支持 `--json` / `--dry-run`），或在 `apps/web/` 目录下执行以下全部检查，确保 **0 error、0 warning**，与 `.github/workflows/web.yml` 的 `web` Job 完全对齐：
 
 ```bash
+# 推荐：仓库根目录一键执行
+cargo gate:web
+
+# 等价拆步命令：
 cd apps/web
 pnpm typecheck
 pnpm test
