@@ -26,3 +26,15 @@
   - 干净临时工程 `/var/folders/f2/q461y29d7h3d5gqnmzy32dt00000gn/T/deveco/six-platform-ohpm-verify-final/demo-six`：`target/debug/is --json new demo-six --template six-platform` 生成 `harmonyos/` ArkUI 工程与 `scripts/stage-shell-har.sh` / `scripts/build-hap.sh`；`bash harmonyos/scripts/build-hap.sh <ironside.har>` 完成 stage + `ohpm install --all` + `hvigorw assembleHap --mode module -p module=entry@default -p buildMode=release` `BUILD SUCCESSFUL`（12,289,040 B unsigned HAP），HAP 含 `libs/arm64-v8a/{libironside_ui.so,libironside_napi.so,libc++_shared.so}` 且 SHA-256 与该 HAR 一致，零 ArkWeb/DOM/Preview 残留；`build-hap.sh` 复用已暂存 HAR 重复构建亦通过。
   - `cargo test -p ironside-cli --locked scaffold` 与 `cargo test -p ironside-cli --locked --test new_scaffold` 全部通过（含新增 HarmonyOS 工程文件、`file:../vendor/ironside.har` 依赖、`IronsideHostView` 导入与零 ArkWeb/WebView 断言）。
   - 公开 ohpm registry 发布仍缺 `publish_id`/私钥凭据，未尝试 `ohpm publish`；HAR 仍仅 `arm64-v8a`。此项保留待办。
+
+## 待用户操作（公开 ohpm 发布）
+
+- 在 https://ohpm.openharmony.cn 登录并确认有发布权限，确认 `@ironside` 作用域可用（无则创建组织/命名空间或调整包名）。
+- 本机生成密钥并上传公钥获取 `publish_id`（私钥/密码不要发聊天）：
+  ```bash
+  mkdir -p ~/.ohpm
+  ssh-keygen -t rsa -b 4096 -m PEM -f ~/.ohpm/ironside_ohpm_key
+  cat ~/.ohpm/ironside_ohpm_key.pub
+  ```
+- 在 `~/.ohpm/.ohpmrc` 补齐 `publish_registry=https://ohpm.openharmony.cn/ohpm/`、`publish_id=<平台生成>`、`key_path=/Users/cyrus/.ohpm/ironside_ohpm_key`；如设私钥密码再补 `key_passphrase`/`crypto_path`。
+- 配好后告知代理，由代理重新执行 `bash platform-shells/scripts/build-harmonyos.sh --har --release` 生成/暂存 `platform-shells/harmonyos/vendor/ironside.har`，执行 `ohpm prepublish`、`ohpm publish`，并复核公开 `ohpm install` / 干净工程构建。
