@@ -44,8 +44,8 @@ describe("i18next JSON namespaces", () => {
 
     expect(resources.en.home.crates.items).toHaveLength(22)
     expect(resources["zh-CN"].home.crates.items).toHaveLength(22)
-    expect(resources.en.home.crates.items.filter((item) => item.published)).toHaveLength(18)
-    expect(resources["zh-CN"].home.crates.items.filter((item) => item.published)).toHaveLength(18)
+    expect(resources.en.home.crates.items.filter((item) => item.published)).toHaveLength(19)
+    expect(resources["zh-CN"].home.crates.items.filter((item) => item.published)).toHaveLength(19)
   })
 
   it("stays aligned on v0.6.0 across English and Simplified Chinese bundles", () => {

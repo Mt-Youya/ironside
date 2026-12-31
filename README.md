@@ -164,7 +164,7 @@ cargo publish --workspace --dry-run --locked
 
 ## Release
 
-Releases are orchestrated via the built-in CLI (`cargo release`, powered by `crates/xtask`) together with GitHub Actions (`.github/workflows/release.yml`). 18 publishable crates are published automatically in topological order (`ironside-reactivity`, `ironside-debug`, `ironside-core`, `ironside-kernel`, `ironside-engine`, `ironside-platform`, `ironside-updater`, `ironside-render-embedded`, `ironside-render-gpu`, `ironside-render-pdf`, `ironside-render-software`, `ironside-render-terminal`, `ironside-widget-macros`, `ironside-widget`, `ironside-protocol`, `ironside`, `ironside-devtools`, `ironside-cli`), while four workspace-only crates (`ironside-plugins`, `ironside-testing`, `ironside-ui`, `ironside-xtask`) opt out via `publish = false`.
+Releases are orchestrated via the built-in CLI (`cargo release`, powered by `crates/xtask`) together with GitHub Actions (`.github/workflows/release.yml`). 19 publishable crates are published automatically in topological order (`ironside-reactivity`, `ironside-debug`, `ironside-core`, `ironside-kernel`, `ironside-engine`, `ironside-platform`, `ironside-plugins`, `ironside-updater`, `ironside-render-embedded`, `ironside-render-gpu`, `ironside-render-pdf`, `ironside-render-software`, `ironside-render-terminal`, `ironside-widget-macros`, `ironside-widget`, `ironside-protocol`, `ironside`, `ironside-devtools`, `ironside-cli`), while three workspace-only crates (`ironside-testing`, `ironside-ui`, `ironside-xtask`) opt out via `publish = false`.
 
 ```bash
 # 1. Local dry run (bumps versions, syncs Cargo.lock, runs all gates & publish dry-run, then restores)
@@ -181,7 +181,7 @@ See [docs/RELEASE.md](docs/RELEASE.md) for one-time token/environment setup, pub
 - [README.zh-CN.md](README.zh-CN.md): Simplified Chinese README
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md): Reproducible `--release` runtime, GPU, memory, and binary-size benchmarks
 - [FEATURE_MATRIX.md](FEATURE_MATRIX.md): Evidence-backed 7-target capability & Tier 1/2/3 maintenance matrix
-- [docs/STABILITY.md](docs/STABILITY.md): 18 publishable crates SemVer stability tiers & deprecation policy
+- [docs/STABILITY.md](docs/STABILITY.md): 19 publishable crates SemVer stability tiers & deprecation policy
 - [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md): 22-crate five-layer workspace architecture, dependency layers, and coding standards
 - [GLOSSARY.md](GLOSSARY.md): Canonical domain glossary (Chinese) / [docs/glossary.md](docs/glossary.md) (English quick reference)
 - [docs/RELEASE.md](docs/RELEASE.md): Release workflow and `cargo release` CLI guide

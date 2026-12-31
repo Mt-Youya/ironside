@@ -406,7 +406,7 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
     order: 9,
     tag: "09 // QUALITY GATES",
     title: "CI Quality Gates & Published Crates",
-    summary: "Run unified 22-crate workspace verification gates locally (single source with GitHub Actions release.yml) and inspect all 18 crates published to crates.io.",
+    summary: "Run unified 22-crate workspace verification gates locally (single source with GitHub Actions release.yml) and inspect all 19 crates published to crates.io.",
     sections: [
       {
         id: "quality-gates",
@@ -428,12 +428,12 @@ cargo run -p ironside-xtask --locked -- verify-release --allow-dirty`,
         id: "published-crates",
         heading: "Published crates.io packages",
         paragraphs: [
-          "Eighteen publishable crates publish to crates.io in topological layer order: ironside-reactivity, ironside-debug, ironside-core, ironside-kernel, ironside-engine, ironside-platform, ironside-updater, ironside-render-embedded, ironside-render-gpu, ironside-render-pdf, ironside-render-software, ironside-render-terminal, ironside-widget-macros, ironside-widget, ironside-protocol, ironside, ironside-devtools and ironside-cli. Four workspace-only crates (ironside-plugins, ironside-testing, ironside-ui and ironside-xtask) opt out via publish = false.",
+          "Nineteen publishable crates publish to crates.io in topological layer order: ironside-reactivity, ironside-debug, ironside-core, ironside-kernel, ironside-engine, ironside-platform, ironside-plugins, ironside-updater, ironside-render-embedded, ironside-render-gpu, ironside-render-pdf, ironside-render-software, ironside-render-terminal, ironside-widget-macros, ironside-widget, ironside-protocol, ironside, ironside-devtools and ironside-cli. Three workspace-only crates (ironside-testing, ironside-ui and ironside-xtask) opt out via publish = false.",
         ],
         code: {
           filename: "package-check.sh",
           lang: "bash",
-          code: `# Verify crates.io packaging across all 18 publishable crates
+          code: `# Verify crates.io packaging across all 19 publishable crates
 cargo publish --workspace --dry-run --locked`,
         },
       },

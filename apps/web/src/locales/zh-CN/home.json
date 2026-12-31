@@ -211,7 +211,7 @@
         "name": "ironside-plugins",
         "layer": 4,
         "summary": "正式扩展点 API、插件清单解析、按需 activation_events、Wasmtime 沙箱与统一默认拒绝 Capability 宿主运行时。",
-        "published": false
+        "published": true
       },
       {
         "name": "ironside-protocol",
@@ -258,7 +258,7 @@
     ],
     "proofCounts": [
       { "value": 22, "label": "框架 Crate" },
-      { "value": 18, "label": "crates.io 已发布包" },
+      { "value": 19, "label": "crates.io 已发布包" },
       { "value": 5, "label": "严格单向依赖层" },
       { "value": 0, "label": "WebView 或 DOM 节点" }
     ]
@@ -315,7 +315,7 @@
       {
         "id": "v040-status",
         "q": "v0.6.0 当前的各平台验证状态如何？",
-        "a": "无头 Agent CLI/MCP、桌面 GPU（Windows / macOS / Linux）、Terminal Cell 与无头 WASI（wasm32-wasip2）均已通过自动化 CI 门禁验证（详见仓库根目录 FEATURE_MATRIX.md）；iOS（Tier 1）、Android（Tier 2）、HarmonyOS（Tier 2）与 ESP32 MCU（Tier 3）已接入 22 包五层单向架构（18 个可发布包）。"
+        "a": "无头 Agent CLI/MCP、桌面 GPU（Windows / macOS / Linux）、Terminal Cell 与无头 WASI（wasm32-wasip2）均已通过自动化 CI 门禁验证（详见仓库根目录 FEATURE_MATRIX.md）；iOS（Tier 1）、Android（Tier 2）、HarmonyOS（Tier 2）与 ESP32 MCU（Tier 3）已接入 22 包五层单向架构（19 个可发布包）。"
       }
     ]
   }

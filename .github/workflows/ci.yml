@@ -3,7 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "apps/web/**"
+      - ".github/workflows/web.yml"
   pull_request:
+    paths-ignore:
+      - "apps/web/**"
+      - ".github/workflows/web.yml"
   workflow_dispatch:
 
 concurrency:
@@ -24,7 +30,6 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       native: ${{ steps.filter.outputs.native }}
       android: ${{ steps.filter.outputs.android }}
-      web: ${{ steps.filter.outputs.web }}
       docs: ${{ steps.filter.outputs.docs }}
     steps:
       - name: Checkout repository
@@ -56,9 +61,6 @@ jobs:
               - 'platform-shells/scripts/**'
               - 'crates/ui/src/mobile_bridge/**'
               - 'crates/xtask/src/bindgen/**'
-            web:
-              - 'apps/web/**'
-              - '.github/workflows/ci.yml'
             docs:
               - 'README.md'
               - 'docs/**'
@@ -237,42 +239,3 @@ jobs:
         run: |
           cargo run -p ironside-xtask --locked -- bindgen --check
           bash platform-shells/scripts/build-android.sh --all --debug --aar
-
-  web:
-    name: Web Typecheck, Test, Build, Lint
-    needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12.31.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: apps/web/.node-version
-          cache: pnpm
-          cache-dependency-path: apps/web/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Run tests
-        run: pnpm test
-
-      - name: Build production bundle
-        run: pnpm build
-
-      - name: Run oxlint
-        run: pnpm exec oxlint

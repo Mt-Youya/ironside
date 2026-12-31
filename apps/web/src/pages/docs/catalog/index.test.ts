@@ -69,7 +69,8 @@ describe("bilingual docs catalog", () => {
       expect(arch).toContain("ironside-cli")
       expect(arch).toContain("ironside-xtask")
       expect(release).toContain("ironside-updater")
-      expect(release).toContain("18")
+      expect(release).toContain("ironside-plugins")
+      expect(release).toContain("19")
     }
   })
 })

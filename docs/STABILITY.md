@@ -2,10 +2,10 @@
 
 This document defines the public API stability tiers, Semantic Versioning guarantees, and
 deprecation windows for every publishable crate in the Ironside workspace. It is single-source
-verified against Cargo workspace metadata (22-member workspace: 18 publishable crates and 4
+verified against Cargo workspace metadata (22-member workspace: 19 publishable crates and 3
 `publish = false` crates).
 
-## Publishable Workspace Crates (18 Crates across Tiers 1–3)
+## Publishable Workspace Crates (19 Crates across Tiers 1–3)
 
 ### Tier 1 — 1.0 Stabilization Priority (Strict SemVer)
 
@@ -46,12 +46,12 @@ migration notes:
 | `ironside-render-pdf` | Layer 4 | Optional pure-Rust searchable vector PDF 1.4 renderer and native OS print bridge |
 | `ironside-platform` | Layer 4 | Native window host, `AccessKit`, zero-subprocess OS capabilities, desktop & mobile `Native View Island` |
 | `ironside-updater` | Layer 4 | Optional cryptographically verified HTTPS (`rustls`) + Ed25519 desktop auto-updater (`crates/extras/updater`) |
+| `ironside-plugins` | Layer 4 | Capability-governed plugin API, manifest parser, lazy `activation_events`, and optional Wasmtime sandbox (`wasm-sandbox`) |
 | `ironside-devtools` | Layer 5 | Debug sinks, Perfetto/Chrome export, `TreeDoctor`, offline `WcagAuditor`, time-travel replay, `ironside-inspector`, local Web DevTools server |
 
-## Unpublished Internal / Application Facade Crates (`publish = false`, 4 Crates)
+## Unpublished Internal / Application Facade Crates (`publish = false`, 3 Crates)
 
 - `ironside-ui` — workspace application facade, examples (`hello-world`, `ironside-gallery`, Daypulse), and mobile staticlib/cdylib bridge.
-- `ironside-plugins` — internal/experimental capability-governed plugin runtime (`wasm-sandbox`).
 - `ironside-testing` — unpublished Layer-5 dev-only headless `TestHarness`, visual golden comparator, property fuzzers, and performance budget gates.
 - `ironside-xtask` — zero-dependency workspace release, packaging, `bindgen`, `budget`, and `audit` orchestrator.
 

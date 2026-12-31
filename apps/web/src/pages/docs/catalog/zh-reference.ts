@@ -364,7 +364,7 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
     order: 9,
     tag: "09 // 质量门禁",
     title: "CI 质量门禁与发布包清单",
-    summary: "在本地复现与 GitHub Actions release.yml 完全同源的 22 包统一发版门禁，并了解按五层单向拓扑顺序发布到 crates.io 的 18 个核心 Crate。",
+    summary: "在本地复现与 GitHub Actions release.yml 完全同源的 22 包统一发版门禁，并了解按五层单向拓扑顺序发布到 crates.io 的 19 个核心 Crate。",
     sections: [
       {
         id: "quality-gates",
@@ -386,12 +386,12 @@ cargo run -p ironside-xtask --locked -- verify-release --allow-dirty`,
         id: "published-crates",
         heading: "crates.io 发布包清单",
         paragraphs: [
-          "18 个可发布 Crate 按五层单向拓扑顺序发布至 crates.io：ironside-reactivity、ironside-debug、ironside-core、ironside-kernel、ironside-engine、ironside-platform、ironside-updater、ironside-render-embedded、ironside-render-gpu、ironside-render-pdf、ironside-render-software、ironside-render-terminal、ironside-widget-macros、ironside-widget、ironside-protocol、ironside、ironside-devtools 与 ironside-cli；ironside-plugins、ironside-testing、ironside-ui 与 ironside-xtask 通过 publish = false 保留为工作区内部包。",
+          "19 个可发布 Crate 按五层单向拓扑顺序发布至 crates.io：ironside-reactivity、ironside-debug、ironside-core、ironside-kernel、ironside-engine、ironside-platform、ironside-plugins、ironside-updater、ironside-render-embedded、ironside-render-gpu、ironside-render-pdf、ironside-render-software、ironside-render-terminal、ironside-widget-macros、ironside-widget、ironside-protocol、ironside、ironside-devtools 与 ironside-cli；ironside-testing、ironside-ui 与 ironside-xtask 通过 publish = false 保留为工作区内部包。",
         ],
         code: {
           filename: "package-check.sh",
           lang: "bash",
-          code: `# 校验全部 18 个可发布 Crate 的 crates.io 打包完整性
+          code: `# 校验全部 19 个可发布 Crate 的 crates.io 打包完整性
 cargo publish --workspace --dry-run --locked`,
         },
       },

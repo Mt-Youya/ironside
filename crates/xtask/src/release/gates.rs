@@ -83,8 +83,9 @@ pub(crate) fn run_verify_release(root: &Path, allow_dirty: bool) -> Result<(), S
     println!("\n[Gate 1/7] 代码格式校验 (cargo fmt)...");
     run_cmd(root, "cargo", &["fmt", "--all", "--", "--check"])?;
 
-    println!("\n[Gate 2/7] 架构、零残留、治理与源码结构审计 (8/8)...");
+    println!("\n[Gate 2/7] 架构、零残留、治理与源码结构审计 (8/8) + 文档元数据一致性...");
     run_audit_at(root)?;
+    run_docs_metadata_gates(root)?;
 
     println!("\n[Gate 3/7] 全量 Clippy（宿主 + 跨平台 + WebAssembly）...");
     run_clippy_gates(root)?;
@@ -121,6 +122,23 @@ pub(crate) fn run_verify_release(root: &Path, allow_dirty: bool) -> Result<(), S
         publish_args.push("--allow-dirty");
     }
     run_cmd(root, "cargo", &publish_args)
+}
+
+fn run_docs_metadata_gates(root: &Path) -> Result<(), String> {
+    run_cmd(root, "python3", &["scripts/check-quickstart.py"])?;
+    run_cmd(root, "python3", &["-B", "scripts/test_check_quickstart.py"])?;
+    run_cmd(
+        root,
+        "python3",
+        &[
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "scripts/native_validation",
+        ],
+    )
 }
 
 fn cross_clippy_targets() -> &'static [&'static str] {

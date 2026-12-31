@@ -45,12 +45,7 @@ const PUBLISHABLE_LAYER_5_CRATES: &[(&str, &str)] = &[
     ("cli", "ironside-cli"),
 ];
 
-const PRIVATE_WORKSPACE_CRATES: &[&str] = &[
-    "ironside-ui",
-    "ironside-plugins",
-    "ironside-testing",
-    "ironside-xtask",
-];
+const PRIVATE_WORKSPACE_CRATES: &[&str] = &["ironside-ui", "ironside-testing", "ironside-xtask"];
 
 const FORBIDDEN_CORE_HEAVY_DEPS: &[&str] = &[
     "taffy",

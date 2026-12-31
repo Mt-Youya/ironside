@@ -162,7 +162,7 @@ cargo publish --workspace --dry-run --locked
 
 ## 发布
 
-发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **18 个可发布 crate**（`ironside-reactivity`、`ironside-debug`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-updater`、`ironside-render-embedded`、`ironside-render-gpu`、`ironside-render-pdf`、`ironside-render-software`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`、`ironside`、`ironside-devtools`、`ironside-cli`），4 个工作区内部/门面 crate（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
+发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **19 个可发布 crate**（`ironside-reactivity`、`ironside-debug`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-plugins`、`ironside-updater`、`ironside-render-embedded`、`ironside-render-gpu`、`ironside-render-pdf`、`ironside-render-software`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`、`ironside`、`ironside-devtools`、`ironside-cli`），3 个工作区内部/门面 crate（`ironside-testing`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
 
 ```bash
 # 1. 本地演练（自动改版本、同步 Cargo.lock、跑完全量门禁与打包干跑，结束后自动还原）
@@ -179,7 +179,7 @@ cargo release 0.6.0 --push
 - [README.md](README.md)：英文版 README（默认）
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md)：公开可复现 `--release` 运行时、GPU、内存与包体基准报告
 - [FEATURE_MATRIX.md](FEATURE_MATRIX.md)：七端实证能力与 Tier 1/2/3 维护分级矩阵
-- [docs/STABILITY.md](docs/STABILITY.md)：18 个可发布 crate 的 SemVer 稳定度分层与弃用策略
+- [docs/STABILITY.md](docs/STABILITY.md)：19 个可发布 crate 的 SemVer 稳定度分层与弃用策略
 - [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)：22 包五层架构、依赖分层与编码规范
 - [GLOSSARY.md](GLOSSARY.md)：核心领域术语表（权威定义）/ [docs/glossary.md](docs/glossary.md)（英文速查）
 - [docs/RELEASE.md](docs/RELEASE.md)：发版流程与一键 CLI 使用指南

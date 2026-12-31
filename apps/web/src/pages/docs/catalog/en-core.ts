@@ -125,7 +125,7 @@ fn main() {
               "Layer 4",
               "platform, extras/updater, render/{gpu,software,pdf,embedded,terminal}, widget, widget-macros, plugins, protocol",
               "Optional winit-host & zero-subprocess OS services, standalone Ed25519+rustls updater, five render backends (wgpu, CPU tiny-skia, PDF 1.4, `#![no_std]` Embedded BinaryV1, crossterm), feature-gated widgets & `rsx!`, Wasmtime Capability plugins, and 22 JSON Schema 2020-12 / MCP 2026-07-28 adapters",
-              "10 of 11",
+              "Yes (11/11)",
             ],
             [
               "Layer 5",

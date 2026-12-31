@@ -121,7 +121,7 @@ fn main() {
               "第 4 层",
               "platform, extras/updater, render/{gpu,software,pdf,embedded,terminal}, widget, widget-macros, plugins, protocol",
               "可选 winit-host 与零子进程桌面服务、独立 Ed25519+rustls 自动更新包、五大渲染后端（wgpu / CPU tiny-skia / PDF 1.4 / `#![no_std]` Embedded BinaryV1 / crossterm）、可裁剪控件库与 `rsx!`、Wasmtime 插件运行时及 22 份 JSON Schema / MCP 2026-07-28 适配层",
-              "11 个中的 10 个",
+              "是（11/11）",
             ],
             [
               "第 5 层",

@@ -211,7 +211,7 @@
         "name": "ironside-plugins",
         "layer": 4,
         "summary": "Formal extension point API, plugin manifest parser, lazy activation_events, Wasmtime sandbox and unified Default-Deny Capability runtime.",
-        "published": false
+        "published": true
       },
       {
         "name": "ironside-protocol",
@@ -258,7 +258,7 @@
     ],
     "proofCounts": [
       { "value": 22, "label": "Framework crates" },
-      { "value": 18, "label": "Published crates.io packages" },
+      { "value": 19, "label": "Published crates.io packages" },
       { "value": 5, "label": "Unidirectional layers" },
       { "value": 0, "label": "WebViews or DOM nodes" }
     ]
@@ -315,7 +315,7 @@
       {
         "id": "v040-status",
         "q": "What is the platform verification status at v0.6.0?",
-        "a": "Headless Agent CLI/MCP, Desktop GPU (Windows/macOS/Linux), Terminal Cell and headless WASI (wasm32-wasip2) are Verified in CI (see FEATURE_MATRIX.md). iOS (Tier 1), Android (Tier 2), HarmonyOS (Tier 2) and ESP32 MCU (Tier 3) are wired across a 22-crate five-layer workspace with 18 publishable crates."
+        "a": "Headless Agent CLI/MCP, Desktop GPU (Windows/macOS/Linux), Terminal Cell and headless WASI (wasm32-wasip2) are Verified in CI (see FEATURE_MATRIX.md). iOS (Tier 1), Android (Tier 2), HarmonyOS (Tier 2) and ESP32 MCU (Tier 3) are wired across a 22-crate five-layer workspace with 19 publishable crates."
       }
     ]
   }
