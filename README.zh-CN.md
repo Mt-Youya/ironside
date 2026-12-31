@@ -22,7 +22,7 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生七端 Rust-fi
 - **Renderer Independent**：组件模型、语义默认渲染映射面与 `RenderScene` 同具体 Renderer 解耦
 - **GPU First + Native Island**：默认采用 GPU 自绘（`wgpu` + `cosmic-text`），按需通过 Native View Island 混合原生控件
 - **Terminal Is First-class**：独立的 Terminal Cell Renderer 后端（`crossterm` + `CellBuffer`），支持外部异步唤醒同步
-- **清晰分层模块化**：21 包 Cargo Workspace（v0.6.0），五大渲染后端统一收敛于 `crates/render/`，提供轻量可发布单一公开入口（`crates/ironside`），严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端与 `#![no_std]` `ironside-render-embedded`）
+- **清晰分层模块化**：22 包 Cargo Workspace（v0.6.0），五大渲染后端统一收敛于 `crates/render/`，重型可选扩展归入 `crates/extras/`，提供轻量可发布单一公开入口（`crates/ironside`），严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端与 `#![no_std]` `ironside-render-embedded`）
 - **Plugin System**：正式的运行期插件协议、清单模型与统一的默认拒绝 `Capability` 治理
 
 ## 目标平台
@@ -45,7 +45,7 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生七端 Rust-fi
 
 ## 项目结构
 
-按功能域组织的 21 包 Cargo Workspace，五大渲染后端统一收敛于 `crates/render/`（ADR-0045），严格执行五层单向依赖（详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
+按功能域组织的 22 包 Cargo Workspace，五大渲染后端统一收敛于 `crates/render/`（ADR-0045）、重型可选扩展归入 `crates/extras/`，严格执行五层单向依赖（详见 [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)）：
 
 ```text
 crates/
@@ -65,6 +65,8 @@ crates/
 ├── widget-macros/    # 第 4 层 · ironside-widget-macros：声明式界面过程宏（仅编译期依赖）
 ├── plugins/          # 第 4 层 · ironside-plugins：插件协议、清单模型与统一 Capability 运行时
 ├── protocol/         # 第 4 层 · ironside-protocol：JSON Schema Draft 2020-12 校验、JSON-RPC 2.0 / MCP 2026-07-28 适配与无头 CLI
+├── extras/           # 第 4 层 · 可选扩展分组（`crates/extras/*`）
+│   └── updater/      # 第 4 层 · ironside-updater：可选 HTTPS + Ed25519 签名校验桌面自动更新器
 ├── ironside/         # 第 5 层 · ironside：轻量可发布单一公开入口（`prelude` / `rsx!` / `run_window` / `AppBuilder` / `DesktopSession` / `HeadlessSession` / 桌面默认 AccessKit）
 ├── ui/               # 第 5 层 · ironside-ui：工作区旗舰展示门面（DesktopHost / AppController / Daypulse / Gallery / 示例）
 ├── devtools/         # 第 5 层 · ironside-devtools：Debug Mode Sink、Perfetto 导出、TreeDoctor、时间旅行回放与 Unix/Named-Pipe 本地 Inspector
@@ -87,7 +89,7 @@ cargo run -p ironside --example counter --locked
 bash scripts/demo-agent-first.sh
 
 # 3. 启动 Agent-First 旗舰工作台（GPU / Terminal TUI / MCP 2026-07-28 / NDJSON 时间旅行回放）
-#    完整体验指南：docs/AGENT_FIRST_SHOWCASE.md | 可复现 --release 性能基准：docs/BENCHMARKS.md
+#    可复现 --release 性能基准：docs/BENCHMARKS.md
 cargo run -p ironside-ui --example workspace-pilot -- --gpu
 
 # 4. 统一 CLI（`is`）、MCP 2026-07-28 开发者服务与公开 Agent Skills
@@ -101,7 +103,7 @@ npx skills add yundu-ai/ironside
 ### 实测性能基准与 Agent-First 旗舰样板
 
 - **公开可复现 `--release` 性能基准（[docs/BENCHMARKS.md](docs/BENCHMARKS.md)）**：10,000 行变高虚拟列表滚动 P50 **`185 µs`**（常数挂载 47 节点），1,000 节点单 Signal 局部更新 P50 **`289 µs`**（仅 1 脏节点），`AgentKernel` 确定性派发 P50 **`39.4 µs`**（`15,000+ ops/sec`），静息 5 秒 **`0` 空转帧**。
-- **Agent-First 旗舰样板指南（[docs/AGENT_FIRST_SHOWCASE.md](docs/AGENT_FIRST_SHOWCASE.md)）**：通过 `workspace-pilot` 与 `daypulse` 完整体验多窗口纯原生 GPU、Terminal TUI、MCP `2026-07-28`、`EditLease`、Default-Deny `Capability` / 内联 `Approval` 与 NDJSON 确定性时间旅行回放。
+- **Agent-First 旗舰样板（`workspace-pilot` 与 `daypulse`）**：通过 `workspace-pilot` 与 `daypulse` 完整体验多窗口纯原生 GPU、Terminal TUI、MCP `2026-07-28`、`EditLease`、Default-Deny `Capability` / 内联 `Approval` 与 NDJSON 确定性时间旅行回放。
 
 <details>
 <summary>更多工作区示例（无头 CLI、MCP stdio、终端 TUI、macOS 混合渲染等）</summary>
@@ -160,7 +162,7 @@ cargo publish --workspace --dry-run --locked
 
 ## 发布
 
-发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **17 个可发布 crate**（`ironside-reactivity`、`ironside-debug`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-render-embedded`、`ironside-render-gpu`、`ironside-render-pdf`、`ironside-render-software`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`、`ironside`、`ironside-devtools`、`ironside-cli`），4 个工作区内部/门面 crate（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
+发布通过本地一键 CLI（`cargo release`，由 `crates/xtask` 提供）与 GitHub Actions（`.github/workflows/release.yml`）协同执行。当前自动发布 **18 个可发布 crate**（`ironside-reactivity`、`ironside-debug`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-platform`、`ironside-updater`、`ironside-render-embedded`、`ironside-render-gpu`、`ironside-render-pdf`、`ironside-render-software`、`ironside-render-terminal`、`ironside-widget-macros`、`ironside-widget`、`ironside-protocol`、`ironside`、`ironside-devtools`、`ironside-cli`），4 个工作区内部/门面 crate（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）均通过 `publish = false` 自动跳过。
 
 ```bash
 # 1. 本地演练（自动改版本、同步 Cargo.lock、跑完全量门禁与打包干跑，结束后自动还原）
@@ -175,14 +177,12 @@ cargo release 0.6.0 --push
 ## 文档导航
 
 - [README.md](README.md)：英文版 README（默认）
-- [docs/AGENT_FIRST_SHOWCASE.md](docs/AGENT_FIRST_SHOWCASE.md)：3 条命令体验 Agent-First 旗舰样板（`workspace-pilot` 与 `daypulse`）
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md)：公开可复现 `--release` 运行时、GPU、内存与包体基准报告
 - [FEATURE_MATRIX.md](FEATURE_MATRIX.md)：七端实证能力与 Tier 1/2/3 维护分级矩阵
-- [docs/STABILITY.md](docs/STABILITY.md)：17 个可发布 crate 的 SemVer 稳定度分层与弃用策略
-- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)：21 包五层架构、依赖分层与编码规范
+- [docs/STABILITY.md](docs/STABILITY.md)：18 个可发布 crate 的 SemVer 稳定度分层与弃用策略
+- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)：22 包五层架构、依赖分层与编码规范
 - [GLOSSARY.md](GLOSSARY.md)：核心领域术语表（权威定义）/ [docs/glossary.md](docs/glossary.md)（英文速查）
 - [docs/RELEASE.md](docs/RELEASE.md)：发版流程与一键 CLI 使用指南
-- [docs/adr/](docs/adr/)：架构决策记录（ADR-0001 ~ ADR-0054）
 
 ## 许可证
 

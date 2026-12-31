@@ -22,7 +22,7 @@ Ironside is a **Rust-first, zero-Web-runtime, pure-native seven-platform applica
 - **Renderer Independent**: The component/widget model, `Semantic Tree` default surface mapping, and `RenderScene` are decoupled from concrete rendering backends.
 - **GPU First with Native Islands**: Defaults to custom GPU rendering (`wgpu` + `cosmic-text`) with opt-in Native View Islands for platform controls.
 - **Terminal as a First-Class Citizen**: Dedicated `TerminalRenderer` backend (`crossterm` + `CellBuffer`) with external wakeup sync.
-- **Clean Layered Modularity**: 21-crate Cargo workspace (v0.6.0) with all five render backends grouped under `crates/render/`, a lightweight publishable single-crate public entry (`crates/ironside`), and strict 5-layer unidirectional dependencies (including pure-Rust CPU `ironside-render-software` automatic fallback).
+- **Clean Layered Modularity**: 22-crate Cargo workspace (v0.6.0) with all five render backends grouped under `crates/render/`, optional heavy extras under `crates/extras/`, a lightweight publishable single-crate public entry (`crates/ironside`), and strict 5-layer unidirectional dependencies (including pure-Rust CPU `ironside-render-software` automatic fallback).
 - **Plugin System**: Formal runtime plugin API, manifest model, and unified Default-Deny `Capability` governance.
 
 ## Target Platforms
@@ -45,7 +45,7 @@ Capability tiers (`Verified` / `Partial` / `Scaffold` / `Unsupported`, ADR-0046)
 
 ## Project Structure
 
-A 21-crate Cargo workspace organized by functional domain—with all five render backends grouped under `crates/render/` (ADR-0045)—enforcing strict 5-layer unidirectional dependencies (see [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)):
+A 22-crate Cargo workspace organized by functional domain—with all five render backends grouped under `crates/render/` (ADR-0045) and optional heavy extras under `crates/extras/`—enforcing strict 5-layer unidirectional dependencies (see [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md)):
 
 ```text
 crates/
@@ -54,7 +54,9 @@ crates/
 ├── core/             # Layer 2 · ironside-core: pure data & protocol kernel (types / geometry / style / component / widget / scene / render / text / a11y / semantic / agent)
 ├── kernel/           # Layer 3 · ironside-kernel: Sans-I/O headless Agent Kernel, Semantic Tree, Action/Revision/EditLease/Capability/Approval/Action Log
 ├── engine/           # Layer 3 · ironside-engine: reactive runtime, retained component state, Taffy layout, LazyAsset, Hit Test, SceneBuilder, dirty_diff, memory_renderer
-├── platform/         # Layer 4 · ironside-platform: platform host (optional winit-host, Window, Surface, Native View Island, desktop services & AppUpdater)
+├── platform/         # Layer 4 · ironside-platform: platform host (optional winit-host, Window, Surface, Native View Island & desktop services)
+├── extras/           # Layer 4 · optional heavy ecosystem crates (`crates/extras/*`)
+│   └── updater/      # Layer 4 · ironside-updater: signed Ed25519 + rustls HTTPS desktop auto-updater (`AppUpdater`)
 ├── render/           # Layer 4 · grouped render backends (`crates/render/*`, ADR-0045)
 │   ├── gpu/          # Layer 4 · ironside-render-gpu: wgpu (WGSL) + cosmic-text GPU renderer, render thread, PipelineCache & Apple Metal IOSurface verified zero-copy YUV media (explicit upload fallback on non-Apple)
 │   ├── pdf/          # Layer 4 · ironside-render-pdf: optional pure-Rust searchable vector PDF 1.4 renderer (CJK Type0/SVG/Shading/Image) & SystemPrintBridge
@@ -65,6 +67,8 @@ crates/
 ├── widget-macros/    # Layer 4 · ironside-widget-macros: declarative UI procedural macros (`rsx!` / `ui!`, compile-time only)
 ├── plugins/          # Layer 4 · ironside-plugins: plugin API, manifest model, lazy activation_events, and unified Capability runtime
 ├── protocol/         # Layer 4 · ironside-protocol: JSON Schema Draft 2020-12, JSON-RPC 2.0 / MCP 2026-07-28 adapter, and headless CLI
+├── extras/           # Layer 4 · grouped optional extras (`crates/extras/*`)
+│   └── updater/      # Layer 4 · ironside-updater: optional cryptographically verified HTTPS + Ed25519 desktop auto-updater
 ├── ironside/         # Layer 5 · ironside: lightweight publishable single-crate public entry (`prelude`, `rsx!`, `run_window`, `AppBuilder`, `DesktopSession`, `HeadlessSession`, default desktop AccessKit)
 ├── ui/               # Layer 5 · ironside-ui: workspace showcase facade (DesktopHost, AppController, Daypulse, Gallery, examples)
 ├── devtools/         # Layer 5 · ironside-devtools: Debug Mode sinks, Perfetto export, TreeDoctor, time-travel replay, local Unix/Named-Pipe Inspector
@@ -87,7 +91,7 @@ cargo run -p ironside --example counter --locked
 bash scripts/demo-agent-first.sh
 
 # 3. Agent-First flagship workbench (GPU / Terminal TUI / MCP 2026-07-28 / NDJSON replay)
-#    Full walkthrough: docs/AGENT_FIRST_SHOWCASE.md | Reproducible --release metrics: docs/BENCHMARKS.md
+#    Reproducible --release metrics: docs/BENCHMARKS.md
 cargo run -p ironside-ui --example workspace-pilot -- --gpu
 
 # 4. Unified CLI (`is`), one-line installer (`scripts/install.sh`), MCP server, and Agent Skills
@@ -101,7 +105,7 @@ npx skills add yundu-ai/ironside
 ### Verified Benchmarks & Flagship Showcase
 
 - **Reproducible `--release` Benchmarks ([docs/BENCHMARKS.md](docs/BENCHMARKS.md))**: 10,000-row variable-height virtual list scroll P50 **`185 µs`** (47 mounted nodes), 1,000-node single-signal update P50 **`289 µs`** (1 dirty node), `AgentKernel` deterministic dispatch **`39.4 µs`** P50 (`15,000+ ops/sec`), and **`0` idle frames** over 5 seconds.
-- **Agent-First Flagship Showcase ([docs/AGENT_FIRST_SHOWCASE.md](docs/AGENT_FIRST_SHOWCASE.md))**: Experience `workspace-pilot` and `daypulse` across Desktop GPU, Terminal TUI, MCP `2026-07-28`, `EditLease`, Default-Deny `Capability` / inline `Approval`, and deterministic NDJSON time-travel replay.
+- **Agent-First Flagship Examples (`workspace-pilot` & `daypulse`):** Experience `workspace-pilot` and `daypulse` across Desktop GPU, Terminal TUI, MCP `2026-07-28`, `EditLease`, Default-Deny `Capability` / inline `Approval`, and deterministic NDJSON time-travel replay.
 
 <details>
 <summary>More workspace examples (Headless CLI, MCP stdio, Terminal, Hybrid Native Island)</summary>
@@ -160,7 +164,7 @@ cargo publish --workspace --dry-run --locked
 
 ## Release
 
-Releases are orchestrated via the built-in CLI (`cargo release`, powered by `crates/xtask`) together with GitHub Actions (`.github/workflows/release.yml`). 17 publishable crates are published automatically in topological order (`ironside-reactivity`, `ironside-debug`, `ironside-core`, `ironside-kernel`, `ironside-engine`, `ironside-platform`, `ironside-render-embedded`, `ironside-render-gpu`, `ironside-render-pdf`, `ironside-render-software`, `ironside-render-terminal`, `ironside-widget-macros`, `ironside-widget`, `ironside-protocol`, `ironside`, `ironside-devtools`, `ironside-cli`), while four workspace-only crates (`ironside-plugins`, `ironside-testing`, `ironside-ui`, `ironside-xtask`) opt out via `publish = false`.
+Releases are orchestrated via the built-in CLI (`cargo release`, powered by `crates/xtask`) together with GitHub Actions (`.github/workflows/release.yml`). 18 publishable crates are published automatically in topological order (`ironside-reactivity`, `ironside-debug`, `ironside-core`, `ironside-kernel`, `ironside-engine`, `ironside-platform`, `ironside-updater`, `ironside-render-embedded`, `ironside-render-gpu`, `ironside-render-pdf`, `ironside-render-software`, `ironside-render-terminal`, `ironside-widget-macros`, `ironside-widget`, `ironside-protocol`, `ironside`, `ironside-devtools`, `ironside-cli`), while four workspace-only crates (`ironside-plugins`, `ironside-testing`, `ironside-ui`, `ironside-xtask`) opt out via `publish = false`.
 
 ```bash
 # 1. Local dry run (bumps versions, syncs Cargo.lock, runs all gates & publish dry-run, then restores)
@@ -175,14 +179,12 @@ See [docs/RELEASE.md](docs/RELEASE.md) for one-time token/environment setup, pub
 ## Documentation
 
 - [README.zh-CN.md](README.zh-CN.md): Simplified Chinese README
-- [docs/AGENT_FIRST_SHOWCASE.md](docs/AGENT_FIRST_SHOWCASE.md): 3-command Agent-First flagship walkthrough (`workspace-pilot` & `daypulse`)
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md): Reproducible `--release` runtime, GPU, memory, and binary-size benchmarks
 - [FEATURE_MATRIX.md](FEATURE_MATRIX.md): Evidence-backed 7-target capability & Tier 1/2/3 maintenance matrix
-- [docs/STABILITY.md](docs/STABILITY.md): 17 publishable crates SemVer stability tiers & deprecation policy
-- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md): 21-crate five-layer workspace architecture, dependency layers, and coding standards
+- [docs/STABILITY.md](docs/STABILITY.md): 18 publishable crates SemVer stability tiers & deprecation policy
+- [.agents/rules/ironside-architecture.md](.agents/rules/ironside-architecture.md): 22-crate five-layer workspace architecture, dependency layers, and coding standards
 - [GLOSSARY.md](GLOSSARY.md): Canonical domain glossary (Chinese) / [docs/glossary.md](docs/glossary.md) (English quick reference)
 - [docs/RELEASE.md](docs/RELEASE.md): Release workflow and `cargo release` CLI guide
-- [docs/adr/](docs/adr/): Architecture Decision Records (ADR-0001 – ADR-0054)
 
 ## License
 

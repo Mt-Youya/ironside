@@ -54,9 +54,9 @@ git push origin main && git push origin v0.6.0
 
 ## 三、当前自动发布范围（Workspace 清单）
 
-当前 workspace 为 **21 个成员：17 个可发布 crate + 4 个 `publish = false` 内部/展示 crate**（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）。按 `scripts/publish-crates.sh --publish` 的拓扑顺序发布：
+当前 workspace 为 **22 个成员：18 个可发布 crate + 4 个 `publish = false` 内部/展示 crate**（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）。按 `scripts/publish-crates.sh --publish` 的拓扑顺序发布：
 
-`ironside-debug` → `ironside-core` → `ironside-widget-macros` → `ironside-reactivity` → `ironside-kernel` → `ironside-engine` → `ironside-platform` → `ironside-protocol` → `ironside-render-embedded` → `ironside-render-pdf` → `ironside-render-gpu` → `ironside-render-software` → `ironside-render-terminal` → `ironside-widget` → `ironside` → `ironside-devtools` → `ironside-cli`。
+`ironside-debug` → `ironside-core` → `ironside-widget-macros` → `ironside-reactivity` → `ironside-kernel` → `ironside-engine` → `ironside-platform` → `ironside-protocol` → `ironside-updater` → `ironside-render-embedded` → `ironside-render-pdf` → `ironside-render-gpu` → `ironside-render-software` → `ironside-render-terminal` → `ironside-widget` → `ironside` → `ironside-devtools` → `ironside-cli`。
 
 > **如何调整发布范围**：需要暂缓发布某个 crate 时在其 `Cargo.toml` 加上 `publish = false`；需要新增发布时移除 `publish = false`（注意：被它依赖的内部 crate 须同样为可发布状态）。
 
