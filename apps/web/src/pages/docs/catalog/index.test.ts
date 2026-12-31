@@ -60,7 +60,7 @@ describe("bilingual docs catalog", () => {
     }
   })
 
-  it("stays synchronized with the 16-crate five-layer workspace topology", () => {
+  it("stays synchronized with the 22-crate five-layer workspace topology", () => {
     for (const locale of ["en", "zh-CN"] as const) {
       const arch = JSON.stringify(getDocBySlug("architecture", locale))
       const release = JSON.stringify(getDocBySlug("release", locale))
@@ -68,7 +68,8 @@ describe("bilingual docs catalog", () => {
       expect(arch).toContain("ironside-devtools")
       expect(arch).toContain("ironside-cli")
       expect(arch).toContain("ironside-xtask")
-      expect(release).toContain("13")
+      expect(release).toContain("ironside-updater")
+      expect(release).toContain("18")
     }
   })
 })

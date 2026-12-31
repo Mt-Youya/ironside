@@ -73,7 +73,7 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
             ["Linux", "Wayland / X11 自定义原生岛 + D-Bus", "已验证 · Vulkan / lavapipe CI"],
             [
               "Android / iOS / HarmonyOS",
-              "Android Views / UIKit / ArkUI（46 符号 C-FFI / N-API）",
+              "Android Views / UIKit / ArkUI（58 符号 C-FFI / N-API）",
               "Scaffold · ABI 对齐与构建脚本就绪",
             ],
             [
@@ -364,35 +364,34 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
     order: 9,
     tag: "09 // 质量门禁",
     title: "CI 质量门禁与发布包清单",
-    summary: "在本地复现 16 包全量工作区质量门禁，并了解按五层单向拓扑顺序发布到 crates.io 的 13 个核心 Crate。",
+    summary: "在本地复现与 GitHub Actions release.yml 完全同源的 22 包统一发版门禁，并了解按五层单向拓扑顺序发布到 crates.io 的 18 个核心 Crate。",
     sections: [
       {
         id: "quality-gates",
-        heading: "提交前必跑质量门禁",
+        heading: "提交前与统一发版门禁",
         paragraphs: [
-          "Linux 与 Windows 平台门控 Native View Island 代码通过三目标 Clippy，并与零 Web DOM / 零 winit 依赖守卫、无头 wasm32-wasip2 单测、全量测试、示例构建及前端门禁一并校验。",
+          "本地 `cargo release --dry-run` 与线上 GitHub Actions `release.yml` 共用同一份 `cargo xtask verify-release` 单一真源门禁，完整覆盖代码格式、8/8 零残留架构审计、多目标 Clippy（宿主 + Linux/Windows + WASM）、最小切片零 winit/Web DOM 校验、全量与 wasm32-wasip2/可选特性测试、示例运行、ABI bindgen 零漂移校验及 crates.io 打包干跑。",
         ],
         code: {
           filename: "ci-gates.sh",
           lang: "bash",
-          code: `cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy --workspace --all-targets --locked --target x86_64-unknown-linux-gnu -- -D warnings
-cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
-cargo test --workspace --locked
-cargo build -p ironside-ui --examples --locked`,
+          code: `# 快速运行 8/8 架构、零残留与源码结构审计
+cargo run -p ironside-xtask --locked -- audit
+
+# 运行完整统一发版门禁（与 GitHub Actions release.yml 100% 同源）
+cargo run -p ironside-xtask --locked -- verify-release --allow-dirty`,
         },
       },
       {
         id: "published-crates",
         heading: "crates.io 发布包清单",
         paragraphs: [
-          "13 个可发布 Crate 按五层单向拓扑顺序发布至 crates.io：ironside-reactivity、ironside-debug、ironside-core、ironside-kernel、ironside-engine、ironside-platform、ironside-render-gpu、ironside-render-terminal、ironside-widget-macros、ironside-widget、ironside-protocol、ironside-devtools 与 ironside-cli；ironside-plugins、ironside-ui 与 ironside-xtask 通过 publish = false 保留为工作区内部包。",
+          "18 个可发布 Crate 按五层单向拓扑顺序发布至 crates.io：ironside-reactivity、ironside-debug、ironside-core、ironside-kernel、ironside-engine、ironside-platform、ironside-updater、ironside-render-embedded、ironside-render-gpu、ironside-render-pdf、ironside-render-software、ironside-render-terminal、ironside-widget-macros、ironside-widget、ironside-protocol、ironside、ironside-devtools 与 ironside-cli；ironside-plugins、ironside-testing、ironside-ui 与 ironside-xtask 通过 publish = false 保留为工作区内部包。",
         ],
         code: {
           filename: "package-check.sh",
           lang: "bash",
-          code: `# 校验全部 13 个可发布 Crate 的 crates.io 打包完整性
+          code: `# 校验全部 18 个可发布 Crate 的 crates.io 打包完整性
 cargo publish --workspace --dry-run --locked`,
         },
       },

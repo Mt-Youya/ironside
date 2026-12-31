@@ -73,7 +73,7 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
             ["Linux", "Wayland / X11 Custom Island + D-Bus", "Verified · Vulkan/lavapipe CI"],
             [
               "Android / iOS / HarmonyOS",
-              "Android Views / UIKit / ArkUI (46-symbol C-FFI / N-API)",
+              "Android Views / UIKit / ArkUI (58-symbol C-FFI / N-API)",
               "Scaffold · ABI parity & build scripts",
             ],
             [
@@ -406,35 +406,34 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
     order: 9,
     tag: "09 // QUALITY GATES",
     title: "CI Quality Gates & Published Crates",
-    summary: "Run full 16-crate workspace checks locally and inspect the thirteen core crates published to crates.io.",
+    summary: "Run unified 22-crate workspace verification gates locally (single source with GitHub Actions release.yml) and inspect all 18 crates published to crates.io.",
     sections: [
       {
         id: "quality-gates",
-        heading: "Pre-commit quality gates",
+        heading: "Pre-commit & unified release gates",
         paragraphs: [
-          "Platform-gated Native View Island modules for Linux and Windows are verified via three-target Clippy alongside zero-Web-DOM / zero-winit dependency guards, headless wasm32-wasip2 tests, workspace tests, example builds and apps/web frontend gates.",
+          "Local `cargo release --dry-run` and GitHub Actions `release.yml` share the exact same `cargo xtask verify-release` single source of truth covering formatting, 8/8 zero-residue architecture audit, multi-target Clippy (host + Linux/Windows + WASM), minimal slice guards, full workspace + wasm32-wasip2 + optional-feature tests, examples, ABI bindgen drift checks and crates.io dry-run packaging.",
         ],
         code: {
           filename: "ci-gates.sh",
           lang: "bash",
-          code: `cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy --workspace --all-targets --locked --target x86_64-unknown-linux-gnu -- -D warnings
-cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
-cargo test --workspace --locked
-cargo build -p ironside-ui --examples --locked`,
+          code: `# Fast 8/8 architecture, zero-residue & structure audit
+cargo run -p ironside-xtask --locked -- audit
+
+# Full unified release verification (identical to GitHub Actions release.yml)
+cargo run -p ironside-xtask --locked -- verify-release --allow-dirty`,
         },
       },
       {
         id: "published-crates",
         heading: "Published crates.io packages",
         paragraphs: [
-          "Thirteen publishable crates publish to crates.io in topological layer order: ironside-reactivity, ironside-debug, ironside-core, ironside-kernel, ironside-engine, ironside-platform, ironside-render-gpu, ironside-render-terminal, ironside-widget-macros, ironside-widget, ironside-protocol, ironside-devtools and ironside-cli. Three workspace crates (ironside-plugins, ironside-ui and ironside-xtask) opt out via publish = false.",
+          "Eighteen publishable crates publish to crates.io in topological layer order: ironside-reactivity, ironside-debug, ironside-core, ironside-kernel, ironside-engine, ironside-platform, ironside-updater, ironside-render-embedded, ironside-render-gpu, ironside-render-pdf, ironside-render-software, ironside-render-terminal, ironside-widget-macros, ironside-widget, ironside-protocol, ironside, ironside-devtools and ironside-cli. Four workspace-only crates (ironside-plugins, ironside-testing, ironside-ui and ironside-xtask) opt out via publish = false.",
         ],
         code: {
           filename: "package-check.sh",
           lang: "bash",
-          code: `# Verify crates.io packaging across all 13 publishable crates
+          code: `# Verify crates.io packaging across all 18 publishable crates
 cargo publish --workspace --dry-run --locked`,
         },
       },

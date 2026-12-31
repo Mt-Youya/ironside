@@ -7,7 +7,7 @@
   "badgeVersion": "DOCS // v0.6.0",
   "badgeToolchain": "Rust 1.85 · Edition 2024",
   "title": "Ironside documentation",
-  "summary": "Pure-native six-platform boundary, Agent Kernel and Semantic Tree guides, protocol adapter contracts, rendering backends, domain glossary (including Native Atom), ADR-001 to ADR-027 archive and CI gates synced with the 16-crate architecture.",
+  "summary": "Pure-native seven-platform boundary, Agent Kernel and Semantic Tree guides, System UI and Position::Sticky, live 7-panel Web DevTools, protocol adapter contracts, rendering backends, domain glossary (including Native Atom), ADR-0001 to ADR-0054 archive and CI gates synced with the 22-crate architecture.",
   "searchLabel": "Search documentation",
   "searchPlaceholder": "Filter guides, Agent Kernel, Semantic Tree, MCP, WGSL, ADR...",
   "fastestStart": "// FASTEST START",

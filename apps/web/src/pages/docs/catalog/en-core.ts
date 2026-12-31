@@ -89,16 +89,16 @@ fn main() {
     group: "core-architecture",
     order: 2,
     tag: "02 // WORKSPACE",
-    title: "Five-Layer 17-Crate Architecture",
+    title: "Five-Layer 22-Crate Architecture",
     summary:
-      "Seventeen workspace crates across five strict unidirectional layers targeting six native OS platforms plus Terminal and Headless, with zero production Web browser runtime.",
+      "Twenty-two workspace crates across five strict unidirectional layers targeting seven native platforms (Desktop, Mobile, HarmonyOS, Embedded MCU) plus Terminal and Headless, with zero production Web browser runtime.",
     sections: [
       {
         id: "layer-model",
         heading: "Unidirectional dependency layers",
         paragraphs: [
-          "Every crate in crates/* belongs to one of five strict layers defined by ADR-013, ADR-014, ADR-019, ADR-020, ADR-024 and ADR-029. Lower layers depend solely on upper layers, and Layer 4 crates maintain zero lateral dependencies (only ironside-widget -> ironside-widget-macros is exempt per ADR-015).",
-          "Production GUI targets are strictly six native OS platforms (Windows, macOS, Linux, Android, iOS, HarmonyOS) plus Terminal TUI and Headless CLI/MCP. Production Web browser delivery is explicitly unsupported: browser wasm-debug-host is opt-in dev debug only, and any future web-like declarative syntax lowers AOT at compile time to Native Atom native binaries (ADR-024 & ADR-026).",
+          "Every crate in crates/* belongs to one of five strict layers defined by ADR-013, ADR-014, ADR-019, ADR-020, ADR-024, ADR-029 and ADR-045 (grouping render backends under crates/render/* and optional extras under crates/extras/*). Lower layers depend solely on upper layers, and Layer 4 crates maintain zero lateral dependencies (only ironside-widget -> ironside-widget-macros is exempt per ADR-015).",
+          "Production GUI targets are strictly seven native platforms (Windows, macOS, Linux, Android, iOS, HarmonyOS, and Embedded MCU) plus Terminal TUI and Headless CLI/MCP. Production Web browser delivery is explicitly unsupported: browser wasm-debug-host is opt-in dev debug only, and any future web-like declarative syntax lowers AOT at compile time to Native Atom native binaries (ADR-024 & ADR-026).",
         ],
         table: {
           headers: ["Layer", "Crates", "Responsibilities", "Published"],
@@ -106,32 +106,32 @@ fn main() {
             [
               "Layer 1",
               "ironside-reactivity, ironside-debug",
-              "Zero-dependency Signal/Scope/Memo/Effect reactive kernel and zero-residue Debug Event primitives",
+              "Zero-dependency Signal/Scope/Memo/Effect reactive kernel and zero-residue Debug Event + Reactivity/Cache/Storage/Network probe traits",
               "Yes (2/2)",
             ],
             [
               "Layer 2",
               "ironside-core",
-              "Pure types, geometry, style, CLDR i18n, unified Semantic Tree (8 families), Actor/Action/Revision/EditLease/Capability/Approval contracts, RenderScene, Renderer trait, a11y projection",
+              "Pure types, geometry, style (including Position::Sticky), System UI contracts (WindowInsets/SafeArea/SystemBars), CLDR i18n, unified Semantic Tree (8 families), Agent protocols, RenderScene and a11y projection",
               "Yes (1/1)",
             ],
             [
               "Layer 3",
               "ironside-kernel, ironside-engine",
-              "Sans-I/O headless Agent Kernel (ironside-kernel) + reactive UI runtime, retained state, Taffy layout, Hit Test, SceneBuilder and memory_renderer (ironside-engine)",
+              "Sans-I/O headless Agent Kernel (ironside-kernel) + reactive UI runtime, retained state, Taffy layout, native Sticky clamping, LazyAsset, Hit Test, SceneBuilder and memory_renderer (ironside-engine)",
               "Yes (2/2)",
             ],
             [
               "Layer 4",
-              "ironside-platform, render-gpu, render-terminal, widget, widget-macros, plugins, protocol",
-              "Optional winit-host & zero-subprocess OS services, wgpu + cosmic-text, crossterm CellBuffer, standard controls & semantic_surface, declarative proc-macros, Wasmtime Capability plugin runtime, and JSON Schema 2020-12 / MCP 2026-07-28 / CLI adapters",
-              "6 of 7",
+              "platform, extras/updater, render/{gpu,software,pdf,embedded,terminal}, widget, widget-macros, plugins, protocol",
+              "Optional winit-host & zero-subprocess OS services, standalone Ed25519+rustls updater, five render backends (wgpu, CPU tiny-skia, PDF 1.4, `#![no_std]` Embedded BinaryV1, crossterm), feature-gated widgets & `rsx!`, Wasmtime Capability plugins, and 22 JSON Schema 2020-12 / MCP 2026-07-28 adapters",
+              "10 of 11",
             ],
             [
               "Layer 5",
-              "ironside-ui, ironside-devtools, ironside-cli, ironside-xtask",
-              "DesktopHost & 46-symbol mobile AppController facade (ironside-ui), Inspector/Perfetto/time-travel (ironside-devtools), unified `is` CLI & `is mcp` (ironside-cli), and zero-dependency release/packaging gate CLI (ironside-xtask)",
-              "2 of 4",
+              "ironside, ironside-ui, ironside-devtools, ironside-testing, ironside-cli, ironside-xtask",
+              "Single-crate public entry (`ironside`), showcase facade with 58-symbol mobile AppController (`ironside-ui`), live 7-panel Web DevTools/Perfetto/Inspector (`ironside-devtools`), headless TestHarness (`ironside-testing`), `is` CLI & `is mcp` (`ironside-cli`), and unified `verify-release` / 8/8 audit CLI (`ironside-xtask`)",
+              "3 of 6",
             ],
           ],
         },
