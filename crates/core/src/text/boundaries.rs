@@ -1,50 +1,9 @@
-//! Grapheme cluster and CJK-aware word boundary utilities for [`super::TextEditor`].
+//! Extended grapheme cluster (UAX #29 via `unicode-segmentation`) and CJK-aware word boundary
+//! utilities for [`super::TextEditor`].
 
-const ZWJ: char = '\u{200D}';
+use unicode_segmentation::GraphemeCursor;
 
-fn is_combining_or_extend(c: char) -> bool {
-    let u = c as u32;
-    matches!(
-        u,
-        0x0300..=0x036F
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x20D0..=0x20FF
-            | 0xFE00..=0xFE0F
-            | 0xFE20..=0xFE2F
-            | 0x1F3FB..=0x1F3FF
-            | 0xE0100..=0xE01EF
-    )
-}
-
-fn is_regional_indicator(c: char) -> bool {
-    matches!(c as u32, 0x1F1E6..=0x1F1FF)
-}
-
-pub(super) fn prev_char_boundary(s: &str, pos: usize) -> usize {
-    if pos == 0 {
-        return 0;
-    }
-    let mut i = pos.min(s.len()) - 1;
-    while i > 0 && !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
-
-pub(super) fn next_char_boundary(s: &str, pos: usize) -> usize {
-    if pos >= s.len() {
-        return s.len();
-    }
-    let mut i = pos + 1;
-    while i < s.len() && !s.is_char_boundary(i) {
-        i += 1;
-    }
-    i
-}
-
-/// Steps backward by one extended grapheme cluster (combining marks, variation selectors,
-/// Fitzpatrick skin-tone modifiers, ZWJ emoji sequences, CRLF, and regional indicator pairs).
+/// Steps backward by one extended grapheme cluster following Unicode UAX #29.
 pub fn prev_grapheme_boundary(s: &str, pos: usize) -> usize {
     let mut cur = pos.min(s.len());
     while cur > 0 && !s.is_char_boundary(cur) {
@@ -53,56 +12,14 @@ pub fn prev_grapheme_boundary(s: &str, pos: usize) -> usize {
     if cur == 0 {
         return 0;
     }
-
-    // Consume trailing CRLF as one unit.
-    if s[..cur].ends_with("\r\n") {
-        return cur - 2;
+    let mut cursor = GraphemeCursor::new(cur, s.len(), true);
+    match cursor.prev_boundary(s, 0) {
+        Ok(Some(prev)) => prev,
+        _ => 0,
     }
-
-    let mut start = prev_char_boundary(s, cur);
-    let last_ch = s[start..cur].chars().next().unwrap_or('\0');
-
-    // Regional indicator pair (e.g. country flags).
-    if is_regional_indicator(last_ch) && start > 0 {
-        let mut count = 1usize;
-        let mut scan = start;
-        while scan > 0 {
-            let p = prev_char_boundary(s, scan);
-            if s[p..scan].chars().next().is_some_and(is_regional_indicator) {
-                count += 1;
-                scan = p;
-            } else {
-                break;
-            }
-        }
-        if count % 2 == 0 {
-            return prev_char_boundary(s, start);
-        }
-        return start;
-    }
-
-    // Step across combining marks / variation selectors / skin tones and ZWJ-linked bases.
-    loop {
-        let ch = s[start..cur].chars().next().unwrap_or('\0');
-        if is_combining_or_extend(ch) && start > 0 {
-            cur = start;
-            start = prev_char_boundary(s, cur);
-            continue;
-        }
-        if start > 0 {
-            let before = prev_char_boundary(s, start);
-            if s[before..start].starts_with(ZWJ) && before > 0 {
-                cur = before;
-                start = prev_char_boundary(s, cur);
-                continue;
-            }
-        }
-        break;
-    }
-    start
 }
 
-/// Steps forward by one extended grapheme cluster.
+/// Steps forward by one extended grapheme cluster following Unicode UAX #29.
 pub fn next_grapheme_boundary(s: &str, pos: usize) -> usize {
     let mut cur = pos.min(s.len());
     while cur > 0 && !s.is_char_boundary(cur) {
@@ -111,41 +28,11 @@ pub fn next_grapheme_boundary(s: &str, pos: usize) -> usize {
     if cur >= s.len() {
         return s.len();
     }
-
-    if s[cur..].starts_with("\r\n") {
-        return cur + 2;
+    let mut cursor = GraphemeCursor::new(cur, s.len(), true);
+    match cursor.next_boundary(s, 0) {
+        Ok(Some(next)) => next,
+        _ => s.len(),
     }
-
-    let mut end = next_char_boundary(s, cur);
-    let first_ch = s[cur..end].chars().next().unwrap_or('\0');
-    if is_regional_indicator(first_ch) && end < s.len() {
-        let next = next_char_boundary(s, end);
-        if s[end..next]
-            .chars()
-            .next()
-            .is_some_and(is_regional_indicator)
-        {
-            return next;
-        }
-    }
-
-    loop {
-        if end >= s.len() {
-            break;
-        }
-        let next = next_char_boundary(s, end);
-        let ch = s[end..next].chars().next().unwrap_or('\0');
-        if is_combining_or_extend(ch) {
-            end = next;
-            continue;
-        }
-        if ch == ZWJ && next < s.len() {
-            end = next_char_boundary(s, next);
-            continue;
-        }
-        break;
-    }
-    end
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

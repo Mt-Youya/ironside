@@ -72,11 +72,10 @@ impl TextEditorModel {
         self.inner.preedit.as_deref()
     }
 
-    /// Forces the next edit to start a fresh undo transaction.
+    /// Forces the next edit to start a fresh undo transaction without disturbing selection.
     pub fn checkpoint(&mut self) {
         self.last_edit_ms = None;
-        let pos = self.inner.cursor_position;
-        self.inner.set_cursor_at_byte(pos, false);
+        self.inner.break_undo_coalesce();
     }
 
     /// Inserts text at monotonic timestamp `now_ms`, breaking undo coalescing when the time window

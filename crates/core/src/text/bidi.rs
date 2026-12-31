@@ -1,4 +1,6 @@
-//! Lightweight Unicode UAX #9 BiDi run segmentation and logical <-> visual coordinate mapping.
+//! Unicode UAX #9 BiDi resolution (via `unicode-bidi`) and logical <-> visual coordinate mapping.
+
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
 use super::boundaries::{next_grapheme_boundary, prev_grapheme_boundary};
 
@@ -19,36 +21,92 @@ pub struct VisualRun {
     pub visual_x_end: f32,
 }
 
-/// Returns `true` when `c` is a strong right-to-left character (Hebrew, Arabic, Syriac, Thaana,
-/// NKo, and Arabic presentation forms).
+/// Resolved UAX #9 paragraph metadata: base direction, per-character embedding levels, and
+/// visual-order character indices for the single-line paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BidiParagraphResolution {
+    pub paragraph_direction: TextDirection,
+    pub char_levels: Vec<u8>,
+    pub visual_char_order: Vec<usize>,
+}
+
+/// Returns `true` when `c` has a strong right-to-left UAX #9 class (`R` or `AL`).
 pub fn is_strong_rtl(c: char) -> bool {
-    let u = c as u32;
-    matches!(
-        u,
-        0x0590..=0x08FF
-            | 0xFB1D..=0xFDFF
-            | 0xFE70..=0xFEFF
-            | 0x10800..=0x10FFF
-            | 0x1E800..=0x1EEFF
-    )
+    matches!(bidi_class(c), BidiClass::R | BidiClass::AL)
 }
 
-/// Returns `true` when `c` is a strong left-to-right character.
+/// Returns `true` when `c` has strong left-to-right UAX #9 class (`L`).
 pub fn is_strong_ltr(c: char) -> bool {
-    c.is_alphabetic() && !is_strong_rtl(c)
+    matches!(bidi_class(c), BidiClass::L)
 }
 
-/// Resolves the base paragraph direction from the first strong character (defaulting to LTR).
+/// Resolves the base paragraph direction following UAX #9 rules P2/P3 (defaulting to LTR).
 pub fn base_direction(text: &str) -> TextDirection {
-    for c in text.chars() {
-        if is_strong_rtl(c) {
-            return TextDirection::Rtl;
-        }
-        if is_strong_ltr(c) {
-            return TextDirection::Ltr;
-        }
+    if text.is_empty() {
+        return TextDirection::Ltr;
     }
-    TextDirection::Ltr
+    let info = BidiInfo::new(text, None);
+    match info.paragraphs.first() {
+        Some(para) if para.level.is_rtl() => TextDirection::Rtl,
+        _ => TextDirection::Ltr,
+    }
+}
+
+/// Resolves full UAX #9 paragraph direction, per-character embedding levels, and visual order.
+pub fn resolve_bidi_paragraph(
+    text: &str,
+    explicit_direction: Option<TextDirection>,
+) -> BidiParagraphResolution {
+    let default_level = explicit_direction.map(|d| match d {
+        TextDirection::Ltr => Level::ltr(),
+        TextDirection::Rtl => Level::rtl(),
+    });
+    if text.is_empty() {
+        return BidiParagraphResolution {
+            paragraph_direction: explicit_direction.unwrap_or(TextDirection::Ltr),
+            char_levels: Vec::new(),
+            visual_char_order: Vec::new(),
+        };
+    }
+    let info = BidiInfo::new(text, default_level);
+    let para = &info.paragraphs[0];
+    let paragraph_direction = if para.level.is_rtl() {
+        TextDirection::Rtl
+    } else {
+        TextDirection::Ltr
+    };
+    let (levels, visual_runs) = info.visual_runs(para, para.range.clone());
+
+    let mut byte_to_char_idx = vec![0usize; text.len()];
+    let mut char_levels = Vec::new();
+    for (ci, (byte_idx, ch)) in text.char_indices().enumerate() {
+        for slot in &mut byte_to_char_idx[byte_idx..byte_idx + ch.len_utf8()] {
+            *slot = ci;
+        }
+        char_levels.push(levels[byte_idx].number());
+    }
+
+    let mut visual_char_order = Vec::with_capacity(char_levels.len());
+    for run in visual_runs {
+        if run.is_empty() {
+            continue;
+        }
+        let is_rtl = levels[run.start].is_rtl();
+        let mut indices: Vec<usize> = text[run.clone()]
+            .char_indices()
+            .map(|(rel, _)| byte_to_char_idx[run.start + rel])
+            .collect();
+        if is_rtl {
+            indices.reverse();
+        }
+        visual_char_order.extend(indices);
+    }
+
+    BidiParagraphResolution {
+        paragraph_direction,
+        char_levels,
+        visual_char_order,
+    }
 }
 
 fn grapheme_width(grapheme: &str, base_advance: f32) -> f32 {
@@ -72,74 +130,50 @@ fn grapheme_width(grapheme: &str, base_advance: f32) -> f32 {
     }
 }
 
-/// Segments a single line into BiDi visual runs with logical byte ranges and visual X extents.
+/// Segments a single line into BiDi visual runs using UAX #9 auto paragraph direction.
 pub fn layout_bidi_line(line: &str, base_advance: f32) -> Vec<VisualRun> {
+    layout_bidi_line_with_direction(line, base_advance, None)
+}
+
+/// Segments a single line into BiDi visual runs with optional explicit paragraph direction override.
+pub fn layout_bidi_line_with_direction(
+    line: &str,
+    base_advance: f32,
+    explicit_direction: Option<TextDirection>,
+) -> Vec<VisualRun> {
     if line.is_empty() {
         return Vec::new();
     }
-    let para_dir = base_direction(line);
-    let mut logical_runs: Vec<(usize, usize, TextDirection, f32)> = Vec::new();
-
-    let mut pos = 0usize;
-    let mut cur_start = 0usize;
-    let mut cur_dir = para_dir;
-    let mut cur_width = 0.0_f32;
-    let mut has_any = false;
-
-    while pos < line.len() {
-        let next = next_grapheme_boundary(line, pos);
-        let grapheme = &line[pos..next];
-        let g_dir = grapheme
-            .chars()
-            .find_map(|c| {
-                if is_strong_rtl(c) {
-                    Some(TextDirection::Rtl)
-                } else if is_strong_ltr(c) {
-                    Some(TextDirection::Ltr)
-                } else {
-                    None
-                }
-            })
-            .unwrap_or(cur_dir);
-        let w = grapheme_width(grapheme, base_advance);
-
-        if has_any && g_dir != cur_dir {
-            logical_runs.push((cur_start, pos, cur_dir, cur_width));
-            cur_start = pos;
-            cur_dir = g_dir;
-            cur_width = w;
-        } else {
-            if !has_any {
-                cur_dir = g_dir;
-                has_any = true;
-            }
-            cur_width += w;
-        }
-        pos = next;
-    }
-    if has_any {
-        logical_runs.push((cur_start, line.len(), cur_dir, cur_width));
-    }
-
-    if para_dir == TextDirection::Rtl {
-        logical_runs.reverse();
-    }
-
+    let default_level = explicit_direction.map(|d| match d {
+        TextDirection::Ltr => Level::ltr(),
+        TextDirection::Rtl => Level::rtl(),
+    });
+    let info = BidiInfo::new(line, default_level);
     let mut x = 0.0_f32;
-    logical_runs
-        .into_iter()
-        .map(|(byte_start, byte_end, direction, width)| {
-            let run = VisualRun {
-                byte_start,
-                byte_end,
+    let mut out = Vec::new();
+    for para in &info.paragraphs {
+        let (levels, visual_runs) = info.visual_runs(para, para.range.clone());
+        for run in visual_runs {
+            if run.is_empty() {
+                continue;
+            }
+            let direction = if levels[run.start].is_rtl() {
+                TextDirection::Rtl
+            } else {
+                TextDirection::Ltr
+            };
+            let width = measure_slice_width(&line[run.clone()], base_advance);
+            out.push(VisualRun {
+                byte_start: run.start,
+                byte_end: run.end,
                 direction,
                 visual_x_start: x,
                 visual_x_end: x + width,
-            };
+            });
             x += width;
-            run
-        })
-        .collect()
+        }
+    }
+    out
 }
 
 /// Maps a logical UTF-8 byte offset within `line` to its visual X coordinate.

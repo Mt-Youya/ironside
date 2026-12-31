@@ -2501,12 +2501,15 @@ name = "ironside-core"
 version = "0.6.0"
 dependencies = [
  "fixed_decimal",
+ "flate2",
  "icu_decimal",
  "icu_locale_core",
  "proptest",
  "schemars",
  "serde",
  "serde_json",
+ "unicode-bidi",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -94,6 +94,12 @@ impl TextEditor {
         self.last_op = CoalesceOp::None;
     }
 
+    /// Breaks undo coalescing so the next edit starts a fresh undo transaction without disturbing
+    /// the current caret or selection range.
+    pub fn break_undo_coalesce(&mut self) {
+        self.last_op = CoalesceOp::None;
+    }
+
     /// Moves the caret to `byte_index` (clamped to a valid UTF-8 boundary), optionally extending
     /// selection from the current anchor.
     pub fn set_cursor_at_byte(&mut self, byte_index: usize, extend_selection: bool) {

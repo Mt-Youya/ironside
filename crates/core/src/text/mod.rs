@@ -13,8 +13,9 @@ mod utf16;
 use crate::style::{Color, FontWeight};
 
 pub use bidi::{
-    TextDirection, VisualRun, base_direction, is_strong_ltr, is_strong_rtl, layout_bidi_line,
-    logical_to_visual_x, selection_visual_spans, visual_x_to_logical,
+    BidiParagraphResolution, TextDirection, VisualRun, base_direction, is_strong_ltr,
+    is_strong_rtl, layout_bidi_line, layout_bidi_line_with_direction, logical_to_visual_x,
+    resolve_bidi_paragraph, selection_visual_spans, visual_x_to_logical,
 };
 pub use boundaries::{next_grapheme_boundary, prev_grapheme_boundary};
 pub use editor::TextEditor;
