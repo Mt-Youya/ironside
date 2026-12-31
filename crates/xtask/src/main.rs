@@ -19,11 +19,14 @@ use package::update_manifest::{
     run_update_manifest,
 };
 use package::{PackageCommand, parse_package_args, print_package_help, run_package};
+use release::gates::{print_verify_release_help, run_verify_release_cli};
 use release::version::{CliCommand, parse_args};
 use release::{print_audit_help, print_help, run_audit, run_release};
 
 fn print_root_help() {
     print_help();
+    println!("\n---\n");
+    print_verify_release_help();
     println!("\n---\n");
     print_audit_help();
     println!("\n---\n");
@@ -39,6 +42,16 @@ fn main() -> ExitCode {
     if raw_args.is_empty() || matches!(raw_args[0].as_str(), "-h" | "--help") {
         print_root_help();
         return ExitCode::SUCCESS;
+    }
+
+    if raw_args[0] == "verify-release" {
+        return match run_verify_release_cli(&raw_args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("\n[verify-release 中止] {err}");
+                ExitCode::FAILURE
+            }
+        };
     }
 
     if raw_args[0] == "audit" {

@@ -1,3 +1,4 @@
+pub(crate) mod gates;
 pub(crate) mod governance;
 pub(crate) mod layering;
 pub(crate) mod preview_guard;
@@ -16,44 +17,6 @@ use std::process::Command;
 
 use version::{ReleaseArgs, bump_workspace_cargo_toml};
 
-// Cross-checked before release so `cfg(target_os)`-gated Linux/Win32 host code does not silently
-// rot on macOS.
-const CROSS_CLIPPY_TARGETS: &[&str] = &["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"];
-const WASM_TARGETS: &[&str] = &["wasm32-unknown-unknown", "wasm32-wasip2"];
-const WASM_TIER_A_PACKAGES: &[&str] = &[
-    "-p",
-    "ironside-reactivity",
-    "-p",
-    "ironside-debug",
-    "-p",
-    "ironside-core",
-    "-p",
-    "ironside-kernel",
-    "-p",
-    "ironside-engine",
-    "-p",
-    "ironside-widget",
-    "-p",
-    "ironside-widget-macros",
-    "-p",
-    "ironside-protocol",
-];
-
-const WASM_WASIP2_TEST_PACKAGES: &[&str] = &[
-    "-p",
-    "ironside-reactivity",
-    "-p",
-    "ironside-core",
-    "-p",
-    "ironside-kernel",
-    "-p",
-    "ironside-engine",
-    "-p",
-    "ironside-widget",
-    "-p",
-    "ironside-protocol",
-];
-
 pub(crate) fn print_audit_help() {
     println!(
         "Ironside 生产架构与零残留审计 CLI\n\n\
@@ -64,23 +27,27 @@ pub(crate) fn print_audit_help() {
 
 pub(crate) fn run_audit() -> Result<(), String> {
     let root = workspace_root()?;
+    run_audit_at(&root)
+}
+
+pub(crate) fn run_audit_at(root: &Path) -> Result<(), String> {
     println!("=== Ironside 生产零残留与架构门禁审计 ===");
     println!("  [1/8] 五层单向依赖与发布边界校验...");
-    layering::verify_layer4_no_lateral_deps(&root)?;
+    layering::verify_layer4_no_lateral_deps(root)?;
     println!("  [2/8] 生产构建零 Debug 残留校验...");
-    residue::verify_workspace_release_residue(&root)?;
+    residue::verify_workspace_release_residue(root)?;
     println!("  [3/8] 生产构建零 Web DOM / 移动端零 winit 校验...");
-    web_guard::verify_workspace_no_web_dom_deps(&root)?;
+    web_guard::verify_workspace_no_web_dom_deps(root)?;
     println!("  [4/8] 生产构建零 Preview / DevTools 残留校验...");
-    preview_guard::audit_preview_zero_residue(&root)?;
+    preview_guard::audit_preview_zero_residue(root)?;
     println!("  [5/8] 生产构建零 Hot-Reload 残留校验...");
-    residue::verify_hot_reload_opt_in_only(&root)?;
+    residue::verify_hot_reload_opt_in_only(root)?;
     println!("  [6/8] 六端编译期 Platform Slice 零串台审计...");
-    slice_guard::audit_six_platform_slices(&root)?;
+    slice_guard::audit_six_platform_slices(root)?;
     println!("  [7/8] 空壳零容忍、工作区依赖卫生与单源元数据校验...");
-    governance::audit_governance_and_no_stub(&root)?;
+    governance::audit_governance_and_no_stub(root)?;
     println!("  [8/8] 源码结构红线校验（<=500 行、零 A/A.rs、零 #[path]、测试归位）...");
-    structure::verify_workspace_structure(&root)?;
+    structure::verify_workspace_structure(root)?;
     println!("=== 全部审计门禁通过 ===");
     Ok(())
 }
@@ -98,7 +65,7 @@ pub(crate) fn print_help() {
     );
 }
 
-fn workspace_root() -> Result<PathBuf, String> {
+pub(crate) fn workspace_root() -> Result<PathBuf, String> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = manifest_dir
         .parent()
@@ -115,183 +82,8 @@ fn run_quality_gates(root: &Path) -> Result<(), String> {
     println!("\n[3/6] 同步更新 Cargo.lock...");
     run_cmd(root, "cargo", &["check", "--workspace"])?;
 
-    println!("\n[4/6] 运行完整 CI 质量门禁（fmt / clippy / test / examples）...");
-    run_cmd(root, "cargo", &["fmt", "--all", "--", "--check"])?;
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--locked",
-            "--",
-            "-D",
-            "warnings",
-        ],
-    )?;
-    for target in CROSS_CLIPPY_TARGETS {
-        run_cmd(
-            root,
-            "cargo",
-            &[
-                "clippy",
-                "--workspace",
-                "--all-targets",
-                "--locked",
-                "--target",
-                target,
-                "--",
-                "-D",
-                "warnings",
-            ],
-        )?;
-    }
-    for target in WASM_TARGETS {
-        let mut args = vec!["clippy"];
-        args.extend_from_slice(WASM_TIER_A_PACKAGES);
-        args.extend_from_slice(&["--target", target, "--locked", "--", "-D", "warnings"]);
-        run_cmd(root, "cargo", &args)?;
-        run_cmd(
-            root,
-            "cargo",
-            &[
-                "clippy",
-                "-p",
-                "ironside-render-terminal",
-                "--target",
-                target,
-                "--locked",
-                "--",
-                "-D",
-                "warnings",
-            ],
-        )?;
-    }
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "clippy",
-            "-p",
-            "ironside-ui",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--locked",
-            "--",
-            "-D",
-            "warnings",
-        ],
-    )?;
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "clippy",
-            "-p",
-            "ironside-ui",
-            "--features",
-            "wasm-debug-host",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--locked",
-            "--",
-            "-D",
-            "warnings",
-        ],
-    )?;
-    let mut wasip2_test_args = vec!["test"];
-    wasip2_test_args.extend_from_slice(WASM_WASIP2_TEST_PACKAGES);
-    wasip2_test_args.extend_from_slice(&["--target", "wasm32-wasip2", "--locked"]);
-    run_cmd(root, "cargo", &wasip2_test_args)?;
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "test",
-            "-p",
-            "ironside-kernel",
-            "--features",
-            "async-handle",
-            "--target",
-            "wasm32-wasip2",
-            "--locked",
-        ],
-    )?;
-    run_cmd(root, "cargo", &["test", "--workspace", "--locked"])?;
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "test",
-            "-p",
-            "ironside-kernel",
-            "--features",
-            "sqlite-store,async-handle",
-            "--locked",
-        ],
-    )?;
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "test",
-            "-p",
-            "ironside-protocol",
-            "--features",
-            "http,otel,otel-otlp",
-            "--locked",
-        ],
-    )?;
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "test",
-            "-p",
-            "ironside-plugins",
-            "--features",
-            "wasm-sandbox",
-            "--locked",
-        ],
-    )?;
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "test",
-            "-p",
-            "ironside-platform",
-            "--features",
-            "a11y-accesskit,desktop-services,desktop-menus,desktop-tray",
-            "--locked",
-        ],
-    )?;
-    run_cmd(
-        root,
-        "cargo",
-        &["build", "-p", "ironside-ui", "--examples", "--locked"],
-    )?;
-
-    layering::verify_layer4_no_lateral_deps(root)?;
-    residue::verify_workspace_release_residue(root)?;
-    web_guard::verify_workspace_no_web_dom_deps(root)?;
-    preview_guard::audit_preview_zero_residue(root)?;
-    governance::audit_governance_and_no_stub(root)?;
-    structure::verify_workspace_structure(root)?;
-
-    println!("\n[5/6] 执行 crates.io 打包干跑（不上传）...");
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "publish",
-            "--workspace",
-            "--dry-run",
-            "--locked",
-            "--allow-dirty",
-        ],
-    )
+    println!("\n[4/6] 运行统一发版质量门禁（与 GitHub Actions release.yml 同源）...");
+    gates::run_verify_release(root, true)
 }
 
 pub(crate) fn run_release(args: &ReleaseArgs) -> Result<(), String> {
@@ -392,7 +184,7 @@ pub(crate) fn run_release(args: &ReleaseArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn run_cmd(cwd: &Path, program: &str, args: &[&str]) -> Result<(), String> {
+pub(crate) fn run_cmd(cwd: &Path, program: &str, args: &[&str]) -> Result<(), String> {
     println!("  $ {program} {}", args.join(" "));
     let status = Command::new(program)
         .args(args)
@@ -409,7 +201,7 @@ fn run_cmd(cwd: &Path, program: &str, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn capture_stdout(cwd: &Path, program: &str, args: &[&str]) -> Result<String, String> {
+pub(crate) fn capture_stdout(cwd: &Path, program: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
         .args(args)
         .current_dir(cwd)

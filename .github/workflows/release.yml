@@ -37,40 +37,12 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run Clippy (Linux, Windows, WebAssembly)
-        run: |
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
-          cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-unknown-unknown --locked -- -D warnings
-          cargo clippy -p ironside-reactivity -p ironside-debug -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-widget-macros -p ironside-protocol --target wasm32-wasip2 --locked -- -D warnings
-          cargo clippy -p ironside-render-terminal --target wasm32-unknown-unknown --locked -- -D warnings
-          cargo clippy -p ironside-render-terminal --target wasm32-wasip2 --locked -- -D warnings
-          cargo clippy -p ironside-ui --target wasm32-unknown-unknown --locked -- -D warnings
-
-      - name: Verify minimal no-default-features builds (zero winit-host)
-        run: |
-          cargo check -p ironside-platform --no-default-features --locked
-          cargo check -p ironside-ui --no-default-features --features bitmap --locked
-          ! cargo tree -p ironside-ui --no-default-features --features bitmap --locked | grep -q "winit "
-
       # Headless GPU tests require a wgpu adapter; runners have no GPU, so install Mesa's software Vulkan driver.
       - name: Install software Vulkan driver (lavapipe)
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
 
-      - name: Run test suites (workspace + wasm32-wasip2 + optional features)
-        run: |
-          cargo test --workspace --locked
-          cargo test -p ironside-reactivity --features debug --locked
-          cargo test -p ironside-ui --features debug --locked
-          cargo test -p ironside-reactivity -p ironside-core -p ironside-kernel -p ironside-engine -p ironside-widget -p ironside-protocol --target wasm32-wasip2 --locked
-          cargo test -p ironside-kernel --features async-handle --target wasm32-wasip2 --locked
-          cargo test -p ironside-kernel --features "sqlite-store,async-handle" --locked
-          cargo test -p ironside-protocol --features "http,otel,otel-otlp" --locked
-          cargo test -p ironside-plugins --features wasm-sandbox --locked
-          cargo test -p ironside-platform --features "a11y-accesskit,desktop-services" --locked
+      - name: Run unified release verification gates (single source of truth with local `cargo release --dry-run`)
+        run: cargo run -p ironside-xtask --locked -- verify-release
 
       - name: Verify tag matches workspace version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -86,9 +58,6 @@ jobs:
             echo "::error::Tag ${GITHUB_REF_NAME} does not match workspace version ${WORKSPACE_VERSION}"
             exit 1
           fi
-
-      - name: Dry-run crates.io workspace publish
-        run: cargo publish --workspace --dry-run --locked
 
   publish:
     name: Publish to crates.io and GitHub Release
