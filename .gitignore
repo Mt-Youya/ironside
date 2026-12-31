@@ -116,3 +116,4 @@ platform-shells/android/jniLibs/
 platform-shells/android/**/*.iml
 .scratch/android-acceptance/
 .scratch/daypulse-android/
+evidence/

@@ -30,11 +30,15 @@ pub(crate) fn strip_rust_comments(src: &str) -> String {
             continue;
         }
         if in_string {
-            let ch = src[i..].chars().next().unwrap();
+            let Some(ch) = src[i..].chars().next() else {
+                break;
+            };
             out.push(ch);
             if ch == '\\' && i + 1 < bytes.len() {
                 i += ch.len_utf8();
-                let esc = src[i..].chars().next().unwrap();
+                let Some(esc) = src[i..].chars().next() else {
+                    break;
+                };
                 out.push(esc);
                 i += esc.len_utf8();
             } else {
@@ -56,7 +60,9 @@ pub(crate) fn strip_rust_comments(src: &str) -> String {
             i += 2;
             continue;
         }
-        let ch = src[i..].chars().next().unwrap();
+        let Some(ch) = src[i..].chars().next() else {
+            break;
+        };
         if ch == '"' {
             in_string = true;
         }

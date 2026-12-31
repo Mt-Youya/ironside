@@ -64,25 +64,13 @@ pub(crate) fn stage_android_aar(
         args.dry_run,
         &mut generated,
     )?;
+    let shell_java = shells_android.join("ironside-shell/src/main/java/ai/yundu/ironside");
     for kt_name in [
         "IronsideActivity.kt",
         "IronsideActivityDelegates.kt",
         "IronsideSurfaceView.kt",
         "IronsideImeSyncController.kt",
         "IronsideAccessibilityProvider.kt",
-    ] {
-        let src = shells_android.join(kt_name);
-        if src.is_file() {
-            copy_if_present(
-                &src,
-                &stage.join(format!("src/main/java/ai/yundu/ironside/{kt_name}")),
-                args.dry_run,
-                &mut generated,
-            )?;
-        }
-    }
-    let shell_java = shells_android.join("ironside-shell/src/main/java/ai/yundu/ironside");
-    for kt_name in [
         "IronsideOsCapabilities.kt",
         "IronsideOsSecurityHandlers.kt",
         "IronsideOsPlatformHandlers.kt",
@@ -90,7 +78,9 @@ pub(crate) fn stage_android_aar(
         "IronsideNativeControlBinder.kt",
         "generated/IronsideControlPlane.kt",
     ] {
-        let src = shell_java.join(kt_name);
+        let primary = shell_java.join(kt_name);
+        let fallback = shells_android.join(kt_name);
+        let src = if primary.is_file() { primary } else { fallback };
         if src.is_file() {
             copy_if_present(
                 &src,
@@ -323,7 +313,9 @@ fn render_staged_android_cmake(lib_so: &str) -> String {
          add_library(ironside_ui SHARED IMPORTED)\n\
          set_target_properties(\n\
          \x20   ironside_ui\n\
-         \x20   PROPERTIES IMPORTED_LOCATION \"${{IRONSIDE_UI_LIB}}\"\n\
+         \x20   PROPERTIES\n\
+         \x20       IMPORTED_LOCATION \"${{IRONSIDE_UI_LIB}}\"\n\
+         \x20       IMPORTED_NO_SONAME TRUE\n\
          )\n\n\
          add_library(\n\
          \x20   ironside_jni\n\

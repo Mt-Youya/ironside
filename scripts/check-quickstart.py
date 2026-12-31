@@ -48,6 +48,27 @@ STABILITY_PRIV_HEADING = re.compile(
 )
 STABILITY_TABLE_CRATE = re.compile(r"^\|\s*`(ironside[-a-z0-9]*)`\s*\|")
 STABILITY_BULLET_CRATE = re.compile(r"^-\s*`(ironside[-a-z0-9]*)`")
+ADR_STATUS_HEADING = re.compile(r"^##\s+(?:Status|状态)\s*$", re.M)
+VALID_TRIAGE_STATUSES = frozenset({
+    "needs-triage",
+    "needs-info",
+    "ready-for-agent",
+    "ready-for-human",
+    "wontfix",
+    "done",
+    "resolved",
+})
+SCRATCH_IGNORED_DIRS = frozenset({
+    "_archive",
+    "logo-design",
+    "visual-audit",
+    "android-acceptance",
+    "daypulse-android",
+})
+ISSUE_STATUS_LINE = re.compile(r"^\s*(?:\*\*)?Status(?:\*\*)?\s*[:：]\s*(.+?)\s*$", re.I | re.M)
+TOOLING_HMOS_STATUS = re.compile(
+    r"`FEATURE_MATRIX\.md`\s*中\s*HarmonyOS\s*(?:状态为|维持)\s*`(Verified|Partial|Scaffold|Unsupported)`"
+)
 
 
 def load_workspace_packages(root):
@@ -369,7 +390,7 @@ def check_stability_doc(root, packages):
 def check_adr_range(root):
     adr_dir = root / "docs/adr"
     if not adr_dir.is_dir():
-        raise SystemExit("docs/adr: 目录不存在")
+        return 0, 0
     nums = []
     for path in adr_dir.glob("*.md"):
         m = ADR_FILENAME_PATTERN.match(path.name)
@@ -470,13 +491,94 @@ def check_historical_facade(root, packages):
         raise SystemExit("\n".join(problems))
 
 
+def check_adr_status_sections(root):
+    adr_dir = root / "docs/adr"
+    if not adr_dir.is_dir():
+        return
+    missing = []
+    for path in sorted(adr_dir.glob("*.md")):
+        if not ADR_FILENAME_PATTERN.match(path.name):
+            continue
+        text = path.read_text(encoding="utf-8")
+        if not ADR_STATUS_HEADING.search(text):
+            missing.append(path.name)
+    if missing:
+        raise SystemExit(
+            "docs/adr/: 以下 ADR 缺少 `## 状态` 或 `## Status` 小节: " + ", ".join(missing)
+        )
+
+
+def check_active_scratch(root):
+    scratch_dir = root / ".scratch"
+    if not scratch_dir.is_dir():
+        return
+    problems = []
+    for entry in sorted(scratch_dir.iterdir()):
+        if not entry.is_dir() or entry.name.startswith(".") or entry.name in SCRATCH_IGNORED_DIRS:
+            continue
+        if not (entry / "spec.md").is_file():
+            problems.append(f".scratch/{entry.name}: 活跃 feature 目录缺少 spec.md")
+        issues_dir = entry / "issues"
+        if not issues_dir.is_dir():
+            continue
+        for issue in sorted(issues_dir.glob("*.md")):
+            text = issue.read_text(encoding="utf-8")
+            match = ISSUE_STATUS_LINE.search(text)
+            if not match:
+                problems.append(f".scratch/{entry.name}/issues/{issue.name}: 缺少 Status 行")
+                continue
+            status_val = match.group(1).strip().strip("*`").strip()
+            if status_val not in VALID_TRIAGE_STATUSES:
+                problems.append(
+                    f".scratch/{entry.name}/issues/{issue.name}: 非法 Status 值 `{status_val}`"
+                    f"（允许: {', '.join(sorted(VALID_TRIAGE_STATUSES))}）"
+                )
+    if problems:
+        raise SystemExit("\n".join(problems))
+
+
+def check_agent_tooling_docs(root, expected_ffi):
+    agents_dir = root / "docs/agents"
+    if not agents_dir.is_dir():
+        return
+    problems = []
+    for name in ("xcode-tooling.md", "android-tooling.md", "harmonyos-tooling.md"):
+        doc_path = agents_dir / name
+        if not doc_path.is_file():
+            continue
+        doc = doc_path.read_text(encoding="utf-8")
+        found = [int(value) for value in CFFI_COUNT_PATTERN.findall(doc)]
+        if any(value != expected_ffi for value in found):
+            problems.append(
+                f"docs/agents/{name}: C-FFI 符号数量应为 {expected_ffi}（源自 IronsideBridge.h），发现 {sorted(set(found))}"
+            )
+    hmos_path = agents_dir / "harmonyos-tooling.md"
+    if hmos_path.is_file():
+        matrix_text = (root / "FEATURE_MATRIX.md").read_text(encoding="utf-8")
+        _, rows = parse_table_with_header(matrix_text, r"^\|\s*Platform / Target\s*\|")
+        matrix, _ = platform_statuses(rows, "FEATURE_MATRIX.md")
+        if "harmonyos" in matrix:
+            expected_status = matrix["harmonyos"][1]
+            m = TOOLING_HMOS_STATUS.search(hmos_path.read_text(encoding="utf-8"))
+            if m and m.group(1) != expected_status:
+                problems.append(
+                    f"docs/agents/harmonyos-tooling.md: HarmonyOS 状态 `{m.group(1)}` 与 FEATURE_MATRIX.md 不一致"
+                    f"（矩阵为 `{expected_status}`）"
+                )
+    if problems:
+        raise SystemExit("\n".join(problems))
+
+
 def check_docs_detailed(root, packages):
     platforms = check_platform_statuses(root)
     entry = check_workspace_metadata(root, packages)
     pub_count, priv_count = check_stability_doc(root, packages)
     min_adr, max_adr = check_adr_range(root)
+    check_adr_status_sections(root)
     ffi_count = check_c_ffi_symbol_count(root)
     check_historical_facade(root, packages)
+    check_active_scratch(root)
+    check_agent_tooling_docs(root, ffi_count)
     return platforms, entry, (pub_count, priv_count), (min_adr, max_adr), ffi_count
 
 
@@ -493,7 +595,10 @@ def main():
     )
     print(f"平台状态与维护分级与能力矩阵一致（{platforms} 项）")
     print(f"稳定度契约与 Cargo 元数据一致（{pub_count} 可发布 + {priv_count} 内部包）")
-    print(f"ADR 范围一致（ADR-{min_adr:04d} – ADR-{max_adr:04d}），C-FFI 原型一致（{ffi_count} 个）")
+    if min_adr and max_adr:
+        print(f"ADR 范围一致（ADR-{min_adr:04d} – ADR-{max_adr:04d}），C-FFI 原型一致（{ffi_count} 个）")
+    else:
+        print(f"C-FFI 原型一致（{ffi_count} 个）")
     print("快速开始与包体入口一致", *entry)
 
 

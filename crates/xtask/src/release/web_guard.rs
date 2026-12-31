@@ -216,6 +216,7 @@ pub(crate) fn verify_workspace_no_web_dom_deps(root: &Path) -> Result<(), String
         ("ironside-render-terminal", &[]),
         ("ironside-widget", &[]),
         ("ironside-protocol", &[]),
+        ("ironside-updater", &[]),
         ("ironside", &[]),
         ("ironside-ui", &[]),
         ("ironside-devtools", &[]),

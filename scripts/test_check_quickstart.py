@@ -151,8 +151,8 @@ class QuickstartCheckTest(unittest.TestCase):
         self.write("README.zh-CN.md", README_ZH)
         self.write("docs/STABILITY.md", STABILITY)
         self.write("docs/BENCHMARKS.md", BENCHMARKS)
-        self.write("docs/adr/001-first.md", "# 001\n")
-        self.write("docs/adr/0003-latest.md", "# 0003\n")
+        self.write("docs/adr/001-first.md", "# 001\n\n## 状态\n\n已批准\n")
+        self.write("docs/adr/0003-latest.md", "# 0003\n\n## Status\n\nAccepted\n")
         self.write("platform-shells/ios/IronsideBridge.h", BRIDGE_H)
         self.write(
             "platform-shells/embedded/esp32/bridge-esp-hal/src/bin/esp32_bridge.rs",
@@ -341,6 +341,43 @@ class QuickstartCheckTest(unittest.TestCase):
         self.assertEqual(
             checker.check_docs(self.root, packages),
             (4, ("ironside", "counter")),
+        )
+
+    def test_adr_missing_status_section_fails(self):
+        self.write("docs/adr/0003-latest.md", "# 0003\n\nNo status heading here.\n")
+        self.assertFails("以下 ADR 缺少 `## 状态` 或 `## Status` 小节: 0003-latest.md")
+
+    def test_active_scratch_requires_spec_and_valid_status(self):
+        feat = self.root / ".scratch/demo-feature/issues"
+        feat.mkdir(parents=True)
+        self.write(".scratch/demo-feature/issues/01-task.md", "# 01\n\n**Status:** done\n")
+        self.assertFails(".scratch/demo-feature: 活跃 feature 目录缺少 spec.md")
+
+        self.write(".scratch/demo-feature/spec.md", "# Spec\n")
+        self.write(
+            ".scratch/demo-feature/issues/01-task.md",
+            "# 01\n\n**Status:** done（带自由文本）\n",
+        )
+        self.assertFails("非法 Status 值 `done（带自由文本）`")
+
+        self.write(".scratch/demo-feature/issues/01-task.md", "# 01\n\n**Status:** done\n")
+        self.assertEqual(
+            checker.check_docs(self.root, self.packages),
+            (4, ("ironside-ui", "hello-rsx")),
+        )
+
+    def test_agent_tooling_docs_drift_fails(self):
+        (self.root / "docs/agents").mkdir(parents=True)
+        self.write("docs/agents/xcode-tooling.md", "通过 9 符号 C-FFI 交互\n")
+        self.assertFails("docs/agents/xcode-tooling.md: C-FFI 符号数量应为 2")
+
+        self.write("docs/agents/xcode-tooling.md", "通过 2 符号 C-FFI 交互\n")
+        self.write(
+            "docs/agents/harmonyos-tooling.md",
+            "`FEATURE_MATRIX.md` 中 HarmonyOS 状态为 `Verified`。\n",
+        )
+        self.assertFails(
+            "docs/agents/harmonyos-tooling.md: HarmonyOS 状态 `Verified` 与 FEATURE_MATRIX.md 不一致（矩阵为 `Partial`）"
         )
 
 
