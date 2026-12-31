@@ -17,3 +17,5 @@
 ## Comments
 
 - 2026-12-31：新增 `crates/ui/tests/incremental_frame_parity.rs`（2/2 通过，Clippy 零警告），对 Daypulse 在 Today、10k History 滚轮裁剪、WeeklyRecap 横竖屏切换与 New session 浮层表单共 6 个阶段对比增量 `LayoutTree` 与冷启动完整重建参照的 `RenderScene`、语义边界和 `hit_test`，并附带过期视口负向反例检测与四段微秒计时。待物理 iPhone 17 Pro 亮屏解锁完成真机复核后关单。
+
+- 2026-12-31（离线覆盖扩展，真机复核仍待）：`crates/ui/tests/incremental_frame_parity.rs::daypulse_incremental_layout_and_scene_match_full_rebuild_across_mutations` 扩展为 9 个阶段（Today、History 初始/滚轮裁剪/插入会话/删除会话、WeeklyRecap 横竖屏、New session 浮层中段动画/草稿编辑/完全展开），与冷启动完整重建对比 `RenderScene` 绘制、语义边界与 `hit_test`；2/2 通过（含过期视口负向反例）。物理 iPhone 17 Pro 亮屏解锁后的安装候选复核仍待执行，未给发布包增加切换后门。

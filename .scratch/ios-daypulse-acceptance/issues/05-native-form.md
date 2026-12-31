@@ -13,3 +13,7 @@
 - [ ] 切换到 Minutes 设为 55 再返回标题，核对输入值、键盘避让、候选窗与焦点。切换字段不触发键盘“完成”或入库。
 - [ ] 卸载时释放 EditLease。在宿主同步测试中重挂同一 SemanticKey，输入新值并选中一段，再分别重放旧实例回调和当前实例的旧版本更新。新文本、选区、焦点与记录数保持不变。
 - [ ] 归档真机输入观测及迟到更新的回归结果。用公开界面复核重开面板时没有旧实例延迟回填。
+
+## Comments
+
+- 2026-12-31（离线宿主契约已存在，真机项仍待验）：`crates/ui/tests/native_controls_adr0041.rs::remount_same_semantic_key_rejects_stale_mount_instance_and_sequence_and_releases_edit_lease` 已覆盖同一 SemanticKey 重挂、旧实例回调与当前实例旧序号拒绝、卸载释放 EditLease、新文本保留；`crates/ui/src/flagship/tests.rs::daypulse_release_flow_matches_headless_actions` 覆盖标题/分钟原生控件 dispatch、取消预编辑不入库、后台恢复与重开空标题。以上不替代真机 UIKit 组词、键盘避让、候选窗与焦点观察，仍待物理 iPhone 实测。
