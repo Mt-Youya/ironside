@@ -14,3 +14,29 @@
 - `crates/ui/Cargo.toml` 已配置 `crate-type = ["rlib", "staticlib", "cdylib"]` 并将直接依赖 `winit` 隔离在可选 `desktop-winit` feature 后，可通过 `--no-default-features --features bitmap` 编译产出 `libironside_ui.so` 与 `libironside_ui.a`（供 `napi/CMakeLists.txt` 链接）。
 - `napi/ironside_napi.c` 与 `IronsidePage.ets` 已集成 `@kit.IMEKit` / `TextInput` 输入法预览与 `exportA11ySnapshotJson` / `dispatchA11yActionJson` 无障碍桥接。
 - 注：完整 `aarch64-unknown-linux-ohos` 交叉链接仍需本机安装 HarmonyOS NDK，并需 `ironside-platform` 侧完成 OHOS 下 `winit` 隔离。
+
+## `@ironside/shell` ohpm HAR 分发（ADR-0048）
+
+示例 `entry` 已不再引用工作区本地模块 `file:../ironside`，而是通过 ohpm 本地 HAR 依赖消费构建产物：
+
+```json5
+// entry/oh-package.json5
+"dependencies": {
+  "@ironside/shell": "file:../vendor/ironside.har"
+}
+```
+
+构建闭环（一条命令自动重编 Rust `.so`、`hvigorw assembleHar`、复制 HAR 到 `vendor/ironside.har`、`ohpm install --all`、再 `hvigorw assembleHap`）：
+
+```bash
+export TOOL_HOME=/Applications/DevEco-Studio.app/Contents
+export DEVECO_SDK_HOME="$TOOL_HOME/sdk"
+export PATH="$TOOL_HOME/tools/hvigor/bin:$TOOL_HOME/tools/ohpm/bin:$TOOL_HOME/tools/node/bin:$TOOL_HOME/sdk/default/openharmony/toolchains:$PATH"
+
+bash platform-shells/scripts/build-harmonyos.sh --all --device --release
+```
+
+`vendor/ironside.har` 被 `*.har` 规则忽略，不纳入版本控制；脚本会在干净检出自动重新生成，并对 HAR 内文件时间戳归一化重打包，保证重复构建校验和与 `entry/oh-package-lock.json5` 稳定。外部干净 ArkUI 工程可复制该 HAR 或直接引用其路径（`file:/abs/path/ironside.har`），执行 `ohpm install --all` 后 `hvigorw assembleHap --mode module -p module=entry@default -p buildMode=release` 即可构建，页面通过 `import { IronsideHostView } from '@ironside/shell'` 接入，零 ArkWeb/DOM。
+
+- HAR 当前仅含 `arm64-v8a` 原生库；公开 ohpm registry 发布仍待发布凭据，本机仅验证本地 `.har` 官方格式依赖。
+- 六端模板 `is new --template six-platform` 会生成 `harmonyos/` ArkUI 工程与 `scripts/stage-shell-har.sh` / `scripts/build-hap.sh`，使用同一 `file:../vendor/ironside.har` 依赖。

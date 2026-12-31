@@ -1,6 +1,7 @@
 //! Official six-platform single-crate `Platform Slice` starter template
 //! (`is new <name> --template six-platform`, ADR-0043, ADR-0052).
 
+mod harmonyos;
 mod slices;
 
 pub(crate) fn render_six_platform_files(crate_name: &str) -> Vec<(String, String)> {
@@ -270,5 +271,6 @@ fn six_platform_mounts_shared_view_and_updates_on_click() {{
         ("src/app/view.rs".to_string(), app_view),
     ];
     files.extend(slices::render_platform_slice_files(crate_name));
+    files.extend(harmonyos::render_harmonyos_files(crate_name));
     files
 }

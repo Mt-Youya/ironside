@@ -12,20 +12,20 @@
 
 ```bash
 # 推荐第 1 步（先演练，不会提交也不会推送，结束后自动还原 Cargo.toml / Cargo.lock）：
-cargo release 0.3.2 --dry-run
+cargo release 0.6.0 --dry-run
 
-# 正式发布（一条命令完成改版本 + 全量门禁 + commit + 打 Tag v0.3.2 + 推送触发自动发版）：
-cargo release 0.3.2 --push
+# 正式发布（一条命令完成改版本 + 全量门禁 + commit + 打 Tag v0.6.0 + 推送触发自动发版）：
+cargo release 0.6.0 --push
 ```
 
 如果你习惯推送前自己先看一眼提交，也可以拆成两条命令（不加 `--push`）：
 
 ```bash
-cargo release 0.3.2
-git push origin main && git push origin v0.3.2
+cargo release 0.6.0
+git push origin main && git push origin v0.6.0
 ```
 
-> 预发布测试版直接传带 `-` 的版本号即可（例如 `cargo release 0.3.2-alpha.1 --push`），GitHub Actions 会自动为它勾选 **Pre-release**。
+> 预发布测试版直接传带 `-` 的版本号即可（例如 `cargo release 0.6.0-alpha.1 --push`），GitHub Actions 会自动为它勾选 **Pre-release**。
 >
 > 门禁中的 clippy 除本机目标外，还会对 `x86_64-unknown-linux-gnu` 与 `x86_64-pc-windows-msvc` 做交叉检查，提前暴露只在 Linux CI 才会触发的告警（如 `cfg(target_os)` 门控宿主代码里的 dead-code）。首次使用请先执行 `rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-msvc`。
 
@@ -54,22 +54,17 @@ git push origin main && git push origin v0.3.2
 
 ## 三、当前自动发布范围（Workspace 清单）
 
-凡是未在自身 `Cargo.toml` 中设置 `publish = false` 的 workspace 成员，都会随 `cargo publish --workspace` 按五层单向依赖拓扑顺序自动发布（当前共 **8 个可发布 crate**；未发布成员 `ironside-plugins`、`ironside-ui`、`ironside-xtask` 通过 `publish = false` 自动跳过）：
+当前 workspace 为 **21 个成员：17 个可发布 crate + 4 个 `publish = false` 内部/展示 crate**（`ironside-plugins`、`ironside-testing`、`ironside-ui`、`ironside-xtask`）。按 `scripts/publish-crates.sh --publish` 的拓扑顺序发布：
 
-| 层级                    | 可发布 crate                                                                                | 依赖拓扑与职责说明                                                                                                                                                                                                                                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1（响应式内核）         | `ironside-reactivity`                                                                       | 零内外依赖，按 ADR-002 可独立分发与发布（最先发布）                                                                                                                                                                                                                                                              |
-| 2（共享协议内核）       | `ironside-core`                                                                             | 纯数据、统一 `Semantic Tree` 与 8 大语义族、`Actor`/`Action`/`Revision`/`EditLease`/`Capability`/`Approval` 协议、组件与渲染 trait（可选 `schema` feature 隔离 JSON Schema 导出）                                                                                                                                |
-| 3（双核心运行时层）     | `ironside-kernel`、`ironside-engine`                                                        | `ironside-kernel` 仅依赖 `ironside-core`，承载 Sans-I/O 无头确定性 `Agent Kernel`；`ironside-engine` 单向依赖 `ironside-core`、`ironside-reactivity`、`ironside-kernel` 与 `taffy`，承载响应式 `runtime`、布局、Hit Test、`SceneBuilder`、语义默认渲染映射与 `memory_renderer`                                   |
-| 4（平台、后端与协议层） | `ironside-platform`、`ironside-render-gpu`、`ironside-render-terminal`、`ironside-protocol` | 彼此零横向依赖：`ironside-platform`（依赖 `core`）承载窗口/Surface/Native View Island；`ironside-render-gpu` 与 `ironside-render-terminal`（依赖 `core` + `engine`）承载 GPU 与终端渲染后端；`ironside-protocol`（依赖 `core` + `kernel`）承载 JSON Schema Draft 2020-12 校验、JSON-RPC 2.0 / MCP 适配与无头 CLI |
+`ironside-debug` → `ironside-core` → `ironside-widget-macros` → `ironside-reactivity` → `ironside-kernel` → `ironside-engine` → `ironside-platform` → `ironside-protocol` → `ironside-render-embedded` → `ironside-render-pdf` → `ironside-render-gpu` → `ironside-render-software` → `ironside-render-terminal` → `ironside-widget` → `ironside` → `ironside-devtools` → `ironside-cli`。
 
-> **通过 `publish = false` 跳过的 3 个 Workspace 成员**：
->
-> - `ironside-plugins`（第 4 层，待 WASM Component Model / WIT 运行期沙箱落地后择机开放发布）
-> - `ironside-ui`（第 5 层，应用门面与跨端示例集合）
-> - `ironside-xtask`（第 5 层，内部工程治理与发布 CLI）
->
 > **如何调整发布范围**：需要暂缓发布某个 crate 时在其 `Cargo.toml` 加上 `publish = false`；需要新增发布时移除 `publish = false`（注意：被它依赖的内部 crate 须同样为可发布状态）。
+
+### 0.6.0 与 0.5.0 差异说明
+
+- 21 成员五层架构：新增/开放 `ironside-debug`、`ironside-widget-macros`、`ironside-render-embedded`（`#![no_std]`）、`ironside-render-pdf`、`ironside-render-software`、`ironside-widget`、顶层单一公开入口 `ironside`、`ironside-devtools` 与 `ironside-cli`；`ironside-protocol`、`ironside-platform`、`ironside-render-gpu`、`ironside-render-terminal`、`ironside-core`、`ironside-kernel`、`ironside-engine`、`ironside-reactivity` 同步升至 0.6.0。
+- 新增 `ironside::prelude` / `rsx!` 单一入口、`is new` 三模板、`is` CLI / MCP 工具链、Unified Semantic Tree + A11y/Agent Kernel 治理、纯原生七端宿主与 ArkUI NodeContent 节点挂载/HAR 分发能力。
+- 既有 0.5.0 包升级到 0.6.0 时需按各 crate README/迁移说明处理 API 变更；发布后以 crates.io 公开索引与 `scripts/install.sh` / `cargo install ironside-cli --version 0.6.0` 验证为准。
 
 ---
 
@@ -81,7 +76,7 @@ git push origin main && git push origin v0.3.2
 
 ### 2. `--dry-run` 提示 `already exists on crates.io index` 或找不到新 API
 
-- 已发布过的版本号（例如 `0.3.1` 及更早版本）不能重复验证同号新改动，必须传入一个尚未发布的新版本号（例如 `cargo release 0.3.2 --dry-run`）。
+- 已发布过的版本号（例如 `0.5.0` 及更早版本）不能重复验证同号新改动，必须传入一个尚未发布的新版本号（例如 `cargo release 0.6.0 --dry-run`）。
 
 ### 3. Linux CI Runner 上 `ironside-render-gpu` 提示 `no compatible wgpu adapter found`
 
@@ -89,7 +84,7 @@ git push origin main && git push origin v0.3.2
 
 ### 4. 发错版本如何补救？
 
-- crates.io **不能覆盖或删除已发版本**；发现严重问题时执行撤回并发布下一个补丁版本（如 `0.3.3`）：
+- crates.io **不能覆盖或删除已发版本**；发现严重问题时执行撤回并发布下一个补丁版本（如 `0.6.1`）：
   ```bash
-  cargo yank --vers 0.3.2 ironside-engine
+  cargo yank --vers 0.6.0 ironside-engine
   ```

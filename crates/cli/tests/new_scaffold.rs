@@ -168,6 +168,50 @@ fn is_new_scaffolds_all_three_templates_with_valid_json_and_500_line_compliance(
     assert!(cargo_toml.contains(r#"[target.'cfg(target_os = "macos")'.dependencies]"#));
     assert!(cargo_toml.contains(r#"[target.'cfg(target_os = "windows")'.dependencies]"#));
 
+    // HarmonyOS ArkUI entry consumes @ironside/shell via an ohpm local HAR dependency.
+    for rel in [
+        "harmonyos/oh-package.json5",
+        "harmonyos/build-profile.json5",
+        "harmonyos/hvigorfile.ts",
+        "harmonyos/hvigor/hvigor-config.json5",
+        "harmonyos/AppScope/app.json5",
+        "harmonyos/entry/oh-package.json5",
+        "harmonyos/entry/build-profile.json5",
+        "harmonyos/entry/hvigorfile.ts",
+        "harmonyos/entry/src/main/module.json5",
+        "harmonyos/entry/src/main/ets/entryability/EntryAbility.ets",
+        "harmonyos/entry/src/main/ets/pages/Index.ets",
+        "harmonyos/scripts/stage-shell-har.sh",
+        "harmonyos/scripts/build-hap.sh",
+        "harmonyos/README.md",
+    ] {
+        let file = six.join(rel);
+        assert!(file.exists(), "missing generated HarmonyOS file: {rel}");
+        let text = fs::read_to_string(&file).expect("read HarmonyOS scaffold file");
+        assert!(
+            text.lines().count() <= 500,
+            "generated {rel} exceeds 500 lines"
+        );
+        assert!(!text.contains("ArkWeb"));
+        assert!(!text.contains("WebView"));
+        assert!(!text.contains("webview"));
+    }
+    let oh_package = fs::read_to_string(six.join("harmonyos/entry/oh-package.json5")).unwrap();
+    let oh_package_json: serde_json::Value = serde_json::from_str(&oh_package).unwrap();
+    assert_eq!(
+        oh_package_json["dependencies"]["@ironside/shell"],
+        "file:../vendor/ironside.har"
+    );
+    let harmonyos_page =
+        fs::read_to_string(six.join("harmonyos/entry/src/main/ets/pages/Index.ets")).unwrap();
+    assert!(harmonyos_page.contains("import { IronsideHostView } from '@ironside/shell';"));
+    let harmonyos_readme = fs::read_to_string(six.join("harmonyos/README.md")).unwrap();
+    assert!(harmonyos_readme.contains("ohpm install --all"));
+    assert!(harmonyos_readme.contains("hvigorw assembleHap"));
+    assert!(
+        harmonyos_readme.contains("platform-shells/scripts/build-harmonyos.sh --har --release")
+    );
+
     // Invalid project name fails cleanly with structured JSON error.
     let bad = Command::new(is_bin())
         .args([

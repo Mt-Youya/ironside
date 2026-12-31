@@ -39,7 +39,7 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生七端 Rust-fi
 | 无头 WebAssembly（`wasm32-wasip2`）    | Verified    | Tier 1       | 无头内核单测与 Wasmtime 插件沙箱（零浏览器 DOM）                 |
 | iOS                                    | Partial     | Tier 1       | GPU（Metal 120Hz + CoreText `hvgl`）/ UIKit（58 符号分层 ABI；物理 iPhone 17 Pro `xctrace` 实测通过） |
 | Android                                | Scaffold    | Tier 2       | GPU / Native（多模块 Gradle APK+AAR + 生成 Layer B Kotlin/JNI 58 符号对齐 + `NotoSansCJK` 内存映射） |
-| HarmonyOS                              | Partial     | Tier 2       | GPU / ArkUI（`OHNativeWindow` + DevEco HAP+HAR + 生成 Layer B ArkTS/N-API 58 符号对齐 + `HarmonyOS_Sans_SC` 内存映射） |
+| HarmonyOS                              | Verified    | Tier 2       | GPU / ArkUI（`OHNativeWindow` + DevEco HAP+HAR + 原生 ArkUI 读屏语义浮层 + 生成 Layer B ArkTS/N-API 58 符号对齐 + `HarmonyOS_Sans_SC` 内存映射） |
 | Embedded MCU（ESP32-S3 / ESP32-C3）    | Partial     | Tier 3       | `#![no_std]` `ironside-render-embedded`（MIPI DBI-2 RGB565 / SSD1306 Mono1、2 KB 分块流式光栅化、COBS+CRC-32 BinaryV1 零重烧实时预览） |
 | Web 浏览器端 / DOM 生产交付            | Unsupported | Out of Scope | 明确不支持生产交付（`wasm-debug-host` 仅限开发调试；Native Atom AOT） |
 

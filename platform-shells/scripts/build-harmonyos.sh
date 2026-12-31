@@ -20,11 +20,12 @@ usage() {
 Usage: bash platform-shells/scripts/build-harmonyos.sh [--hap | --har | --all] [--debug | --release] [--sim | --device] [--flagship] [--skip-hvigor] [--install] [--run]
 
 Builds Ironside native HarmonyOS shared libraries (libironside_ui.so; zero winit, zero Web DOM/ArkWeb;
-ADR-0043 minimal slice) into platform-shells/harmonyos/libs/<arch>/ and invokes hvigorw to assemble
-the HarmonyOS HAR/HAP. Auto-detects DevEco Studio SDK/NDK/hvigorw/hdc on macOS.
+ADR-0043 minimal slice) into platform-shells/harmonyos/libs/<arch>/, assembles the reusable
+`@ironside/shell` HAR into platform-shells/harmonyos/vendor/ironside.har, installs ohpm dependencies,
+and invokes hvigorw to assemble the HarmonyOS HAR/HAP. Auto-detects DevEco Studio SDK/NDK/hvigorw/ohpm/hdc on macOS.
 
 Options:
-  --hap          Build entry HAP only
+  --hap          Build entry HAP (assembles prerequisite shell HAR first)
   --har          Build reusable ironside HAR only
   --all          Build both HAR and entry HAP (default)
   --device       Target aarch64-unknown-linux-ohos (arm64-v8a, default)
@@ -179,20 +180,43 @@ elif [[ -x "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw" ]
   HVIGOR_BIN="/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw"
 fi
 
-if [[ -z "$HVIGOR_BIN" ]]; then
-  echo "[ERROR] hvigorw not found. Install DevEco Studio command-line tools or pass --skip-hvigor." >&2
+OHPM_BIN=""
+if command -v ohpm >/dev/null 2>&1; then
+  OHPM_BIN="$(command -v ohpm)"
+elif [[ -x "/Applications/DevEco-Studio.app/Contents/tools/ohpm/bin/ohpm" ]]; then
+  OHPM_BIN="/Applications/DevEco-Studio.app/Contents/tools/ohpm/bin/ohpm"
+fi
+
+if [[ -z "$HVIGOR_BIN" || -z "$OHPM_BIN" ]]; then
+  echo "[ERROR] hvigorw/ohpm not found. Install DevEco Studio command-line tools or pass --skip-hvigor." >&2
   exit 1
 fi
 
+NAPI_TYPES_DIR="$OHOS_DIR/ironside/src/main/cpp/types/libironside_napi"
+NAPI_LINK="$OHOS_DIR/ironside/oh_modules/libironside_napi.so"
+if [[ -d "$NAPI_TYPES_DIR" && ! -e "$NAPI_LINK" ]]; then
+  mkdir -p "$OHOS_DIR/ironside/oh_modules"
+  ln -s "../src/main/cpp/types/libironside_napi" "$NAPI_LINK"
+fi
+
 cd "$OHOS_DIR"
-case "$TARGET_MODE" in
-  har) "$HVIGOR_BIN" assembleHar --mode module -p module=ironside@default -p buildMode="$PROFILE" ;;
-  hap) "$HVIGOR_BIN" assembleHap --mode module -p module=entry@default -p buildMode="$PROFILE" ;;
-  all)
-    "$HVIGOR_BIN" assembleHar --mode module -p module=ironside@default -p buildMode="$PROFILE"
-    "$HVIGOR_BIN" assembleHap --mode module -p module=entry@default -p buildMode="$PROFILE"
-    ;;
-esac
+echo "==> Assembling reusable @ironside/shell HAR..."
+"$HVIGOR_BIN" assembleHar --mode module -p module=ironside@default -p buildMode="$PROFILE"
+HAR_OUTPUT="$OHOS_DIR/ironside/build/default/outputs/default/ironside.har"
+HAR_STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ironside-har.XXXXXX")"
+tar -xzf "$HAR_OUTPUT" -C "$HAR_STAGE_DIR"
+find "$HAR_STAGE_DIR/package" -exec touch -t 202001010000 {} +
+mkdir -p "$OHOS_DIR/vendor"
+( cd "$HAR_STAGE_DIR" && tar -cf - package | gzip -n -9 > "$OHOS_DIR/vendor/ironside.har" )
+rm -rf "$HAR_STAGE_DIR"
+echo "==> Staged deterministic ohpm HAR dependency: $OHOS_DIR/vendor/ironside.har"
+
+echo "==> Installing ohpm dependencies (entry consumes @ironside/shell from local HAR)..."
+"$OHPM_BIN" install --all
+if [[ "$TARGET_MODE" != "har" ]]; then
+  echo "==> Assembling entry HAP..."
+  "$HVIGOR_BIN" assembleHap --mode module -p module=entry@default -p buildMode="$PROFILE"
+fi
 echo "==> HarmonyOS build completed ($TARGET_MODE, $PROFILE)."
 
 if [[ "$INSTALL_DEVICE" -eq 1 ]]; then

@@ -39,7 +39,7 @@ Capability tiers (`Verified` / `Partial` / `Scaffold` / `Unsupported`, ADR-0046)
 | Headless WebAssembly (`wasm32-wasip2`)   | Verified    | Tier 1       | Headless Kernel tests / Wasmtime plugin sandbox (zero browser DOM)   |
 | iOS                                      | Partial     | Tier 1       | GPU (Metal 120Hz + CoreText `hvgl`) / UIKit (58-symbol tiered ABI; verified on physical iPhone 17 Pro via `xctrace`) |
 | Android                                  | Scaffold    | Tier 2       | GPU / Native (multi-module Gradle APK+AAR + generated Layer B Kotlin/JNI 58-symbol parity + `NotoSansCJK` mmap) |
-| HarmonyOS                                | Partial     | Tier 2       | GPU / ArkUI (`OHNativeWindow` + DevEco HAP+HAR + generated Layer B ArkTS/N-API 58-symbol parity + `HarmonyOS_Sans_SC` mmap) |
+| HarmonyOS                                | Verified    | Tier 2       | GPU / ArkUI (`OHNativeWindow` + DevEco HAP+HAR + native ArkUI screen-reader overlay + generated Layer B ArkTS/N-API 58-symbol parity + `HarmonyOS_Sans_SC` mmap) |
 | Embedded MCU (ESP32-S3 / ESP32-C3)       | Partial     | Tier 3       | `#![no_std]` `ironside-render-embedded` (MIPI DBI-2 RGB565 / SSD1306 Mono1, 2 KB tile streaming, zero-reflash COBS+CRC-32 BinaryV1 live preview) |
 | Web Browser / DOM Production             | Unsupported | Out of Scope | Out of scope (`wasm-debug-host` dev debug only; Native Atom AOT)     |
 
