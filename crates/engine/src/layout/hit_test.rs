@@ -5,6 +5,7 @@ use ironside_core::style::{Overflow, Style};
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{WidgetKind, WidgetTree};
 
+use super::sticky::StickyContext;
 use super::tree::LayoutTree;
 use super::tree::bounds::inverse_point_around_rect;
 
@@ -16,8 +17,13 @@ pub(crate) fn widget_z_index(tree: &WidgetTree, id: WidgetId) -> i32 {
         let Some(widget) = tree.get(current) else {
             return 0;
         };
-        if let Some(z) = widget.style().and_then(|s| s.z_index) {
-            return z;
+        if let Some(style) = widget.style() {
+            if let Some(z) = style.z_index {
+                return z;
+            }
+            if style.position == Some(ironside_core::style::Position::Sticky) {
+                return 1;
+            }
         }
         match widget.kind() {
             WidgetKind::Component => {
@@ -59,7 +65,15 @@ impl LayoutTree {
         point: Point<f32>,
         scroll_for: impl Fn(WidgetId) -> (f32, f32),
     ) -> Option<WidgetId> {
-        let hit = self.hit_test_node(tree, tree.root_id(), point, None, &scroll_for, tree.len());
+        let hit = self.hit_test_node(
+            tree,
+            tree.root_id(),
+            point,
+            None,
+            StickyContext::default(),
+            &scroll_for,
+            tree.len(),
+        );
         #[cfg(feature = "debug")]
         ironside_debug::debug_event!(
             ironside_debug::DebugLayer::Layout,
@@ -108,6 +122,7 @@ impl LayoutTree {
                 child_id,
                 child_point,
                 child_clip,
+                StickyContext::default(),
                 &scroll_for,
                 tree.len(),
             ) {
@@ -117,12 +132,14 @@ impl LayoutTree {
         rect_contains_half_open(geom.rect, local_point).then_some(overlay_id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn hit_test_node<F: Fn(WidgetId) -> (f32, f32)>(
         &self,
         tree: &WidgetTree,
         id: WidgetId,
         point: Point<f32>,
         clip: Option<ClipBounds>,
+        sticky: StickyContext,
         scroll_for: &F,
         remaining_steps: usize,
     ) -> Option<WidgetId> {
@@ -135,7 +152,15 @@ impl LayoutTree {
             WidgetKind::Empty | WidgetKind::Overlay(_) => None,
             WidgetKind::Component => {
                 let &child_id = widget.children().first()?;
-                self.hit_test_node(tree, child_id, point, clip, scroll_for, remaining_steps - 1)
+                self.hit_test_node(
+                    tree,
+                    child_id,
+                    point,
+                    clip,
+                    sticky,
+                    scroll_for,
+                    remaining_steps - 1,
+                )
             }
             WidgetKind::Container
             | WidgetKind::Text(_)
@@ -153,9 +178,15 @@ impl LayoutTree {
                     .style()
                     .map_or(Overflow::Visible, Style::effective_overflow_y);
                 let is_scroll = overflow_x.is_scrollable() || overflow_y.is_scrollable();
+                let direction = self.resolved_direction(id);
+                let (sticky_dx, sticky_dy) =
+                    sticky.sticky_delta(geom.rect, widget.style(), direction);
+                let is_sticky = sticky_dx != 0.0 || sticky_dy != 0.0;
 
-                // When not inside a scrolled coordinate space, fast-prune via subtree_bounds.
+                // When not inside a scrolled coordinate space and not sticky-shifted, fast-prune.
                 if !is_scroll
+                    && !is_sticky
+                    && sticky.scroll_viewport.is_none()
                     && let Some(bounds) = entry.subtree_bounds
                     && !bounds.contains_half_open(point.x, point.y)
                 {
@@ -168,17 +199,27 @@ impl LayoutTree {
                     return None;
                 }
 
+                let unshifted_point = if is_sticky {
+                    Point::new(point.x - sticky_dx, point.y - sticky_dy)
+                } else {
+                    point
+                };
+                let unshifted_clip = if is_sticky {
+                    clip.map(|c| c.translate(-sticky_dx, -sticky_dy))
+                } else {
+                    clip
+                };
+
                 let (local_point, base_clip) = match widget
                     .style()
                     .and_then(|s| s.transform)
                     .filter(|t| *t != Transform::identity())
                 {
                     Some(t) => {
-                        // Ancestor clip was already verified in pre-transform coordinates above.
-                        let inv = inverse_point_around_rect(geom.rect, t, point)?;
+                        let inv = inverse_point_around_rect(geom.rect, t, unshifted_point)?;
                         (inv, None)
                     }
-                    None => (point, clip),
+                    None => (unshifted_point, unshifted_clip),
                 };
 
                 if let Some((child_clip, child_point)) = resolve_child_clip_and_point(
@@ -189,12 +230,31 @@ impl LayoutTree {
                     base_clip,
                     scroll_for,
                 ) {
+                    let child_sticky = if is_scroll {
+                        let (raw_sx, raw_sy) = scroll_for(id);
+                        sticky.with_scroll_container(
+                            geom.rect,
+                            if overflow_x.is_scrollable() {
+                                raw_sx
+                            } else {
+                                0.0
+                            },
+                            if overflow_y.is_scrollable() {
+                                raw_sy
+                            } else {
+                                0.0
+                            },
+                        )
+                    } else {
+                        sticky.with_container(geom.rect)
+                    };
                     for &child_id in children_ordered_by_z(tree, widget.children()).iter().rev() {
                         if let Some(hit) = self.hit_test_node(
                             tree,
                             child_id,
                             child_point,
                             child_clip,
+                            child_sticky,
                             scroll_for,
                             remaining_steps - 1,
                         ) {

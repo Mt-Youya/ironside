@@ -10,12 +10,13 @@ use ironside_core::widget::{Widget, WidgetKind, WidgetTree};
 use crate::runtime::Runtime;
 
 use super::super::hit_test::children_ordered_by_z;
+use super::super::sticky::StickyContext;
 use super::super::text::{TextMeasurer, truncate_with_ellipsis};
 use super::super::tree::LayoutTree;
 use super::helpers::{
-    compose_transforms, emit_rect_if_visible, emit_rich_text, plan_container_layer,
-    record_caret_if_present, resolve_scene_text_style, resolve_text_modifiers,
-    sanitize_corner_radius, sanitize_font_size, text_align_offset_x,
+    active_clip_intersection, compose_transforms, emit_rect_if_visible, emit_rich_text,
+    plan_container_layer, record_caret_if_present, resolve_scene_text_style,
+    resolve_text_modifiers, sanitize_corner_radius, sanitize_font_size, text_align_offset_x,
 };
 use super::scrollbars::emit_scrollbars_if_needed;
 
@@ -40,6 +41,7 @@ pub(super) struct BuildCtx<
     pub(super) measurer: &'a dyn TextMeasurer,
     pub(super) is_cell_grid: bool,
     pub(super) scroll_offset: (f32, f32),
+    pub(super) sticky: StickyContext,
     pub(super) opacity: f32,
     pub(super) transform: Transform,
     pub(super) clip_stack: Vec<Rect<f32>>,
@@ -154,10 +156,16 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                 let Some(geom) = self.layout.geometry(widget.id()) else {
                     return;
                 };
-                let rect = self.shifted_rect(geom.rect);
                 let resolved = self.effective_style(widget);
                 let style = resolved.as_deref();
                 let direction = self.layout.resolved_direction(widget.id());
+                let (sticky_dx, sticky_dy) = self.sticky.sticky_delta(geom.rect, style, direction);
+                let prev_node_offset = self.scroll_offset;
+                self.scroll_offset = (
+                    prev_node_offset.0 - sticky_dx,
+                    prev_node_offset.1 - sticky_dy,
+                );
+                let rect = self.shifted_rect(geom.rect);
                 let mut plan = plan_container_layer(self.opacity, style, widget.children().len());
                 let a11y_prefs = self
                     .runtime
@@ -241,33 +249,35 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     }
                     self.clip_stack.push(rect);
                     let prev_offset = self.scroll_offset;
+                    let prev_sticky = self.sticky;
+                    let (mut eff_sx, mut eff_sy) = (0.0, 0.0);
                     if is_scrollable {
                         let (sx, sy) = (self.scroll_for)(widget.id());
-                        let (eff_sx, eff_sy) = if sx != 0.0 || sy != 0.0 {
+                        if sx != 0.0 || sy != 0.0 {
                             let (max_x, max_y) = crate::runtime::scroll::max_scroll_bounds(
                                 self.tree,
                                 self.layout,
                                 widget.id(),
                             )
                             .unwrap_or((f32::INFINITY, f32::INFINITY));
-                            (
-                                if overflow_x.is_scrollable() {
-                                    sx.clamp(0.0, max_x)
-                                } else {
-                                    0.0
-                                },
-                                if overflow_y.is_scrollable() {
-                                    sy.clamp(0.0, max_y)
-                                } else {
-                                    0.0
-                                },
-                            )
-                        } else {
-                            (0.0, 0.0)
-                        };
+                            eff_sx = if overflow_x.is_scrollable() {
+                                sx.clamp(0.0, max_x)
+                            } else {
+                                0.0
+                            };
+                            eff_sy = if overflow_y.is_scrollable() {
+                                sy.clamp(0.0, max_y)
+                            } else {
+                                0.0
+                            };
+                        }
                         self.scroll_offset = (prev_offset.0 + eff_sx, prev_offset.1 + eff_sy);
+                        self.sticky = prev_sticky.with_scroll_container(geom.rect, eff_sx, eff_sy);
+                    } else {
+                        self.sticky = prev_sticky.with_container(geom.rect);
                     }
                     self.visit_children(widget);
+                    self.sticky = prev_sticky;
                     self.scroll_offset = prev_offset;
                     self.clip_stack.pop();
                     if self.scene.draw_calls.len() == len_before + 1 {
@@ -290,13 +300,17 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                         );
                     }
                 } else {
+                    let prev_sticky = self.sticky;
+                    self.sticky = prev_sticky.with_container(geom.rect);
                     self.visit_children(widget);
+                    self.sticky = prev_sticky;
                 }
 
                 if plan.push_layer {
                     self.scene.add_draw_call(DrawCall::PopLayer);
                 }
 
+                self.scroll_offset = prev_node_offset;
                 self.opacity = prev_opacity;
                 self.transform = prev_transform;
             }
@@ -418,9 +432,14 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
         }
     }
 
+    #[inline]
     fn apply_leaf_draw(&mut self, idx: usize, leaf: &LeafDraw<'_>) {
-        self.scene.set_opacity(idx, leaf.opacity);
-        self.scene.set_draw_transform(idx, leaf.transform);
+        if leaf.opacity < 1.0 - f32::EPSILON {
+            self.scene.set_opacity(idx, leaf.opacity);
+        }
+        if leaf.transform != Transform::identity() {
+            self.scene.set_draw_transform(idx, leaf.transform);
+        }
     }
 
     fn prepare_leaf<'w>(&mut self, widget: &'w Widget) -> Option<LeafDraw<'w>> {
@@ -441,25 +460,20 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
         })
     }
 
-    fn active_clip_intersection(&self) -> Option<Rect<f32>> {
-        let mut iter = self.clip_stack.iter().copied();
-        let mut acc = iter.next()?;
-        for c in iter {
-            let x0 = acc.x.max(c.x);
-            let y0 = acc.y.max(c.y);
-            let x1 = (acc.x + acc.width).min(c.x + c.width);
-            let y1 = (acc.y + acc.height).min(c.y + c.height);
-            acc = Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0));
-        }
-        Some(acc)
-    }
-
     fn visit_children(&mut self, widget: &Widget) {
         let cull_clip = (self.transform == Transform::identity())
-            .then(|| self.active_clip_intersection())
+            .then(|| active_clip_intersection(&self.clip_stack))
             .flatten();
         for &child_id in children_ordered_by_z(self.tree, widget.children()).iter() {
-            if let Some(clip) = cull_clip
+            let Some(child) = self.tree.get(child_id) else {
+                continue;
+            };
+            let is_sticky = self.sticky.scroll_viewport.is_some()
+                && child
+                    .style()
+                    .is_some_and(|s| s.position == Some(ironside_core::style::Position::Sticky));
+            if !is_sticky
+                && let Some(clip) = cull_clip
                 && let Some(entry) = self.layout.computed.get(&child_id)
                 && let Some(bounds) = entry.subtree_bounds
             {
@@ -475,9 +489,7 @@ impl<F: Fn(WidgetId) -> WidgetInteractionState, S: Fn(WidgetId) -> (f32, f32)> B
                     continue;
                 }
             }
-            if let Some(child) = self.tree.get(child_id) {
-                self.visit(child);
-            }
+            self.visit(child);
         }
     }
 }

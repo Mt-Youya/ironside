@@ -94,6 +94,10 @@ pub use ironside_core::style::{
     LinearGradient, Overflow, Position, RadialGradient, StackAlign, StackLayout, StateStyle, Style,
     StyleTransition, TextModifiers, TextOverflow, TransitionEasing, WidgetInteractionState,
 };
+pub use ironside_core::system_ui::{
+    DisplayInfo, EdgeToEdgeMode, KeyboardInsets, PlatformCapabilities, SystemAppearance,
+    SystemBarStyle, SystemBarsConfig, TitleBarMode, WindowDecorations, WindowInsets,
+};
 pub use ironside_core::text::{TextAlign, TextEditor, TextMetrics, TextStyle};
 pub use ironside_core::types::{ComponentId, Error, IdGenerator, WidgetId};
 pub use ironside_core::viewport::{

@@ -177,6 +177,9 @@ pub enum Position {
     #[default]
     Relative,
     Absolute,
+    /// Native sticky positioning: participates in normal flow and clamps within its containing
+    /// block relative to the nearest scrollable ancestor viewport.
+    Sticky,
 }
 
 /// Per-side `margin: auto` flags complementing pixel [`Style::margin`](super::Style::margin).

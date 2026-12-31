@@ -10,6 +10,7 @@ use ironside_core::widget::WidgetTree;
 
 use crate::runtime::{OverlayEntry, Runtime};
 
+use super::sticky::StickyContext;
 use super::text::{MonospaceTextMeasurer, TextMeasurer};
 use super::tree::LayoutTree;
 use visit::BuildCtx;
@@ -153,7 +154,7 @@ impl SceneBuilder {
         let cell_width = measurer.measure("M", None, None).width;
         let is_cell_grid = cell_width > 0.0 && cell_width <= 1.5;
 
-        let mut scene = RenderScene::new();
+        let mut scene = RenderScene::with_capacity(tree.len());
         let mut ctx = BuildCtx {
             tree,
             layout,
@@ -163,6 +164,7 @@ impl SceneBuilder {
             measurer,
             is_cell_grid,
             scroll_offset: (-viewport_offset.0, -viewport_offset.1),
+            sticky: StickyContext::default(),
             opacity: 1.0,
             transform: Transform::identity(),
             clip_stack: Vec::new(),

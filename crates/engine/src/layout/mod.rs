@@ -6,6 +6,7 @@ mod geometry_tests;
 mod hit_test;
 mod placement;
 mod scene_builder;
+pub(crate) mod sticky;
 mod sync;
 mod taffy_map;
 mod text;

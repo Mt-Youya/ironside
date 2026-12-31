@@ -32,6 +32,19 @@ impl RenderScene {
         Self::default()
     }
 
+    /// Creates an empty scene with pre-allocated capacity for `draw_calls` entries to avoid
+    /// repeated vector reallocations during `SceneBuilder` traversal.
+    pub fn with_capacity(draw_calls: usize) -> Self {
+        Self {
+            draw_calls: Vec::with_capacity(draw_calls),
+            clips: Vec::new(),
+            transforms: Vec::new(),
+            draw_meta_index: Vec::with_capacity(draw_calls),
+            draw_meta: Vec::new(),
+            cursor: None,
+        }
+    }
+
     pub fn add_draw_call(&mut self, call: DrawCall) -> usize {
         let idx = self.draw_calls.len();
         if self.draw_meta_index.len() < idx {

@@ -335,3 +335,16 @@ pub(super) fn emit_rich_text(
     scene.set_opacity(idx, opacity);
     scene.set_draw_transform(idx, transform);
 }
+
+pub(super) fn active_clip_intersection(clip_stack: &[Rect<f32>]) -> Option<Rect<f32>> {
+    let mut iter = clip_stack.iter().copied();
+    let mut acc = iter.next()?;
+    for c in iter {
+        let x0 = acc.x.max(c.x);
+        let y0 = acc.y.max(c.y);
+        let x1 = (acc.x + acc.width).min(c.x + c.width);
+        let y1 = (acc.y + acc.height).min(c.y + c.height);
+        acc = Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0));
+    }
+    Some(acc)
+}

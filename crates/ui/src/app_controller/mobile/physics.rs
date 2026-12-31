@@ -19,76 +19,10 @@ pub const OVERSCROLL_SPRING_DECAY_PER_SEC: f32 =
 /// Overscroll magnitude threshold (logical pixels) below which spring return snaps to zero.
 pub const OVERSCROLL_SETTLE_THRESHOLD_PX: f32 = ScrollPhysicsProfile::ios().settle_threshold_pt;
 
-/// Logical screen orientation derived from viewport `(width, height)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScreenOrientation {
-    Portrait,
-    Landscape,
-}
-
-impl ScreenOrientation {
-    /// Derives orientation from logical dimensions (`width > height => Landscape`, else `Portrait`).
-    pub fn from_dimensions(width: f32, height: f32) -> Self {
-        if width > height {
-            Self::Landscape
-        } else {
-            Self::Portrait
-        }
-    }
-
-    /// Encodes orientation for C-FFI (`0=Portrait, 1=Landscape`).
-    pub const fn to_code(self) -> i32 {
-        match self {
-            Self::Portrait => 0,
-            Self::Landscape => 1,
-        }
-    }
-}
+pub use ironside_core::system_ui::{HapticFeedbackKind, ScreenOrientation};
 
 /// Host callback invoked whenever [`AppController::resize`] crosses `Portrait <-> Landscape`.
 pub type OrientationCallback = Arc<dyn Fn(ScreenOrientation) + Send + Sync>;
-
-/// Platform-independent tactile haptic feedback category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HapticFeedbackKind {
-    Light,
-    Medium,
-    Heavy,
-    Selection,
-    Success,
-    Warning,
-    Error,
-}
-
-impl HapticFeedbackKind {
-    /// Decodes a C-FFI haptic kind code (`0=Light, 1=Medium, 2=Heavy, 3=Selection, 4=Success,
-    /// 5=Warning, 6=Error`).
-    pub const fn from_code(code: i32) -> Option<Self> {
-        match code {
-            0 => Some(Self::Light),
-            1 => Some(Self::Medium),
-            2 => Some(Self::Heavy),
-            3 => Some(Self::Selection),
-            4 => Some(Self::Success),
-            5 => Some(Self::Warning),
-            6 => Some(Self::Error),
-            _ => None,
-        }
-    }
-
-    /// Encodes a haptic kind for C-FFI (`0..=6`).
-    pub const fn to_code(self) -> i32 {
-        match self {
-            Self::Light => 0,
-            Self::Medium => 1,
-            Self::Heavy => 2,
-            Self::Selection => 3,
-            Self::Success => 4,
-            Self::Warning => 5,
-            Self::Error => 6,
-        }
-    }
-}
 
 /// Host callback invoked when the UI requests platform haptic feedback.
 pub type HapticCallback = Arc<dyn Fn(HapticFeedbackKind) + Send + Sync>;

@@ -20,40 +20,18 @@ use ironside_widget::{ThemeMode, set_system_color_scheme, set_theme_mode};
 use super::super::{AppController, AppLifecycleState};
 use super::physics::{HapticCallback, OrientationCallback, ScrollPhysicsState};
 
-/// Physical/logical safe-area insets reported by iOS, Android, or HarmonyOS shells.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct SafeAreaInsets {
-    pub top: f32,
-    pub right: f32,
-    pub bottom: f32,
-    pub left: f32,
-}
-
-impl SafeAreaInsets {
-    pub const fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
-        Self {
-            top,
-            right,
-            bottom,
-            left,
-        }
-    }
-
-    pub fn sanitized(self) -> Self {
-        Self {
-            top: sanitize_non_negative(self.top),
-            right: sanitize_non_negative(self.right),
-            bottom: sanitize_non_negative(self.bottom),
-            left: sanitize_non_negative(self.left),
-        }
-    }
-}
+pub use ironside_core::system_ui::{
+    DisplayInfo, EdgeToEdgeMode, KeyboardInsets, SafeAreaInsets, SystemBarsConfig, WindowInsets,
+};
 
 pub type SoftKeyboardCallback = Arc<dyn Fn(bool) + Send + Sync>;
 
 #[derive(Default)]
 pub(in crate::app_controller) struct MobileInputState {
     pub(in crate::app_controller) safe_area: SafeAreaInsets,
+    pub(in crate::app_controller) window_insets: WindowInsets,
+    pub(in crate::app_controller) system_bars: SystemBarsConfig,
+    pub(in crate::app_controller) display_info: Option<DisplayInfo>,
     pub(in crate::app_controller) edge_to_edge_top: bool,
     pub(in crate::app_controller) soft_keyboard_height: f32,
     pub(in crate::app_controller) soft_keyboard_visible: bool,
@@ -132,7 +110,55 @@ impl AppController {
     /// Updates safe-area insets (notch, home indicator, status bar) in logical pixels and applies
     /// the resulting viewport offset to `Runtime`.
     pub fn set_safe_area_insets(&mut self, insets: SafeAreaInsets) {
-        self.mobile.safe_area = insets.sanitized();
+        let sanitized = insets.sanitized();
+        self.mobile.safe_area = sanitized;
+        let prev_keyboard = self.mobile.window_insets.keyboard;
+        self.mobile.window_insets = WindowInsets::from_safe_area(sanitized);
+        self.mobile.window_insets.keyboard = prev_keyboard;
+        self.apply_safe_area_to_runtime();
+    }
+
+    /// Updates the decomposed [`WindowInsets`] (status bar, navigation bar, home indicator,
+    /// display cutout, system gestures, keyboard, desktop caption bar) and syncs derived safe area.
+    pub fn set_window_insets(&mut self, insets: WindowInsets) {
+        let sanitized = insets.sanitized();
+        self.mobile.window_insets = sanitized;
+        self.mobile.safe_area = sanitized.safe_area();
+        self.mobile.soft_keyboard_height = sanitized.keyboard.height();
+        self.apply_safe_area_to_runtime();
+    }
+
+    /// Returns the active decomposed [`WindowInsets`].
+    pub fn window_insets(&self) -> WindowInsets {
+        self.mobile.window_insets
+    }
+
+    /// Updates declarative [`SystemBarsConfig`] (`StatusBar`, `NavigationBar`, `EdgeToEdge`).
+    pub fn set_system_bars_config(&mut self, config: SystemBarsConfig) {
+        self.mobile.system_bars = config;
+        let e2e = !matches!(config.edge_to_edge, EdgeToEdgeMode::Disabled);
+        if self.mobile.edge_to_edge_top != e2e {
+            self.mobile.edge_to_edge_top = e2e;
+            self.apply_safe_area_to_runtime();
+        }
+    }
+
+    /// Returns the active [`SystemBarsConfig`].
+    pub fn system_bars_config(&self) -> SystemBarsConfig {
+        self.mobile.system_bars
+    }
+
+    /// Updates the active [`DisplayInfo`] descriptor for this controller's display.
+    pub fn set_display_info(&mut self, info: DisplayInfo) {
+        self.mobile.display_info = Some(info);
+    }
+
+    /// Returns the most recently reported [`DisplayInfo`], if any.
+    pub fn display_info(&self) -> Option<&DisplayInfo> {
+        self.mobile.display_info.as_ref()
+    }
+
+    fn apply_safe_area_to_runtime(&mut self) {
         let layout_top = if self.mobile.edge_to_edge_top {
             0.0
         } else {
@@ -163,7 +189,9 @@ impl AppController {
     /// Updates the currently visible soft-keyboard height in logical pixels, applies viewport
     /// avoidance translation to `Runtime`, and returns the computed vertical offset.
     pub fn set_soft_keyboard_height(&mut self, logical_height: f32) -> f32 {
-        self.mobile.soft_keyboard_height = sanitize_non_negative(logical_height);
+        let height = sanitize_non_negative(logical_height);
+        self.mobile.soft_keyboard_height = height;
+        self.mobile.window_insets.keyboard = KeyboardInsets::bottom(height);
         self.apply_mobile_viewport_offset()
     }
 

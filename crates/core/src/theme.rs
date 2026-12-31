@@ -1,9 +1,13 @@
 //! Pure-data design tokens and theme mode definitions for runtime theme switching (ADR-006, issue 33).
 
+use serde::{Deserialize, Serialize};
+
 use crate::style::Color;
 
 /// User-selected theme preference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum ThemeMode {
     Light,
     #[default]
@@ -12,7 +16,9 @@ pub enum ThemeMode {
 }
 
 /// Operating-system color scheme reported by the host platform when [`ThemeMode::System`] is active.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum SystemColorScheme {
     Light,
     #[default]

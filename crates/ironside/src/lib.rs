@@ -81,6 +81,11 @@ pub mod prelude {
         SemanticTreeBuilder, SemanticTreeError,
     };
     pub use ironside_core::style::{Color, Style};
+    pub use ironside_core::system_ui::{
+        DisplayInfo, EdgeToEdgeMode, HapticFeedbackKind, KeyboardInsets, PlatformCapabilities,
+        SafeAreaInsets, ScreenOrientation, SystemAppearance, SystemBarStyle, SystemBarsConfig,
+        TitleBarMode, WindowDecorations, WindowInsets,
+    };
     pub use ironside_core::text::TextEditor;
     pub use ironside_core::types::Error;
     pub use ironside_core::viewport::{TargetPlatform, current_target_platform};

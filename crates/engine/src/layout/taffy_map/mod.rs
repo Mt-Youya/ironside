@@ -83,11 +83,13 @@ pub(crate) fn to_taffy_style_with_direction(
         taffy_style.overflow = map_overflow(s.overflow, s.overflow_x, s.overflow_y);
         if let Some(pos) = s.position {
             taffy_style.position = match pos {
-                Position::Relative => taffy::Position::Relative,
+                Position::Relative | Position::Sticky => taffy::Position::Relative,
                 Position::Absolute => taffy::Position::Absolute,
             };
         }
-        if let Some(inset) = s.resolved_inset(direction) {
+        if !matches!(s.position, Some(Position::Sticky))
+            && let Some(inset) = s.resolved_inset(direction)
+        {
             taffy_style.inset = taffy::Rect {
                 top: opt_length_or_percent_auto(inset.top, None),
                 right: opt_length_or_percent_auto(inset.right, None),
