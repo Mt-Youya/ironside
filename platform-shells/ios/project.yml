@@ -33,6 +33,7 @@ targets:
         Debug:
           INFOPLIST_FILE: App/Info-Debug.plist
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG IRONSIDE_PREVIEW_CLIENT
+          GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) DEBUG=1 IRONSIDE_PREVIEW_CLIENT=1"
         Release:
           INFOPLIST_FILE: App/Info.plist
     dependencies:

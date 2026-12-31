@@ -10,15 +10,17 @@ let package = Package(
     targets: [
         .target(
             name: "CIronsideBridge",
-            path: ".",
-            sources: [],
-            publicHeadersPath: "."
+            path: "CIronsideBridge",
+            publicHeadersPath: "include",
+            cSettings: [
+                .define("IRONSIDE_PREVIEW_CLIENT", .when(configuration: .debug)),
+            ]
         ),
         .target(
             name: "IronsideShell",
             dependencies: ["CIronsideBridge"],
             path: ".",
-            exclude: ["README.md", "IronsideBridge.h", "Package.swift", "App", "project.yml", "build", "IronsideDemoApp.xcodeproj"],
+            exclude: ["README.md", "IronsideBridge.h", "Package.swift", "App", "CIronsideBridge", "project.yml", "build", "IronsideDemoApp.xcodeproj"],
             sources: [
                 "Generated/IronsideControlPlane.swift",
                 "IronsideMetalView.swift",
