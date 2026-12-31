@@ -39,8 +39,8 @@ pub use text::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use thread::RenderThreadHost;
 pub use thread::{
-    ConflatingMailbox, RenderFrameSnapshot, RenderThreadStats, RenderThreadStatus,
-    RgbaTextureUpload,
+    ConflatingMailbox, DEFAULT_TEXTURE_UPLOAD_BUDGET_BYTES, RenderFrameSnapshot, RenderThreadStats,
+    RenderThreadStatus, RgbaTextureUpload,
 };
 pub use wgpu::{SurfaceTarget, SurfaceTargetUnsafe};
 

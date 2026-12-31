@@ -7,6 +7,7 @@ mod measurer;
 mod mobile_fonts;
 mod registry;
 mod rich;
+mod rich_cache;
 mod shaping_cache;
 mod types;
 
@@ -31,6 +32,7 @@ use ironside_core::text::TextAlign;
 
 use crate::renderer::color::color_to_f32_with_opacity;
 use atlas::GlyphAtlas;
+use rich_cache::RichShapingCache;
 use shaping_cache::{
     CachedGlyph, CachedLine, CachedShapedText, ShapingCache, ShapingCacheKey, align_code,
     resolve_cosmic_weight, resolve_font_family_chain, sanitize_font_size,
@@ -50,6 +52,7 @@ pub(crate) struct TextPipelineState {
     swash_cache: SwashCache,
     atlas: GlyphAtlas,
     shaping_cache: ShapingCache,
+    rich_shaping_cache: RichShapingCache,
     mask_pipeline: wgpu::RenderPipeline,
     color_pipeline: wgpu::RenderPipeline,
 }
@@ -122,6 +125,7 @@ impl TextPipelineState {
             swash_cache: SwashCache::new(),
             atlas,
             shaping_cache: ShapingCache::new(),
+            rich_shaping_cache: RichShapingCache::new(),
             mask_pipeline,
             color_pipeline,
         }
@@ -157,6 +161,7 @@ impl TextPipelineState {
             self.font_generation = self.font_generation.wrapping_add(1);
             self.atlas.clear_glyph_cache();
             self.shaping_cache.clear();
+            self.rich_shaping_cache.clear();
         }
     }
 

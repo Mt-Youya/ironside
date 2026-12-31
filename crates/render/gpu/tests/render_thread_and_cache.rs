@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ironside_core::geometry::{Rect, Size};
-use ironside_core::scene::{DrawCall, RenderScene};
+use ironside_core::scene::{DrawCall, ImageId, RenderScene};
 use ironside_core::style::Color;
 use ironside_render_gpu::{
-    GpuRenderer, PipelineCacheConfig, PipelineCacheStatus, RenderFrameSnapshot, RenderThreadHost,
-    RenderThreadStatus, default_pipeline_cache_dir,
+    DEFAULT_TEXTURE_UPLOAD_BUDGET_BYTES, GpuRenderer, PipelineCacheConfig, PipelineCacheStatus,
+    RenderFrameSnapshot, RenderThreadHost, RenderThreadStatus, RgbaTextureUpload,
+    default_pipeline_cache_dir,
 };
 
 fn make_temp_cache_dir(label: &str) -> PathBuf {
@@ -293,4 +294,69 @@ fn pipeline_cache_handles_cold_warm_corrupt_recovery_and_version_invalidation() 
     }
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn render_thread_budgeted_texture_uploads_complete_deterministically_for_readback() {
+    let renderer = GpuRenderer::new_headless().expect("headless GPU");
+    let host = RenderThreadHost::spawn(renderer).expect("spawn render thread");
+
+    // Queue 3 textures totaling > DEFAULT_TEXTURE_UPLOAD_BUDGET_BYTES (each 1024x512 RGBA8 = 2 MiB,
+    // total 6 MiB > 4 MiB per-frame budget) so the render thread must pace across budget slices.
+    let (w, h) = (1024u32, 512u32);
+    let make_solid = |id: u64, rgba: [u8; 4]| {
+        let pixels = rgba.repeat((w * h) as usize);
+        RgbaTextureUpload {
+            id: ImageId::new(id),
+            width: w,
+            height: h,
+            rgba: pixels,
+        }
+    };
+    let uploads = vec![
+        make_solid(701, [220, 40, 40, 255]),
+        make_solid(702, [40, 200, 60, 255]),
+        make_solid(703, [40, 90, 230, 255]),
+    ];
+    let total_bytes: usize = uploads.iter().map(|u| u.rgba.len()).sum();
+    assert!(total_bytes > DEFAULT_TEXTURE_UPLOAD_BUDGET_BYTES);
+
+    host.sync_textures(uploads, Vec::new())
+        .expect("enqueue budgeted texture uploads");
+
+    let mut scene = RenderScene::new();
+    scene.add_draw_call(DrawCall::Image {
+        rect: Rect::new(0.0, 0.0, 40.0, 40.0),
+        image_id: ImageId::new(701),
+        alt_text: None,
+    });
+    scene.add_draw_call(DrawCall::Image {
+        rect: Rect::new(40.0, 0.0, 40.0, 40.0),
+        image_id: ImageId::new(702),
+        alt_text: None,
+    });
+    scene.add_draw_call(DrawCall::Image {
+        rect: Rect::new(80.0, 0.0, 40.0, 40.0),
+        image_id: ImageId::new(703),
+        alt_text: None,
+    });
+
+    let frame = host
+        .render_readback_sync(RenderFrameSnapshot::new(
+            Arc::new(scene),
+            Size::new(120.0, 40.0),
+            1.0,
+            1,
+        ))
+        .expect("readback drains all pending uploads");
+    assert_eq!(frame.pixel(20, 20), [220, 40, 40, 255]);
+    assert_eq!(frame.pixel(60, 20), [40, 200, 60, 255]);
+    assert_eq!(frame.pixel(100, 20), [40, 90, 230, 255]);
+
+    let stats = host.shutdown_barrier();
+    assert_eq!(stats.status, RenderThreadStatus::ShutDown);
+    assert_eq!(
+        stats.submitted_frames,
+        stats.rendered_frames + stats.dropped_frames
+    );
 }

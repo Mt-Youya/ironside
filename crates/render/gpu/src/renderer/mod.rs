@@ -286,6 +286,9 @@ impl GpuRenderer {
                 .copied()
                 .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: vec![],
+            // Keep 2 in-flight frames across platforms (including macOS): `RenderThreadHost`'s
+            // 1-slot `ConflatingMailbox` already bounds input-to-render latency, while latency=2
+            // avoids CPU-GPU serialization on `CAMetalLayer.nextDrawable` during heavy 120 Hz frames.
             desired_maximum_frame_latency: 2,
         };
         if lifecycle.state() == SurfaceState::Ready {

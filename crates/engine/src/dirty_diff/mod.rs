@@ -9,7 +9,7 @@ use ironside_core::geometry::{Rect, Size};
 use ironside_core::scene::RenderScene;
 
 use bounds::{expand, intersect, merge_rects, overlaps};
-use compare::{analyze_scene, diff_items};
+use compare::{analyze_scene, diff_items, try_diff_flat_scenes};
 
 /// Default upper bound on merged dirty rectangles before degrading to [`DirtyRegions::FullFrame`].
 pub const DEFAULT_MAX_DIRTY_RECTS: usize = 8;
@@ -65,8 +65,6 @@ pub fn diff_render_scenes(
     }
 
     let vp = Rect::new(0.0, 0.0, viewport.width, viewport.height);
-    let (p_items, p_blurs) = analyze_scene(prev, vp);
-    let (n_items, n_blurs) = analyze_scene(next, vp);
     let mut dirty = Vec::new();
     if prev.cursor != next.cursor {
         for c in [prev.cursor, next.cursor].into_iter().flatten() {
@@ -76,7 +74,14 @@ pub fn diff_render_scenes(
             }
         }
     }
-    diff_items(&p_items, &n_items, &mut dirty);
+    let (p_blurs, n_blurs) = if try_diff_flat_scenes(prev, next, vp, &mut dirty) {
+        (Vec::new(), Vec::new())
+    } else {
+        let (p_items, p_blurs) = analyze_scene(prev, vp);
+        let (n_items, n_blurs) = analyze_scene(next, vp);
+        diff_items(&p_items, &n_items, &mut dirty);
+        (p_blurs, n_blurs)
+    };
     if dirty.is_empty() {
         return DirtyRegions::Clean;
     }

@@ -45,7 +45,10 @@ pub(super) fn parse_svg_subpaths(d: &str) -> Vec<Vec<[f32; 2]>> {
 
     while let Some(tok) = tokens.peek() {
         if tok.len() == 1 && tok.as_bytes()[0].is_ascii_alphabetic() {
-            cmd = tokens.next().unwrap().chars().next().unwrap();
+            let Some(next_cmd) = tokens.next().and_then(|t| t.chars().next()) else {
+                break;
+            };
+            cmd = next_cmd;
         } else if cmd == '\0' {
             tokens.next();
             continue;

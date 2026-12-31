@@ -340,3 +340,56 @@ fn standalone_embedded_rasterizer_renders_rich_text_span_colors_and_backgrounds(
     }
     assert!(saw_green_underline, "expected green underline in span 1");
 }
+
+#[test]
+fn deterministic_fuzz_cobs_crc32_and_rle_roundtrip_and_single_bit_corruption() {
+    let mut rng: u64 = 0x5EED_CAFE_BABE_1234;
+    let mut next_u8 = || -> u8 {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        (rng & 0xFF) as u8
+    };
+
+    let mut payload = [0u8; 256];
+    let mut encoded = [0u8; 264];
+    let mut decoded = [0u8; 256];
+
+    for case in 0..256usize {
+        let len = case % 256;
+        for b in &mut payload[..len] {
+            let v = next_u8();
+            *b = if v < 32 { 0 } else { v };
+        }
+        let enc_len = cobs::encode(&payload[..len], &mut encoded).expect("cobs encode");
+        assert!(
+            !encoded[..enc_len].contains(&0),
+            "COBS output must never contain zero delimiter"
+        );
+        let dec_len = cobs::decode(&encoded[..enc_len], &mut decoded).expect("cobs decode");
+        assert_eq!(dec_len, len);
+        assert_eq!(&decoded[..dec_len], &payload[..len]);
+
+        // CRC-32 must detect every single-bit flip in non-empty payloads.
+        if len > 0 {
+            let base_crc = crc32_ieee(&payload[..len]);
+            let flip_idx = case % len;
+            let bit = 1u8 << (case % 8);
+            payload[flip_idx] ^= bit;
+            assert_ne!(crc32_ieee(&payload[..len]), base_crc);
+            payload[flip_idx] ^= bit;
+        }
+
+        // RGB565 (2-byte pixel) RLE roundtrip on mixed runs.
+        let even_len = (len / 2) * 2;
+        if even_len > 0 {
+            let mut rle_buf = [0u8; 512];
+            let mut rle_out = [0u8; 256];
+            if let Ok(rle_len) = encode_rle(&payload[..even_len], 2, &mut rle_buf) {
+                let out_len = decode_rle(&rle_buf[..rle_len], 2, &mut rle_out).expect("rle decode");
+                assert_eq!(out_len, even_len);
+                assert_eq!(&rle_out[..out_len], &payload[..even_len]);
+            }
+        }
+    }
+}

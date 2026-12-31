@@ -10,6 +10,7 @@ mod host;
 mod mailbox;
 #[cfg(test)]
 mod tests;
+mod upload_queue;
 
 use std::sync::Arc;
 
@@ -19,6 +20,7 @@ use ironside_core::scene::{ImageId, RenderScene};
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::RenderThreadHost;
 pub use mailbox::ConflatingMailbox;
+pub use upload_queue::DEFAULT_TEXTURE_UPLOAD_BUDGET_BYTES;
 
 /// Decoded RGBA8 bitmap payload queued for upload on the dedicated render thread.
 #[derive(Debug, Clone)]

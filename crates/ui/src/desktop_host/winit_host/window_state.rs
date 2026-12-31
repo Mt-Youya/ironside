@@ -268,7 +268,10 @@ impl HostWindow {
         if let Some(registry) = params.shared_bitmaps {
             app.set_bitmap_registry(registry);
         }
-        let renderer = WindowRenderer::try_new_prefer_threaded(gpu_renderer, false)?;
+        // On macOS, render directly on the winit UI thread to eliminate 1-slot RenderThreadHost
+        // mailbox conflation under 60/120 Hz ProMotion VSync pacing.
+        let renderer =
+            WindowRenderer::try_new_prefer_threaded(gpu_renderer, cfg!(target_os = "macos"))?;
         let wake_proxy = params.proxy.clone();
         let wake_ui_tasks: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let _ = wake_proxy.wake_ui_tasks();

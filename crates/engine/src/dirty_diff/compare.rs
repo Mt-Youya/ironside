@@ -24,6 +24,126 @@ fn same(a: &Entry<'_>, b: &Entry<'_>) -> bool {
         && sa.draw_meta_for(ia) == sb.draw_meta_for(ib)
 }
 
+fn is_stack_op(call: &DrawCall) -> bool {
+    matches!(
+        call,
+        DrawCall::PushClip(_) | DrawCall::PopClip | DrawCall::PushLayer { .. } | DrawCall::PopLayer
+    )
+}
+
+fn same_raw(prev: &RenderScene, pi: usize, next: &RenderScene, ni: usize) -> bool {
+    prev.draw_calls[pi] == next.draw_calls[ni] && prev.draw_meta_for(pi) == next.draw_meta_for(ni)
+}
+
+fn primitive_bounds(
+    scene: &RenderScene,
+    idx: usize,
+    active_clip: Option<Rect<f32>>,
+    clip_rect: Option<Rect<f32>>,
+) -> Option<Rect<f32>> {
+    let active = active_clip?;
+    let tr = scene.draw_transform_for(idx);
+    match &scene.draw_calls[idx] {
+        DrawCall::Rectangle { rect, .. }
+        | DrawCall::GradientRect { rect, .. }
+        | DrawCall::RadialGradientRect { rect, .. }
+        | DrawCall::InsetShadow { rect, .. }
+        | DrawCall::Image { rect, .. }
+        | DrawCall::VectorGraphic { rect, .. } => {
+            transform_aabb(*rect, tr).and_then(|r| intersect(active, expand(r, AA_PAD)))
+        }
+        DrawCall::BoxShadow { rect, shadow, .. } => {
+            shadow_aabb(*rect, *shadow, tr).and_then(|r| intersect(active, r))
+        }
+        DrawCall::Text {
+            position,
+            text,
+            font_size,
+            ..
+        } => {
+            let ts = scene.text_style_for(idx);
+            text_aabb(*position, text, *font_size, ts, tr, clip_rect)
+                .and_then(|r| intersect(active, r))
+        }
+        DrawCall::RichText {
+            position,
+            spans,
+            font_size,
+            ..
+        } => {
+            let ts = scene.text_style_for(idx);
+            rich_text_aabb(*position, spans, *font_size, ts, tr, clip_rect)
+                .and_then(|r| intersect(active, r))
+        }
+        DrawCall::Path {
+            path, stroke_width, ..
+        } => path_aabb(path, *stroke_width, tr).and_then(|r| intersect(active, r)),
+        DrawCall::PushClip(_)
+        | DrawCall::PopClip
+        | DrawCall::PushLayer { .. }
+        | DrawCall::PopLayer => None,
+    }
+}
+
+fn flat_call_bounds(scene: &RenderScene, idx: usize, vp: Rect<f32>) -> Option<Rect<f32>> {
+    primitive_bounds(scene, idx, Some(vp), None).and_then(|r| intersect(r, vp))
+}
+
+/// Fast path when neither scene contains clip/layer stack operations: skips identical prefix and
+/// suffix draw calls without computing AABBs or allocating full `Vec<Entry>` tables.
+pub(super) fn try_diff_flat_scenes(
+    prev: &RenderScene,
+    next: &RenderScene,
+    vp: Rect<f32>,
+    dirty: &mut Vec<Rect<f32>>,
+) -> bool {
+    if prev.draw_calls.iter().any(is_stack_op) || next.draw_calls.iter().any(is_stack_op) {
+        return false;
+    }
+    let plen = prev.draw_calls.len();
+    let nlen = next.draw_calls.len();
+    let min_len = plen.min(nlen);
+    let mut pre = 0;
+    while pre < min_len && same_raw(prev, pre, next, pre) {
+        pre += 1;
+    }
+    let mut suf = 0;
+    while suf < (min_len - pre) && same_raw(prev, plen - 1 - suf, next, nlen - 1 - suf) {
+        suf += 1;
+    }
+    let p_end = plen - suf;
+    let n_end = nlen - suf;
+    if p_end - pre == n_end - pre {
+        for i in pre..p_end {
+            if !same_raw(prev, i, next, i) {
+                dirty.extend(flat_call_bounds(prev, i, vp));
+                dirty.extend(flat_call_bounds(next, i, vp));
+            }
+        }
+        return true;
+    }
+    let p_mid: Vec<Entry<'_>> = (pre..p_end)
+        .map(|idx| Entry {
+            scene: prev,
+            idx,
+            clip_ctx: 0,
+            layer_ctx: 0,
+            bounds: flat_call_bounds(prev, idx, vp),
+        })
+        .collect();
+    let n_mid: Vec<Entry<'_>> = (pre..n_end)
+        .map(|idx| Entry {
+            scene: next,
+            idx,
+            clip_ctx: 0,
+            layer_ctx: 0,
+            bounds: flat_call_bounds(next, idx, vp),
+        })
+        .collect();
+    diff_items(&p_mid, &n_mid, dirty);
+    true
+}
+
 pub(super) fn analyze_scene(
     scene: &RenderScene,
     vp: Rect<f32>,
@@ -93,40 +213,7 @@ pub(super) fn analyze_scene(
                 }
                 None
             }
-            DrawCall::Rectangle { rect, .. }
-            | DrawCall::GradientRect { rect, .. }
-            | DrawCall::RadialGradientRect { rect, .. }
-            | DrawCall::InsetShadow { rect, .. }
-            | DrawCall::Image { rect, .. }
-            | DrawCall::VectorGraphic { rect, .. } => active_clip.and_then(|a| {
-                transform_aabb(*rect, tr).and_then(|r| intersect(a, expand(r, AA_PAD)))
-            }),
-            DrawCall::BoxShadow { rect, shadow, .. } => active_clip
-                .and_then(|a| shadow_aabb(*rect, *shadow, tr).and_then(|r| intersect(a, r))),
-            DrawCall::Text {
-                position,
-                text,
-                font_size,
-                ..
-            } => active_clip.and_then(|a| {
-                let ts = scene.text_style_for(idx);
-                text_aabb(*position, text, *font_size, ts, tr, clip_rect)
-                    .and_then(|r| intersect(a, r))
-            }),
-            DrawCall::RichText {
-                position,
-                spans,
-                font_size,
-                ..
-            } => active_clip.and_then(|a| {
-                let ts = scene.text_style_for(idx);
-                rich_text_aabb(*position, spans, *font_size, ts, tr, clip_rect)
-                    .and_then(|r| intersect(a, r))
-            }),
-            DrawCall::Path {
-                path, stroke_width, ..
-            } => active_clip
-                .and_then(|a| path_aabb(path, *stroke_width, tr).and_then(|r| intersect(a, r))),
+            _ => primitive_bounds(scene, idx, active_clip, clip_rect),
         };
 
         items.push(Entry {

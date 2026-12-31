@@ -13,6 +13,7 @@ use crate::frame::HeadlessFrame;
 use crate::renderer::GpuRenderer;
 
 use super::mailbox::ConsecutiveErrorTracker;
+use super::upload_queue::{DEFAULT_TEXTURE_UPLOAD_BUDGET_BYTES, TextureUploadQueue};
 use super::{
     ConflatingMailbox, RenderFrameSnapshot, RenderThreadStats, RenderThreadStatus,
     RgbaTextureUpload,
@@ -291,20 +292,21 @@ impl Drop for RenderThreadHost {
 
 fn render_thread_loop(mut renderer: GpuRenderer, shared: Arc<SharedControl>) {
     let mut errors = ConsecutiveErrorTracker::new(ConsecutiveErrorTracker::DEFAULT_THRESHOLD);
+    let mut pending_uploads = TextureUploadQueue::new(DEFAULT_TEXTURE_UPLOAD_BUDGET_BYTES);
+    let mut last_surface_snapshot: Option<RenderFrameSnapshot> = None;
 
     loop {
-        let next_work = wait_for_next_work(&shared);
+        let next_work = wait_for_next_work(&shared, !pending_uploads.is_empty());
         match next_work {
             WorkItem::Command(cmd) => match cmd {
                 ControlCommand::SyncTextures { uploads, removals } => {
                     if shared.mailbox.status() != RenderThreadStatus::DeviceLost {
                         for id in removals {
+                            pending_uploads.remove(id);
                             renderer.remove_rgba_texture(id);
                         }
-                        for tex in uploads {
-                            let _ = renderer
-                                .upload_rgba_texture(tex.id, tex.width, tex.height, &tex.rgba);
-                        }
+                        pending_uploads.enqueue(uploads);
+                        pending_uploads.drain_into_renderer(&mut renderer, false);
                     }
                 }
                 ControlCommand::Resize {
@@ -341,6 +343,7 @@ fn render_thread_loop(mut renderer: GpuRenderer, shared: Arc<SharedControl>) {
                 }
                 ControlCommand::SuspendAndReleaseSurface { ack } => {
                     let _ = shared.mailbox.discard_pending();
+                    last_surface_snapshot = None;
                     let res = renderer.suspend_and_release_surface();
                     if shared.mailbox.status() != RenderThreadStatus::DeviceLost {
                         shared.notify_status(RenderThreadStatus::Suspended);
@@ -353,6 +356,7 @@ fn render_thread_loop(mut renderer: GpuRenderer, shared: Arc<SharedControl>) {
                             "render thread in DeviceLost state".into(),
                         ))
                     } else {
+                        pending_uploads.drain_into_renderer(&mut renderer, true);
                         match renderer.render_to_rgba(
                             &snapshot.scene,
                             snapshot.logical_size,
@@ -374,6 +378,8 @@ fn render_thread_loop(mut renderer: GpuRenderer, shared: Arc<SharedControl>) {
                     let _ = reply.send(res);
                 }
                 ControlCommand::Shutdown { ack } => {
+                    pending_uploads.clear();
+                    drop(last_surface_snapshot.take());
                     let _ = renderer.poll_gpu_callbacks();
                     shared.mailbox.close();
                     let final_stats = shared.mailbox.stats();
@@ -392,6 +398,7 @@ fn render_thread_loop(mut renderer: GpuRenderer, shared: Arc<SharedControl>) {
                     shared.mailbox.mark_dropped();
                     continue;
                 }
+                pending_uploads.drain_into_renderer(&mut renderer, false);
                 let result = if renderer.has_surface() {
                     renderer.render_to_surface(&snapshot.scene).map(|_| ())
                 } else {
@@ -407,16 +414,42 @@ fn render_thread_loop(mut renderer: GpuRenderer, shared: Arc<SharedControl>) {
                     Ok(()) => {
                         errors.record_success();
                         shared.mailbox.mark_rendered(snapshot.frame_id);
+                        last_surface_snapshot = (renderer.has_surface()
+                            && !pending_uploads.is_empty())
+                        .then_some(snapshot);
                     }
                     Err(_) => {
                         shared.mailbox.mark_dropped();
                         if errors.record_failure() {
+                            pending_uploads.clear();
+                            last_surface_snapshot = None;
                             shared.notify_status(RenderThreadStatus::DeviceLost);
                         }
                     }
                 }
             }
+            WorkItem::DrainPendingUploads => {
+                if shared.mailbox.status() == RenderThreadStatus::DeviceLost {
+                    pending_uploads.clear();
+                    last_surface_snapshot = None;
+                    continue;
+                }
+                let uploaded = pending_uploads.drain_into_renderer(&mut renderer, false);
+                if uploaded > 0
+                    && renderer.has_surface()
+                    && shared.mailbox.status() == RenderThreadStatus::Running
+                    && let Some(snap) = last_surface_snapshot.as_ref()
+                {
+                    let _ = renderer.render_to_surface(&snap.scene);
+                }
+                if pending_uploads.is_empty() {
+                    last_surface_snapshot = None;
+                }
+            }
             WorkItem::Flush(waiters) => {
+                if shared.mailbox.status() != RenderThreadStatus::DeviceLost {
+                    pending_uploads.drain_into_renderer(&mut renderer, true);
+                }
                 let _ = renderer.poll_gpu_callbacks();
                 let stats = shared.mailbox.stats();
                 for waiter in waiters {
@@ -431,11 +464,12 @@ fn render_thread_loop(mut renderer: GpuRenderer, shared: Arc<SharedControl>) {
 enum WorkItem {
     Command(ControlCommand),
     Frame(RenderFrameSnapshot),
+    DrainPendingUploads,
     Flush(Vec<Sender<RenderThreadStats>>),
     Exit,
 }
 
-fn wait_for_next_work(shared: &SharedControl) -> WorkItem {
+fn wait_for_next_work(shared: &SharedControl, has_pending_uploads: bool) -> WorkItem {
     let Ok(mut queue) = shared.commands.lock() else {
         return WorkItem::Exit;
     };
@@ -446,6 +480,9 @@ fn wait_for_next_work(shared: &SharedControl) -> WorkItem {
         }
         if let Some(frame) = shared.mailbox.try_take() {
             return WorkItem::Frame(frame);
+        }
+        if has_pending_uploads {
+            return WorkItem::DrainPendingUploads;
         }
         if !queue.flush_waiters.is_empty() {
             let waiters = std::mem::take(&mut queue.flush_waiters);
