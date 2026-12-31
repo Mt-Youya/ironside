@@ -68,6 +68,24 @@ impl SoftwareRenderer {
         }
     }
 
+    /// Creates a deterministic CPU software renderer without loading host OS system fonts.
+    ///
+    /// Call [`Self::register_font_bytes`] to supply explicit embedded fonts so cross-OS rendering
+    /// cannot drift with host `fontconfig` or installed system font families.
+    pub fn new_without_system_fonts() -> Self {
+        Self {
+            text_engine: SoftwareTextEngine::new_without_system_fonts(),
+            images: HashMap::new(),
+            cached_pixmap: None,
+            cached_size: (0, 0),
+            cached_scale: 1.0,
+            last_scene: None,
+            max_dirty_rects: DEFAULT_MAX_DIRTY_RECTS,
+            incremental_redraw_count: 0,
+            full_redraw_count: 0,
+        }
+    }
+
     /// Overrides the maximum number of merged dirty rectangles before degrading to a full redraw.
     pub fn set_max_dirty_rects(&mut self, max_rects: usize) {
         self.max_dirty_rects = max_rects;

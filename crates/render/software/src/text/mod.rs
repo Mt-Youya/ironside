@@ -88,6 +88,17 @@ impl SoftwareTextEngine {
         Self::with_cache_limits(DEFAULT_MASK_CACHE_CAPACITY, DEFAULT_COLOR_CACHE_CAPACITY)
     }
 
+    pub(crate) fn new_without_system_fonts() -> Self {
+        let db = cosmic_text::fontdb::Database::new();
+        Self {
+            font_system: FontSystem::new_with_locale_and_db("en-US".to_string(), db),
+            swash_cache: SwashCache::new(),
+            mask_cache: ChannelLruCache::new(DEFAULT_MASK_CACHE_CAPACITY),
+            color_cache: ChannelLruCache::new(DEFAULT_COLOR_CACHE_CAPACITY),
+            extra_fonts: Vec::new(),
+        }
+    }
+
     pub(crate) fn with_cache_limits(mask_capacity: usize, color_capacity: usize) -> Self {
         Self {
             font_system: FontSystem::new(),

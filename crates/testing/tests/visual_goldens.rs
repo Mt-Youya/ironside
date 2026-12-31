@@ -5,7 +5,7 @@ use ironside_core::component::{BuildContext, Component, Key, Modifiers, WidgetNo
 use ironside_core::geometry::{Insets, Size};
 use ironside_core::scene::{DrawCall, RenderScene};
 use ironside_core::style::{Color, FontWeight, LayoutDirection, Style};
-use ironside_render_gpu::{GpuRenderer, SharedFontRegistry};
+use ironside_render_gpu::GpuRenderer;
 use ironside_render_software::SoftwareRenderer;
 use ironside_testing::{
     EMBEDDED_TEST_FONT_TTF, GoldenPolicy, GoldenStore, HarnessConfig, TestHarness, compare_rgba,
@@ -140,16 +140,21 @@ fn software_baseline_policy() -> GoldenPolicy {
 }
 
 fn new_software_renderer() -> SoftwareRenderer {
-    let mut sw = SoftwareRenderer::new();
+    let mut sw = SoftwareRenderer::new_without_system_fonts();
     sw.register_font_bytes(EMBEDDED_TEST_FONT_TTF.to_vec());
     sw
+}
+
+fn new_gpu_renderer() -> GpuRenderer {
+    let mut gpu = GpuRenderer::new_headless().expect("headless Metal/DX12/wgpu adapter available");
+    gpu.use_isolated_font_bytes(EMBEDDED_TEST_FONT_TTF.to_vec());
+    gpu
 }
 
 #[test]
 fn cross_backend_visual_golden_matrix_matches_persisted_baselines() {
     let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    SharedFontRegistry::global().register_font_bytes(EMBEDDED_TEST_FONT_TTF.to_vec());
-    let mut gpu = GpuRenderer::new_headless().expect("headless Metal/DX12/wgpu adapter available");
+    let mut gpu = new_gpu_renderer();
     let mut sw = new_software_renderer();
 
     let baseline_dir = goldens_dir();
@@ -342,8 +347,7 @@ fn cross_backend_visual_golden_matrix_matches_persisted_baselines() {
 #[test]
 fn persisted_baselines_fail_loudly_when_missing_and_catch_real_ui_regressions() {
     let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    SharedFontRegistry::global().register_font_bytes(EMBEDDED_TEST_FONT_TTF.to_vec());
-    let mut gpu = GpuRenderer::new_headless().expect("headless Metal/DX12/wgpu adapter available");
+    let mut gpu = new_gpu_renderer();
     let mut sw = new_software_renderer();
 
     let baseline_dir = goldens_dir();

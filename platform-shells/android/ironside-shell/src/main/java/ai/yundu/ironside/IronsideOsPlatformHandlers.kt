@@ -133,7 +133,8 @@ internal object IronsideOsPlatformHandlers {
         ctx: Context,
         op: String,
         params: JSONObject,
-    ): String = when (op) {
+    ): String {
+        return when (op) {
         "share", "share_text", "share_url" -> {
             val title = params.optString("title", "")
             val text = params.optString("text", "")
@@ -186,6 +187,7 @@ internal object IronsideOsPlatformHandlers {
             IronsideOsErrorCode.UNSUPPORTED,
             "unknown share_picker op: $op",
         )
+        }
     }
 
     fun handleDeepLinks(
@@ -193,7 +195,8 @@ internal object IronsideOsPlatformHandlers {
         ctx: Context,
         op: String,
         params: JSONObject,
-    ): String = when (op) {
+    ): String {
+        return when (op) {
         "consume_pending" -> IronsideOsCapabilitiesBridge.encodeOk(
             JSONObject().put("links", bridge.drainPendingDeepLinks())
         )
@@ -247,6 +250,7 @@ internal object IronsideOsPlatformHandlers {
             IronsideOsErrorCode.UNSUPPORTED,
             "unknown deep_links op: $op",
         )
+        }
     }
 
     fun handleClipboard(ctx: Context, op: String, params: JSONObject): String {

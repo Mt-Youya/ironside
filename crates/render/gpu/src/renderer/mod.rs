@@ -436,6 +436,11 @@ impl GpuRenderer {
         self.text_state.load_font_bytes(bytes);
     }
 
+    /// Replaces the text rasterizer's font database with only the supplied font bytes (zero host fonts).
+    pub fn use_isolated_font_bytes(&mut self, bytes: Vec<u8>) {
+        self.text_state.use_isolated_font_bytes(bytes);
+    }
+
     pub fn texture_format(&self) -> wgpu::TextureFormat {
         self.target_format
     }

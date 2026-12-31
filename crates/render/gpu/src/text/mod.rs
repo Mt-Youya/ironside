@@ -47,6 +47,7 @@ pub(crate) struct TextPipelineState {
     is_srgb: bool,
     registry: SharedFontRegistry,
     synced_chunks: usize,
+    isolated_fonts: bool,
     font_generation: u64,
     font_system: FontSystem,
     swash_cache: SwashCache,
@@ -120,6 +121,7 @@ impl TextPipelineState {
             is_srgb,
             registry,
             synced_chunks,
+            isolated_fonts: false,
             font_generation: 1,
             font_system,
             swash_cache: SwashCache::new(),
@@ -153,7 +155,21 @@ impl TextPipelineState {
         self.sync_registry();
     }
 
+    pub(crate) fn use_isolated_font_bytes(&mut self, bytes: Vec<u8>) {
+        let mut db = cosmic_text::fontdb::Database::new();
+        db.load_font_data(bytes);
+        self.font_system = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+        self.isolated_fonts = true;
+        self.font_generation = self.font_generation.wrapping_add(1);
+        self.atlas.clear_glyph_cache();
+        self.shaping_cache.clear();
+        self.rich_shaping_cache.clear();
+    }
+
     fn sync_registry(&mut self) {
+        if self.isolated_fonts {
+            return;
+        }
         if self
             .registry
             .sync_into(&mut self.font_system, &mut self.synced_chunks)
