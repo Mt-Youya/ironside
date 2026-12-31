@@ -128,15 +128,47 @@ impl DesktopApp {
     ) -> bool {
         let logical = self.logical_content_point(physical_x, physical_y);
         if let Some(hit_id) = self.runtime.hit_test_with_overlays(&self.layout, logical) {
-            let _ = self.runtime.dispatch_event(Event::Wheel(WheelEvent {
+            let handled = self
+                .runtime
+                .dispatch_event_handled(Event::Wheel(WheelEvent {
+                    widget_id: hit_id,
+                    delta,
+                    position: (logical.x, logical.y),
+                    modifiers,
+                }))
+                .unwrap_or(false);
+            if !handled {
+                let _ = self.runtime.handle_wheel(&self.layout, hit_id, delta);
+            }
+        }
+        self.flush_changes()
+    }
+
+    /// Dispatches a wheel event at `(physical_x, physical_y)` and returns whether a widget
+    /// handler consumed it (`EventPropagation::Stop`). Runtime scroll containers are not touched,
+    /// so callers can fall back to nested scroll only when no manual consumer claimed the delta.
+    pub fn try_dispatch_wheel_consumed(
+        &mut self,
+        physical_x: f64,
+        physical_y: f64,
+        delta: ScrollDelta,
+        modifiers: KeyModifiers,
+    ) -> bool {
+        let logical = self.logical_content_point(physical_x, physical_y);
+        let Some(hit_id) = self.runtime.hit_test_with_overlays(&self.layout, logical) else {
+            return false;
+        };
+        let handled = self
+            .runtime
+            .dispatch_event_handled(Event::Wheel(WheelEvent {
                 widget_id: hit_id,
                 delta,
                 position: (logical.x, logical.y),
                 modifiers,
-            }));
-            let _ = self.runtime.handle_wheel(&self.layout, hit_id, delta);
-        }
-        self.flush_changes()
+            }))
+            .unwrap_or(false);
+        let _ = self.flush_changes();
+        handled
     }
 
     pub fn handle_ime(&mut self, kind: ImeEventKind) -> bool {

@@ -2,11 +2,11 @@
 //! [`resolve_nested_scroll_delta`] application for mobile touch input (ADR-0032).
 
 use ironside_core::types::WidgetId;
-use ironside_core::widget::{Widget, WidgetTree};
-use ironside_engine::layout::LayoutTree;
+use ironside_core::widget::Widget;
 use ironside_engine::runtime::{
-    ArenaParticipant, ArenaRecognizerKind, NestedScrollContainer, NestedScrollResult,
-    ScrollAxisLock, ScrollOffset, resolve_nested_scroll_delta,
+    ArenaParticipant, ArenaRecognizerKind, Modifiers as KeyModifiers, NestedScrollContainer,
+    NestedScrollResult, ScrollAxisLock, ScrollDelta, ScrollOffset, max_scroll_bounds,
+    resolve_nested_scroll_delta,
 };
 
 use crate::desktop_host::DesktopApp;
@@ -131,39 +131,21 @@ fn scrollable_axis_lock(widget: &Widget) -> ScrollAxisLock {
     }
 }
 
-fn max_scroll_bounds(
-    tree: &WidgetTree,
-    layout: &LayoutTree,
-    container_id: WidgetId,
-) -> Option<(f32, f32)> {
-    let vp = layout.geometry(container_id)?.rect;
-    let widget = tree.get(container_id)?;
-    let mut max_right = vp.x + vp.width;
-    let mut max_bottom = vp.y + vp.height;
-    collect_descendant_extents(tree, layout, widget, &mut max_right, &mut max_bottom);
-    let content_w = (max_right - vp.x).max(0.0);
-    let content_h = (max_bottom - vp.y).max(0.0);
-    Some((
-        (content_w - vp.width).max(0.0),
-        (content_h - vp.height).max(0.0),
-    ))
-}
-
-fn collect_descendant_extents(
-    tree: &WidgetTree,
-    layout: &LayoutTree,
-    widget: &Widget,
-    max_right: &mut f32,
-    max_bottom: &mut f32,
-) {
-    for &child_id in widget.children() {
-        let Some(child) = tree.get(child_id) else {
-            continue;
-        };
-        if let Some(geom) = layout.geometry(child_id) {
-            *max_right = max_right.max(geom.rect.x + geom.rect.width);
-            *max_bottom = max_bottom.max(geom.rect.y + geom.rect.height);
-        }
-        collect_descendant_extents(tree, layout, child, max_right, max_bottom);
+/// Gives manual wheel consumers (virtualized lists, tables, code views) under the touch point
+/// first refusal before runtime scroll containers absorb the drag delta.
+pub(super) fn try_wheel_before_nested_scroll(
+    app: &mut DesktopApp,
+    physical_x: f32,
+    physical_y: f32,
+    delta: (f32, f32),
+) -> bool {
+    if delta.0.abs() <= 1e-5 && delta.1.abs() <= 1e-5 {
+        return false;
     }
+    app.try_dispatch_wheel_consumed(
+        f64::from(physical_x),
+        f64::from(physical_y),
+        ScrollDelta::Pixels(delta.0, delta.1),
+        KeyModifiers::default(),
+    )
 }

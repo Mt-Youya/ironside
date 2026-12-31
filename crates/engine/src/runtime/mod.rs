@@ -16,6 +16,7 @@ mod overlay;
 mod pointer;
 mod reconcile;
 pub(crate) mod scroll;
+pub(crate) mod scroll_bounds;
 mod semantic_projection;
 mod state;
 #[cfg(test)]
@@ -55,6 +56,7 @@ pub use motion::{
 };
 pub use overlay::{OverlayEntry, TooltipDelay};
 pub use scroll::ScrollOffset;
+pub use scroll_bounds::max_scroll_bounds;
 pub use semantic_projection::project_widget_tree_to_semantic_tree;
 pub use state::Runtime;
 pub use ui_proxy::{UiProxy, UiTask, UiTaskQueue, WakeCallback, ui_channel};

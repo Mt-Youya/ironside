@@ -301,6 +301,12 @@ impl Runtime {
         self.dispatch_event_with_handled(event).map(|_| ())
     }
 
+    /// Dispatches an event to its target widget and bubbles up the ancestor chain, returning
+    /// `true` when a handler consumed it with `EventPropagation::Stop`.
+    pub fn dispatch_event_handled(&self, event: Event) -> Result<bool, Error> {
+        self.dispatch_event_with_handled(event)
+    }
+
     pub(super) fn dispatch_event_with_handled(&self, event: Event) -> Result<bool, Error> {
         self.restart_caret_on_input(&event);
         let _timer_scope = DeferredTimerScope::enter(&self.deferred_timers, self.clock.now());

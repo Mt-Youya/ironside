@@ -5,6 +5,7 @@ use ironside_core::widget::{Widget, WidgetTree};
 
 use crate::layout::LayoutTree;
 
+pub(crate) use super::scroll_bounds::{content_extent, max_scroll_bounds};
 use super::{Runtime, RuntimeDirtyFlags};
 
 const LINE_SCROLL_PX: f32 = 24.0;
@@ -419,48 +420,6 @@ fn horizontal_bar_metrics(
         thumb_len,
         max_scroll,
     })
-}
-
-pub(crate) fn content_extent(
-    tree: &WidgetTree,
-    layout: &LayoutTree,
-    container_id: WidgetId,
-) -> Option<(f32, f32)> {
-    let vp = layout.geometry(container_id)?.rect;
-    let widget = tree.get(container_id)?;
-    let mut max_right = vp.x + vp.width;
-    let mut max_bottom = vp.y + vp.height;
-    collect_descendant_extents(tree, layout, widget, &mut max_right, &mut max_bottom);
-    Some(((max_right - vp.x).max(0.0), (max_bottom - vp.y).max(0.0)))
-}
-
-fn collect_descendant_extents(
-    tree: &WidgetTree,
-    layout: &LayoutTree,
-    widget: &Widget,
-    max_right: &mut f32,
-    max_bottom: &mut f32,
-) {
-    for &child_id in widget.children() {
-        let Some(child) = tree.get(child_id) else {
-            continue;
-        };
-        if let Some(geom) = layout.geometry(child_id) {
-            *max_right = max_right.max(geom.rect.x + geom.rect.width);
-            *max_bottom = max_bottom.max(geom.rect.y + geom.rect.height);
-        }
-        collect_descendant_extents(tree, layout, child, max_right, max_bottom);
-    }
-}
-
-pub(crate) fn max_scroll_bounds(
-    tree: &WidgetTree,
-    layout: &LayoutTree,
-    container_id: WidgetId,
-) -> Option<(f32, f32)> {
-    let vp = layout.geometry(container_id)?.rect;
-    let (cw, ch) = content_extent(tree, layout, container_id)?;
-    Some(((cw - vp.width).max(0.0), (ch - vp.height).max(0.0)))
 }
 
 fn scrollable_axes(widget: &Widget) -> (bool, bool) {

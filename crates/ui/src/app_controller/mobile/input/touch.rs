@@ -14,6 +14,7 @@ use ironside_engine::runtime::{
 use super::super::super::{AppController, AppLifecycleState, TouchPhase};
 use super::nested_scroll::{
     apply_nested_scroll_delta, build_arena_participants, collect_nested_scroll_chain,
+    try_wheel_before_nested_scroll,
 };
 
 impl AppController {
@@ -325,14 +326,18 @@ impl AppController {
             }
             if step_x.abs() > 1e-4 || step_y.abs() > 1e-4 {
                 let target_id = self.resolve_inertia_target();
+                let (ax, ay) = self.mobile.physics.inertia_anchor_pos;
                 let (consumed_any, remaining) = if let (Some(app), Some(tid)) =
                     (self.app.as_mut(), target_id)
                     && !collect_nested_scroll_chain(app, tid).is_empty()
                 {
-                    let res = apply_nested_scroll_delta(app, tid, (step_x, step_y));
-                    (!res.consumed.is_empty(), res.remaining)
+                    if try_wheel_before_nested_scroll(app, ax as f32, ay as f32, (step_x, step_y)) {
+                        (true, (0.0, 0.0))
+                    } else {
+                        let res = apply_nested_scroll_delta(app, tid, (step_x, step_y));
+                        (!res.consumed.is_empty(), res.remaining)
+                    }
                 } else {
-                    let (ax, ay) = self.mobile.physics.inertia_anchor_pos;
                     let ok = self.app.as_mut().is_some_and(|app| {
                         app.handle_physical_wheel(
                             ax,
@@ -395,8 +400,12 @@ impl AppController {
             (self.app.as_mut(), target_id)
             && !collect_nested_scroll_chain(app, tid).is_empty()
         {
-            let res = apply_nested_scroll_delta(app, tid, scroll_delta);
-            (!res.consumed.is_empty(), res.remaining)
+            if try_wheel_before_nested_scroll(app, physical_x, physical_y, scroll_delta) {
+                (true, (0.0, 0.0))
+            } else {
+                let res = apply_nested_scroll_delta(app, tid, scroll_delta);
+                (!res.consumed.is_empty(), res.remaining)
+            }
         } else {
             let ok = self.app.as_mut().is_some_and(|app| {
                 app.handle_physical_wheel(

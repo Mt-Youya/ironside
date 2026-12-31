@@ -126,6 +126,14 @@ impl Component for VirtualizedHistoryList {
             if !dy.is_finite() || dy.abs() <= f32::EPSILON {
                 return EventPropagation::Continue;
             }
+            let state = wheel_ctx.snapshot();
+            let index = state.active_history_index();
+            let max_scroll = index.max_scroll_offset(HISTORY_VIEWPORT_HEIGHT);
+            let prev = state.history_scroll_y.clamp(0.0, max_scroll);
+            let next = (prev + dy).clamp(0.0, max_scroll);
+            if (next - prev).abs() <= 1e-4 {
+                return EventPropagation::Continue;
+            }
             wheel_ctx.dispatch_human("daypulse.scroll_history", json!({ "delta_y": dy }));
             EventPropagation::Stop
         });
