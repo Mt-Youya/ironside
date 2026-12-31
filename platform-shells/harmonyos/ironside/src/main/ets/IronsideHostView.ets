@@ -3,10 +3,12 @@ import { NodeContent } from '@kit.ArkUI';
 import ironsideNative from 'libironside_napi.so';
 import {
   IronsideA11yActionRequest,
+  IronsideA11yOverlayItemModel,
   IronsideImeContext,
   IronsideImeRect,
   IronsidePreviewViewportMetrics,
 } from './IronsideHostContracts';
+import { IronsideHostA11yOverlay } from './IronsideHostA11yOverlay';
 import { IronsideHostFrameLoop } from './IronsideHostFrameLoop';
 import {
   IronsideHostController,
@@ -17,9 +19,12 @@ import {
   IronsideHostArkUiIslandController,
 } from './IronsideHostArkUiIslandController';
 import {
-  createIronsideAppWithFallback,
+  clearHostUiFocus,
   dispatchHostSurfaceTouch,
   IronsideHostEngineSession,
+  IronsideHostPreviewRelay,
+  mountArkUiNode,
+  requestHostSurfaceFocus,
 } from './IronsideHostRuntimeSupport';
 import { NativeControlModel } from './IronsideNativeIslandHost';
 import { IronsideOsCapabilitiesBridge } from './IronsideOsCapabilities';
@@ -38,10 +43,8 @@ export struct IronsideHostView {
   private osCapabilities: IronsideOsCapabilitiesBridge = new IronsideOsCapabilitiesBridge();
   private arkUiIsland: IronsideHostArkUiIslandController = new IronsideHostArkUiIslandController();
   private frameLoop: IronsideHostFrameLoop = new IronsideHostFrameLoop();
+  private previewRelay: IronsideHostPreviewRelay = new IronsideHostPreviewRelay();
   private alive: boolean = false;
-  private previewUriHandler: ((uri: string) => void) | null = null;
-  private previewDisconnectHandler: (() => void) | null = null;
-  private previewControlEventHandler: ((eventJson: string) => void) | null = null;
   private nodeContent: NodeContent = new NodeContent();
 
   registeredAppName: string = '';
@@ -68,6 +71,7 @@ export struct IronsideHostView {
 
   @State safeBottomVp: number = 24;
   @State a11ySummary: string = 'Ironside Surface';
+  @State private a11yOverlayNodes: IronsideA11yOverlayItemModel[] = [];
   @State a11yFocusedLabel: string = '';
   @State imeProxyText: string = '';
   @State nativeControls: NativeControlModel[] = [];
@@ -128,45 +132,26 @@ export struct IronsideHostView {
     } catch {
       // Context optional during headless preview.
     }
-    ironsideNative.setDisplayScale(vp2px(1));
-    createIronsideAppWithFallback(this.registeredAppName);
-    ironsideNative.registerOsCapabilityHandler((requestJson: string): string => {
-      return this.executeNativeOsCapabilityJson(requestJson);
-    });
+    this.session.initializeNativeSession(
+      this.registeredAppName,
+      (): boolean => this.alive,
+      (): void => this.scheduleFrameRender(),
+      (): void => this.syncAndRenderWithBridges(),
+      (requestJson: string): string => this.executeNativeOsCapabilityJson(requestJson)
+    );
     if (this.arkUiIslandEnabled) {
       this.arkUiIsland.configure(this.arkUiIslandId);
       this.arkUiIslandRect = this.arkUiIsland.rect;
     }
     this.safeBottomVp = this.session.syncSafeAreaFromStorage(this.safeTopPx, this.safeBottomPx);
     this.syncColorScheme();
-    this.session.registerImeListeners(
-      (): boolean => this.alive,
-      (): void => this.syncAndRenderWithBridges()
-    );
-    // N-API delivers worker wakeups via `napi_call_threadsafe_function(..., napi_tsfn_nonblocking)`.
-    ironsideNative.registerRedrawCallback(() => {
-      if (this.alive) {
+    if (this.embedMode !== 'surface') {
+      this.useArkUiNode = mountArkUiNode(this.nodeContent, this.a11ySummary);
+      if (this.useArkUiNode) {
         this.scheduleFrameRender();
       }
-    });
-    if (this.embedMode !== 'surface') {
-      this.tryMountArkUiNode();
     }
     this.emitHostState();
-  }
-
-  private tryMountArkUiNode(): void {
-    let rc = -1;
-    try {
-      rc = ironsideNative.attachArkUiNode(this.nodeContent);
-    } catch {
-      rc = -1;
-    }
-    this.useArkUiNode = rc === 0;
-    if (this.useArkUiNode) {
-      ironsideNative.setArkUiNodeAccessibilityText(this.a11ySummary);
-      this.scheduleFrameRender();
-    }
   }
 
   onPageShow(): void {
@@ -180,39 +165,25 @@ export struct IronsideHostView {
   }
 
   onPageHide(): void {
-    this.frameLoop.stop();
-    this.session.imeBridge.detach();
-    if (this.arkUiIslandEnabled) {
-      this.arkUiIsland.suspendBackground('page_hide', this.islandCallbacks());
-      this.syncIslandUiState();
-    }
-    this.session.nativeIslandHost.suspendBackground();
-    this.nativeControls = this.session.nativeIslandHost.controlModels();
-    this.emitHostState();
-    ironsideNative.onBackground();
+    this.suspendHost('page_hide', false);
   }
 
   aboutToDisappear(): void {
     this.alive = false;
+    this.a11yOverlayNodes = [];
     this.controller?.attach(null);
-    this.previewDisconnectHandler?.();
+    this.previewRelay.disconnect();
     this.frameLoop.stop();
-    this.session.imeBridge.unregisterListeners();
-    this.session.imeBridge.detach();
-    this.session.nativeIslandHost.unmountAll();
     this.arkUiIsland.unmountAll();
     this.arkUiIslandOpen = false;
     this.nativeControls = [];
-    ironsideNative.clearOsCapabilityHandler();
-    ironsideNative.clearRedrawCallback();
-    ironsideNative.clearHapticCallback();
-    ironsideNative.destroy();
+    this.session.teardownNativeSession();
   }
 
   /** Deep Link / App Linking intake hook invoked from `EntryAbility.onCreate` / `onNewWant`. */
   handleIncomingUri(uri: string): void {
     if (uri.startsWith('ironside-dev://')) {
-      this.previewUriHandler?.(uri);
+      this.previewRelay.handleUri(uri);
       return;
     }
     this.osCapabilities.enqueueIncomingUri(uri);
@@ -226,9 +197,7 @@ export struct IronsideHostView {
     onDisconnect: () => void,
     onControlEvent: (eventJson: string) => void,
   ): void {
-    this.previewUriHandler = onPreviewUri;
-    this.previewDisconnectHandler = onDisconnect;
-    this.previewControlEventHandler = onControlEvent;
+    this.previewRelay.registerHooks(onPreviewUri, onDisconnect, onControlEvent);
   }
 
   capturePreviewViewport(): IronsidePreviewViewportMetrics {
@@ -239,10 +208,7 @@ export struct IronsideHostView {
     if (!this.alive || wrappedSceneJson.length === 0) {
       return;
     }
-    this.setPreviewRebuildingBanner(
-      'Preview Error (renderer_capability_missing): HarmonyOS Live Preview is experimentally gated (ADR-0053)'
-    );
-    this.previewDisconnectHandler?.();
+    this.setPreviewRebuildingBanner(this.previewRelay.unsupportedSceneBanner());
   }
 
   applyPreviewNativeControls(controlsJson: string): void {
@@ -295,11 +261,18 @@ export struct IronsideHostView {
     if (result.revision !== this.arkUiIslandRevision) {
       this.arkUiIslandRevision = result.revision;
     }
+    const overlayNodes = this.session.a11yRelay.refreshOverlayNodes(
+      result.nativeControls,
+      this.safeTopPx
+    );
+    if (overlayNodes !== null) {
+      this.a11yOverlayNodes = overlayNodes;
+    }
     this.emitHostState();
   }
 
   private dispatchNativeControlEvent(eventJson: string): number {
-    this.previewControlEventHandler?.(eventJson);
+    this.previewRelay.notifyControlEvent(eventJson);
     const rc = ironsideNative.dispatchNativeControlEventJson(eventJson);
     this.scheduleFrameRender();
     return rc;
@@ -322,18 +295,24 @@ export struct IronsideHostView {
     this.ensureAnimationTickLoop();
   }
 
-  private handleXComponentSurfaceDestroyed(): void {
+  private suspendHost(reason: string, resetCursor: boolean): void {
     this.frameLoop.stop();
-    this.session.imeBridge.resetCursorKey();
+    if (resetCursor) {
+      this.session.imeBridge.resetCursorKey();
+    }
     this.session.imeBridge.detach();
     if (this.arkUiIslandEnabled) {
-      this.arkUiIsland.suspendBackground('surface_destroyed', this.islandCallbacks());
+      this.arkUiIsland.suspendBackground(reason, this.islandCallbacks());
       this.syncIslandUiState();
     }
     this.session.nativeIslandHost.suspendBackground();
     this.nativeControls = this.session.nativeIslandHost.controlModels();
     this.emitHostState();
     ironsideNative.onBackground();
+  }
+
+  private handleXComponentSurfaceDestroyed(): void {
+    this.suspendHost('surface_destroyed', true);
   }
 
   private onSafeAreaStorageChanged(): void {
@@ -355,21 +334,11 @@ export struct IronsideHostView {
   }
 
   private clearArkUiFocus(): void {
-    try {
-      this.getUIContext().getFocusController().clearFocus();
-    } catch {
-      // Focus controller may be unavailable during teardown.
-    }
+    clearHostUiFocus(this.getUIContext());
   }
 
   private requestGpuSurfaceFocus(): void {
-    try {
-      this.getUIContext().getFocusController().requestFocus(
-        this.useArkUiNode ? 'ironside_arkui_node' : 'ironside_surface'
-      );
-    } catch {
-      // Focus target may not exist during teardown or headless preview.
-    }
+    requestHostSurfaceFocus(this.getUIContext(), this.useArkUiNode);
   }
 
   queryImeCaretRect(): IronsideImeRect | null {
@@ -463,6 +432,7 @@ export struct IronsideHostView {
         .width(0)
         .height(0)
         .opacity(0)
+        .accessibilityLevel('no')
         .onChange((value: string) => {
           if (value.length > 0) {
             this.commitImeText(value);
@@ -530,6 +500,18 @@ export struct IronsideHostView {
         },
         (ctrl: NativeControlModel) => `${ctrl.id}_${ctrl.kind}_${ctrl.returnKey}`
       )
+
+      if (this.a11yOverlayNodes.length > 0) {
+        IronsideHostA11yOverlay({
+          nodes: this.a11yOverlayNodes,
+          onActivate: (node: IronsideA11yOverlayItemModel): void => {
+            this.session.a11yRelay.activateOverlayNode(
+              node,
+              (request: IronsideA11yActionRequest): number => this.dispatchA11yAction(request)
+            );
+          },
+        })
+      }
 
       if (this.arkUiIslandEnabled) {
         IronsideArkUiIslandLayer({

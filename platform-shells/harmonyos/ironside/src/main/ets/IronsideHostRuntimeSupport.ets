@@ -1,7 +1,9 @@
 // IronsideHostRuntimeSupport.ets
 // Shared pure-logic runtime helpers for HarmonyOS host views: app handle creation,
-// safe-area conversion, touch routing, and viewport telemetry capture.
+// safe-area conversion, touch routing, focus helpers, and viewport telemetry capture.
 
+import { NodeContent, UIContext } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import ironsideNative from 'libironside_napi.so';
 import {
   IronsideA11yActionRequest,
@@ -15,6 +17,79 @@ import {
   IronsideNativeIslandHost,
   NativeControlModel,
 } from './IronsideNativeIslandHost';
+
+export function mountArkUiNode(nodeContent: NodeContent, a11ySummary: string): boolean {
+  let rc = -1;
+  try {
+    rc = ironsideNative.attachArkUiNode(nodeContent);
+  } catch {
+    rc = -1;
+  }
+  const mounted = rc === 0;
+  hilog.info(
+    0x0000,
+    'IronsideHost',
+    'attachArkUiNode rc=%{public}d useNode=%{public}d status=%{public}s',
+    rc,
+    mounted ? 1 : 0,
+    ironsideNative.arkUiNodeStatus()
+  );
+  if (mounted) {
+    ironsideNative.setArkUiNodeAccessibilityText(a11ySummary);
+  }
+  return mounted;
+}
+
+export function clearHostUiFocus(uiContext: UIContext): void {
+  try {
+    uiContext.getFocusController().clearFocus();
+  } catch {
+    // Focus controller may be unavailable during teardown.
+  }
+}
+
+export function requestHostSurfaceFocus(uiContext: UIContext, useArkUiNode: boolean): void {
+  try {
+    uiContext.getFocusController().requestFocus(
+      useArkUiNode ? 'ironside_arkui_node' : 'ironside_surface'
+    );
+  } catch {
+    // Focus target may not exist during teardown or headless preview.
+  }
+}
+
+export class IronsideHostPreviewRelay {
+  private uriHandler: ((uri: string) => void) | null = null;
+  private disconnectHandler: (() => void) | null = null;
+  private controlEventHandler: ((eventJson: string) => void) | null = null;
+
+  registerHooks(
+    onPreviewUri: (uri: string) => void,
+    onDisconnect: () => void,
+    onControlEvent: (eventJson: string) => void,
+  ): void {
+    this.uriHandler = onPreviewUri;
+    this.disconnectHandler = onDisconnect;
+    this.controlEventHandler = onControlEvent;
+  }
+
+  handleUri(uri: string): void {
+    this.uriHandler?.(uri);
+  }
+
+  disconnect(): void {
+    this.disconnectHandler?.();
+  }
+
+  notifyControlEvent(eventJson: string): void {
+    this.controlEventHandler?.(eventJson);
+  }
+
+  unsupportedSceneBanner(): string {
+    this.disconnectHandler?.();
+    return 'Preview Error (renderer_capability_missing): HarmonyOS Live Preview is experimentally gated (ADR-0053)';
+  }
+}
 
 export function createIronsideAppWithFallback(registeredAppName: string): void {
   if (
@@ -100,6 +175,41 @@ export class IronsideHostEngineSession {
   readonly a11yRelay: IronsideHostAccessibilityRelay = new IronsideHostAccessibilityRelay();
   readonly nativeIslandHost: IronsideNativeIslandHost = new IronsideNativeIslandHost();
   private lastSafeAreaLogical: [number, number, number, number] = [0, 0, 0, 0];
+
+  initializeNativeSession(
+    registeredAppName: string,
+    isAlive: () => boolean,
+    onRedraw: () => void,
+    onSyncAndRender: () => void,
+    onOsCapability: (requestJson: string) => string,
+  ): void {
+    ironsideNative.setDisplayScale(vp2px(1));
+    createIronsideAppWithFallback(registeredAppName);
+    this.a11yRelay.startScreenReaderMonitor((): void => {
+      if (isAlive()) {
+        onSyncAndRender();
+      }
+    });
+    ironsideNative.registerOsCapabilityHandler(onOsCapability);
+    this.registerImeListeners(isAlive, onSyncAndRender);
+    // N-API delivers worker wakeups via `napi_call_threadsafe_function(..., napi_tsfn_nonblocking)`.
+    ironsideNative.registerRedrawCallback((): void => {
+      if (isAlive()) {
+        onRedraw();
+      }
+    });
+  }
+
+  teardownNativeSession(): void {
+    this.a11yRelay.stopScreenReaderMonitor();
+    this.imeBridge.unregisterListeners();
+    this.imeBridge.detach();
+    this.nativeIslandHost.unmountAll();
+    ironsideNative.clearOsCapabilityHandler();
+    ironsideNative.clearRedrawCallback();
+    ironsideNative.clearHapticCallback();
+    ironsideNative.destroy();
+  }
 
   syncSafeAreaFromStorage(safeTopPx: number, safeBottomPx: number): number {
     const insets = resolveSafeAreaLogical(safeTopPx, safeBottomPx);

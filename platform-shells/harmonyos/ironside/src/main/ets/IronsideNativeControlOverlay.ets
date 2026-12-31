@@ -61,6 +61,15 @@ export struct NativeControlOverlayItem {
     return this.ctrl.isDark ? '#9E968C' : '#8C857B';
   }
 
+  private controlAccessibilityName(fallback: string): string {
+    const label = this.ctrl.label.trim();
+    if (label.length > 0) {
+      return label;
+    }
+    const placeholder = this.ctrl.placeholder.trim();
+    return placeholder.length > 0 ? placeholder : fallback;
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.ctrl.kind === 'text_input') {
@@ -86,6 +95,7 @@ export struct NativeControlOverlayItem {
           })
           .width(this.ctrl.width)
           .height(this.ctrl.height)
+          .accessibilityText(this.controlAccessibilityName('Text input'))
           .onFocus(() => {
             this.nativeIslandHost.endInput = () => this.lineController.stopEditing();
             this.onDispatchEvent(this.nativeIslandHost.buildFocusEvent(this.ctrl.id, true));
@@ -121,6 +131,7 @@ export struct NativeControlOverlayItem {
           })
           .width(this.ctrl.width)
           .height(this.ctrl.height)
+          .accessibilityText(this.controlAccessibilityName('Number input'))
           .onFocus(() => {
             this.nativeIslandHost.endInput = () => this.lineController.stopEditing();
             this.onDispatchEvent(this.nativeIslandHost.buildFocusEvent(this.ctrl.id, true));
@@ -155,6 +166,7 @@ export struct NativeControlOverlayItem {
           })
           .width(this.ctrl.width)
           .height(this.ctrl.height)
+          .accessibilityText(this.controlAccessibilityName('Text area'))
           .onFocus(() => {
             this.nativeIslandHost.endInput = () => this.areaController.stopEditing();
             this.onDispatchEvent(this.nativeIslandHost.buildFocusEvent(this.ctrl.id, true));
@@ -176,6 +188,7 @@ export struct NativeControlOverlayItem {
           })
           .width(this.ctrl.width)
           .height(this.ctrl.height)
+          .accessibilityText(this.controlAccessibilityName('Date'))
           .onDateChange((date: Date) => {
             this.onDispatchEvent(
               this.nativeIslandHost.buildDateChangedEvent(
@@ -202,6 +215,7 @@ export struct NativeControlOverlayItem {
           })
           .width(this.ctrl.width)
           .height(this.ctrl.height)
+          .accessibilityText(this.controlAccessibilityName('Select'))
           .onSelect((index: number) => {
             const opt = this.ctrl.options[index];
             if (opt) {
@@ -219,6 +233,7 @@ export struct NativeControlOverlayItem {
           })
           .width(this.ctrl.width)
           .height(this.ctrl.height)
+          .accessibilityText(this.controlAccessibilityName('Switch'))
           .onChange((isOn: boolean) => {
             this.onDispatchEvent(
               this.nativeIslandHost.buildSwitchToggledEvent(this.ctrl.id, isOn)

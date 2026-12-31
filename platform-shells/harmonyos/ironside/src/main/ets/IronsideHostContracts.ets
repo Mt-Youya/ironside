@@ -1,5 +1,12 @@
 // Shared ArkTS host contracts for IME, accessibility, and preview metrics.
 
+export interface IronsideA11yRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface IronsideA11yNode {
   id: number;
   semantic_key?: string;
@@ -7,6 +14,8 @@ export interface IronsideA11yNode {
   label?: string;
   value?: string;
   description?: string;
+  bounds?: IronsideA11yRect;
+  supported_actions?: string[];
 }
 
 export interface IronsideA11ySnapshot {
@@ -15,6 +24,20 @@ export interface IronsideA11ySnapshot {
   root_id?: number;
   focus_id?: number;
   nodes: IronsideA11yNode[];
+}
+
+@Observed
+export class IronsideA11yOverlayItemModel {
+  key: string = '';
+  semanticKey: string = '';
+  targetId: number = 0;
+  text: string = '';
+  description: string = '';
+  clickable: boolean = false;
+  x: number = 0;
+  y: number = 0;
+  width: number = 0;
+  height: number = 0;
 }
 
 export interface IronsideA11yActionPayload {

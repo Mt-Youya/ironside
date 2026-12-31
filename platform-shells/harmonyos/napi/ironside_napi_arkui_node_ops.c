@@ -1,10 +1,64 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "ironside_napi_state.h"
 
-/* --- ArkUI C-API Node Runtime Operations & Diagnostics --- */
+/* --- ArkUI C-API Node Attribute Helpers, Runtime Operations & Diagnostics --- */
 #if IRONSIDE_OHOS_ARKUI_CAPI
+
+int32_t ironside_napi_set_node_f32_attr(
+    ArkUI_NativeNodeAPI_1 *api,
+    ArkUI_NodeHandle node,
+    ArkUI_NodeAttributeType attribute,
+    float value
+) {
+    ArkUI_NumberValue number;
+    memset(&number, 0, sizeof(number));
+    number.f32 = value;
+    ArkUI_AttributeItem item = {.value = &number, .size = 1, .string = NULL, .object = NULL};
+    return api->setAttribute(node, attribute, &item);
+}
+
+int32_t ironside_napi_set_node_i32_attr(
+    ArkUI_NativeNodeAPI_1 *api,
+    ArkUI_NodeHandle node,
+    ArkUI_NodeAttributeType attribute,
+    int32_t value
+) {
+    ArkUI_NumberValue number;
+    memset(&number, 0, sizeof(number));
+    number.i32 = value;
+    ArkUI_AttributeItem item = {.value = &number, .size = 1, .string = NULL, .object = NULL};
+    return api->setAttribute(node, attribute, &item);
+}
+
+int32_t ironside_napi_set_node_string_attr(
+    ArkUI_NativeNodeAPI_1 *api,
+    ArkUI_NodeHandle node,
+    ArkUI_NodeAttributeType attribute,
+    const char *value
+) {
+    ArkUI_AttributeItem item = {.value = NULL, .size = 0, .string = value, .object = NULL};
+    return api->setAttribute(node, attribute, &item);
+}
+
+int32_t ironside_napi_read_node_i32_attr(
+    ArkUI_NativeNodeAPI_1 *api,
+    ArkUI_NodeHandle node,
+    ArkUI_NodeAttributeType attribute,
+    int32_t *out_value
+) {
+    if (api == NULL || node == NULL || out_value == NULL) {
+        return -1;
+    }
+    const ArkUI_AttributeItem *item = api->getAttribute(node, attribute);
+    if (item == NULL || item->value == NULL || item->size < 1) {
+        return -1;
+    }
+    *out_value = item->value[0].i32;
+    return 0;
+}
 
 napi_value ironside_napi_update_arkui_node_size(napi_env env, napi_callback_info info) {
     if (g_ironside_ohos_state.xcomponent_node == NULL || g_ironside_ohos_state.node_api == NULL) {

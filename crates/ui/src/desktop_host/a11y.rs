@@ -148,6 +148,26 @@ impl StandaloneA11yBridge {
         let key = node.semantic_key.as_ref()?;
         self.key_to_widget.get(key).copied()
     }
+
+    fn resolve_target_current(
+        &self,
+        runtime: &Runtime,
+        layout: &LayoutTree,
+        scale_factor: f32,
+        request: &A11yActionRequestDto,
+    ) -> Option<WidgetId> {
+        let (tree, key_to_widget) =
+            self.project_snapshot(runtime, layout, scale_factor, self.revision)?;
+        if let Some(key) = &request.target_key
+            && let Some(&id) = key_to_widget.get(key)
+        {
+            return Some(id);
+        }
+        let target_id = request.target_id?;
+        let node = tree.nodes.iter().find(|n| n.id == target_id)?;
+        let key = node.semantic_key.as_ref()?;
+        key_to_widget.get(key).copied()
+    }
 }
 
 impl DesktopA11yBridge {
@@ -284,12 +304,18 @@ impl DesktopApp {
                 dispatcher.dispatch(request, sync, &mut self.runtime, projector)
             }
             DesktopA11yBridge::Standalone(st) => {
-                let target = st.resolve_target(&request).ok_or_else(|| {
-                    A11yDispatchError::TargetNotFound {
+                let target = st
+                    .resolve_target_current(
+                        &self.runtime,
+                        &self.layout,
+                        self.scale_factor,
+                        &request,
+                    )
+                    .or_else(|| st.resolve_target(&request))
+                    .ok_or_else(|| A11yDispatchError::TargetNotFound {
                         target_id: request.target_id,
                         target_key: request.target_key.clone(),
-                    }
-                })?;
+                    })?;
                 match request.action {
                     A11yActionKind::Focus => {
                         let focus_target = self.runtime.nearest_focusable(target).or(Some(target));

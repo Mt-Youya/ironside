@@ -114,6 +114,12 @@ int32_t ironside_napi_set_node_f32_attr(
     ArkUI_NodeAttributeType attribute,
     float value
 );
+int32_t ironside_napi_set_node_i32_attr(
+    ArkUI_NativeNodeAPI_1 *api,
+    ArkUI_NodeHandle node,
+    ArkUI_NodeAttributeType attribute,
+    int32_t value
+);
 int32_t ironside_napi_set_node_string_attr(
     ArkUI_NativeNodeAPI_1 *api,
     ArkUI_NodeHandle node,

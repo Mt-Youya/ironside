@@ -144,59 +144,6 @@ bool ironside_napi_has_surface_callback(void) {
 
 static void on_native_node_event(ArkUI_NodeEvent *event);
 
-int32_t ironside_napi_set_node_f32_attr(
-    ArkUI_NativeNodeAPI_1 *api,
-    ArkUI_NodeHandle node,
-    ArkUI_NodeAttributeType attribute,
-    float value
-) {
-    ArkUI_NumberValue number;
-    memset(&number, 0, sizeof(number));
-    number.f32 = value;
-    ArkUI_AttributeItem item = {.value = &number, .size = 1, .string = NULL, .object = NULL};
-    return api->setAttribute(node, attribute, &item);
-}
-
-static int32_t set_node_i32_attribute(
-    ArkUI_NativeNodeAPI_1 *api,
-    ArkUI_NodeHandle node,
-    ArkUI_NodeAttributeType attribute,
-    int32_t value
-) {
-    ArkUI_NumberValue number;
-    memset(&number, 0, sizeof(number));
-    number.i32 = value;
-    ArkUI_AttributeItem item = {.value = &number, .size = 1, .string = NULL, .object = NULL};
-    return api->setAttribute(node, attribute, &item);
-}
-
-int32_t ironside_napi_set_node_string_attr(
-    ArkUI_NativeNodeAPI_1 *api,
-    ArkUI_NodeHandle node,
-    ArkUI_NodeAttributeType attribute,
-    const char *value
-) {
-    ArkUI_AttributeItem item = {.value = NULL, .size = 0, .string = value, .object = NULL};
-    return api->setAttribute(node, attribute, &item);
-}
-
-int32_t ironside_napi_read_node_i32_attr(
-    ArkUI_NativeNodeAPI_1 *api,
-    ArkUI_NodeHandle node,
-    ArkUI_NodeAttributeType attribute,
-    int32_t *out_value
-) {
-    if (api == NULL || node == NULL || out_value == NULL) {
-        return -1;
-    }
-    const ArkUI_AttributeItem *item = api->getAttribute(node, attribute);
-    if (item == NULL || item->value == NULL || item->size < 1) {
-        return -1;
-    }
-    *out_value = item->value[0].i32;
-    return 0;
-}
-
 static void on_node_surface_created(OH_ArkUI_SurfaceHolder *surface_holder) {
     if (surface_holder == NULL) {
         g_ironside_ohos_state.node_error_count++;
@@ -439,16 +386,17 @@ napi_value ironside_napi_attach_arkui_node(napi_env env, napi_callback_info info
 
     (void)ironside_napi_set_node_f32_attr(api, container, NODE_WIDTH_PERCENT, 1.0f);
     (void)ironside_napi_set_node_f32_attr(api, container, NODE_HEIGHT_PERCENT, 1.0f);
-    (void)set_node_i32_attribute(api, container, NODE_CLIP, 1);
+    (void)ironside_napi_set_node_i32_attr(api, container, NODE_CLIP, 1);
     (void)ironside_napi_set_node_string_attr(api, node, NODE_ID, "ironside_arkui_node");
     (void)ironside_napi_set_node_string_attr(api, node, NODE_XCOMPONENT_ID, "ironside_arkui_xcomponent");
     (void)ironside_napi_set_node_f32_attr(api, node, NODE_WIDTH_PERCENT, 1.0f);
     (void)ironside_napi_set_node_f32_attr(api, node, NODE_HEIGHT_PERCENT, 1.0f);
-    (void)set_node_i32_attribute(api, node, NODE_CLIP, 1);
-    (void)set_node_i32_attribute(api, node, NODE_FOCUSABLE, 1);
-    (void)set_node_i32_attribute(api, node, NODE_FOCUS_ON_TOUCH, 1);
+    (void)ironside_napi_set_node_i32_attr(api, node, NODE_CLIP, 1);
+    (void)ironside_napi_set_node_i32_attr(api, node, NODE_FOCUSABLE, 1);
+    (void)ironside_napi_set_node_i32_attr(api, node, NODE_FOCUS_ON_TOUCH, 1);
     (void)ironside_napi_set_node_string_attr(api, node, NODE_ACCESSIBILITY_TEXT, "Ironside ArkUI Node");
     (void)ironside_napi_set_node_string_attr(api, node, NODE_ACCESSIBILITY_DESCRIPTION, "Ironside surface");
+    (void)ironside_napi_set_node_i32_attr(api, node, NODE_ACCESSIBILITY_MODE, ARKUI_ACCESSIBILITY_MODE_DISABLED);
 
     if (api->registerNodeEvent(node, NODE_ON_FOCUS, 0, NULL) != 0) {
         g_ironside_ohos_state.node_error_count++;
