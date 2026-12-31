@@ -411,7 +411,8 @@ fn live_preview_ui_ipc_bridge_streams_non_empty_scene_and_routes_remote_click() 
 
     let pump_relay = |srv: &PreviewServer, ipc: &PreviewIpcHost| -> usize {
         for ev in srv.drain_events() {
-            let _ = ipc.send_to_app(&RelayToAppMsg::from_client_event(ev));
+            ipc.send_to_app(&RelayToAppMsg::from_client_event(ev))
+                .expect("relay client event to app");
         }
         let mut forwarded = 0;
         for msg in ipc.drain_inbound() {
@@ -422,7 +423,8 @@ fn live_preview_ui_ipc_bridge_streams_non_empty_scene_and_routes_remote_click() 
                 native_controls: nc,
             } = msg
             {
-                let _ = srv.send_frame_to_session(s, r, &scene, &nc);
+                srv.send_frame_to_session(s, r, &scene, &nc)
+                    .expect("relay session frame to mobile");
                 forwarded += 1;
             }
         }
@@ -465,30 +467,26 @@ fn live_preview_ui_ipc_bridge_streams_non_empty_scene_and_routes_remote_click() 
         kind,
         position: tap,
     };
+    // Queue a revision-only frame with the old count before the click reaches the app.
+    bridge.pump(&mut app, 2).expect("pump revision change");
     mobile_client
         .send_inputs(&[ptr(PreviewPointerKind::Down), ptr(PreviewPointerKind::Up)])
         .unwrap();
 
+    // Keep relaying until the client sees the update, even if the signal changed earlier.
+    let mut updated_ok = false;
     for _ in 0..80 {
-        let mut forwarded = pump_relay(&server, &ipc_host);
-        let _ = bridge.pump(&mut app, 2).expect("pump after remote click");
-        forwarded += pump_relay(&server, &ipc_host);
-        if forwarded > 0 && count.get() >= 1 {
+        pump_relay(&server, &ipc_host);
+        bridge.pump(&mut app, 2).expect("pump after remote click");
+        pump_relay(&server, &ipc_host);
+        let frame = mobile_client.drain_latest_frame().expect("live frame");
+        if frame.is_some_and(|frame| has_text(&frame.scene, "preview-count=1")) {
+            updated_ok = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(count.get(), 1, "remote click must increment live UI Signal");
-
-    let mut updated_ok = false;
-    for _ in 0..4 {
-        if let Ok(PreviewHostMsg::Frame { scene, .. }) = mobile_client.recv_next()
-            && has_text(&scene, "preview-count=1")
-        {
-            updated_ok = true;
-            break;
-        }
-    }
     assert!(updated_ok, "mobile must receive updated `preview-count=1`");
 
     // Local 1280x800 Light DesktopApp must NEVER be overwritten by remote 393x852 Dark mobile!
