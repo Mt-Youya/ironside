@@ -14,3 +14,7 @@
 - [ ] 两轮分别核对本周 570 分钟、清除筛选后的 Activity log 10,001 条，新增项仅一条，标题恰为“阅读📚”、类别 Reading、时长 55 分钟。重新打开面板标题为空且无延迟回填。
 - [ ] 复用 TestHarness 和 AppController，以 KernelApp 等价 Action 为无头参照，按 SemanticKey 比对稳定业务字段。预编辑泄漏与重复提交两个反例均须检出。排除临时节点号、日期、动画帧和 Revision 变化次数。
 - [ ] 分别留存两轮真机操作与无头结果。无头参照通过不能补齐任一真机缺测。
+
+## Comments
+
+- 2026-12-31（无头参照已存在，真机两轮仍待验）：`crates/ui/src/flagship/tests.rs::daypulse_release_flow_matches_headless_actions` 已用 `TestHarness::mount_kernel_app(DaypulseKernelApp)` 生成 `KernelApp` 等价 Action 参照（570 分钟、10,001 条、`阅读📚` 单条），对比 `AppController` 真实触摸/原生控件路径；并显式以 `yue阅读📚`（预编辑泄漏）与重复提交两次为反例确认可检出差异。该无头结果不替代本工单要求的物理 iPhone 触摸轮、键盘“完成”轮与系统输入观测。
