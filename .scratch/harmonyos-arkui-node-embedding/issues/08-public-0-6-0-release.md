@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 关联 ADR-0048 决策 6④，遵循 ADR-0046 的公开状态一致性要求。当前 crates.io 仅存在旧版 `0.5.0`，由 01 的文档一致性检查联动收口。
 

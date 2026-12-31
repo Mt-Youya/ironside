@@ -21,13 +21,21 @@
 
 > 每次修改完 `crates/` 代码，提交前必须核查行数与结构红线（`<= 500` 行、零 `module_inception`、零 `#[path]`）。
 
+## 🔴 核心架构边界与职责红线（最高优先级）
+
+**所有新增能力立项、Crate 拆分、平台接入、控件增删与 DevTools 设计必须严格遵守 `.agents/rules/ironside-scope-and-boundaries.md`：**
+
+1. **三条裁判法则**：OS/硬件耦合能力与引擎原语（如 `Sticky`、滚动条、字体/排版/SVG/图像、虚拟化、懒加载、输入/手势/IME、完整 `WindowInsets`/`SafeArea`/`SystemBars`/窗口/显示/OS 服务）必须由框架提供；**上层 UI 模板（骨架屏、`AdSlot`、`BentoGrid` 等）、网络协议（HTTP/SSE 流）与业务 SDK 严禁进入核心框架**。
+2. **反过度碎片化与按 OS 拆后端**：禁止拆碎 `ironside-core`，禁止把强耦合平台抽象拆成孤立微包；平台后端按 OS 物理拆分（`platform/{core,macos,windows,linux,ios,android,harmonyos}`），重型组件（`markdown`/`editor`/`dock`/`charts`）与 `updater` 归入 `crates/extras/*`。
+3. **DevTools 零残留与探针分离**：支持全功能类浏览器 Inspector（LayoutTree / SemanticTree / Performance / Console+ActionLog / Reactivity / Cache / Storage / Network），但必须严格隔离于 Layer 5 + `#[cfg(feature = "debug")]`（Release 零残留），且应用层 Network/Storage 仅通过观测 Provider Trait 接入，绝不倒逼核心引入 HTTP/ORM 依赖。
+
 ## 🧭 新 Session 启动流程（跨 Agent 统一协议）
 
 无论使用哪款 Coding Agent（Antigravity、Claude Code、Codex、Cursor 等），开启新会话后按以下顺序建立上下文：
 
-1. **`AGENTS.md`**（本文件）：先遵守语言红线与通用编码行为准则。
+1. **`AGENTS.md`**（本文件）：先遵守语言红线、核心架构边界红线与通用编码行为准则。
 2. **`CONTEXT.md`**：必读，快速获取项目纯原生七端定位、21-crate 五层架构、当前进度与质量门禁。
-3. **`.agents/rules/` 与 `.agents/skills/`**：改 Rust 代码读 `.agents/rules/ironside-architecture.md`；改官网文档站读 `.agents/rules/web-architecture.md`；涉及 CLI/MCP/架构任务按需读对应 Skill。
+3. **`.agents/rules/` 与 `.agents/skills/`**：改 Rust 代码必读 `.agents/rules/ironside-architecture.md` 与 `.agents/rules/ironside-scope-and-boundaries.md`；改官网文档站读 `.agents/rules/web-architecture.md`；涉及 CLI/MCP/架构任务按需读对应 Skill。
 4. **`docs/`（按需下钻，禁止全量盲读）**：核对术语看 `GLOSSARY.md`，核对平台能力看 `FEATURE_MATRIX.md`，涉及架构设计查 `docs/adr/`（尤其是 `0021`–`0031`），遇到工程坑查 `docs/avoiding-pitfalls-guide/`。
 5. **会话收尾沉淀**：凡产出重要架构决策（新 ADR）、核心功能落地、平台能力状态升级、红线或门禁变化等关键里程碑时，务必在收尾前评估并同步更新 `CONTEXT.md`，确保跨 Session / 跨 Agent 不丢上下文。
 

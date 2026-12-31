@@ -2,12 +2,12 @@
 
 本文档是 Ironside 在 HarmonyOS（OpenHarmony / ArkUI / DevEco）上接入本机 Coding Agent Skills、CLI 工具与 MCP 服务的唯一真源。与 Apple 平台对应文档见 `docs/agents/xcode-tooling.md`。
 
-核心前提与约束（详见 ADR-0024、ADR-0028、ADR-0030、ADR-0041、ADR-0042、ADR-0043）：
+核心前提与约束（详见 ADR-0024、ADR-0028、ADR-0030、ADR-0041、ADR-0042、ADR-0043、ADR-0048）：
 
-- HarmonyOS 宿主（`platform-shells/harmonyos/`）只保留最小必要 ArkTS / ArkUI 胶水（XComponent、生命周期、IME、无障碍、`.native()` 原生控件、Debug Live Preview）；UI 状态、布局与业务逻辑全部留在 Rust。
-- 移动端与 Rust 核心经 Layer A 热路径 N-API + Layer B 生成式控制面绑定（`crates/ui/src/mobile_bridge/abi_schema.rs` → `ironside_control_napi_gen.c`）交互，生产包零 ArkWeb / WebView / DOM。
+- HarmonyOS 宿主（`platform-shells/harmonyos/`）只保留最小必要 ArkTS / ArkUI 胶水（主嵌入路径按 ADR-0048 采用 ArkUI C-API `NodeContent` + `ContentSlot` 节点挂载，`XComponent` 保留为 API 12–18 回退与纹理通道，配合生命周期、IME、无障碍、`.native()` 原生控件与 Debug Live Preview）；UI 状态、布局与业务逻辑全部留在 Rust。
+- 移动端与 Rust 核心经 Layer A 热路径 N-API + Layer B 生成式控制面绑定（`crates/ui/src/mobile_bridge/abi_schema.rs` → `ironside_control_napi_gen.c`，58 符号对齐）交互，生产包零 ArkWeb / WebView / DOM。
 - 六类表单控件（`TextInput` / `NumberInput` / `TextArea` / `DatePicker` / `Select` / `Switch`）使用统一 `.native()` 路径，由 Rust 输出 `NativeControlDescriptor`，ArkUI 侧挂载真实平台原生组件；禁止按 `target_env = "ohos"` 退回 GPU 自绘文本框。
-- 平台能力以真机实证为准；当前基线设备 HUAWEI nova 16（`EMA-AL00U`，OpenHarmony 7.0.0.130，API 26，`arm64-v8a`，`88Z9K26525025969`），`FEATURE_MATRIX.md` 中 HarmonyOS 维持 `Partial`。
+- 平台能力以真机实证为准；当前基线设备 HUAWEI nova 16（`EMA-AL00U`，OpenHarmony 7.0.0.130，API 26，`arm64-v8a`，`88Z9K26525025969`），已于 2026-12-31 完成物理真机渲染、触控/滚动、中文九键拼音 IME、系统屏幕朗读与后台恢复签收，`FEATURE_MATRIX.md` 中 HarmonyOS 状态为 `Verified`（Tier 2）。
 
 ---
 

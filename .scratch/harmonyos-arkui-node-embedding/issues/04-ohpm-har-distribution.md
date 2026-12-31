@@ -4,7 +4,7 @@
 
 **Blocked by:** 03（鸿蒙主嵌入改为 ArkUI NodeContent/ContentSlot 节点挂载）
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Completion:** partial（本地 HAR/ohpm 依赖消费闭环、示例 entry 与六端模板已实证；公开 ohpm registry 发布仍待发布凭据）
 

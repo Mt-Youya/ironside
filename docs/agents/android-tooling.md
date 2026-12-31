@@ -83,8 +83,8 @@
 | **Google Android CLI** | `android`（官方 android/skills） | `sdk`/`emulator`/`create`/`build`/`describe`/`analyze`/`run --apks`/`install --apks`/`layout`/`screen`/`input`/`device hub`/`profiler`/`signals`。 |
 | **设备驱动 CLI / MCP** | `agent-device`、`mobilecli`、`mobile-mcp`、`android-debug-bridge-mcp`、`android-device` MCP | 跨设备快照、按 `@eN`/语义节点/坐标点击、输入、截图、崩溃与日志；避免手写坐标 tap。 |
 | **ADB / Logcat / Perfetto / Simpleperf** | `adb`、`adb-agent`、`perfetto`、`simpleperf`、`trace_processor` | 底层设备控制、日志、系统 trace 与 CPU/内存剖析。 |
-| **Gradle / NDK 构建** | `platform-shells/scripts/build-android.sh`、`check-mobile-env.sh --skip-cargo`、`cargo ndk`、`android build` | 构建 `:app`/`:ironside-shell`、生成并校验 JNI C 产物（57 符号对齐）、Android 字体/资源打包。 |
-| **Ironside CLI / MCP** | `is` / `is mcp`（见 `skills/ironside-cli`、`skills/ironside-protocol`） | 离线诊断（`is doctor`）、JSON Schema 导出与校验、`.ironside-trace` / Perfetto 回放，以及在线附着 Debug Mode 暴露 `ironside_*` MCP 工具。`crates/cli/src/cli/args.rs` 的 `DevTarget` 已包含 `Android`（`is doctor --target android` 等目标参数在语法层可用），但 CLI 目前无 Android 专属执行分支，真机验证以原生 Android 链路为准。 |
+| **Gradle / NDK 构建** | `platform-shells/scripts/build-android.sh`、`check-mobile-env.sh --skip-cargo`、`cargo ndk`、`android build` | 构建 `:app`/`:ironside-shell`、生成并校验 JNI C 产物（58 符号对齐）、Android 字体/资源打包。 |
+| **Ironside CLI / MCP** | `is` / `is mcp`（见 `skills/ironside-cli`、`skills/ironside-protocol`） | 离线三态诊断（`is doctor --target android` 输出 `buildable`/`packageable`/`device_ready`）、真机/模拟器运行编排（`is run --target android` 驱动 `build-android.sh`）、JSON Schema 导出与校验、`.ironside-trace` / Perfetto 回放，以及在线附着 Debug Mode 暴露 14 个 `ironside_*` MCP 工具（含 3 个嵌入式硬件工具）。 |
 
 ---
 

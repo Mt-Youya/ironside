@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Completion:** resolved（doctor + 单测 + `is run` 端到端编签装启实跑）
 

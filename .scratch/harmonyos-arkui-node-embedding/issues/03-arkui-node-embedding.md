@@ -4,7 +4,7 @@
 
 **Blocked by:** 02（鸿蒙 ArkTS 宿主按职责拆分）
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Completion:** implemented（模拟器 API 24 端到端验证；物理机 API 26 与读屏签收随 Ticket 06）
 

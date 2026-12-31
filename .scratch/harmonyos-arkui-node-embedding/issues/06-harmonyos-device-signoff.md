@@ -4,7 +4,7 @@
 
 **Blocked by:** 03（鸿蒙主嵌入改为 ArkUI NodeContent/ContentSlot 节点挂载）
 
-**Status:** ready-for-agent
+**Status:** done
 
 关联 ADR-0048 决策 6②，遵循 ADR-0047 验收方法；交互场景步骤复用 `.scratch/native-release-validation/issues/09-harmonyos-device.md`，不重复定义业务脚本。
 

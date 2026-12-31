@@ -5,7 +5,7 @@
 核心前提与约束（详见 ADR-0024、ADR-0025）：
 
 - iOS 宿主（`platform-shells/ios/`）采用纯 UIKit `UIViewController` + `CAMetalLayer` + `wgpu` Metal 渲染链路，零 WebView / 零 DOM；
-- 移动端与 Rust 核心通过 46 符号 C-FFI（`platform-shells/ios/IronsideBridge.h`）交互；
+- 移动端与 Rust 核心通过 58 符号分层 C-FFI（`platform-shells/ios/IronsideBridge.h` + 生成式 `IronsideControlPlane.swift`）交互；
 - macOS 原生嵌入视图位于 `crates/platform/src/native_island/macos/`（AppKit `NSView` + Delegate 回调）。
 
 ---
@@ -50,7 +50,7 @@
 | :--- | :--- | :--- |
 | **Xcode MCP** | `xcrun mcpbridge`（STDIO JSON-RPC 2.0，按需配 `MCP_XCODE_PID`） | 在 Agent 客户端中挂载后，向 `device-interaction` 与 `audit-xcode-security-settings` 提供工程读写、构建设置与 Entitlements 修改以及真机/模拟器交互能力（需 Xcode 打开 `platform-shells/ios/IronsideDemoApp.xcodeproj`）。 |
 | **Xcode CLI** | `xcodebuild`、`xcrun xctrace`、`xcrun simctl`、`xcrun devicectl`、`swiftc -typecheck`、`xcrun sirimetadataanalyzer` | 构建 `IronsideCore.xcframework` 与 `.app`（已集成在 `platform-shells/scripts/build-ios.sh`）、录制/解析 Instruments `.trace`、部署与抓取真机/模拟器日志、类型检查 Swift 薄壳（已集成在 `check-mobile-env.sh`）及校验 Siri 元数据。 |
-| **Ironside CLI / MCP** | `is` / `is mcp`（见 `skills/ironside-cli`、`skills/ironside-protocol`） | 离线环境诊断（`is doctor`）、JSON Schema Draft 2020-12 导出与校验、`.ironside-trace` / Perfetto 回放，以及在线附着 Debug Mode 桌面应用并暴露 11 个 `ironside_*` MCP `2026-07-28` 工具。 |
+| **Ironside CLI / MCP** | `is` / `is mcp`（见 `skills/ironside-cli`、`skills/ironside-protocol`） | 离线环境诊断（`is doctor`）、JSON Schema Draft 2020-12 导出与校验、`.ironside-trace` / Perfetto 回放，以及在线附着 Debug Mode 桌面应用并暴露 14 个 `ironside_*` MCP `2026-07-28` 工具（含 3 个嵌入式硬件工具）。 |
 
 ### 推荐落地顺序
 

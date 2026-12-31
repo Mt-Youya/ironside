@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Completion:** implemented（拆分完成；物理 API 26 行为复验随 Ticket 06）
 
