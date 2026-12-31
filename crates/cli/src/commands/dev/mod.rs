@@ -2,6 +2,7 @@
 //! (ADR-0034 / ADR-0053).
 
 pub mod adapter;
+mod devtools_host;
 pub(crate) mod harmonyos;
 mod loop_runner;
 pub mod preview_relay;
@@ -55,6 +56,8 @@ pub struct DevCommandOptions {
     pub baud: Option<u32>,
     pub display: Option<String>,
     pub watch: Option<PathBuf>,
+    pub devtools: bool,
+    pub devtools_port: u16,
 }
 
 const EXIT_DEV_FAILURE: u8 = 1;
@@ -264,6 +267,34 @@ pub(crate) fn dev_app_with_control<O: Write, E: Write>(
         None
     };
 
+    let mut devtools = if dev_opts.devtools {
+        let uri = relay.as_ref().map(|h| h.uri_string());
+        match devtools_host::start_devtools_host(dev_opts.devtools_port, uri) {
+            Ok(srv) => {
+                if !ctx.as_json {
+                    let _ = write!(
+                        ctx.stdout,
+                        "{}",
+                        devtools_host::format_devtools_banner(&srv)
+                    );
+                }
+                Some(srv)
+            }
+            Err(err) => {
+                return ctx.fail(
+                    "dev",
+                    EXIT_DEV_FAILURE,
+                    "devtools_server_error",
+                    err,
+                    None,
+                    None,
+                );
+            }
+        }
+    } else {
+        None
+    };
+
     if let Some(handle) = &relay {
         if !ctx.as_json {
             let _ = write!(ctx.stdout, "{}", handle.format_banner());
@@ -350,10 +381,13 @@ pub(crate) fn dev_app_with_control<O: Write, E: Write>(
                 "custom_native_bridges": bridge_report,
             });
         }
+        if let Some(dt) = &devtools {
+            payload["devtools"] = devtools_host::devtools_json_summary(dt);
+        }
         return ctx.succeed("dev", payload, &human);
     }
 
-    let code = if let Some(handle) = &mut relay {
+    let code = if relay.is_some() || devtools.is_some() {
         let watch_root = dev_opts.watch.clone().unwrap_or_else(|| root.to_path_buf());
         let mut watcher = watch::WorkspaceWatcher::new(watch_root, watch::DEFAULT_DEBOUNCE);
         let rc = loop_runner::run_qr_dev_loop(
@@ -361,15 +395,21 @@ pub(crate) fn dev_app_with_control<O: Write, E: Write>(
             &steps,
             adapter,
             root,
-            handle,
+            relay.as_mut(),
+            devtools.as_ref(),
             &mut watcher,
             &state_path,
             live_reset_trigger,
         );
-        handle.stop();
+        if let Some(h) = &mut relay {
+            h.stop();
+        }
+        if let Some(dt) = &mut devtools {
+            dt.stop();
+        }
         rc
     } else {
-        run_steps(ctx, "dev", &steps, false, adapter, root)
+        loop_runner::run_steps(ctx, "dev", &steps, false, adapter, root)
     };
     if !ctx.as_json && code == EXIT_OK {
         let _ = writeln!(
@@ -411,7 +451,7 @@ pub fn package_app_with<O: Write, E: Write>(
             return ctx.fail("package", EXIT_DEV_FAILURE, "plan_failed", err, None, None);
         }
     };
-    run_steps(ctx, "package", &steps, dry_run, adapter, root)
+    loop_runner::run_steps(ctx, "package", &steps, dry_run, adapter, root)
 }
 
 pub fn execute_plan_with<O: Write, E: Write>(
@@ -428,61 +468,5 @@ pub fn execute_plan_with<O: Write, E: Write>(
             return ctx.fail(cmd_name, EXIT_DEV_FAILURE, "plan_failed", err, None, None);
         }
     };
-    run_steps(ctx, cmd_name, &steps, dry_run, adapter, root)
-}
-
-fn run_steps<O: Write, E: Write>(
-    ctx: &mut IoContext<'_, O, E>,
-    cmd_name: &str,
-    steps: &[adapter::CommandStep],
-    dry_run: bool,
-    adapter: &dyn TargetToolchainAdapter,
-    root: &Path,
-) -> u8 {
-    if dry_run {
-        let mut human = String::new();
-        for (idx, step) in steps.iter().enumerate() {
-            human.push_str(&format!(
-                "[{}/{}] {} -> {} {}\n",
-                idx + 1,
-                steps.len(),
-                step.label,
-                step.program,
-                step.args.join(" ")
-            ));
-        }
-        return ctx.succeed(cmd_name, json!({ "dry_run": true, "steps": steps }), &human);
-    }
-
-    for step in steps {
-        match adapter.execute_step(step, root) {
-            Ok(0) => {}
-            Ok(code) => {
-                return ctx.fail(
-                    cmd_name,
-                    EXIT_DEV_FAILURE,
-                    "step_failed",
-                    format!("step `{}` exited with status {code}", step.label),
-                    None,
-                    None,
-                );
-            }
-            Err(err) => {
-                return ctx.fail(
-                    cmd_name,
-                    EXIT_DEV_FAILURE,
-                    "step_launch_error",
-                    err,
-                    None,
-                    None,
-                );
-            }
-        }
-    }
-
-    ctx.succeed(
-        cmd_name,
-        json!({ "dry_run": false, "executed_steps": steps.len() }),
-        &format!("Completed {} step(s).\n", steps.len()),
-    )
+    loop_runner::run_steps(ctx, cmd_name, &steps, dry_run, adapter, root)
 }

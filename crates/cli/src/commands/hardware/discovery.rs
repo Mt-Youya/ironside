@@ -303,18 +303,19 @@ pub fn resolve_device(
         })
         .collect();
 
-    match matches.len() {
-        1 => Ok(matches.into_iter().next().unwrap()),
-        0 => Err(format!(
+    let mut iter = matches.into_iter();
+    match (iter.next(), iter.next()) {
+        (Some(only), None) => Ok(only),
+        (None, _) => Err(format!(
             "no hardware device matched `{q}`; run `is --json hardware list` to inspect available targets"
         )),
-        _ => Err(format!(
-            "ambiguous hardware device query `{q}` matched: {}",
-            matches
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
+        (Some(first), Some(second)) => {
+            let mut ids = vec![first.id, second.id];
+            ids.extend(iter.map(|m| m.id));
+            Err(format!(
+                "ambiguous hardware device query `{q}` matched: {}",
+                ids.join(", ")
+            ))
+        }
     }
 }

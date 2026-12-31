@@ -198,14 +198,17 @@ pub(crate) fn track_source_read(source: &Rc<dyn SourceNode>) {
 pub(crate) fn notify_observer_list(signal_id: SignalId, subscribers: &Rc<RefCell<SubscriberList>>) {
     let snapshot = subscribers.borrow().snapshot();
     #[cfg(feature = "debug")]
-    ironside_debug::debug_event!(
-        ironside_debug::DebugLayer::Reactivity,
-        ironside_debug::DebugEventKind::SignalWrite,
-        "ui.signal.write",
-        format!("signal:{} subscribers={}", signal_id.as_u64(), snapshot.len());
-        "signal.id" => signal_id.as_u64(),
-        "signal.subscribers" => snapshot.len(),
-    );
+    {
+        ironside_debug::record_reactivity_write(signal_id.as_u64(), snapshot.len());
+        ironside_debug::debug_event!(
+            ironside_debug::DebugLayer::Reactivity,
+            ironside_debug::DebugEventKind::SignalWrite,
+            "ui.signal.write",
+            format!("signal:{} subscribers={}", signal_id.as_u64(), snapshot.len());
+            "signal.id" => signal_id.as_u64(),
+            "signal.subscribers" => snapshot.len(),
+        );
+    }
     let _ = signal_id;
 
     if snapshot.is_empty() {

@@ -104,6 +104,16 @@ impl<T: PartialEq + 'static> MemoInner<T> {
         let new_value = compute();
         let new_deps = guard.pop_graph();
 
+        #[cfg(feature = "debug")]
+        {
+            let upstream: Vec<u64> = new_deps.iter().map(|(s, _)| s.id().as_u64()).collect();
+            ironside_debug::record_reactivity_recompute(
+                ironside_debug::ReactivityNodeKind::Memo,
+                self.id.as_u64(),
+                &upstream,
+            );
+        }
+
         if self.disposed.get() {
             return self.version.get();
         }

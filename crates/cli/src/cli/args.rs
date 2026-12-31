@@ -115,6 +115,12 @@ pub enum CliCommand {
         /// Directory to watch for source/asset hot-reload changes.
         #[arg(long)]
         watch: Option<PathBuf>,
+        /// Start the localhost hot-reloading Web DevTools inspector (7 panels: Elements, Performance, Console/ActionLog, Reactivity, Cache, Storage, Network).
+        #[arg(long, alias = "debug")]
+        devtools: bool,
+        /// Loopback TCP port for the Web DevTools server (`0` auto-assigns an available port).
+        #[arg(long, default_value_t = 0)]
+        devtools_port: u16,
     },
     /// Discover, inspect, initialize, flash, and interact with embedded MCU hardware preview targets (ADR-0044).
     Hardware {

@@ -220,6 +220,8 @@ fn qr_dev_opts(root: &Path, once: bool, qr: bool, hotpatch: bool) -> DevCommandO
         baud: None,
         display: None,
         watch: qr.then(|| root.to_path_buf()),
+        devtools: false,
+        devtools_port: 0,
     }
 }
 

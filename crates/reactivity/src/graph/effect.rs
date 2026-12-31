@@ -55,6 +55,16 @@ impl EffectInner {
         let new_deps = track_guard.pop_graph();
         let new_cleanups = cleanup_guard.pop();
 
+        #[cfg(feature = "debug")]
+        {
+            let upstream: Vec<u64> = new_deps.iter().map(|(s, _)| s.id().as_u64()).collect();
+            ironside_debug::record_reactivity_recompute(
+                ironside_debug::ReactivityNodeKind::Effect,
+                self.task_id,
+                &upstream,
+            );
+        }
+
         if self.disposed.get() {
             for cleanup in new_cleanups.into_iter().rev() {
                 cleanup();

@@ -10,6 +10,7 @@ pub mod harness;
 pub mod inspector;
 pub mod preview;
 pub mod trace;
+pub mod web_server;
 
 // Backward-compatible module re-exports preserving prior flat paths.
 pub use attach::{discovery, session};
@@ -54,4 +55,10 @@ pub use trace::{
     LayerSummary, TerminalPrettySink, TimeTravelReplayer, TimeTravelSnapshot, TraceRecord,
     TraceRecorder, debug_value_to_json, export_chrome_trace_json, format_debug_event, layer_tid,
     read_trace_ndjson, read_trace_ndjson_file, summarize_trace, write_trace_ndjson,
+};
+pub use web_server::{
+    ActionLogItemDto, CachePanelMetricDto, ConsoleLogDto, ConsolePanelDto, DEVTOOLS_PANELS,
+    DevToolsSnapshot, DevToolsWebConfig, DevToolsWebServer, ElementsPanelDto, NetworkPanelEntryDto,
+    PerformancePanelDto, ReactivityEdgeDto, ReactivityNodeDto, ReactivityPanelDto,
+    StoragePanelEntryDto, collect_live_devtools_snapshot,
 };

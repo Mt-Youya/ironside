@@ -242,6 +242,8 @@ fn qr_dev_loop_replays_sessions_for_delayed_child_and_across_watch_restart() {
                 baud: None,
                 display: None,
                 watch: Some(root_bg.clone()),
+                devtools: false,
+                devtools_port: 0,
             },
             &adapter,
             &root_bg,
@@ -400,6 +402,8 @@ fn dev_snapshot_cold_fallback_on_schema_mismatch_and_one_click_cold_reset() {
         baud: None,
         display: None,
         watch: None,
+        devtools: false,
+        devtools_port: 0,
     };
 
     // 1. Incompatible Action-Log entry schema triggers diagnostic warning and safe cold fallback.

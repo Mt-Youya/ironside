@@ -217,7 +217,10 @@ impl Subscription {
     pub(crate) fn from_entries(mut entries: Vec<SingleSubscription>) -> Self {
         match entries.len() {
             0 => Self::empty(),
-            1 => Self::single(entries.pop().unwrap()),
+            1 => match entries.pop() {
+                Some(only) => Self::single(only),
+                None => Self::empty(),
+            },
             _ => Self {
                 repr: SubscriptionRepr::Multi(entries),
             },

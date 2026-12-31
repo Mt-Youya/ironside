@@ -437,6 +437,8 @@ fn custom_native_bridge_detection_and_fallback_notice() {
             baud: None,
             display: None,
             watch: None,
+            devtools: true,
+            devtools_port: 0,
         },
         &MockToolchainAdapter { ready: true },
         &root,
@@ -444,6 +446,8 @@ fn custom_native_bridge_detection_and_fallback_notice() {
     assert_eq!(code, EXIT_OK);
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("ironside-dev://127.0.0.1:"));
+    assert!(text.contains("Ironside Web DevTools"));
+    assert!(text.contains("http://127.0.0.1:"));
     assert!(text.contains("iproxy"));
     assert!(text.contains("adb reverse"));
     assert!(text.contains("is run --target ios"));

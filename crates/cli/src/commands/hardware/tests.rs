@@ -190,6 +190,8 @@ fn hardware_dev_session_and_config_parser_work_end_to_end() {
         baud: Some(921_600),
         display: Some("st7789".into()),
         watch: None,
+        devtools: false,
+        devtools_port: 0,
     };
     let mut out = Vec::new();
     let mut err = Vec::new();

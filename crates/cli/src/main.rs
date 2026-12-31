@@ -87,6 +87,8 @@ fn main() -> ExitCode {
             baud,
             display,
             watch,
+            devtools,
+            devtools_port,
         } => commands::dev::dev_app(
             &mut ctx,
             commands::dev::DevCommandOptions {
@@ -107,6 +109,8 @@ fn main() -> ExitCode {
                 baud,
                 display,
                 watch,
+                devtools,
+                devtools_port,
             },
         ),
         CliCommand::Hardware { action } => commands::hardware::run(&mut ctx, action),
