@@ -5,29 +5,28 @@
 //! (or component factory), so remote device viewports, DPI, safe areas, dark/light schemes, and
 //! Dynamic Type never overwrite the host developer's local [`DesktopApp`] window.
 
+mod dispatch;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use ironside_core::geometry::{Insets, Point, Size};
-use ironside_core::types::WidgetId;
+use ironside_core::native_control::NativeControlGuard;
 use ironside_devtools::preview::{
-    AppToRelayMsg, PreviewInputEvent, PreviewIpcClient, PreviewPointerKind, RelayToAppMsg,
-    ViewportMetrics,
+    AppToRelayMsg, PreviewInputEvent, PreviewIpcClient, RelayToAppMsg, ViewportMetrics,
 };
 use ironside_engine::layout::{LayoutTree, SceneBuilder};
-use ironside_engine::runtime::{
-    Event, ImeEventKind, Modifiers as KeyModifiers, PointerButton, PointerEvent, PointerEventKind,
-    PointerType, ScrollDelta, WheelEvent,
-};
 
 use super::DesktopApp;
+use dispatch::{
+    dispatch_standalone_input, reconcile_desktop_controls, sync_desktop_kernel, sync_scratch_layout,
+};
 
 #[cfg(feature = "app-controller")]
 use {
     super::a11y::DesktopA11yBridge,
-    crate::app_controller::{MultiViewportPreviewRunner, RemoteViewportSpec, TouchPhase},
+    crate::app_controller::MultiViewportPreviewRunner,
+    dispatch::{dispatch_runner_input, viewport_metrics_to_spec},
     ironside_core::component::Component,
-    ironside_core::viewport::TargetPlatform,
     ironside_kernel::KernelHandle,
     ironside_widget::semantic_surface::SemanticRenderMetrics,
 };
@@ -53,6 +52,8 @@ pub struct PreviewIpcBridge {
     runner: Option<MultiViewportPreviewRunner>,
     /// Per-session scratch layouts used only for standalone apps without a kernel/factory.
     scratch_layouts: BTreeMap<u64, LayoutTree>,
+    /// Per-session native control guards used for standalone apps without a runner.
+    scratch_guards: BTreeMap<u64, NativeControlGuard>,
     last_broadcast_generation: u64,
     last_broadcast_revision: u64,
 }
@@ -114,6 +115,7 @@ impl PreviewIpcBridge {
             #[cfg(feature = "app-controller")]
             runner: None,
             scratch_layouts: BTreeMap::new(),
+            scratch_guards: BTreeMap::new(),
             last_broadcast_generation: u64::MAX,
             last_broadcast_revision: u64::MAX,
         }
@@ -194,6 +196,7 @@ impl PreviewIpcBridge {
                 M::SessionDisconnected { session_id: sid } => {
                     self.sessions.remove(&sid);
                     self.scratch_layouts.remove(&sid);
+                    self.scratch_guards.remove(&sid);
                     sent.remove(&sid);
                     #[cfg(feature = "app-controller")]
                     if let Some(r) = self.runner.as_mut() {
@@ -293,9 +296,10 @@ impl PreviewIpcBridge {
             return;
         };
         let scratch = self.scratch_layouts.entry(sid).or_default();
+        let guard = self.scratch_guards.entry(sid).or_default();
         let safe = sync_scratch_layout(app, scratch, &vp);
         for ev in events {
-            dispatch_standalone_input(app, scratch, safe, ev);
+            dispatch_standalone_input(app, scratch, guard, safe, ev);
         }
     }
 
@@ -331,7 +335,9 @@ impl PreviewIpcBridge {
             SceneBuilder::build_for_runtime_with_measurer(app.runtime(), scratch, &app.measurer)
                 .unwrap_or_default();
         app.runtime_mut().set_viewport_offset(prev);
-        self.write_session_frame(sid, fallback_rev, scene, app.collect_native_controls())
+        let guard = self.scratch_guards.entry(sid).or_default();
+        let native_controls = reconcile_desktop_controls(guard, app);
+        self.write_session_frame(sid, fallback_rev, scene, native_controls)
     }
 
     fn write_session_frame(
@@ -349,148 +355,4 @@ impl PreviewIpcBridge {
         })?;
         Ok(true)
     }
-}
-
-#[cfg(feature = "app-controller")]
-fn viewport_metrics_to_spec(vp: &ViewportMetrics) -> RemoteViewportSpec {
-    let pos = |v: f32| if v.is_finite() && v > 0.0 { v } else { 1.0 };
-    RemoteViewportSpec {
-        logical_width: vp.logical_width.max(1.0),
-        logical_height: vp.logical_height.max(1.0),
-        scale_factor: pos(vp.scale_factor),
-        safe_area: vp.safe_area.map(non_neg),
-        target_platform: TargetPlatform::from_str_lossy(&vp.platform),
-        dark_mode: vp.dark_mode,
-        font_scale: pos(vp.font_scale).clamp(0.5, 3.0),
-        reduce_motion: vp.reduce_motion,
-    }
-}
-
-#[cfg(feature = "app-controller")]
-fn dispatch_runner_input(r: &mut MultiViewportPreviewRunner, sid: u64, ev: PreviewInputEvent) {
-    use PreviewInputEvent as E;
-    use PreviewPointerKind as P;
-    let _ = match ev {
-        E::Pointer {
-            kind, position: p, ..
-        } => {
-            let phase = match kind {
-                P::Down => TouchPhase::Down,
-                P::Move => TouchPhase::Move,
-                P::Up => TouchPhase::Up,
-                P::Cancel => TouchPhase::Cancel,
-            };
-            r.dispatch_touch(sid, phase, p.x, p.y)
-        }
-        E::Scroll {
-            position: p,
-            delta_x: dx,
-            delta_y: dy,
-        } => r.dispatch_scroll(sid, p.x, p.y, dx, dy),
-        E::ImePreedit { text, cursor } => r.dispatch_ime_preedit(sid, &text, cursor),
-        E::ImeCommit { text } => r.dispatch_ime_commit(sid, &text),
-        E::KeyboardHeight { height } => r.set_keyboard_height(sid, height),
-        E::NativeControl { event } => r.dispatch_native_control_event(sid, event),
-        E::Hardware { .. } => false,
-    };
-}
-
-fn sync_desktop_kernel(app: &mut DesktopApp, force: bool) -> (bool, Option<u64>) {
-    #[cfg(feature = "app-controller")]
-    if let Some(DesktopA11yBridge::Kernel { sync, .. }) = app.a11y.as_ref() {
-        let synced = if force {
-            sync.sync_now()
-        } else {
-            sync.sync_if_dirty()
-        };
-        return (synced, Some(sync.revision().value()));
-    }
-    let _ = (app, force);
-    (false, None)
-}
-
-fn sync_scratch_layout(
-    app: &DesktopApp,
-    scratch: &mut LayoutTree,
-    vp: &ViewportMetrics,
-) -> Insets<f32> {
-    let [t, r, b, l] = vp.safe_area.map(non_neg);
-    let size = Size::new(
-        (vp.logical_width - l - r).max(1.0),
-        (vp.logical_height - t - b).max(1.0),
-    );
-    if let Some(tree) = app.runtime().widget_tree() {
-        scratch.sync_widget_tree(tree);
-        scratch.compute(size, &app.measurer);
-    }
-    Insets::new(t, r, b, l)
-}
-
-fn dispatch_standalone_input(
-    app: &mut DesktopApp,
-    scratch: &LayoutTree,
-    safe: Insets<f32>,
-    ev: PreviewInputEvent,
-) {
-    use PreviewInputEvent as E;
-    use PreviewPointerKind as P;
-    let _ = match ev {
-        E::Pointer {
-            kind, position: p, ..
-        } => {
-            let pos = Point::new(p.x - safe.left, p.y - safe.top);
-            let mapped = match kind {
-                P::Down => PointerEventKind::Down,
-                P::Move => PointerEventKind::Move,
-                P::Up => PointerEventKind::Up,
-                P::Cancel => PointerEventKind::Cancel,
-            };
-            let hit = app.runtime().hit_test_with_overlays(scratch, pos);
-            if mapped == PointerEventKind::Down {
-                let focus = hit.and_then(|id| app.runtime().nearest_focusable(id));
-                let _ = app.runtime_mut().set_focus_with_layout(scratch, focus);
-            }
-            let root = app
-                .runtime()
-                .widget_tree()
-                .map_or(WidgetId::new(0), |t| t.root().id());
-            let mut pe =
-                PointerEvent::down(hit.unwrap_or(root), (pos.x, pos.y), PointerButton::Left);
-            pe.kind = mapped;
-            pe.pointer_type = PointerType::Touch;
-            pe.click_count = u8::from(mapped == PointerEventKind::Down);
-            app.runtime_mut()
-                .dispatch_pointer_with_layout(scratch, hit, pe)
-                .is_ok()
-        }
-        E::Scroll {
-            position: p,
-            delta_x: dx,
-            delta_y: dy,
-        } => {
-            let pos = Point::new(p.x - safe.left, p.y - safe.top);
-            app.runtime()
-                .hit_test_with_overlays(scratch, pos)
-                .is_some_and(|widget_id| {
-                    let we = WheelEvent {
-                        widget_id,
-                        position: (pos.x, pos.y),
-                        delta: ScrollDelta::Pixels(dx, dy),
-                        modifiers: KeyModifiers::default(),
-                    };
-                    app.runtime_mut().dispatch_event(Event::Wheel(we)).is_ok()
-                })
-        }
-        E::ImePreedit { text, cursor } => app.handle_ime(ImeEventKind::Preedit {
-            text,
-            cursor: cursor.map(|c| (c, c)),
-        }),
-        E::ImeCommit { text } => app.handle_ime(ImeEventKind::Commit(text)),
-        E::NativeControl { event } => app.dispatch_native_control_event(event),
-        E::KeyboardHeight { .. } | E::Hardware { .. } => false,
-    };
-}
-
-fn non_neg(v: f32) -> f32 {
-    if v.is_finite() { v.max(0.0) } else { 0.0 }
 }

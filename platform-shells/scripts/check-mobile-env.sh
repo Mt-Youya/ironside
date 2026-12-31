@@ -663,6 +663,7 @@ typedef struct OH_NativeXComponent_Callback {
 } OH_NativeXComponent_Callback;
 
 int32_t OH_NativeXComponent_GetXComponentSize(OH_NativeXComponent *component, const void *window, uint64_t *width, uint64_t *height);
+int32_t OH_NativeXComponent_GetXComponentOffset(OH_NativeXComponent *component, const void *window, double *x, double *y);
 int32_t OH_NativeXComponent_GetTouchEvent(OH_NativeXComponent *component, const void *window, OH_NativeXComponent_TouchEvent *touchEvent);
 int32_t OH_NativeXComponent_RegisterCallback(OH_NativeXComponent *component, OH_NativeXComponent_Callback *callback);
 #endif
@@ -740,12 +741,21 @@ typedef enum {
     NODE_FOCUSABLE,
     NODE_FOCUS_ON_TOUCH,
     NODE_ACCESSIBILITY_TEXT,
-    NODE_ACCESSIBILITY_DESCRIPTION
+    NODE_ACCESSIBILITY_DESCRIPTION,
+    NODE_ACCESSIBILITY_MODE
 } ArkUI_NodeAttributeType;
 
 typedef enum {
+    ARKUI_ACCESSIBILITY_MODE_AUTO = 0,
+    ARKUI_ACCESSIBILITY_MODE_ENABLED = 1,
+    ARKUI_ACCESSIBILITY_MODE_DISABLED = 2,
+    ARKUI_ACCESSIBILITY_MODE_DISABLED_FOR_DESCENDANTS = 3
+} ArkUI_AccessibilityMode;
+
+typedef enum {
     NODE_ON_FOCUS = 1,
-    NODE_ON_BLUR = 2
+    NODE_ON_BLUR = 2,
+    NODE_ON_SIZE_CHANGE = 30
 } ArkUI_NodeEventType;
 
 typedef enum {
@@ -840,6 +850,7 @@ typedef struct OH_NativeXComponent_Callback {
 } OH_NativeXComponent_Callback;
 
 int32_t OH_NativeXComponent_GetXComponentSize(OH_NativeXComponent *component, const void *window, uint64_t *width, uint64_t *height);
+int32_t OH_NativeXComponent_GetXComponentOffset(OH_NativeXComponent *component, const void *window, double *x, double *y);
 int32_t OH_NativeXComponent_GetTouchEvent(OH_NativeXComponent *component, const void *window, OH_NativeXComponent_TouchEvent *touchEvent);
 int32_t OH_NativeXComponent_RegisterCallback(OH_NativeXComponent *component, OH_NativeXComponent_Callback *callback);
 
@@ -1093,6 +1104,9 @@ void napi_module_register(napi_module *mod) {
 }
 int32_t OH_NativeXComponent_GetXComponentSize(OH_NativeXComponent *component, const void *window, uint64_t *width, uint64_t *height) {
     (void)component; (void)window; (void)width; (void)height; return OH_NATIVEXCOMPONENT_RESULT_SUCCESS;
+}
+int32_t OH_NativeXComponent_GetXComponentOffset(OH_NativeXComponent *component, const void *window, double *x, double *y) {
+    (void)component; (void)window; (void)x; (void)y; return OH_NATIVEXCOMPONENT_RESULT_SUCCESS;
 }
 int32_t OH_NativeXComponent_GetTouchEvent(OH_NativeXComponent *component, const void *window, OH_NativeXComponent_TouchEvent *touchEvent) {
     (void)component; (void)window; (void)touchEvent; return OH_NATIVEXCOMPONENT_RESULT_SUCCESS;
@@ -1554,6 +1568,7 @@ for required in \
   platform-shells/harmonyos/AppScope/app.json5 \
   platform-shells/harmonyos/entry/build-profile.json5 \
   platform-shells/harmonyos/ironside/build-profile.json5 \
+  platform-shells/harmonyos/ironside/src/main/ets/IronsideHostA11yOverlay.ets \
   platform-shells/harmonyos/ironside/src/main/ets/generated/IronsideControlPlane.ets \
   platform-shells/harmonyos/ironside/src/main/cpp/ironside_control_napi_gen.c \
   platform-shells/harmonyos/napi/ironside_napi.c \

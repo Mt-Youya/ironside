@@ -324,6 +324,31 @@ export class IronsideNativeControlStore {
     });
   }
 
+  buildFocusEvent(id: number, focused: boolean): string {
+    const seq = this.nextControlRevision(id);
+    return JSON.stringify({
+      event: focused ? 'focused' : 'blurred',
+      widget_id: id,
+      mount_instance_id: this.mountInstanceId(id),
+      event_sequence: seq,
+    });
+  }
+
+  buildSubmitEvent(id: number, value: string): string {
+    const existing = this.controls.get(id);
+    if (existing) {
+      existing.textValue = value;
+    }
+    const seq = this.nextControlRevision(id);
+    return JSON.stringify({
+      event: 'submitted',
+      widget_id: id,
+      value,
+      mount_instance_id: this.mountInstanceId(id),
+      event_sequence: seq,
+    });
+  }
+
   private isSupportedControlKind(kind: string | undefined): boolean {
     return kind === 'text_input' ||
       kind === 'number_input' ||

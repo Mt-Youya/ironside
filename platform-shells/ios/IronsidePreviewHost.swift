@@ -321,23 +321,30 @@ final class IronsidePreviewClient {
 
     private func receiveNextFrameHeader(on conn: NWConnection) {
         conn.receive(minimumIncompleteLength: 8, maximumLength: 8) { [weak self] data, _, isComplete, error in
-            guard let self else { return }
-            if let error { DispatchQueue.main.async { self.handleDisconnect(reason: error.localizedDescription) }; return }
+            guard let self, self.connection === conn else { return }
+            if let error { DispatchQueue.main.async { if self.connection === conn { self.handleDisconnect(reason: error.localizedDescription) } }; return }
             guard let h = data, h.count == 8 else {
-                if isComplete { DispatchQueue.main.async { self.handleDisconnect(reason: "连接已关闭") } }; return
+                if isComplete { DispatchQueue.main.async { if self.connection === conn { self.handleDisconnect(reason: "连接已关闭") } } }; return
             }
             guard h[0] == Self.magic[0], h[1] == Self.magic[1], h[2] == Self.protocolVersion, h[3] == Self.encodingJson else {
-                DispatchQueue.main.async { self.handleDisconnect(reason: "协议帧头不匹配") }; return
+                DispatchQueue.main.async { if self.connection === conn { self.handleDisconnect(reason: "协议帧头不匹配") } }; return
             }
             let len = Int(UInt32(h[4]) << 24 | UInt32(h[5]) << 16 | UInt32(h[6]) << 8 | UInt32(h[7]))
-            guard len > 0, len <= Self.maxPayloadBytes else { DispatchQueue.main.async { self.handleDisconnect(reason: "帧长度越界") }; return }
+            guard len > 0, len <= Self.maxPayloadBytes else { DispatchQueue.main.async { if self.connection === conn { self.handleDisconnect(reason: "帧长度越界") } }; return }
             conn.receive(minimumIncompleteLength: len, maximumLength: len) { [weak self] payload, _, _, err in
-                guard let self else { return }
-                if let err { DispatchQueue.main.async { self.handleDisconnect(reason: err.localizedDescription) }; return }
+                guard let self, self.connection === conn else { return }
+                if let err { DispatchQueue.main.async { if self.connection === conn { self.handleDisconnect(reason: err.localizedDescription) } }; return }
+                var terminalError = false
                 if let p = payload, let obj = try? JSONSerialization.jsonObject(with: p) as? [String: Any] {
-                    DispatchQueue.main.async { self.handleHostMessage(obj) }
+                    terminalError = (obj["kind"] as? String) == "error"
+                    DispatchQueue.main.async {
+                        guard self.connection === conn else { return }
+                        self.handleHostMessage(obj)
+                    }
                 }
-                self.receiveNextFrameHeader(on: conn)
+                if !terminalError && self.connection === conn {
+                    self.receiveNextFrameHeader(on: conn)
+                }
             }
         }
     }
@@ -371,7 +378,7 @@ final class IronsidePreviewClient {
                 inflightAssets.remove(k); storeAsset(key: k, payload: payload)
                 onAssetReceived?(keyObj, payload)
             }
-        case "error": handleDisconnect(reason: "Preview Error (\(msg["code"] as? String ?? "unknown")): \(msg["message"] as? String ?? "")")
+        case "error": disconnect(reason: "Preview Error (\(msg["code"] as? String ?? "unknown")): \(msg["message"] as? String ?? "")")
         case "pong":
             if let n = (msg["nonce"] as? NSNumber)?.uint64Value, let sent = pendingPingSentAtUs.removeValue(forKey: n) { lastRttUs = Self.nowMicros() &- sent }
         default: break
@@ -402,6 +409,7 @@ final class IronsidePreviewClient {
         return (obj["id"] as? NSNumber).map { "\(kind):\($0.uint64Value):\(hash)" } ?? "\(kind):\(hash)"
     }
     private func handleDisconnect(reason: String?) {
+        connection?.stateUpdateHandler = nil; connection?.cancel(); connection = nil
         isConnected = false; sessionId = nil; launcherButton?.backgroundColor = UIColor.black.withAlphaComponent(0.55)
         if let reason, !reason.isEmpty { showBanner(reason, autoHide: true) }
         onConnectionStateChanged?(false, reason)

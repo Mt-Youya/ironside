@@ -77,10 +77,14 @@ export class IronsidePreviewClient {
     this.connected = true;
 
     tcp.on('message', (info: socket.SocketMessageInfo) => {
-      this.handleRawBytes(new Uint8Array(info.message));
+      if (this.tcp === tcp) {
+        this.handleRawBytes(new Uint8Array(info.message));
+      }
     });
     tcp.on('close', () => {
-      this.disconnect();
+      if (this.tcp === tcp) {
+        this.disconnect();
+      }
     });
 
     this.sendJson({
@@ -121,14 +125,15 @@ export class IronsidePreviewClient {
     }
   }
 
-  public disconnect(): void {
+  public disconnect(reason: string | null = null): void {
     this.connected = false;
     this.lastFrameSeq = 0;
-    if (this.tcp) {
-      this.tcp.close();
-      this.tcp = null;
+    const closing = this.tcp;
+    this.tcp = null;
+    if (closing) {
+      closing.close().catch(() => {});
     }
-    this.callbacks.onRebuildingStatus(null);
+    this.callbacks.onRebuildingStatus(reason);
   }
 
   private handleRawBytes(bytes: Uint8Array): void {
@@ -150,8 +155,7 @@ export class IronsidePreviewClient {
     } else if (kind === 'error') {
       const code = String(msg['code'] ?? 'unknown');
       const detail = String(msg['message'] ?? '');
-      this.callbacks.onRebuildingStatus(`Preview Error (${code}): ${detail}`);
-      this.disconnect();
+      this.disconnect(`Preview Error (${code}): ${detail}`);
     } else if (kind === 'asset_data') {
       const key = msg['key'] as Record<string, Object>;
       const payload = msg['payload'] as Record<string, Object>;

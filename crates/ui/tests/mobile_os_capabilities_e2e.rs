@@ -428,7 +428,11 @@ fn three_platform_embedders_register_os_capability_handler_before_first_frame() 
     );
     check_order(
         "platform-shells/harmonyos/ironside/src/main/ets/IronsideHostView.ets",
-        "createIronsideAppWithFallback(|ironsideNative.registerOsCapabilityHandler(|this.tryMountArkUiNode()|ironsideNative.clearOsCapabilityHandler()|ironsideNative.destroy()",
+        "this.session.initializeNativeSession(|this.executeNativeOsCapabilityJson(|mountArkUiNode(|this.session.teardownNativeSession()",
+    );
+    check_order(
+        "platform-shells/harmonyos/ironside/src/main/ets/IronsideHostRuntimeSupport.ets",
+        "createIronsideAppWithFallback(|ironsideNative.registerOsCapabilityHandler(|ironsideNative.clearOsCapabilityHandler()|ironsideNative.destroy()",
     );
     check_order(
         "platform-shells/harmonyos/IronsidePage.ets",

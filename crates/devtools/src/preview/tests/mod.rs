@@ -270,11 +270,15 @@ fn viewport_input_coalescing_native_control_guard_and_rebuilding_continuity() {
             text: "你好".to_string(),
         },
         PreviewInputEvent::NativeControl {
-            event: NativeControlEvent::TextChanged {
-                widget_id: WidgetId(42),
-                value: "draft".to_string(),
-                revision: 5,
-            },
+            event: ironside_core::native_control::NativeControlEventEnvelope::new(
+                NativeControlEvent::TextChanged {
+                    widget_id: WidgetId(42),
+                    value: "draft".to_string(),
+                    revision: 5,
+                },
+                7,
+                3,
+            ),
         },
     ];
     let coalesced = coalesce_input_events(&raw_inputs);

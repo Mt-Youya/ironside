@@ -30,6 +30,7 @@ public final class IronsideViewController: UIViewController {
     private var needsRender: Bool = false
     #if DEBUG
     private var previewHost: IronsidePreviewHost?
+    private var lastPreviewFrame: PreviewCoalescedFrame?
     private var deviceSelfTest: IronsideDeviceSelfTest?
     #endif
 
@@ -354,6 +355,9 @@ public final class IronsideViewController: UIViewController {
     #if DEBUG
     private func installDebugPreviewHostIfNeeded() {
         let client = IronsidePreviewClient(hostViewController: self)
+        client.onConnectionStateChanged = { [weak self] connected, _ in
+            if !connected { self?.lastPreviewFrame = nil }
+        }
         client.onAssetReceived = { [weak self] keyObj, payload in
             self?.handlePreviewAsset(keyObj: keyObj, payload: payload)
         }
@@ -383,6 +387,7 @@ public final class IronsideViewController: UIViewController {
 
     private func handlePreviewAsset(keyObj: [String: Any], payload: [String: Any]) {
         guard let payloadKind = payload["payload_kind"] as? String else { return }
+        var hydrated = false
         switch payloadKind {
         case "vector_graphic":
             #if IRONSIDE_PREVIEW_CLIENT
@@ -391,10 +396,11 @@ public final class IronsideViewController: UIViewController {
                   let jsonData = try? JSONSerialization.data(withJSONObject: dataObj),
                   !jsonData.isEmpty
             else { return }
-            jsonData.withUnsafeBytes { raw in
-                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-                _ = ironside_preview_register_vector_json(hash, ptr, jsonData.count)
+            let rc: Int32 = jsonData.withUnsafeBytes { raw in
+                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+                return ironside_preview_register_vector_json(hash, ptr, jsonData.count)
             }
+            hydrated = (rc == 0)
             #else
             _ = keyObj
             #endif
@@ -408,19 +414,28 @@ public final class IronsideViewController: UIViewController {
                   let rgba = Data(base64Encoded: b64),
                   !rgba.isEmpty
             else { return }
-            rgba.withUnsafeBytes { raw in
-                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-                _ = ironside_preview_upload_image_rgba(handle, imageId, width, height, ptr, rgba.count)
+            let rc: Int32 = rgba.withUnsafeBytes { raw in
+                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+                return ironside_preview_upload_image_rgba(handle, imageId, width, height, ptr, rgba.count)
             }
+            hydrated = (rc == 0)
             #else
             _ = keyObj
             #endif
         default:
             break
         }
+        if hydrated, let frame = lastPreviewFrame {
+            renderPreviewFrame(frame, reportMetrics: false)
+        }
     }
 
     private func handlePreviewFrame(_ frame: PreviewCoalescedFrame) {
+        lastPreviewFrame = frame
+        renderPreviewFrame(frame, reportMetrics: true)
+    }
+
+    private func renderPreviewFrame(_ frame: PreviewCoalescedFrame, reportMetrics: Bool) {
         guard let handle = appHandle, ironside_app_state(handle) == 2 else { return }
         let startTime = CACurrentMediaTime()
         let wrapped: [String: Any] = [
@@ -435,15 +450,17 @@ public final class IronsideViewController: UIViewController {
         }
         guard let client = previewHost else { return }
         if rc == 0 {
-            platformViewHost?.syncFromRemoteControls(frame.nativeControls, syncGuard: client.nativeSyncGuard)
-            onVisibleNativeControlsChanged?(platformViewHost?.hasVisibleControls ?? false)
-            let gpuUs = UInt64(max(0.0, (CACurrentMediaTime() - startTime) * 1_000_000.0))
-            client.reportFrameMetrics(frameSeq: frame.frameSeq, gpuFrameUs: gpuUs)
+            if reportMetrics {
+                platformViewHost?.syncFromRemoteControls(frame.nativeControls, syncGuard: client.nativeSyncGuard)
+                onVisibleNativeControlsChanged?(platformViewHost?.hasVisibleControls ?? false)
+                let gpuUs = UInt64(max(0.0, (CACurrentMediaTime() - startTime) * 1_000_000.0))
+                client.reportFrameMetrics(frameSeq: frame.frameSeq, gpuFrameUs: gpuUs)
+            }
         } else {
             client.disconnect(reason: "Preview Error (render_failed): ironside_preview_render_scene_json returned \(rc)")
         }
         #else
-        _ = startTime
+        _ = (startTime, reportMetrics)
         previewHost?.disconnect(
             reason: "Preview Error (renderer_capability_missing): build without IRONSIDE_PREVIEW_CLIENT cannot render remote RenderScene"
         )

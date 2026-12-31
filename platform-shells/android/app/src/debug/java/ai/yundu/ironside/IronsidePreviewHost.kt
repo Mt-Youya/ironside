@@ -196,7 +196,7 @@ class IronsidePreviewHost(
         pendingFrameSlot.set(null)
         synchronized(inflightAssets) { inflightAssets.clear() }
         synchronized(pendingPingSentAtUs) { pendingPingSentAtUs.clear() }
-        onRebuildingStatus(null)
+        onRebuildingStatus(reason)
         if (wasConnected || reason != null) {
             onConnectionStateChanged(false, reason)
         }
@@ -435,6 +435,16 @@ class IronsidePreviewHost(
                     val handle = activity.currentAppHandle()
                     if (handle != 0L) {
                         IronsideControlPlaneNative.nativeExportNativeControlsJson(handle)
+                    }
+                },
+                onRebuildingStatus = { status ->
+                    activity.showPreviewStatusBanner(status)
+                },
+                onConnectionStateChanged = { connected, reason ->
+                    if (connected) {
+                        activity.showPreviewStatusBanner(null)
+                    } else if (!reason.isNullOrEmpty()) {
+                        activity.showPreviewStatusBanner(reason)
                     }
                 },
             )

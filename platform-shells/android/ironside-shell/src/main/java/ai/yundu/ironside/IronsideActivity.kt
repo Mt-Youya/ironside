@@ -35,6 +35,7 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
     private var lastSafeAreaLogical: FloatArray = floatArrayOf(0f, 0f, 0f, 0f)
     private var previewUriHandler: ((String) -> Unit)? = null
     private var previewDisconnectHandler: (() -> Unit)? = null
+    private var previewStatusBanner: android.widget.TextView? = null
 
     /**
      * Optional named business app factory registered via Rust `register_mobile_app_factory`.
@@ -138,16 +139,46 @@ open class IronsideActivity : Activity(), SurfaceHolder.Callback, Choreographer.
     /**
      * Fail-Loud guard for Android Debug Live Preview (ADR-0053): Android does not yet wire a
      * native `preview-client` remote `RenderScene` decoder, so any unexpected frame delivery
-     * fails loudly and disconnects instead of silently repainting local app state.
+     * fails loudly, disconnects, and displays an explicit error banner instead of repainting.
      */
     fun applyPreviewSceneJson(wrappedSceneJson: String) {
         if (!IronsideActivityDelegates.isDebuggableBuild(this) || wrappedSceneJson.isEmpty()) return
-        android.util.Log.e(
-            "IronsidePreview",
-            "renderer_capability_missing: Android Live Preview remote scene rendering is gated (ADR-0053)",
-        )
+        val msg = "Preview Error (renderer_capability_missing): Android Live Preview remote scene rendering is gated (ADR-0053)"
+        android.util.Log.e("IronsidePreview", msg)
         mainHandler.post {
             previewDisconnectHandler?.invoke()
+            showPreviewStatusBanner(msg)
+        }
+    }
+
+    /** Displays or clears a visible top status/error banner for Debug Live Preview diagnostics. */
+    fun showPreviewStatusBanner(message: String?) {
+        if (!message.isNullOrEmpty()) {
+            android.util.Log.e("IronsidePreview", message)
+        }
+        mainHandler.post {
+            if (isDestroyed || !::rootContainer.isInitialized) return@post
+            if (message.isNullOrEmpty()) {
+                previewStatusBanner?.visibility = android.view.View.GONE
+                return@post
+            }
+            val banner = previewStatusBanner ?: android.widget.TextView(this).apply {
+                setTextColor(android.graphics.Color.WHITE)
+                setBackgroundColor(android.graphics.Color.argb(220, 176, 28, 36))
+                textSize = 12f
+                val pad = (12 * resources.displayMetrics.density).toInt()
+                setPadding(pad, pad / 2, pad, pad / 2)
+                val lp = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.TOP,
+                )
+                rootContainer.addView(this, lp)
+                previewStatusBanner = this
+            }
+            banner.text = message
+            banner.visibility = android.view.View.VISIBLE
+            banner.bringToFront()
         }
     }
 

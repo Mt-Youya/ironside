@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 
 use ironside_core::geometry::Point;
 use ironside_core::hardware::HardwareInputEvent;
-use ironside_core::native_control::{NativeControlEvent, NativeControlSnapshot};
+use ironside_core::native_control::{NativeControlEventEnvelope, NativeControlSnapshot};
 use ironside_core::scene::RenderScene;
 use serde::{Deserialize, Serialize};
 
@@ -188,7 +188,7 @@ pub enum PreviewInputEvent {
         height: f32,
     },
     NativeControl {
-        event: NativeControlEvent,
+        event: NativeControlEventEnvelope,
     },
     /// Physical hardware panel or peripheral event from a **Hardware Preview Bridge** (ADR-0044).
     Hardware {

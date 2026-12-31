@@ -156,10 +156,10 @@ export struct IronsidePage {
     if (!this.alive || wrappedSceneJson.length === 0) {
       return;
     }
+    this.previewDisconnectHandler?.();
     this.setPreviewRebuildingBanner(
       'Preview Error (renderer_capability_missing): HarmonyOS Live Preview is experimentally gated (ADR-0053)'
     );
-    this.previewDisconnectHandler?.();
   }
 
   applyPreviewNativeControls(controlsJson: string): void {

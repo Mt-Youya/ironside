@@ -162,5 +162,62 @@ fn ios_debug_enables_preview_client_while_release_and_experimental_platforms_fai
         root.join("platform-shells/harmonyos/ironside/src/main/ets/IronsideHostView.ets"),
     )
     .expect("IronsideHostView.ets");
-    assert!(ohos_view.contains("renderer_capability_missing"));
+    let ohos_support = std::fs::read_to_string(
+        root.join("platform-shells/harmonyos/ironside/src/main/ets/IronsideHostRuntimeSupport.ets"),
+    )
+    .expect("IronsideHostRuntimeSupport.ets");
+    assert!(
+        ohos_view.contains(
+            "this.setPreviewRebuildingBanner(this.previewRelay.unsupportedSceneBanner())"
+        )
+    );
+    assert!(ohos_support.contains("renderer_capability_missing"));
+    // Fail-Loud banner must be set AFTER disconnecting so disconnect() does not clear it.
+    let ohos_banner_idx = ohos_support.find("unsupportedSceneBanner").unwrap();
+    let ohos_banner = &ohos_support[ohos_banner_idx..ohos_banner_idx + 260];
+    assert!(
+        ohos_banner.find("disconnectHandler").unwrap()
+            < ohos_banner.find("renderer_capability_missing").unwrap(),
+        "IronsideHostPreviewRelay.unsupportedSceneBanner must disconnect before returning Fail-Loud banner"
+    );
+
+    // iOS retains and re-renders lastPreviewFrame when async assets hydrate.
+    assert!(ios_vc.contains("lastPreviewFrame"));
+    assert!(ios_vc.contains("renderPreviewFrame(frame, reportMetrics: false)"));
+
+    // iOS PreviewHostMsg::Error cancels connection and guards stale EOF callbacks.
+    assert!(ios_preview.contains("self.connection === conn"));
+    assert!(ios_preview.contains("case \"error\": disconnect(reason:"));
+
+    // Android PreviewHost & PreviewClient surface errors on UI without wiping banners or no-ops.
+    assert!(android_host.contains("activity.showPreviewStatusBanner(status)"));
+    assert!(android_host.contains("onRebuildingStatus(reason)"));
+    let android_client = std::fs::read_to_string(root.join(
+        "platform-shells/android/app/src/debug/java/ai/yundu/ironside/IronsidePreviewClient.kt",
+    ))
+    .expect("IronsidePreviewClient.kt");
+    assert!(!android_client.contains("onRenderSceneJson = { _ -> }"));
+    assert!(!android_client.contains("onRebuildingStatus = { _ -> }"));
+    assert!(android_client.contains("onRebuildingStatus(reason)"));
+
+    // HarmonyOS PreviewHost & PreviewClient detach tcp before closing and preserve error banner.
+    assert!(ohos_host.contains("if (this.tcp === tcp)"));
+    assert!(ohos_host.contains("const closing = this.tcp;"));
+    let ohos_client = std::fs::read_to_string(
+        root.join("platform-shells/harmonyos/entry/src/debug/ets/IronsidePreviewClient.ets"),
+    )
+    .expect("IronsidePreviewClient.ets");
+    assert!(ohos_client.contains("const closing = this.tcp;"));
+    assert!(ohos_client.contains("this.callbacks.onRebuildingStatus(reason)"));
+
+    // HarmonyOS buildFocusEvent and buildSubmitEvent include mount_instance_id & event_sequence.
+    let ohos_store = std::fs::read_to_string(
+        root.join("platform-shells/harmonyos/ironside/src/main/ets/IronsideNativeControlStore.ets"),
+    )
+    .expect("IronsideNativeControlStore.ets");
+    assert!(ohos_store.contains("buildFocusEvent("));
+    assert!(ohos_store.contains("buildSubmitEvent("));
+    let focus_section = &ohos_store[ohos_store.find("buildFocusEvent(").unwrap()..];
+    assert!(focus_section.contains("mount_instance_id: this.mountInstanceId(id)"));
+    assert!(focus_section.contains("event_sequence: seq"));
 }

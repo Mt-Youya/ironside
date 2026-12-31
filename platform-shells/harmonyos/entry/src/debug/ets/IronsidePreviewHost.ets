@@ -249,13 +249,19 @@ export class IronsidePreviewHost {
     this.tcp = tcp;
 
     tcp.on('message', (info: socket.SocketMessageInfo) => {
-      this.appendIncomingBytes(new Uint8Array(info.message));
+      if (this.tcp === tcp) {
+        this.appendIncomingBytes(new Uint8Array(info.message));
+      }
     });
     tcp.on('close', () => {
-      this.disconnect('连接已关闭');
+      if (this.tcp === tcp) {
+        this.disconnect('连接已关闭');
+      }
     });
     tcp.on('error', () => {
-      this.disconnect('TCP 连接错误');
+      if (this.tcp === tcp) {
+        this.disconnect('TCP 连接错误');
+      }
     });
 
     await tcp.connect({
@@ -319,11 +325,16 @@ export class IronsidePreviewHost {
       clearInterval(this.heartbeatTimerId);
       this.heartbeatTimerId = -1;
     }
-    if (this.tcp) {
-      this.tcp.close().catch(() => {});
-      this.tcp = null;
+    const closing = this.tcp;
+    this.tcp = null;
+    if (closing) {
+      closing.close().catch(() => {});
     }
-    this.callbacks.onRebuildingStatus?.(null);
+    if (reason === null) {
+      this.callbacks.onRebuildingStatus?.(null);
+    } else {
+      this.callbacks.onRebuildingStatus?.(reason);
+    }
     if (wasConnected || reason !== null) {
       this.callbacks.onConnectionStateChanged?.(false, reason);
     }

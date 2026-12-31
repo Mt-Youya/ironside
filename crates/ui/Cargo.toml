@@ -80,7 +80,6 @@ ironside-kernel = { workspace = true, features = ["async-handle"] }
 ironside-engine.workspace = true
 ironside-platform = { workspace = true, default-features = false }
 ironside-render-gpu.workspace = true
-ironside-render-software = { workspace = true, optional = true }
 ironside-render-terminal = { workspace = true, optional = true }
 ironside-widget.workspace = true
 ironside-plugins = { workspace = true, optional = true }
@@ -88,6 +87,9 @@ ironside-protocol = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 winit = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ironside-render-software = { workspace = true, optional = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 wasm-bindgen = { version = "0.2", optional = true }

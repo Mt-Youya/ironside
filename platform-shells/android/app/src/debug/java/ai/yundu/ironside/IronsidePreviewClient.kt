@@ -124,13 +124,13 @@ class IronsidePreviewClient(
         }
     }
 
-    fun disconnect() {
+    fun disconnect(reason: String? = null) {
         connected.set(false)
         try { socket?.close() } catch (_: Exception) {}
         socket = null
         output = null
         lastFrameSeq = 0
-        onRebuildingStatus(null)
+        onRebuildingStatus(reason)
     }
 
     private fun handleHostMessage(out: DataOutputStream, msg: JSONObject) {
@@ -143,8 +143,7 @@ class IronsidePreviewClient(
             "error" -> {
                 val code = msg.optString("code", "unknown")
                 val detail = msg.optString("message", "")
-                onRebuildingStatus("Preview Error ($code): $detail")
-                disconnect()
+                disconnect("Preview Error ($code): $detail")
             }
             "asset_data" -> {
                 val key = msg.optJSONObject("key") ?: return
@@ -251,11 +250,11 @@ class IronsidePreviewClient(
         fun attachDebugToActivity(activity: IronsideActivity): IronsidePreviewClient {
             lateinit var client: IronsidePreviewClient
             client = IronsidePreviewClient(
-                onRenderSceneJson = { _ -> },
+                onRenderSceneJson = { wrapped -> activity.applyPreviewSceneJson(wrapped) },
                 onUploadImageRgba = { _, _, _, _ -> },
                 onRegisterVectorJson = { _, _ -> },
                 onNativeControlsUpdated = { controls -> activity.applyPreviewNativeControls(controls) },
-                onRebuildingStatus = { _ -> },
+                onRebuildingStatus = { status -> activity.showPreviewStatusBanner(status) },
             )
             activity.registerPreviewHooks(
                 onPreviewUri = { uri -> client.connect(uri, activity.capturePreviewViewportJson()) },

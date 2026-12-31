@@ -7,9 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ironside_core::agent::Actor;
 use ironside_core::component::Component;
-use ironside_core::native_control::{NativeControlEvent, NativeControlSnapshot};
+use ironside_core::native_control::{
+    NativeControlEvent, NativeControlEventEnvelope, NativeControlGuard, NativeControlSnapshot,
+};
 use ironside_core::scene::{ImageId, RenderScene};
-use ironside_core::types::Error;
+use ironside_core::types::{Error, WidgetId};
 use ironside_core::viewport::with_target_platform;
 use ironside_engine::bitmap::{BitmapSyncState, BitmapTextureRegistry, DecodedBitmap};
 use ironside_engine::runtime::{Modifiers as KeyModifiers, ScrollDelta};
@@ -63,6 +65,7 @@ impl Component for BoxedComponent {
 pub struct MultiViewportPreviewRunner {
     source: RunnerSource,
     sessions: HashMap<u64, AppController>,
+    guards: HashMap<u64, NativeControlGuard>,
     bitmaps: BitmapTextureRegistry,
     bitmap_sync: BitmapSyncState,
 }
@@ -83,6 +86,7 @@ impl MultiViewportPreviewRunner {
                 _subscription: subscription,
             },
             sessions: HashMap::new(),
+            guards: HashMap::new(),
             bitmaps: BitmapTextureRegistry::new(),
             bitmap_sync: BitmapSyncState::new(),
         }
@@ -97,6 +101,7 @@ impl MultiViewportPreviewRunner {
         Self {
             source: RunnerSource::ComponentFactory(Arc::new(move || Box::new(factory()))),
             sessions: HashMap::new(),
+            guards: HashMap::new(),
             bitmaps: BitmapTextureRegistry::new(),
             bitmap_sync: BitmapSyncState::new(),
         }
@@ -190,9 +195,11 @@ impl MultiViewportPreviewRunner {
         )?;
         controller.apply_remote_viewport(&viewport);
         let scene = controller.render_remote_scene(true).unwrap_or_default();
-        let native_controls = controller.collect_native_controls();
+        let mut guard = NativeControlGuard::new();
+        let native_controls = reconcile_session_controls(&mut guard, &controller);
         let rev = controller.revision().map(|r| r.value()).unwrap_or(0);
         self.sessions.insert(session_id, controller);
+        self.guards.insert(session_id, guard);
         Ok(RemoteSessionFrame {
             session_id,
             kernel_revision: rev,
@@ -202,6 +209,7 @@ impl MultiViewportPreviewRunner {
     }
 
     pub fn detach_session(&mut self, session_id: u64) -> bool {
+        self.guards.remove(&session_id);
         self.sessions.remove(&session_id).is_some()
     }
 
@@ -290,31 +298,49 @@ impl MultiViewportPreviewRunner {
         })
     }
 
+    pub fn dispatch_native_control_envelope(
+        &mut self,
+        session_id: u64,
+        envelope: NativeControlEventEnvelope,
+    ) -> bool {
+        let Some(ctrl) = self.sessions.get_mut(&session_id) else {
+            return false;
+        };
+        let guard = self.guards.entry(session_id).or_default();
+        if !guard.validate_inbound(&envelope).is_accepted() {
+            return false;
+        }
+        ctrl.with_remote_context(false, |c| {
+            c.app
+                .as_mut()
+                .is_some_and(|app| app.dispatch_native_control_event(envelope.event))
+        })
+    }
+
     pub fn dispatch_native_control_event(
         &mut self,
         session_id: u64,
         event: NativeControlEvent,
     ) -> bool {
-        self.sessions.get_mut(&session_id).is_some_and(|ctrl| {
-            ctrl.with_remote_context(false, |c| {
-                c.app
-                    .as_mut()
-                    .is_some_and(|app| app.dispatch_native_control_event(event))
-            })
-        })
+        self.dispatch_native_control_envelope(
+            session_id,
+            NativeControlEventEnvelope::new(event, 0, 0),
+        )
     }
 
     pub fn dispatch_native_control_event_json(&mut self, session_id: u64, json: &str) -> bool {
-        self.sessions.get_mut(&session_id).is_some_and(|ctrl| {
-            ctrl.with_remote_context(false, |c| c.dispatch_native_control_event_json(json))
-        })
+        let Ok(envelope) = serde_json::from_str::<NativeControlEventEnvelope>(json) else {
+            return false;
+        };
+        self.dispatch_native_control_envelope(session_id, envelope)
     }
 
-    /// Renders a single attached session's latest `RenderScene` and `.native()` snapshot.
+    /// Renders a single attached session's latest `RenderScene` and guarded `.native()` snapshot.
     pub fn render_session(&mut self, session_id: u64, force: bool) -> Option<RemoteSessionFrame> {
         let ctrl = self.sessions.get_mut(&session_id)?;
         let scene = ctrl.render_remote_scene(force)?;
-        let native_controls = ctrl.collect_native_controls();
+        let guard = self.guards.entry(session_id).or_default();
+        let native_controls = reconcile_session_controls(guard, ctrl);
         let rev = ctrl.revision().map(|r| r.value()).unwrap_or(0);
         Some(RemoteSessionFrame {
             session_id,
@@ -338,4 +364,18 @@ impl MultiViewportPreviewRunner {
         }
         frames
     }
+}
+
+fn reconcile_session_controls(
+    guard: &mut NativeControlGuard,
+    ctrl: &AppController,
+) -> Vec<NativeControlSnapshot> {
+    let mut controls = ctrl.collect_native_controls();
+    let _ = guard.reconcile_snapshots(&mut controls, |wid: WidgetId| {
+        ctrl.app()
+            .and_then(|app| app.runtime().widget_tree())
+            .and_then(|tree| tree.get(wid))
+            .and_then(|w| w.semantic_key().map(|k| k.as_str().to_string()))
+    });
+    controls
 }

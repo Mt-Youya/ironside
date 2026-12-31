@@ -115,18 +115,11 @@ export class IronsideNativeIslandHost {
     } else if (this.focusedId === id) {
       this.releaseFocus();
     }
-    return JSON.stringify({
-      event: focused ? 'focused' : 'blurred',
-      widget_id: id,
-    });
+    return this.controlStore.buildFocusEvent(id, focused);
   }
 
   buildSubmitEvent(id: number, value: string): string {
-    return JSON.stringify({
-      event: 'submitted',
-      widget_id: id,
-      value,
-    });
+    return this.controlStore.buildSubmitEvent(id, value);
   }
 
   updateGeometry(
