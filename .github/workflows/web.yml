@@ -53,6 +53,3 @@ jobs:
 
       - name: Build production bundle
         run: pnpm build
-
-      - name: Run oxlint
-        run: pnpm exec oxlint

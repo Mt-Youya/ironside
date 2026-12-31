@@ -1551,7 +1551,10 @@ for required in \
   platform-shells/ios/README.md \
   platform-shells/android/settings.gradle.kts \
   platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideActivity.kt \
-  platform-shells/android/IronsideAccessibilityProvider.kt \
+  platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideActivityDelegates.kt \
+  platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideSurfaceView.kt \
+  platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideImeSyncController.kt \
+  platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideAccessibilityProvider.kt \
   platform-shells/android/build.gradle.kts \
   platform-shells/android/app/build.gradle.kts \
   platform-shells/android/ironside-shell/build.gradle.kts \
@@ -1782,10 +1785,10 @@ if command -v kotlinc >/dev/null 2>&1 && [[ -n "$ANDROID_SDK_JAR" ]]; then
   TMP_DIRS+=("$KT_TMP")
   if kotlinc -cp "$ANDROID_SDK_JAR" -d "$KT_TMP" \
     platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideActivity.kt \
-    platform-shells/android/IronsideActivityDelegates.kt \
-    platform-shells/android/IronsideSurfaceView.kt \
-    platform-shells/android/IronsideImeSyncController.kt \
-    platform-shells/android/IronsideAccessibilityProvider.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideActivityDelegates.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideSurfaceView.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideImeSyncController.kt \
+    platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideAccessibilityProvider.kt \
     platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/generated/IronsideControlPlane.kt \
     platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideOsCapabilities.kt \
     platform-shells/android/ironside-shell/src/main/java/ai/yundu/ironside/IronsideOsSecurityHandlers.kt \
