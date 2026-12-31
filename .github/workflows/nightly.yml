@@ -72,7 +72,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
@@ -95,7 +97,9 @@ jobs:
           rustup component add llvm-tools-preview
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2

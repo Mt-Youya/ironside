@@ -10,6 +10,8 @@ rustc-ice-*.txt
 lcov.info
 coverage/
 
+__pycache__/
+
 # JavaScript / TypeScript (apps/web)
 node_modules/
 .pnpm-store/
