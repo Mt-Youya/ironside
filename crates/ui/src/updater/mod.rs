@@ -12,7 +12,7 @@ use ironside_core::agent::{
 use ironside_kernel::{
     AgentKernel, InMemoryKernelStore, KernelApp, KernelConfig, KernelStore, StoreError,
 };
-use ironside_platform::updater::{
+use ironside_updater::{
     AppUpdater, BootRecoveryOutcome, PlatformUpdaterAdapter, StagedUpdateReceipt,
     UpdateApplyOutcome, UpdateCheckOutcome, UpdateTransport, UpdaterError, UpdaterState,
 };

@@ -5,10 +5,11 @@ use std::cell::RefCell;
 
 use ironside_core::component::{BuildContext, Component, WidgetNode};
 use ironside_core::geometry::Insets;
-use ironside_core::style::{
-    Border, BorderStyle, Color, GridLayout, GridTrack, LayoutMode, Overflow, Style,
-};
+#[cfg(feature = "extra-templates")]
+use ironside_core::style::{Border, BorderStyle, Color};
+use ironside_core::style::{GridLayout, GridTrack, LayoutMode, Overflow, Style};
 
+#[cfg(feature = "extra-templates")]
 use crate::theme::current_theme_tokens;
 
 /// Responsive multi-column CSS Grid container backed by [`LayoutMode::Grid`].
@@ -88,6 +89,7 @@ impl Component for LazyGrid {
 }
 
 /// Single tile inside a [`BentoGrid`], supporting column/row spans and optional surface styling.
+#[cfg(feature = "extra-templates")]
 pub struct BentoItem {
     col_span: usize,
     row_span: usize,
@@ -96,6 +98,7 @@ pub struct BentoItem {
     corner_radius: Option<f32>,
 }
 
+#[cfg(feature = "extra-templates")]
 impl BentoItem {
     /// Creates a new [`BentoItem`] spanning `col_span` columns and `row_span` rows.
     pub fn new(col_span: usize, row_span: usize, node: WidgetNode) -> Self {
@@ -132,6 +135,7 @@ impl BentoItem {
 }
 
 /// Asymmetric Bento grid layout supporting variable column and row spans per tile.
+#[cfg(feature = "extra-templates")]
 pub struct BentoGrid {
     columns: usize,
     gap: f32,
@@ -139,6 +143,7 @@ pub struct BentoGrid {
     items: RefCell<Vec<BentoItem>>,
 }
 
+#[cfg(feature = "extra-templates")]
 impl BentoGrid {
     /// Creates a new [`BentoGrid`] with `columns` equal tracks and the provided [`BentoItem`]s.
     pub fn new(columns: usize, items: Vec<BentoItem>) -> Self {
@@ -163,6 +168,7 @@ impl BentoGrid {
     }
 }
 
+#[cfg(feature = "extra-templates")]
 impl Component for BentoGrid {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let tokens = current_theme_tokens();

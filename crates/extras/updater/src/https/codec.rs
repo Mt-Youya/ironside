@@ -6,8 +6,8 @@ use std::io::{self, BufRead, BufReader, Cursor, Read};
 
 use rustls_pki_types::ServerName;
 
-use crate::updater::manifest::validate_https_url;
-use crate::updater::state::UpdaterError;
+use crate::manifest::validate_https_url;
+use crate::state::UpdaterError;
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_CHUNK_LINE_BYTES: usize = 4 * 1024;

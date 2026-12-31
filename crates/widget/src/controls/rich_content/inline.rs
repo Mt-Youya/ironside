@@ -78,7 +78,9 @@ pub fn parse_inline_spans(text: &str, tokens: ThemeTokens) -> Vec<TextSpan> {
             i += end + 2;
             continue;
         }
-        let ch = rest.chars().next().unwrap();
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
         plain.push(ch);
         i += ch.len_utf8();
     }

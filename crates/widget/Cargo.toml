@@ -11,7 +11,19 @@ keywords = ["widgets", "ui", "gui", "components", "ironside"]
 categories = ["gui", "accessibility"]
 
 [features]
-default = []
+default = ["extras"]
+extras = [
+    "extra-charts",
+    "extra-editor",
+    "extra-dock",
+    "extra-markdown",
+    "extra-templates",
+]
+extra-charts = []
+extra-editor = []
+extra-dock = []
+extra-markdown = []
+extra-templates = []
 debug = ["dep:ironside-debug", "ironside-debug/debug", "ironside-engine/debug"]
 
 [dependencies]

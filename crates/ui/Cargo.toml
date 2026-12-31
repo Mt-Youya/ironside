@@ -48,8 +48,8 @@ desktop-dialogs = ["ironside-platform/desktop-dialogs"]
 desktop-menus = ["ironside-platform/desktop-menus"]
 desktop-tray = ["ironside-platform/desktop-tray"]
 desktop-services = ["ironside-platform/desktop-services"]
-desktop-updater = []
-desktop-updater-https = ["desktop-updater", "ironside-platform/updater-https"]
+desktop-updater = ["dep:ironside-updater"]
+desktop-updater-https = ["desktop-updater", "ironside-updater/https"]
 desktop-winit = ["dep:winit", "ironside-platform/winit-host"]
 flagship = []
 gallery = []
@@ -81,6 +81,7 @@ ironside-engine.workspace = true
 ironside-platform = { workspace = true, default-features = false }
 ironside-render-gpu.workspace = true
 ironside-render-terminal = { workspace = true, optional = true }
+ironside-updater = { workspace = true, optional = true }
 ironside-widget.workspace = true
 ironside-plugins = { workspace = true, optional = true }
 ironside-protocol = { workspace = true, optional = true }

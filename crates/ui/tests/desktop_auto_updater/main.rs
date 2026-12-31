@@ -9,18 +9,18 @@ use ironside_core::agent::{
 };
 use ironside_core::semantic::SemanticKey;
 use ironside_kernel::AgentKernel;
-use ironside_platform::updater::{
-    AppUpdater, AppUpdaterConfig, BootRecoveryOutcome, InstallJournalStatus, LinuxUpdaterAdapter,
-    MacOsUpdaterAdapter, MemoryUpdateTransport, PlatformUpdaterAdapter, SignedManifest,
-    UpdateApplyOutcome, UpdateCheckOutcome, UpdateManifest, UpdateTargetArtifact, UpdaterError,
-    WindowsUpdaterAdapter, backup_path_for, ed25519_public_key_from_seed, ed25519_sign,
-    encode_block_delta, hex_encode, sha256_hex,
-};
 use ironside_ui::todo_app::TodoKernelApp;
 use ironside_ui::updater::{
     ACTION_UPDATE_APPLY, ACTION_UPDATE_BOOT_HEALTH, ACTION_UPDATE_CHECK, ACTION_UPDATE_DEFER,
     ACTION_UPDATE_DOWNLOAD, ACTION_UPDATE_ROLLBACK, ApplyDecision, GovernedAppUpdater,
     GovernedUpdaterError,
+};
+use ironside_updater::{
+    AppUpdater, AppUpdaterConfig, BootRecoveryOutcome, InstallJournalStatus, LinuxUpdaterAdapter,
+    MacOsUpdaterAdapter, MemoryUpdateTransport, PlatformUpdaterAdapter, SignedManifest,
+    UpdateApplyOutcome, UpdateCheckOutcome, UpdateManifest, UpdateTargetArtifact, UpdaterError,
+    WindowsUpdaterAdapter, backup_path_for, ed25519_public_key_from_seed, ed25519_sign,
+    encode_block_delta, hex_encode, sha256_hex,
 };
 
 mod part_1;

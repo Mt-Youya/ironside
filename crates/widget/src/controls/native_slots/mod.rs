@@ -6,12 +6,14 @@
 //! - [`NativeAdSlot`]: zero-WebView native ad container with deterministic GPU House-Ad fallback.
 //! - [`MediaPicker`]: photo/camera/file picker trigger with `.native()` host island binding.
 
+#[cfg(feature = "extra-templates")]
 mod ad_slot;
 mod media_picker;
 mod search_bar;
-#[cfg(test)]
+#[cfg(all(test, feature = "extra-templates"))]
 mod tests;
 
+#[cfg(feature = "extra-templates")]
 pub use ad_slot::NativeAdSlot;
 pub use media_picker::{MediaKind, MediaPicker};
 pub use search_bar::SearchBar;

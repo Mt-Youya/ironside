@@ -17,11 +17,6 @@ pub mod desktop_services;
 pub mod drop;
 pub mod native_island;
 pub mod os_capabilities;
-#[cfg(any(
-    not(any(target_os = "ios", target_os = "android", target_env = "ohos")),
-    test
-))]
-pub mod updater;
 #[cfg(all(
     feature = "wasm-debug-host",
     target_arch = "wasm32",
@@ -72,6 +67,11 @@ pub use drop::{
     DragSourceOutcome, DragSourcePayload, EncodedDragSource, FallbackNativeDragSource,
     NativeDragSource, NativeDropBackend, classify_dropped_text, decode_uri_list,
     encode_drag_source_payload, encode_uri_list,
+};
+pub use ironside_core::system_ui::{
+    DisplayInfo, EdgeToEdgeMode, HapticFeedbackKind, KeyboardInsets, PlatformCapabilities,
+    SafeAreaInsets, ScreenOrientation, SystemAppearance, SystemBarStyle, SystemBarsConfig,
+    TitleBarMode, WindowDecorations, WindowInsets,
 };
 pub use raw_window_handle;
 #[cfg(feature = "wasm-debug-host")]

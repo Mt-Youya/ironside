@@ -1,5 +1,5 @@
 use super::*;
-use crate::updater::crypto::{hex_decode_array, hex_encode, sha256_hex, sha512};
+use crate::crypto::{hex_decode_array, hex_encode, sha256_hex, sha512};
 
 #[test]
 fn nist_sha256_and_sha512_official_test_vectors() {

@@ -2580,14 +2580,11 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "rfd",
- "rustls",
- "rustls-pki-types",
  "tokio",
  "tray-icon",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "webpki-roots",
  "windows-sys 0.61.2",
  "winit",
  "x11rb",
@@ -2733,6 +2730,7 @@ dependencies = [
  "ironside-render-software",
  "ironside-render-terminal",
  "ironside-testing",
+ "ironside-updater",
  "ironside-widget",
  "muda",
  "rfd",
@@ -2747,6 +2745,15 @@ dependencies = [
  "winit",
  "wit-component",
  "wit-parser",
+]
+
+[[package]]
+name = "ironside-updater"
+version = "0.6.0"
+dependencies = [
+ "rustls",
+ "rustls-pki-types",
+ "webpki-roots",
 ]
 
 [[package]]

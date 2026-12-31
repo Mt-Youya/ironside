@@ -2,10 +2,10 @@
 
 This document defines the public API stability tiers, Semantic Versioning guarantees, and
 deprecation windows for every publishable crate in the Ironside workspace. It is single-source
-verified against Cargo workspace metadata (21-member workspace: 17 publishable crates and 4
+verified against Cargo workspace metadata (22-member workspace: 18 publishable crates and 4
 `publish = false` crates).
 
-## Publishable Workspace Crates (17 Crates across Tiers 1–3)
+## Publishable Workspace Crates (18 Crates across Tiers 1–3)
 
 ### Tier 1 — 1.0 Stabilization Priority (Strict SemVer)
 
@@ -44,8 +44,9 @@ migration notes:
 | `ironside-render-gpu` | Layer 4 | `wgpu` Metal/DX12/Vulkan renderer, dual-channel `R8`/`RGBA8` glyph atlas, `CosmicTextLayoutEngine`, `RenderThreadHost` |
 | `ironside-render-software` | Layer 4 | Pure-Rust CPU `tiny-skia` `SoftwareRenderer` fallback with dual-channel glyph cache |
 | `ironside-render-pdf` | Layer 4 | Optional pure-Rust searchable vector PDF 1.4 renderer and native OS print bridge |
-| `ironside-platform` | Layer 4 | Native window host, `AccessKit`, zero-subprocess OS capabilities, desktop & mobile `Native View Island`, updater |
-| `ironside-devtools` | Layer 5 | Debug sinks, Perfetto/Chrome export, `TreeDoctor`, offline `WcagAuditor`, time-travel replay, `ironside-inspector` |
+| `ironside-platform` | Layer 4 | Native window host, `AccessKit`, zero-subprocess OS capabilities, desktop & mobile `Native View Island` |
+| `ironside-updater` | Layer 4 | Optional cryptographically verified HTTPS (`rustls`) + Ed25519 desktop auto-updater (`crates/extras/updater`) |
+| `ironside-devtools` | Layer 5 | Debug sinks, Perfetto/Chrome export, `TreeDoctor`, offline `WcagAuditor`, time-travel replay, `ironside-inspector`, local Web DevTools server |
 
 ## Unpublished Internal / Application Facade Crates (`publish = false`, 4 Crates)
 

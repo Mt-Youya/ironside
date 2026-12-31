@@ -11,28 +11,41 @@ pub mod theme;
 
 pub use controls::{
     Accordion, AccordionSection, AdaptiveDestination, AdaptiveNavForm, AdaptiveScaffold,
-    AdaptiveSheet, AdaptiveSheetMode, Badge, BarChart, BentoGrid, BentoItem, Breadcrumb,
-    BreadcrumbItem, BuiltinSyntaxHighlighter, Button, Card, CardStack, Carousel, ChartSeries,
-    CheckState, Checkbox, CircularProgress, CodeEditor, CodeLanguage, CodeView, ColorPicker,
-    ColumnPin, ComboBox, CommandItem, CommandPalette, ContextMenuItem, DEFAULT_COLOR_PALETTE,
-    DataPoint, DataTable, DatePicker, Dialog, Divider, DockDropZone, DockLayoutState, DockNode,
-    DockPanelSpec, DockSplitAxis, DockWorkspace, DockWorkspaceApp, Drawer, DrawerSide,
-    DropdownMenu, DualAxisTableWindow, FlatTreeRow, Form, FormField, FormFieldState, FormRow,
-    FormSection, FormState, HighlightSpan, HighlightTokenKind, LazyGrid, LazyRoute, LineChart,
-    MarkdownBlock, MarkdownView, MediaKind, MediaPicker, MenuItem, NativeAdSlot, NavigationStack,
-    NumberInput, Pagination, PagingAxis, PagingFeed, PinnedColumnDef, PinnedVirtualTable, Popover,
-    ProgressBar, ProgressSegment, RadioGroup, RadioOption, RouteEntry, RouterView, SearchBar,
-    SegmentedProgressBar, Select, SelectOption, SelectableText, SelectionMode, SelectionModel,
-    Sheet, SheetDetent, SimpleDate, Slider, SortDirection, Sparkline, Spinner, SplitDirection,
-    SplitPane, StatusBar, StickyHeaderList, StickySection, StreamingBlock, StreamingMarkdownState,
-    StreamingMarkdownView, StretchyHeader, SwipeDirection, Switch, SyntaxHighlighter, TabItem,
-    TableColumn, TableRowData, TableState, Tabs, TextInput, TextInputMode, TextSelectionState,
-    ToastHost, ToastItem, ToastQueue, Tone, Toolbar, Tooltip, TreeNode, TreeState, TreeView,
-    UnmountPolicy, ValidationRule, VirtualList, VirtualListSource, card_stack_transform,
-    compute_dual_axis_window, current_viewport_environment, format_hex, highlight_code_line,
-    max_scroll_offset, next_page_after_drag, parse_inline_spans, parse_markdown_blocks,
-    pinned_header, render_highlighted_line, set_viewport_environment,
-    set_viewport_size_and_modality, viewport_environment_signal, visible_row_range,
+    AdaptiveSheet, AdaptiveSheetMode, Badge, Breadcrumb, BreadcrumbItem, Button, Card, CheckState,
+    Checkbox, CircularProgress, ColorPicker, ColumnPin, ComboBox, CommandItem, CommandPalette,
+    ContextMenuItem, DEFAULT_COLOR_PALETTE, DataTable, DatePicker, Dialog, Divider, Drawer,
+    DrawerSide, DropdownMenu, DualAxisTableWindow, FlatTreeRow, Form, FormField, FormFieldState,
+    FormRow, FormSection, FormState, LazyGrid, LazyRoute, MediaKind, MediaPicker, MenuItem,
+    NavigationStack, NumberInput, Pagination, PagingAxis, PagingFeed, PinnedColumnDef,
+    PinnedVirtualTable, Popover, ProgressBar, ProgressSegment, RadioGroup, RadioOption, RouteEntry,
+    RouterView, SearchBar, SegmentedProgressBar, Select, SelectOption, SelectableText,
+    SelectionMode, SelectionModel, Sheet, SheetDetent, SimpleDate, Slider, SortDirection, Spinner,
+    SplitDirection, SplitPane, StatusBar, StickyHeaderList, StickySection, StretchyHeader,
+    SwipeDirection, Switch, TabItem, TableColumn, TableRowData, TableState, Tabs, TextInput,
+    TextInputMode, TextSelectionState, ToastHost, ToastItem, ToastQueue, Tone, Toolbar, Tooltip,
+    TreeNode, TreeState, TreeView, UnmountPolicy, ValidationRule, VirtualList, VirtualListSource,
+    compute_dual_axis_window, current_viewport_environment, format_hex, max_scroll_offset,
+    next_page_after_drag, pinned_header, set_viewport_environment, set_viewport_size_and_modality,
+    viewport_environment_signal, visible_row_range,
+};
+#[cfg(feature = "extra-charts")]
+pub use controls::{BarChart, ChartSeries, DataPoint, LineChart, Sparkline};
+#[cfg(feature = "extra-templates")]
+pub use controls::{BentoGrid, BentoItem, CardStack, Carousel, NativeAdSlot, card_stack_transform};
+#[cfg(feature = "extra-editor")]
+pub use controls::{
+    BuiltinSyntaxHighlighter, CodeEditor, HighlightSpan, HighlightTokenKind, SyntaxHighlighter,
+    render_highlighted_line,
+};
+#[cfg(feature = "extra-markdown")]
+pub use controls::{
+    CodeLanguage, CodeView, MarkdownBlock, MarkdownView, StreamingBlock, StreamingMarkdownState,
+    StreamingMarkdownView, highlight_code_line, parse_inline_spans, parse_markdown_blocks,
+};
+#[cfg(feature = "extra-dock")]
+pub use controls::{
+    DockDropZone, DockLayoutState, DockNode, DockPanelSpec, DockSplitAxis, DockWorkspace,
+    DockWorkspaceApp,
 };
 pub use ergonomics::{
     Interactive, IntoRsxChildren, StyledNode, col, interactive, on_click, on_event, primary_button,

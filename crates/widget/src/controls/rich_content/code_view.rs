@@ -82,7 +82,9 @@ fn highlight_rust_line(line: &str, tokens: ThemeTokens) -> Vec<TextSpan> {
             );
             break;
         }
-        let ch = rest.chars().next().unwrap();
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
         if ch == '"' {
             flush_plain(&mut plain, &mut spans, tokens);
             let len = scan_quoted_string(rest);
@@ -144,7 +146,9 @@ fn highlight_json_line(line: &str, tokens: ThemeTokens) -> Vec<TextSpan> {
 
     while i < line.len() {
         let rest = &line[i..];
-        let ch = rest.chars().next().unwrap();
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
         if ch == '"' {
             flush_plain(&mut plain, &mut spans, tokens);
             let len = scan_quoted_string(rest);

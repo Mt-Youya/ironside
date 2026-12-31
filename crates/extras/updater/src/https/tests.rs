@@ -12,7 +12,7 @@ use std::time::Duration;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
-use crate::updater::{
+use crate::{
     AppUpdater, AppUpdaterConfig, BootRecoveryOutcome, MacOsUpdaterAdapter, UpdateApplyOutcome,
     UpdateManifest, UpdateTargetArtifact, UpdateTransport, UpdaterError,
     ed25519_public_key_from_seed, ed25519_sign, hex_encode, sha256_hex,

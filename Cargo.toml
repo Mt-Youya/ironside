@@ -6,6 +6,7 @@ members = [
     "crates/debug",
     "crates/devtools",
     "crates/engine",
+    "crates/extras/*",
     "crates/ironside",
     "crates/kernel",
     "crates/platform",
@@ -53,6 +54,7 @@ ironside-widget = { path = "crates/widget", version = "0.6.0" }
 ironside-widget-macros = { path = "crates/widget-macros", version = "0.6.0" }
 ironside-plugins = { path = "crates/plugins", version = "0.6.0" }
 ironside-protocol = { path = "crates/protocol", version = "0.6.0" }
+ironside-updater = { path = "crates/extras/updater", version = "0.6.0" }
 
 # Layer 5: Application facade, devtools & developer tooling
 ironside-devtools = { path = "crates/devtools", version = "0.6.0" }
