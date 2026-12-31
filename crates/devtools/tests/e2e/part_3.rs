@@ -1,8 +1,25 @@
 use super::*;
 
+// Local attach clients share a process-wide counter even across distinct sockets.
+#[cfg(unix)]
+static ATTACH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(unix)]
+fn assert_inspectors_disconnected() {
+    // The socket worker observes EOF asynchronously.
+    for _ in 0..40 {
+        if !ironside_devtools::has_active_inspector() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!ironside_devtools::has_active_inspector());
+}
+
 #[cfg(unix)]
 #[test]
 fn live_debug_mode_guard_serves_full_mcp_and_updates_highlighted_widget() {
+    let _lock = ATTACH_LOCK.lock().unwrap();
     let dir = unique_temp_dir("live-mcp");
     ironside_debug::clear_sinks();
     let _ = ironside_debug::drain_events();
@@ -78,6 +95,7 @@ fn live_debug_mode_guard_serves_full_mcp_and_updates_highlighted_widget() {
     assert_eq!(highlighted_widget(), None);
 
     drop(guard);
+    assert_inspectors_disconnected();
     ironside_debug::clear_sinks();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -274,6 +292,7 @@ fn mcp_capture_frame_is_read_only_and_returns_base64_rgba() {
 fn persistent_local_attach_session_serves_multiple_requests_and_tracks_active_inspector() {
     use ironside_devtools::{LocalAttachSession, has_active_inspector};
 
+    let _lock = ATTACH_LOCK.lock().unwrap();
     let dir = unique_temp_dir("persistent-attach");
     let mut cfg = DebugModeConfig::new("persistent-demo");
     cfg.pretty_stderr = false;
@@ -298,14 +317,7 @@ fn persistent_local_attach_session_serves_multiple_requests_and_tracks_active_in
     assert!(r3.is_object());
 
     drop(session);
-    // Give the server thread a brief moment to observe EOF and decrement the counter.
-    for _ in 0..40 {
-        if !has_active_inspector() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    assert!(!has_active_inspector());
+    assert_inspectors_disconnected();
 
     drop(guard);
     let _ = fs::remove_dir_all(&dir);
