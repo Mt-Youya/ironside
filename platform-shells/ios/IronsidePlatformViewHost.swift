@@ -4,7 +4,7 @@ import UIKit
 import CIronsideBridge
 #endif
 
-private final class HostedControlEntry {
+final class HostedControlEntry {
     let kindTag: String
     let mountInstanceId: UInt64
     let view: UIView
@@ -26,19 +26,19 @@ private final class HostedControlEntry {
 /// `UITextField`, numeric `UITextField`, `UITextView`, `UIDatePicker`, `UIButton+UIMenu`, and
 /// `UISwitch`, with layout/clip/theme sync, dual-check (`mount_instance_id` + monotonic
 /// `event_sequence`/`sync_revision`) write-back guard (ADR-0050 / ADR-0054), and overlay hiding.
-final class IronsidePlatformViewHost: NSObject, UITextFieldDelegate, UITextViewDelegate {
+final class IronsidePlatformViewHost: NSObject {
     private weak var hostView: UIView?
     private var appHandle: OpaquePointer?
     private let onDidDispatchEvent: () -> Void
-    private let onNativeFocusChanged: (Bool) -> Void
+    let onNativeFocusChanged: (Bool) -> Void
     /// Optional interceptor for Debug Live Preview: returns `true` when forwarded remotely.
     var onOutboundControlEvent: (([String: Any]) -> Bool)?
 
-    private var entries: [UInt64: HostedControlEntry] = [:]
-    private var viewToId: [ObjectIdentifier: UInt64] = [:]
+    var entries: [UInt64: HostedControlEntry] = [:]
+    var viewToId: [ObjectIdentifier: UInt64] = [:]
     private var retiredMountInstances: [UInt64: UInt64] = [:]
     private var localMountCounter: UInt64 = 0
-    private var focusedControlId: UInt64?
+    var focusedControlId: UInt64?
     private let decoder = JSONDecoder()
     var hasFocusedNativeControl: Bool { focusedControlId != nil }
     var hasVisibleControls: Bool { entries.values.contains { !$0.view.isHidden } }
@@ -376,167 +376,19 @@ final class IronsidePlatformViewHost: NSObject, UITextFieldDelegate, UITextViewD
         entry.view.removeFromSuperview()
     }
 
-    // MARK: - Control Event Bridges
+    // MARK: - Event Sequence & Dispatch
 
-    private func nextSequence(for entry: HostedControlEntry) -> UInt64 {
+    func nextSequence(for entry: HostedControlEntry) -> UInt64 {
         entry.lastEmittedEventSequence &+= 1
         if entry.lastEmittedEventSequence == 0 { entry.lastEmittedEventSequence = 1 }
         return entry.lastEmittedEventSequence
-    }
-
-    @objc private func handleTextFieldChanged(_ sender: UITextField) {
-        guard sender.markedTextRange == nil,
-              let id = viewToId[ObjectIdentifier(sender)],
-              let entry = entries[id],
-              entry.view === sender
-        else { return }
-        let seq = nextSequence(for: entry)
-        let text = sender.text ?? ""
-        if entry.kindTag == "number_input" {
-            if let parsed = Double(text) {
-                let clamped = max(entry.minVal, min(entry.maxVal, parsed))
-                dispatchEvent([
-                    "event": "number_changed",
-                    "widget_id": id,
-                    "value": clamped,
-                    "revision": seq,
-                    "mount_instance_id": entry.mountInstanceId,
-                    "event_sequence": seq,
-                ])
-            }
-        } else {
-            dispatchEvent([
-                "event": "text_changed",
-                "widget_id": id,
-                "value": text,
-                "revision": seq,
-                "mount_instance_id": entry.mountInstanceId,
-                "event_sequence": seq,
-            ])
-        }
-    }
-
-    @objc private func handleDatePickerChanged(_ sender: UIDatePicker) {
-        guard let id = viewToId[ObjectIdentifier(sender)],
-              let entry = entries[id],
-              entry.view === sender
-        else { return }
-        let seq = nextSequence(for: entry)
-        let comps = Calendar.current.dateComponents([.year, .month, .day], from: sender.date)
-        dispatchEvent([
-            "event": "date_changed",
-            "widget_id": id,
-            "year": comps.year ?? 2026,
-            "month": comps.month ?? 1,
-            "day": comps.day ?? 1,
-            "revision": seq,
-            "mount_instance_id": entry.mountInstanceId,
-            "event_sequence": seq,
-        ])
-    }
-
-    @objc private func handleSwitchChanged(_ sender: UISwitch) {
-        guard let id = viewToId[ObjectIdentifier(sender)],
-              let entry = entries[id],
-              entry.view === sender
-        else { return }
-        let seq = nextSequence(for: entry)
-        dispatchEvent([
-            "event": "switch_toggled",
-            "widget_id": id,
-            "checked": sender.isOn,
-            "revision": seq,
-            "mount_instance_id": entry.mountInstanceId,
-            "event_sequence": seq,
-        ])
-    }
-
-    private func emitSelectionChanged(id: UInt64, mountInstanceId: UInt64, value: String) {
-        guard let entry = entries[id], entry.mountInstanceId == mountInstanceId else { return }
-        let seq = nextSequence(for: entry)
-        dispatchEvent([
-            "event": "selection_changed",
-            "widget_id": id,
-            "value": value,
-            "revision": seq,
-            "mount_instance_id": entry.mountInstanceId,
-            "event_sequence": seq,
-        ])
-    }
-
-    func textFieldDidBeginEditing(_ textField: UITextField) { notifyFocus(view: textField, focused: true) }
-    func textFieldDidEndEditing(_ textField: UITextField) { notifyFocus(view: textField, focused: false) }
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        if let id = viewToId[ObjectIdentifier(textField)],
-           let entry = entries[id],
-           entry.view === textField
-        {
-            let seq = nextSequence(for: entry)
-            dispatchEvent([
-                "event": "submitted",
-                "widget_id": id,
-                "value": textField.text ?? "",
-                "mount_instance_id": entry.mountInstanceId,
-                "event_sequence": seq,
-            ])
-        }
-        textField.resignFirstResponder()
-        return true
-    }
-
-    func textViewDidBeginEditing(_ textView: UITextView) { notifyFocus(view: textView, focused: true) }
-    func textViewDidEndEditing(_ textView: UITextView) { notifyFocus(view: textView, focused: false) }
-    func textViewDidChange(_ textView: UITextView) {
-        guard textView.markedTextRange == nil,
-              let id = viewToId[ObjectIdentifier(textView)],
-              let entry = entries[id],
-              entry.view === textView
-        else { return }
-        let seq = nextSequence(for: entry)
-        dispatchEvent([
-            "event": "text_changed",
-            "widget_id": id,
-            "value": textView.text ?? "",
-            "revision": seq,
-            "mount_instance_id": entry.mountInstanceId,
-            "event_sequence": seq,
-        ])
-    }
-
-    private func notifyFocus(view: UIView, focused: Bool) {
-        guard let id = viewToId[ObjectIdentifier(view)],
-              let entry = entries[id],
-              entry.view === view
-        else { return }
-        let seq = nextSequence(for: entry)
-        if focused {
-            focusedControlId = id
-            onNativeFocusChanged(true)
-            dispatchEvent([
-                "event": "focused",
-                "widget_id": id,
-                "mount_instance_id": entry.mountInstanceId,
-                "event_sequence": seq,
-            ])
-        } else {
-            if focusedControlId == id {
-                focusedControlId = nil
-                onNativeFocusChanged(false)
-            }
-            dispatchEvent([
-                "event": "blurred",
-                "widget_id": id,
-                "mount_instance_id": entry.mountInstanceId,
-                "event_sequence": seq,
-            ])
-        }
     }
 
     func lastAppliedSyncRevision(for widgetId: UInt64) -> UInt64 {
         entries[widgetId]?.lastAppliedSyncRevision ?? 0
     }
 
-    private func dispatchEvent(_ payload: [String: Any]) {
+    func dispatchEvent(_ payload: [String: Any]) {
         if onOutboundControlEvent?(payload) == true {
             onDidDispatchEvent()
             return

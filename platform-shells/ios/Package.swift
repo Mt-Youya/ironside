@@ -33,6 +33,7 @@ let package = Package(
                 "IronsideTextInputBridge.swift",
                 "IronsidePlatformViewDtos.swift",
                 "IronsidePlatformViewHost.swift",
+                "PlatformView/Delegates.swift",
                 "IronsideNativeIslandHost.swift",
                 "IronsideAccessibility.swift",
                 "IronsidePreviewHost.swift",

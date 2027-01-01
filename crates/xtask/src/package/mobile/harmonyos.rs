@@ -81,6 +81,7 @@ pub(crate) fn stage_harmonyos_har(
         "IronsideHostA11yOverlay.ets",
         "IronsideHostRuntimeSupport.ets",
         "IronsideHostView.ets",
+        "host/bindings.ets",
         "IronsideHostController.ets",
         "IronsideHostFrameLoop.ets",
         "IronsideNativeIslandHost.ets",

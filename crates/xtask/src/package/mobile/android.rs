@@ -46,6 +46,12 @@ pub(crate) fn stage_android_aar(
         &mut generated,
     )?;
     copy_if_present(
+        &shells_android.join("jni/surface_and_render.c"),
+        &stage.join("src/main/cpp/surface_and_render.c"),
+        args.dry_run,
+        &mut generated,
+    )?;
+    copy_if_present(
         &shells_android.join("ironside-shell/src/main/cpp/ironside_jni_internal.h"),
         &stage.join("src/main/cpp/ironside_jni_internal.h"),
         args.dry_run,
@@ -71,6 +77,7 @@ pub(crate) fn stage_android_aar(
         "IronsideSurfaceView.kt",
         "IronsideImeSyncController.kt",
         "IronsideAccessibilityProvider.kt",
+        "accessibility/NodeHelpers.kt",
         "IronsideOsCapabilities.kt",
         "IronsideOsSecurityHandlers.kt",
         "IronsideOsPlatformHandlers.kt",
@@ -322,6 +329,7 @@ fn render_staged_android_cmake(lib_so: &str) -> String {
          \x20   SHARED\n\
          \x20       ironside_jni.c\n\
          \x20       ironside_jni_codec_input.c\n\
+         \x20       surface_and_render.c\n\
          \x20       ironside_control_jni_gen.c\n\
          )\n\n\
          target_include_directories(\n\

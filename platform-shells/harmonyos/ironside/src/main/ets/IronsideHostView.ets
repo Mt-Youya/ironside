@@ -20,12 +20,20 @@ import {
 } from './IronsideHostArkUiIslandController';
 import {
   clearHostUiFocus,
-  dispatchHostSurfaceTouch,
   IronsideHostEngineSession,
   IronsideHostPreviewRelay,
   mountArkUiNode,
   requestHostSurfaceFocus,
 } from './IronsideHostRuntimeSupport';
+import {
+  attachHostController,
+  buildHostOverlayState,
+  buildIslandCallbacks,
+  dispatchSurfaceTouchAndTick,
+  resumeSurfaceRuntime,
+  suspendHostRuntime,
+  syncHostBridges,
+} from './host/bindings';
 import { NativeControlModel } from './IronsideNativeIslandHost';
 import { IronsideOsCapabilitiesBridge } from './IronsideOsCapabilities';
 import { NativeControlOverlayItem } from './IronsideNativeControlOverlay';
@@ -84,28 +92,27 @@ export struct IronsideHostView {
   @State private arkUiIslandRect: ArkUiIslandRect = { x: 24, y: 64, width: 392, height: 456 };
 
   private islandCallbacks(): ArkUiIslandRuntimeCallbacks {
-    return {
-      clearArkUiFocus: (): void => this.clearArkUiFocus(),
-      requestGpuSurfaceFocus: (): void => this.requestGpuSurfaceFocus(),
+    return buildIslandCallbacks({
+      clearArkUiFocus: (): void => clearHostUiFocus(this.getUIContext()),
+      requestGpuSurfaceFocus: (): void => requestHostSurfaceFocus(this.getUIContext(), this.useArkUiNode),
       dispatchNativeControlEvent: (eventJson: string): number => this.dispatchNativeControlEvent(eventJson),
       dispatchA11yActionJson: (actionJson: string): number => this.dispatchA11yActionJson(actionJson),
       scheduleRender: (): void => this.scheduleFrameRender(),
-      onEventHandled: (event: ArkUiIslandEvent, rc: number): void => {
-        this.onArkUiIslandEventHandled?.(event, rc);
-      },
-    };
+      onEventHandled: (event: ArkUiIslandEvent, rc: number): void => { this.onArkUiIslandEventHandled?.(event, rc); },
+    });
   }
 
   private emitHostState(): void {
-    this.onHostStateChanged?.({
-      hasVisibleNativeControls: this.session.hasVisibleNativeControls(this.nativeControls),
+    this.onHostStateChanged?.(buildHostOverlayState({
+      session: this.session,
+      nativeControls: this.nativeControls,
       safeBottomVp: this.safeBottomVp,
       isDark: this.currentColorMode === 0,
       engineRevision: this.arkUiIslandRevision,
       arkUiIslandOpen: this.arkUiIslandOpen,
       arkUiIslandStatusText: this.arkUiIslandStatusText,
       arkUiIslandMountGeneration: this.arkUiIslandMountGeneration,
-    });
+    }));
   }
 
   private syncIslandUiState(): void {
@@ -120,18 +127,14 @@ export struct IronsideHostView {
   aboutToAppear(): void {
     this.alive = true;
     this.frameLoop.resetClock();
-    this.controller?.attach({
+    attachHostController(this.controller, {
       dispatchNativeControlEvent: (eventJson: string): number => this.dispatchNativeControlEvent(eventJson),
       dispatchA11yActionJson: (actionJson: string): number => this.dispatchA11yActionJson(actionJson),
       handleArkUiIslandEvent: (event: ArkUiIslandEvent): number => this.handleArkUiIslandEvent(event),
       setArkUiIslandOpen: (open: boolean, reason: string): void => this.setArkUiIslandOpen(open, reason),
       toggleArkUiIsland: (): void => this.setArkUiIslandOpen(!this.arkUiIsland.open, 'controller_toggle'),
     });
-    try {
-      this.osCapabilities.attachContext(getContext(this) as common.UIAbilityContext);
-    } catch {
-      // Context optional during headless preview.
-    }
+    try { this.osCapabilities.attachContext(getContext(this) as common.UIAbilityContext); } catch {}
     this.session.initializeNativeSession(
       this.registeredAppName,
       (): boolean => this.alive,
@@ -147,9 +150,7 @@ export struct IronsideHostView {
     this.syncColorScheme();
     if (this.embedMode !== 'surface') {
       this.useArkUiNode = mountArkUiNode(this.nodeContent, this.a11ySummary);
-      if (this.useArkUiNode) {
-        this.scheduleFrameRender();
-      }
+      if (this.useArkUiNode) { this.scheduleFrameRender(); }
     }
     this.emitHostState();
   }
@@ -164,14 +165,12 @@ export struct IronsideHostView {
     this.ensureAnimationTickLoop();
   }
 
-  onPageHide(): void {
-    this.suspendHost('page_hide', false);
-  }
+  onPageHide(): void { this.suspendHost('page_hide', false); }
 
   aboutToDisappear(): void {
     this.alive = false;
     this.a11yOverlayNodes = [];
-    this.controller?.attach(null);
+    attachHostController(this.controller, null);
     this.previewRelay.disconnect();
     this.frameLoop.stop();
     this.arkUiIsland.unmountAll();
@@ -182,32 +181,23 @@ export struct IronsideHostView {
 
   /** Deep Link / App Linking intake hook invoked from `EntryAbility.onCreate` / `onNewWant`. */
   handleIncomingUri(uri: string): void {
-    if (uri.startsWith('ironside-dev://')) {
-      this.previewRelay.handleUri(uri);
-      return;
-    }
+    if (uri.startsWith('ironside-dev://')) { this.previewRelay.handleUri(uri); return; }
     this.osCapabilities.enqueueIncomingUri(uri);
-    if (this.alive) {
-      this.syncAndRenderWithBridges();
-    }
+    if (this.alive) { this.syncAndRenderWithBridges(); }
   }
 
   registerPreviewHooks(
     onPreviewUri: (uri: string) => void,
     onDisconnect: () => void,
     onControlEvent: (eventJson: string) => void,
-  ): void {
-    this.previewRelay.registerHooks(onPreviewUri, onDisconnect, onControlEvent);
-  }
+  ): void { this.previewRelay.registerHooks(onPreviewUri, onDisconnect, onControlEvent); }
 
   capturePreviewViewport(): IronsidePreviewViewportMetrics {
     return this.session.capturePreviewViewport(this.currentColorMode === 0);
   }
 
   applyPreviewSceneJson(wrappedSceneJson: string): void {
-    if (!this.alive || wrappedSceneJson.length === 0) {
-      return;
-    }
+    if (!this.alive || wrappedSceneJson.length === 0) { return; }
     this.setPreviewRebuildingBanner(this.previewRelay.unsupportedSceneBanner());
   }
 
@@ -218,23 +208,12 @@ export struct IronsideHostView {
     }
   }
 
-  setPreviewRebuildingBanner(reason: string | null): void {
-    this.previewBannerText = reason ? reason.trim() : '';
-  }
-
-  executeNativeOsCapabilityJson(requestJson: string): string {
-    return this.osCapabilities.executeNativeRequestJson(requestJson);
-  }
-
-  onColorModeChange(): void {
-    this.syncColorScheme();
-    this.emitHostState();
-  }
+  setPreviewRebuildingBanner(reason: string | null): void { this.previewBannerText = reason ? reason.trim() : ''; }
+  executeNativeOsCapabilityJson(requestJson: string): string { return this.osCapabilities.executeNativeRequestJson(requestJson); }
+  onColorModeChange(): void { this.syncColorScheme(); this.emitHostState(); }
 
   onAppForegroundChanged(): void {
-    if (!this.arkUiIslandEnabled) {
-      return;
-    }
+    if (!this.arkUiIslandEnabled) { return; }
     if (this.appForeground) {
       this.arkUiIsland.resumeForeground('app_foreground');
     } else {
@@ -244,30 +223,16 @@ export struct IronsideHostView {
   }
 
   private syncColorScheme(): void {
-    if (ironsideNative.setSystemColorScheme(this.currentColorMode === 0) === 1) {
-      this.syncAndRenderWithBridges();
-    }
+    if (ironsideNative.setSystemColorScheme(this.currentColorMode === 0) === 1) { this.syncAndRenderWithBridges(); }
   }
 
   private syncAndRenderWithBridges(): void {
-    const result = this.session.syncAndRender(this.useArkUiNode, this.a11ySummary);
-    this.nativeControls = result.nativeControls;
-    if (result.a11ySummary !== null) {
-      this.a11ySummary = result.a11ySummary;
-    }
-    if (result.a11yFocusedLabel !== null) {
-      this.a11yFocusedLabel = result.a11yFocusedLabel;
-    }
-    if (result.revision !== this.arkUiIslandRevision) {
-      this.arkUiIslandRevision = result.revision;
-    }
-    const overlayNodes = this.session.a11yRelay.refreshOverlayNodes(
-      result.nativeControls,
-      this.safeTopPx
-    );
-    if (overlayNodes !== null) {
-      this.a11yOverlayNodes = overlayNodes;
-    }
+    const patch = syncHostBridges(this.session, this.useArkUiNode, this.a11ySummary, this.safeTopPx);
+    this.nativeControls = patch.nativeControls;
+    if (patch.a11ySummary !== null) { this.a11ySummary = patch.a11ySummary; }
+    if (patch.a11yFocusedLabel !== null) { this.a11yFocusedLabel = patch.a11yFocusedLabel; }
+    if (patch.revision !== this.arkUiIslandRevision) { this.arkUiIslandRevision = patch.revision; }
+    if (patch.a11yOverlayNodes !== null) { this.a11yOverlayNodes = patch.a11yOverlayNodes; }
     this.emitHostState();
   }
 
@@ -279,47 +244,40 @@ export struct IronsideHostView {
   }
 
   private handleXComponentSurfaceLoaded(): void {
-    if (!this.alive) {
-      return;
-    }
-    ironsideNative.setDisplayScale(vp2px(1));
-    ironsideNative.resumeSurface();
-    if (this.arkUiIslandEnabled) {
-      this.arkUiIsland.resumeForeground('surface_loaded');
-      this.syncIslandUiState();
-    }
-    this.session.imeBridge.resetCursorKey();
-    this.safeBottomVp = this.session.syncSafeAreaFromStorage(this.safeTopPx, this.safeBottomPx);
+    if (!this.alive) { return; }
+    this.safeBottomVp = resumeSurfaceRuntime(
+      vp2px(1),
+      this.arkUiIslandEnabled,
+      this.session,
+      this.arkUiIsland,
+      this.safeTopPx,
+      this.safeBottomPx,
+      (): void => this.syncIslandUiState(),
+    );
     this.syncColorScheme();
     this.syncAndRenderWithBridges();
     this.ensureAnimationTickLoop();
   }
 
   private suspendHost(reason: string, resetCursor: boolean): void {
-    this.frameLoop.stop();
-    if (resetCursor) {
-      this.session.imeBridge.resetCursorKey();
-    }
-    this.session.imeBridge.detach();
-    if (this.arkUiIslandEnabled) {
-      this.arkUiIsland.suspendBackground(reason, this.islandCallbacks());
-      this.syncIslandUiState();
-    }
-    this.session.nativeIslandHost.suspendBackground();
-    this.nativeControls = this.session.nativeIslandHost.controlModels();
+    this.nativeControls = suspendHostRuntime(
+      reason,
+      resetCursor,
+      this.arkUiIslandEnabled,
+      this.frameLoop,
+      this.session,
+      this.arkUiIsland,
+      this.islandCallbacks(),
+      (): void => this.syncIslandUiState(),
+    );
     this.emitHostState();
-    ironsideNative.onBackground();
   }
 
-  private handleXComponentSurfaceDestroyed(): void {
-    this.suspendHost('surface_destroyed', true);
-  }
+  private handleXComponentSurfaceDestroyed(): void { this.suspendHost('surface_destroyed', true); }
 
   private onSafeAreaStorageChanged(): void {
     this.safeBottomVp = this.session.syncSafeAreaFromStorage(this.safeTopPx, this.safeBottomPx);
-    if (this.alive) {
-      this.syncAndRenderWithBridges();
-    }
+    if (this.alive) { this.syncAndRenderWithBridges(); }
   }
 
   private setArkUiIslandOpen(open: boolean, reason: string): void {
@@ -333,17 +291,7 @@ export struct IronsideHostView {
     return rc;
   }
 
-  private clearArkUiFocus(): void {
-    clearHostUiFocus(this.getUIContext());
-  }
-
-  private requestGpuSurfaceFocus(): void {
-    requestHostSurfaceFocus(this.getUIContext(), this.useArkUiNode);
-  }
-
-  queryImeCaretRect(): IronsideImeRect | null {
-    return this.session.queryImeCaretRect();
-  }
+  queryImeCaretRect(): IronsideImeRect | null { return this.session.queryImeCaretRect(); }
 
   queryImeTextContext(maxBeforeChars: number = 256, maxAfterChars: number = 256): IronsideImeContext | null {
     return this.session.queryImeTextContext(maxBeforeChars, maxAfterChars);
@@ -354,59 +302,27 @@ export struct IronsideHostView {
     this.syncAndRenderWithBridges();
   }
 
-  updateSoftKeyboardHeight(logicalHeight: number): void {
-    ironsideNative.setSoftKeyboardHeight(logicalHeight);
-    this.syncAndRenderWithBridges();
-  }
-
-  commitImeText(text: string): void {
-    ironsideNative.textInput(text);
-    this.syncAndRenderWithBridges();
-  }
-
-  updateImePreedit(text: string, cursorStart: number = -1, cursorEnd: number = -1): void {
-    ironsideNative.onImePreedit(text, cursorStart, cursorEnd);
-    this.syncAndRenderWithBridges();
-  }
-
-  dispatchBackspace(): void {
-    ironsideNative.backspace();
-    this.syncAndRenderWithBridges();
-  }
-
-  dispatchSubmit(): void {
-    ironsideNative.submit();
-    this.syncAndRenderWithBridges();
-  }
-
-  dispatchSpecialKey(keyCode: number): void {
-    ironsideNative.onKeySpecial(keyCode);
-    this.syncAndRenderWithBridges();
-  }
-
-  exportA11ySnapshotJson(): string | null {
-    return this.session.a11yRelay.exportSnapshotJson();
-  }
+  updateSoftKeyboardHeight(logicalHeight: number): void { ironsideNative.setSoftKeyboardHeight(logicalHeight); this.syncAndRenderWithBridges(); }
+  commitImeText(text: string): void { ironsideNative.textInput(text); this.syncAndRenderWithBridges(); }
+  updateImePreedit(text: string, cursorStart: number = -1, cursorEnd: number = -1): void { ironsideNative.onImePreedit(text, cursorStart, cursorEnd); this.syncAndRenderWithBridges(); }
+  dispatchBackspace(): void { ironsideNative.backspace(); this.syncAndRenderWithBridges(); }
+  dispatchSubmit(): void { ironsideNative.submit(); this.syncAndRenderWithBridges(); }
+  dispatchSpecialKey(keyCode: number): void { ironsideNative.onKeySpecial(keyCode); this.syncAndRenderWithBridges(); }
+  exportA11ySnapshotJson(): string | null { return this.session.a11yRelay.exportSnapshotJson(); }
 
   dispatchA11yActionJson(actionJson: string): number {
     const rc = this.session.a11yRelay.dispatchActionJson(actionJson);
-    if (rc === 0) {
-      this.syncAndRenderWithBridges();
-    }
+    if (rc === 0) { this.syncAndRenderWithBridges(); }
     return rc;
   }
 
   dispatchA11yAction(request: IronsideA11yActionRequest): number {
     const rc = this.session.dispatchA11yAction(request);
-    if (rc === 0) {
-      this.syncAndRenderWithBridges();
-    }
+    if (rc === 0) { this.syncAndRenderWithBridges(); }
     return rc;
   }
 
-  queryPendingApprovalsJson(): string {
-    return ironsideNative.pendingApprovalsJson();
-  }
+  queryPendingApprovalsJson(): string { return ironsideNative.pendingApprovalsJson(); }
 
   submitApprovalDecision(approvalId: number, approve: boolean, reason: string = ''): number {
     const rc = ironsideNative.decideApproval(approvalId, approve, reason);
@@ -414,16 +330,10 @@ export struct IronsideHostView {
     return rc;
   }
 
-  private scheduleFrameRender(): void {
-    this.frameLoop.markDirty();
-    this.ensureAnimationTickLoop();
-  }
+  private scheduleFrameRender(): void { this.frameLoop.markDirty(); this.ensureAnimationTickLoop(); }
 
   private ensureAnimationTickLoop(): void {
-    this.frameLoop.ensureRunning(
-      (): boolean => this.alive,
-      (): void => this.syncAndRenderWithBridges()
-    );
+    this.frameLoop.ensureRunning((): boolean => this.alive, (): void => this.syncAndRenderWithBridges());
   }
 
   build() {
@@ -474,17 +384,11 @@ export struct IronsideHostView {
         .focusOnTouch(true)
         .accessibilityLevel('no')
         .onTouch((event: TouchEvent) => {
-          const dirty = dispatchHostSurfaceTouch(event, this.frameLoop.currentTimestampMs(), (): void => {
-            const releasedNative = this.session.nativeIslandHost.onGpuSurfaceTouch() !== null;
-            const releasedIsland = this.arkUiIsland.onGpuSurfaceTouch();
-            if (releasedNative || releasedIsland) {
-              this.requestGpuSurfaceFocus();
-            }
-          });
-          if (dirty) {
-            this.frameLoop.markDirty();
-          }
-          this.ensureAnimationTickLoop();
+          dispatchSurfaceTouchAndTick(
+            event, this.frameLoop, this.session, this.arkUiIsland,
+            (): void => requestHostSurfaceFocus(this.getUIContext(), this.useArkUiNode),
+            (): void => this.ensureAnimationTickLoop(),
+          );
         })
 
       ForEach(
@@ -493,9 +397,7 @@ export struct IronsideHostView {
           NativeControlOverlayItem({
             ctrl: ctrl,
             nativeIslandHost: this.session.nativeIslandHost,
-            onDispatchEvent: (eventJson: string) => {
-              this.dispatchNativeControlEvent(eventJson);
-            },
+            onDispatchEvent: (eventJson: string) => { this.dispatchNativeControlEvent(eventJson); },
           })
         },
         (ctrl: NativeControlModel) => `${ctrl.id}_${ctrl.kind}_${ctrl.returnKey}`
@@ -506,8 +408,7 @@ export struct IronsideHostView {
           nodes: this.a11yOverlayNodes,
           onActivate: (node: IronsideA11yOverlayItemModel): void => {
             this.session.a11yRelay.activateOverlayNode(
-              node,
-              (request: IronsideA11yActionRequest): number => this.dispatchA11yAction(request)
+              node, (request: IronsideA11yActionRequest): number => this.dispatchA11yAction(request)
             );
           },
         })
@@ -529,19 +430,10 @@ export struct IronsideHostView {
           rectHeight: this.arkUiIslandRect.height,
           useCustomContent: this.useCustomArkUiIslandContent,
           onFocusChanged: (focused: boolean): void => this.arkUiIsland.handleFocusChanged(focused),
-          onLifecycle: (phase: string): void => {
-            this.arkUiIsland.handleLifecycle(phase);
-            this.syncIslandUiState();
-          },
-          onIslandEvent: (event: ArkUiIslandEvent): void => {
-            this.handleArkUiIslandEvent(event);
-          },
-          onSetOpen: (open: boolean, reason: string): void => {
-            this.setArkUiIslandOpen(open, reason);
-          },
-          customContent: () => {
-            this.arkUiIslandContent()
-          },
+          onLifecycle: (phase: string): void => { this.arkUiIsland.handleLifecycle(phase); this.syncIslandUiState(); },
+          onIslandEvent: (event: ArkUiIslandEvent): void => { this.handleArkUiIslandEvent(event); },
+          onSetOpen: (open: boolean, reason: string): void => { this.setArkUiIslandOpen(open, reason); },
+          customContent: () => { this.arkUiIslandContent(); },
         })
       }
 
@@ -549,16 +441,10 @@ export struct IronsideHostView {
 
       if (this.previewBannerText.length > 0) {
         Text(this.previewBannerText)
-          .fontSize(12)
-          .fontColor('#FFFFFF')
-          .backgroundColor('#CC000000')
-          .borderRadius(14)
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-          .margin({ top: 8, left: 12 })
-          .zIndex(30)
+          .fontSize(12).fontColor('#FFFFFF').backgroundColor('#CC000000').borderRadius(14)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 }).margin({ top: 8, left: 12 }).zIndex(30)
       }
     }
-    .width('100%')
-    .height('100%')
+    .width('100%').height('100%')
   }
 }

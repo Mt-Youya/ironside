@@ -191,7 +191,7 @@ fn mobile_env_embedder_guards_reject_over_600_lines_and_business_hardcoding() {
         .parent()
         .and_then(Path::parent)
         .expect("workspace root");
-    let script = root.join("platform-shells/scripts/check-mobile-env.sh");
+    let script = root.join("platform-shells/scripts/mobile_env/contracts.sh");
     let tmp = std::env::temp_dir().join(format!(
         "ironside_embedder_guard_neg_{}",
         std::process::id()
@@ -208,7 +208,15 @@ fn mobile_env_embedder_guards_reject_over_600_lines_and_business_hardcoding() {
     )
     .unwrap();
 
-    let script_src = fs::read_to_string(&script).expect("read check-mobile-env.sh");
+    let mut script_src = fs::read_to_string(&script).expect("read check-mobile-env.sh");
+    let contracts_script = script
+        .parent()
+        .expect("scripts dir")
+        .join("mobile_env/contracts.sh");
+    if contracts_script.is_file() {
+        script_src.push('\n');
+        script_src.push_str(&fs::read_to_string(&contracts_script).expect("read contracts.sh"));
+    }
     // Extract and run the real shipped bash functions from check-mobile-env.sh against temp dirs.
     let run_guard = |fn_name: &str, args: &str| {
         let header = format!("{fn_name}() {{");
