@@ -21,6 +21,9 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+ironside-debug.workspace = true
+ironside-platform = { workspace = true, default-features = false }
+ironside-protocol.workspace = true
 ironside-render-gpu.workspace = true
 proptest.workspace = true
 
