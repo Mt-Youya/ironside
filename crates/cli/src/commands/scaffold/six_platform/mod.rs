@@ -5,6 +5,7 @@ mod harmonyos;
 mod slices;
 
 pub(crate) fn render_six_platform_files(crate_name: &str) -> Vec<(String, String)> {
+    let ver = env!("CARGO_PKG_VERSION");
     let cargo_toml = format!(
         r#"[package]
 name = "{crate_name}"
@@ -13,7 +14,7 @@ edition = "2024"
 
 # Shared zero-platform-SDK dependencies only (ADR-0043 Platform Slice).
 [dependencies]
-ironside = {{ version = "0.6.0", default-features = false, features = ["bitmap"] }}
+ironside = {{ version = "{ver}", default-features = false, features = ["bitmap"] }}
 serde_json = "1.0"
 
 # Platform-exclusive dependencies (zero cross-platform bleed across the 6 targets).
@@ -27,13 +28,13 @@ serde_json = "1.0"
 # Add HarmonyOS-only native SDK crates here.
 
 [target.'cfg(target_os = "macos")'.dependencies]
-ironside = {{ version = "0.6.0", default-features = false, features = ["desktop", "bitmap"] }}
+ironside = {{ version = "{ver}", default-features = false, features = ["desktop", "bitmap"] }}
 
 [target.'cfg(target_os = "windows")'.dependencies]
-ironside = {{ version = "0.6.0", default-features = false, features = ["desktop", "bitmap"] }}
+ironside = {{ version = "{ver}", default-features = false, features = ["desktop", "bitmap"] }}
 
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
-ironside = {{ version = "0.6.0", default-features = false, features = ["desktop", "bitmap"] }}
+ironside = {{ version = "{ver}", default-features = false, features = ["desktop", "bitmap"] }}
 "#
     );
 

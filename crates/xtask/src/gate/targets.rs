@@ -3,9 +3,14 @@ use super::runner::{
 };
 
 pub fn run_docs(runner: &GateRunner) -> Result<(), String> {
-    runner.step("docs", "文档示例、工作区元数据与平台状态一致性校验");
+    runner.step(
+        "docs",
+        "文档示例、工作区元数据、SSOT 总指挥与平台状态一致性校验",
+    );
     runner.exec("python3", &["scripts/check-quickstart.py"], &[])?;
     runner.exec("python3", &["-B", "scripts/test_check_quickstart.py"], &[])?;
+    runner.exec("python3", &["scripts/check-docs-ssot.py"], &[])?;
+    runner.exec("python3", &["-B", "scripts/test_check_docs_ssot.py"], &[])?;
     runner.exec(
         "python3",
         &[

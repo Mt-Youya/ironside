@@ -17,7 +17,7 @@ Ironside supports two complementary ESP32 firmware tracks sharing the same `iron
 
 Settings resolve in order: **CLI flags > `IRONSIDE_HW_*` environment variables > `~/.ironside/hardware.toml` > built-in defaults**.
 
-Supported environment variables: `IRONSIDE_HW_CONFIG`, `IRONSIDE_HW_DEVICE`, `IRONSIDE_HW_BAUD`, `IRONSIDE_HW_DISPLAY`, `IRONSIDE_HW_TCP`.
+Supported environment variables: `IRONSIDE_HW_CONFIG`, `IRONSIDE_HW_DEVICE`, `IRONSIDE_HW_BAUD`, `IRONSIDE_HW_TCP`.
 
 Example `~/.ironside/hardware.toml`:
 

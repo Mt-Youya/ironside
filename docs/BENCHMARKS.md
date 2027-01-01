@@ -9,7 +9,7 @@
 
 | 项目 | 实测环境 |
 | :--- | :--- |
-| **Ironside 版本** | `v0.6.0`（Rust Edition 2024） |
+| **Ironside 版本** | `v0.7.0`（Rust Edition 2024） |
 | **测试日期** | `2026-12-29` |
 | **主机与架构** | Apple M3 Pro（12 核 CPU，ARM64 `aarch64-apple-darwin`） |
 | **系统内存** | `18 GiB`（`19,327,352,832 bytes`） |

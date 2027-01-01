@@ -3,11 +3,11 @@
     "homeTitle": "Ironside: Agent-First Rust framework for headless, desktop, mobile and terminal"
   },
   "hero": {
-    "versionTag": "IRONSIDE · v0.6.0",
+    "versionTag": "IRONSIDE · v0.7.0",
     "stageStack": "AGENT KERNEL · WGPU · WGSL · CROSSTERM",
     "headlineLine1": "Agent-First Rust framework",
     "headlineLine2": "built without a Web runtime",
-    "subtitle": "One deterministic Agent Kernel and Semantic Tree driving headless MCP/CLI, Terminal TUI, wgpu desktop and Native View Islands across 6 native OS platforms.",
+    "subtitle": "One deterministic Agent Kernel and Semantic Tree driving headless MCP/CLI, Terminal TUI, wgpu desktop, Native View Islands and Embedded MCU across 7 native platforms.",
     "ctaPrimary": "Read the docs",
     "ctaSecondary": "Explore 3D tour",
     "posterAlt": "Sculpted obsidian and brushed titanium 3D Ironside engine cluster with copper orbital rings",
@@ -103,9 +103,9 @@
     "act2Eyebrow": "02 / 03 · SHADER & RENDER PIPELINE",
     "act2Title": "One RenderScene, every hardware target",
     "act2Body": "Render with pure WGSL shaders through wgpu (MSAA 4x, rounded SDF clipping, ROI Dual-Kawase blur and cosmic-text shaping cache) alongside first-class crossterm terminal output.",
-    "act3Eyebrow": "03 / 03 · READY FOR CARGO · v0.6.0",
+    "act3Eyebrow": "03 / 03 · READY FOR CARGO · v0.7.0",
     "act3Title": "Ready to ship Agent-First Rust apps?",
-    "act3Body": "Start with runnable v0.6.0 workspace examples covering headless Agent CLI/MCP 2026-07-28, wgpu desktop, macOS AppKit Native View Island and Terminal Cell rendering.",
+    "act3Body": "Start with runnable v0.7.0 workspace examples covering headless Agent CLI/MCP 2026-07-28, wgpu desktop, macOS AppKit Native View Island and Terminal Cell rendering.",
     "act3PrimaryCta": "Read the docs",
     "act3SecondaryCta": "Inspect 22 crates"
   },
@@ -266,7 +266,7 @@
   "platforms": {
     "eyebrow": "// 05 · TARGET HOSTS & QUICKSTART",
     "title": "Seven native platforms, Terminal & Headless",
-    "subtitle": "Headless Agent CLI/MCP, Desktop GPU (Windows/macOS/Linux), Terminal TUI and headless WASI are Verified at v0.6.0. iOS, Android, HarmonyOS and ESP32 MCU connect via 58-symbol tiered C-FFI and BinaryV1 wire protocols. Production Web browser delivery is explicitly unsupported (future web-like syntax lowers AOT to Native Atom).",
+    "subtitle": "Headless Agent CLI/MCP, Desktop GPU (Windows/macOS/Linux), HarmonyOS, Terminal TUI and headless WASI are Verified at v0.7.0; iOS and ESP32 MCU are Partial, and Android is Scaffold via 58-symbol tiered C-FFI and BinaryV1 wire protocols. Production Web browser delivery is explicitly unsupported (future web-like syntax lowers AOT to Native Atom).",
     "runExamplesHeader": "Run workspace examples",
     "copy": "Copy",
     "copied": "Copied",
@@ -314,8 +314,8 @@
       },
       {
         "id": "v040-status",
-        "q": "What is the platform verification status at v0.6.0?",
-        "a": "Headless Agent CLI/MCP, Desktop GPU (Windows/macOS/Linux), Terminal Cell and headless WASI (wasm32-wasip2) are Verified in CI (see FEATURE_MATRIX.md). iOS (Tier 1), Android (Tier 2), HarmonyOS (Tier 2) and ESP32 MCU (Tier 3) are wired across a 22-crate five-layer workspace with 19 publishable crates."
+        "q": "What is the platform verification status at v0.7.0?",
+        "a": "Headless Agent CLI/MCP, Desktop GPU (Windows/macOS/Linux), HarmonyOS (device-verified), Terminal Cell and headless WASI (wasm32-wasip2) are Verified (see FEATURE_MATRIX.md); iOS (Tier 1) and ESP32 MCU (Tier 3) are Partial, and Android (Tier 2) is Scaffold across a 22-crate five-layer workspace with 19 publishable crates."
       }
     ]
   }

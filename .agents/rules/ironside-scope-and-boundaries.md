@@ -22,9 +22,11 @@ description: Ironside 核心职责边界（四圈层模型）、Workspace 拆包
 
 ## 3. Workspace 拆包红线与演进路线
 
-1. **禁止拆碎 `ironside-core`**（防 Rust 孤儿规则与 SemVer 爆炸）；`window`/`display`/`system_ui`/`insets`/`input`/`a11y` 收敛于零 OS SDK 依赖的 `platform/core`。
-2. **按 OS 物理拆分平台后端**：`crates/platform/{macos,windows,linux,ios,android,harmonyos}`，收回 `mobile_bridge` 与 `SafeAreaInsets`；`terminal` 保持为 `crates/render/terminal`，多渲染后端（`gpu`/`software`/`embedded`/`terminal`/`pdf`）保持独立零横向依赖；`gesture` 留在 `engine`。
-3. **分阶段演进**：**P0** 下沉 `WindowInsets`/`SafeArea`/`SystemBars`/`DisplayInfo`/`Haptics` 至 `core`；**P1** 拆分 `platform/*` 与 `extras/{updater,markdown,editor,dock,charts}`；**P2** 下沉 `Position::Sticky` 至 `engine`。
+1. **禁止拆碎 `ironside-core`**（防 Rust 孤儿规则与 SemVer 爆炸）；`window`/`display`/`system_ui`/`insets`/`input`/`a11y` 收敛于零 OS SDK 依赖的 `platform/core`（目标演进形态）。
+2. **按 OS 物理拆分平台后端（后续 P1 目标）**：规划将 `crates/platform` 按 OS 物理拆为 `crates/platform/{core,macos,windows,linux,ios,android,harmonyos}` 并收回 `mobile_bridge` 与 `SafeAreaInsets`；`terminal` 保持为 `crates/render/terminal`，多渲染后端（`gpu`/`software`/`embedded`/`terminal`/`pdf`）保持独立零横向依赖；`gesture` 留在 `engine`。
+3. **分阶段演进状态**：
+   - **已完成**：**P0**（`WindowInsets`/`SafeAreaInsets`/`SystemBarsConfig`/`DisplayInfo`/`HapticFeedbackKind` 等已下沉至 `ironside-core::system_ui`）、**P2**（原生 `Position::Sticky` 已下沉至 `ironside-core::style` + `ironside-engine` `StickyContext`），以及 **P1 首批**（`crates/extras/updater` 独立剥离与 `ironside-widget` `extra-{charts,editor,dock,markdown,templates}` 特性隔离）；
+   - **后续 P1 目标拆分**：按 OS 物理拆分 `crates/platform/*` 并将重型组件（`markdown`/`editor`/`dock`/`charts`）进一步独立拆包至 `crates/extras/*`。
 
 ## 4. DevTools / Inspector 规范
 

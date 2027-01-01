@@ -29,14 +29,14 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
         ],
         bullets: [
           "Covers text input & IME commit, multi-select DataTable assertions, and modal dialog open/dismiss flows.",
-          "Runnable examples live in crates/widget/tests/ui_test_seam_examples.rs and docs/testing-ui-seam.md.",
+          "Runnable examples live in crates/widget/tests/ui_test_seam_examples.rs.",
         ],
       },
       {
         id: "shader-system",
         heading: "GPU rendering pipeline (WGSL & wgpu)",
         paragraphs: [
-          "Ironside's GPU backend (`ironside-render-gpu`) is built directly on `wgpu` with pure WGSL shaders, linear/sRGB color management, 4x MSAA, rounded SDF clip masks, lyon path tessellation, persistent vertex/instance buffer pools, ROI Dual-Kawase backdrop blur, and a 64px-bucketed layer pool.",
+          "Ironside's GPU backend (`ironside-render-gpu`) is built directly on `wgpu` with pure WGSL shaders, linear/sRGB color management, 4x MSAA, rounded SDF clip masks, pure-Rust GPU vector tessellation (`tessellate` with `tiny-skia` software fallback), persistent vertex/instance buffer pools, ROI Dual-Kawase backdrop blur, and a 64px-bucketed layer pool.",
         ],
         table: {
           headers: ["Stage", "Implementation", "Role"],
@@ -71,11 +71,9 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
             ["macOS", "AppKit (objc2-app-kit) Delegate & Custom Island", "Verified · Metal CI & golden baseline"],
             ["Windows", "Win32 HWND & Custom Island", "Verified · DX12 CI & cross-checked"],
             ["Linux", "Wayland / X11 Custom Island + D-Bus", "Verified · Vulkan/lavapipe CI"],
-            [
-              "Android / iOS / HarmonyOS",
-              "Android Views / UIKit / ArkUI (58-symbol C-FFI / N-API)",
-              "Scaffold · ABI parity & build scripts",
-            ],
+            ["HarmonyOS", "ArkUI XComponent (N-API + C-API)", "Verified · device-verified ABI & host pipeline"],
+            ["iOS", "UIKit (58-symbol C-FFI, Metal 120Hz)", "Partial · simulator CI & XCFramework pipeline"],
+            ["Android", "Android Views (58-symbol C-FFI + JNI)", "Scaffold · ABI parity & Gradle build scripts"],
             [
               "Web Browser / DOM",
               "Unsupported for production (wasm-debug-host dev debug only)",
@@ -114,9 +112,10 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
           "ironside-plugins isolates third-party extensions behind explicit manifests, named extension points and the same Default-Deny Capability contract shared with ironside-kernel.",
         ],
         bullets: [
-          "api.rs: host service traits and contribution registration contracts",
-          "manifest.rs: structured plugin manifest parsing aligned with ironside-core::agent capabilities",
-          "runtime.rs: host lifecycle management enforcing unified Default-Deny Capability checks",
+          "api/: host service traits and contribution registration contracts",
+          "manifest/: structured plugin manifest parsing aligned with ironside-core::agent capabilities",
+          "runtime/: host lifecycle management enforcing unified Default-Deny Capability checks",
+          "wasm/: optional Wasmtime sandbox host isolating untrusted plugin execution",
         ],
       },
       {
@@ -222,7 +221,7 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
             ],
             [
               "Native Atom",
-              "Finest-grained native rendering and interaction primitive across the six native OS platforms (GPU draw primitives + OS native control atoms); any future web-like declarative frontend must lower AOT at compile time into Native Atom binaries with zero runtime WebView or DOM (ADR-026).",
+              "Finest-grained native rendering and interaction primitive across the seven native platforms (six native OS platforms + Embedded MCU; GPU/embedded draw primitives + OS native control atoms); any future web-like declarative frontend must lower AOT at compile time into Native Atom binaries with zero runtime WebView or DOM (ADR-026).",
             ],
             ["CellBuffer", "2D character cell grid diffed and flushed to terminals by ironside-render-terminal."],
           ],
@@ -236,16 +235,16 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
     order: 8,
     tag: "08 // DECISIONS",
     title: "Architecture Decision Records",
-    summary: "Complete index of ADR-001 through ADR-027 stored under docs/adr/ in the repository.",
+    summary: "Index of foundational architecture decisions (ADR-001 through ADR-031; full ADR archive preserved in Git history at 3856a9a).",
     sections: [
       {
         id: "adr-catalog",
-        heading: "ADR-001 to ADR-027 index",
+        heading: "ADR-001 to ADR-031 index",
         paragraphs: [
-          "Every major architectural boundary in Ironside is recorded in docs/adr/ with rationale, options considered and consequences.",
+          "Every major architectural boundary in Ironside is recorded with rationale, options considered and consequences. Historical docs/adr/*.md paths listed below are Git archive paths at commit 3856a9a rather than working-tree files.",
         ],
         table: {
-          headers: ["ADR", "Title", "Source File"],
+          headers: ["ADR", "Title", "Git Archive (3856a9a)"],
           rows: [
             [
               "ADR-001",
@@ -388,14 +387,14 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
         id: "adr-014-summary",
         heading: "ADR-014: External Contract Standards & Five-Layer Workspace Topology",
         paragraphs: [
-          "Establishes the five-layer unidirectional workspace topology (expanded to 16 crates by ADR-019 and ADR-020) while locking authoritative standards for external contracts: JSON Schema Draft 2020-12, JSON-RPC 2.0 / MCP 2026-07-28, WAI-ARIA 1.2/1.3 & WHATWG semantic taxonomy, RFC 6902 JSON Patch and POSIX / clig.dev CLI conventions.",
+          "Establishes the five-layer unidirectional workspace topology (now 22 workspace crates with 19 publishable packages) while locking authoritative standards for external contracts: JSON Schema Draft 2020-12, JSON-RPC 2.0 / MCP 2026-07-28, WAI-ARIA 1.2/1.3 & WHATWG semantic taxonomy, RFC 6902 JSON Patch and POSIX / clig.dev CLI conventions.",
         ],
       },
       {
         id: "adr-024-026-summary",
-        heading: "ADR-024 & ADR-026: Six Native Platforms, Zero WebView & Native Atom AOT",
+        heading: "ADR-024, ADR-026 & ADR-044: Seven Native Platforms, Zero WebView & Native Atom AOT",
         paragraphs: [
-          "Restricts production GUI targets strictly to Windows, macOS, Linux, Android, iOS and HarmonyOS plus Terminal and Headless. Production Web browser delivery is unsupported, wasm-debug-host is isolated behind an opt-in dev feature, ironside-xtask enforces zero Web DOM/WebView dependencies and artifacts, and any future web-like declarative frontend must compile AOT into Native Atom native binaries.",
+          "Restricts production GUI targets strictly to Windows, macOS, Linux, Android, iOS, HarmonyOS and Embedded MCU (ESP32) plus Terminal and Headless. Production Web browser delivery is unsupported, wasm-debug-host is isolated behind an opt-in dev feature, ironside-xtask enforces zero Web DOM/WebView dependencies and artifacts, and any future web-like declarative frontend must compile AOT into Native Atom native binaries.",
         ],
       },
     ],
@@ -412,13 +411,18 @@ export const DOC_PAGES_EN_REFERENCE: DocPage[] = [
         id: "quality-gates",
         heading: "Pre-commit & unified release gates",
         paragraphs: [
-          "Local `cargo release --dry-run` and GitHub Actions `release.yml` share the exact same `cargo xtask verify-release` single source of truth covering formatting, 8/8 zero-residue architecture audit, multi-target Clippy (host + Linux/Windows + WASM), minimal slice guards, full workspace + wasm32-wasip2 + optional-feature tests, examples, ABI bindgen drift checks and crates.io dry-run packaging.",
+          "Local `cargo release <version> --dry-run` and GitHub Actions `release.yml` share the exact same `cargo xtask verify-release` single source of truth covering formatting, 8/8 zero-residue architecture audit, multi-target Clippy (host + Linux/Windows + WASM), minimal slice guards, full workspace + wasm32-wasip2 + optional-feature tests, examples, ABI bindgen drift checks and crates.io dry-run packaging.",
         ],
         code: {
           filename: "ci-gates.sh",
           lang: "bash",
           code: `# Fast 8/8 architecture, zero-residue & structure audit
-cargo run -p ironside-xtask --locked -- audit
+cargo xtask audit
+
+# One-command local CI gates mirroring ci.yml and web.yml
+cargo gate:crates
+cargo gate:web
+cargo gate:all
 
 # Full unified release verification (identical to GitHub Actions release.yml)
 cargo run -p ironside-xtask --locked -- verify-release --allow-dirty`,

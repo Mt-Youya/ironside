@@ -16,8 +16,8 @@ export const DOC_PAGES_ZH_CORE: DocPage[] = [
           "Ironside 基于 Rust 1.85、Rust Edition 2024 与 Cargo Resolver 3。克隆工作区后可直接通过 Cargo 运行无头 Agent Kernel 或全端 UI 示例，无需 WebView 或前端打包环境。",
         ],
         bullets: [
-          "工作区版本：0.6.0（Apache-2.0 开源协议）",
-          "最低 Rust 版本：1.85（已在 rust-toolchain.toml 中固定）",
+          "工作区版本：0.7.0（Apache-2.0 开源协议）",
+          "最低 Rust 版本：1.85（在根 Cargo.toml 中通过 rust-version = \"1.85\" 声明，rust-toolchain.toml 跟踪 stable）",
           "无头 Agent CLI 与 MCP stdio 零图形、零窗口、零终端依赖即可直接运行",
           "桌面 GPU 后端需要支持 wgpu 的图形适配器（Metal、Vulkan 或 DirectX 12）",
           "终端后端可通过 crossterm 在任意标准 ANSI 终端中运行",
@@ -26,11 +26,16 @@ export const DOC_PAGES_ZH_CORE: DocPage[] = [
       {
         id: "run-examples",
         heading: "运行内置示例",
-        paragraphs: ["全部参考示例均位于 crates/ui/examples/，并共享 ironside-ui 中的跨端组件与 TodoKernelApp。"],
+        paragraphs: [
+          "推荐从轻量公开单包入口 ironside（crates/ironside/examples/）起步，也可运行工作区内置展示包 ironside-ui（crates/ui/examples/）中的全端参考示例与 TodoKernelApp。",
+        ],
         code: {
           filename: "terminal",
           lang: "bash",
-          code: `# 最小组件挂载示例
+          code: `# 轻量公开单包入口桌面 Counter 示例（ironside）
+cargo run -p ironside --example counter --locked
+
+# 最小组件挂载示例（工作区内置展示包 ironside-ui）
 cargo run -p ironside-ui --example hello-world
 
 # Agent-First 无头 CLI 观测（输出受 JSON Schema Draft 2020-12 约束的 JSON）
@@ -53,29 +58,33 @@ cargo run -p ironside-ui --example native-island-macos`,
         id: "first-component",
         heading: "编写第一个组件",
         paragraphs: [
-          "组件实现 Component trait 并从 Signal 句柄读取状态。在 build 过程中读取的任意 Signal 都会自动建立订阅，确保状态变更时仅触发最小范围重建。",
+          "编写声明式界面时，优先推荐使用 ironside-widget-macros 提供的 rsx! 过程宏（经 ironside::prelude::* 直接导出）——零运行期开销直编译为原生控件树。组件实现 Component trait，从 Copy Signal 句柄读取状态，并通过 run_window 启动窗口；build 过程中读取的任意 Signal 都会自动建立订阅，确保状态变更时仅触发最小范围重建。",
         ],
         code: {
-          filename: "crates/ui/examples/hello-world.rs",
+          filename: "crates/ironside/examples/counter.rs",
           lang: "rust",
-          code: `use ironside_ui::*;
+          code: `use ironside::prelude::*;
 
-struct HelloWorld {
-    count: Signal<usize>,
-}
+struct Counter(Signal<usize>);
 
-impl Component for HelloWorld {
+impl Component for Counter {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
-        let count = self.count.get();
-        WidgetNode::container(vec![
-            WidgetNode::text(format!("Count: {}", count)),
-            WidgetNode::container(vec![WidgetNode::text("Hello, Ironside!")]),
-        ])
+        let count = self.0;
+        rsx! {
+            <Col surface p={20} gap={12}>
+                <Row items-center gap={12}>
+                    <Text title_md>"Count: " {count.get()}</Text>
+                    <Spacer />
+                    <PrimaryButton on_click={count.updater(|n| *n += 1)}>"Increment"</PrimaryButton>
+                </Row>
+                <Text muted>"Pure-native Ironside counter with default AccessKit."</Text>
+            </Col>
+        }
     }
 }
 
 fn main() {
-    let _app = Application::new().with_component(HelloWorld { count: signal(0) });
+    run_window("Ironside Counter", 420, 180, Counter(signal(0))).unwrap();
 }`,
         },
       },
@@ -215,8 +224,9 @@ fn main() {
           "ironside-reactivity 零外部依赖、零工作区内部依赖，按 ADR-002 可作为独立状态库单独分发。订阅表采用 O(1) 嵌入式双向链表槽位表与合并分配的 SubscriberNode。",
         ],
         bullets: [
-          "Signal<T>：持有响应式状态并提供轻量可克隆句柄。",
+          "Signal<T>：轻量级 Copy 代际 Arena 句柄，闭包可直接捕获而无需手动 .clone()。",
           "ReadSignal<T> 与 WriteSignal<T>：跨组件边界分离只读与写入能力。",
+          "Scope、Memo<T>、Effect 与 batch：结构化作用域回收、无毛刺派生缓存、响应式副作用与多信号原子批量更新。",
           "with_observer 与 Subscription：重入安全的细粒度依赖追踪、严格 FIFO 通知顺序与卸载自动退订。",
         ],
       },

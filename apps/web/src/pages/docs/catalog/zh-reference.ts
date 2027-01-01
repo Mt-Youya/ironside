@@ -29,14 +29,14 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
         ],
         bullets: [
           "覆盖文本框输入与中文 IME 提交、DataTable 多选断言以及模态对话框打开/Esc 关闭流程。",
-          "可运行示例位于 crates/widget/tests/ui_test_seam_examples.rs 与 docs/testing-ui-seam.md。",
+          "可运行示例位于 crates/widget/tests/ui_test_seam_examples.rs。",
         ],
       },
       {
         id: "shader-system",
         heading: "GPU 渲染管线架构（WGSL 与 wgpu）",
         paragraphs: [
-          "Ironside 的 GPU 后端（`ironside-render-gpu`）直接构建在 `wgpu` 与纯 WGSL 着色器之上，提供线性/sRGB 色彩空间、4x MSAA、圆角 SDF 裁剪、lyon 路径三角化、持久化顶点/实例缓冲池、ROI Dual-Kawase 背景模糊与 64px 分桶图层池。",
+          "Ironside 的 GPU 后端（`ironside-render-gpu`）直接构建在 `wgpu` 与纯 WGSL 着色器之上，提供线性/sRGB 色彩空间、4x MSAA、圆角 SDF 裁剪、纯 Rust GPU 矢量三角化（`tessellate` + `tiny-skia` 软件兜底）、持久化顶点/实例缓冲池、ROI Dual-Kawase 背景模糊与 64px 分桶图层池。",
         ],
         table: {
           headers: ["阶段", "实现组件", "职责"],
@@ -49,7 +49,7 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
             [
               "文本与图集",
               "cosmic-text + 512 项 LRU 塑形缓存 + Skyline LRU 字形图集",
-              "字体回退链、文本排版缓存与有界显存字形图集管理",
+              "亚像素对齐文本排版、字体回退链与有界显存字形图集管理",
             ],
             [
               "图形后端",
@@ -71,11 +71,9 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
             ["macOS", "AppKit (objc2-app-kit) 委托回调与自定义原生岛", "已验证 · Metal CI 与像素黄金基线"],
             ["Windows", "Win32 HWND 与自定义原生岛", "已验证 · DX12 CI 与交叉编译门禁"],
             ["Linux", "Wayland / X11 自定义原生岛 + D-Bus", "已验证 · Vulkan / lavapipe CI"],
-            [
-              "Android / iOS / HarmonyOS",
-              "Android Views / UIKit / ArkUI（58 符号 C-FFI / N-API）",
-              "Scaffold · ABI 对齐与构建脚本就绪",
-            ],
+            ["HarmonyOS", "ArkUI XComponent（N-API + C-API）", "已验证（Verified）· 真机验收与宿主流水线就绪"],
+            ["iOS", "UIKit（58 符号 C-FFI，Metal 120Hz）", "部分验证（Partial）· 模拟器 CI 与 XCFramework 流水线"],
+            ["Android", "Android Views（58 符号 C-FFI + JNI）", "脚手架（Scaffold）· ABI 对齐与 Gradle 构建脚本就绪"],
             [
               "Web 浏览器端 / DOM",
               "不支持生产交付（wasm-debug-host 仅限开发调试）",
@@ -114,9 +112,10 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
           "ironside-plugins 通过显式清单、具名扩展点以及与 ironside-kernel 共用的默认拒绝 Capability 策略模型，将第三方扩展隔离在受控宿主边界之内。",
         ],
         bullets: [
-          "api.rs：宿主服务 trait 与扩展贡献注册协议",
-          "manifest.rs：复用 ironside-core::agent 权限契约的结构化插件清单解析",
-          "runtime.rs：执行统一默认拒绝 Capability 鉴权的宿主生命周期管理",
+          "api/：宿主服务 trait 与扩展贡献注册协议",
+          "manifest/：复用 ironside-core::agent 权限契约的结构化插件清单解析",
+          "runtime/：执行统一默认拒绝 Capability 鉴权的宿主生命周期管理",
+          "wasm/：可选 Wasmtime 沙箱宿主，隔离不可信插件执行",
         ],
       },
       {
@@ -194,7 +193,7 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
             ["Native View Island", "按 Taffy 计算坐标嵌入 GPU 渲染表面的系统原生控件槽位。"],
             [
               "Native Atom",
-              "六大原生生产平台上的最细粒度原生渲染与交互原语（GPU 硬件绘制图元 + 操作系统原生控件原子）；未来若提供类 Web DOM 声明式编译前端，仅允许编译期 AOT 降低为 Native Atom 原生程序，运行期零 WebView 与零浏览器 DOM（ADR-026）。",
+              "七大原生平台（六大原生 OS 平台 + 嵌入式 MCU）上的最细粒度原生渲染与交互原语（GPU/嵌入式绘制图元 + 操作系统原生控件原子）；未来若提供类 Web DOM 声明式编译前端，仅允许编译期 AOT 降低为 Native Atom 原生程序，运行期零 WebView 与零浏览器 DOM（ADR-026）。",
             ],
             ["CellBuffer", "由 ironside-render-terminal 维护并执行最小差分刷新的二维字符网格。"],
           ],
@@ -208,14 +207,14 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
     order: 8,
     tag: "08 // 架构决策",
     title: "架构决策记录（ADR）",
-    summary: "仓库 docs/adr/ 目录下 ADR-001 至 ADR-027 完整架构决策索引。",
+    summary: "核心架构决策索引（ADR-001 至 ADR-031；完整历史 ADR 归档于 Git 提交 3856a9a）。",
     sections: [
       {
         id: "adr-catalog",
-        heading: "ADR-001 至 ADR-027 索引",
-        paragraphs: ["Ironside 的每一项核心架构边界均在 docs/adr/ 中记录了背景、候选方案取舍与决策影响。"],
+        heading: "ADR-001 至 ADR-031 索引",
+        paragraphs: ["Ironside 的每一项核心架构边界均记录了背景、候选方案取舍与决策影响。下表列出的 docs/adr/*.md 均为 Git 提交 3856a9a 的历史归档路径，而非当前工作树文件。"],
         table: {
-          headers: ["编号", "决策主题", "源文件"],
+          headers: ["编号", "决策主题", "Git 归档路径（3856a9a）"],
           rows: [
             [
               "ADR-001",
@@ -346,14 +345,14 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
         id: "adr-014-summary",
         heading: "ADR-014：外部规范基线与五层工作区拓扑",
         paragraphs: [
-          "确立五层单向依赖工作区拓扑（经 ADR-019 与 ADR-020 扩展至 16 包），并冻结外部接入边界权威规范（JSON Schema Draft 2020-12、JSON-RPC 2.0 / MCP 2026-07-28、WAI-ARIA / WHATWG 语义分类、RFC 6902 JSON Patch 与 POSIX / clig.dev CLI 规范）。",
+          "确立五层单向依赖工作区拓扑（现已演进为 22 包五层架构、19 个可发布包），并冻结外部接入边界权威规范（JSON Schema Draft 2020-12、JSON-RPC 2.0 / MCP 2026-07-28、WAI-ARIA / WHATWG 语义分类、RFC 6902 JSON Patch 与 POSIX / clig.dev CLI 规范）。",
         ],
       },
       {
         id: "adr-024-026-summary",
-        heading: "ADR-024 与 ADR-026：纯原生六端、零 WebView 与 Native Atom AOT",
+        heading: "ADR-024、ADR-026 与 ADR-044：纯原生七端、零 WebView 与 Native Atom AOT",
         paragraphs: [
-          "官方生产 GUI 目标严格限定为 Windows / macOS / Linux / Android / iOS / HarmonyOS 六大原生平台外加终端与无头协议。明确不支持 Web 浏览器端生产交付，wasm-debug-host 隔离在默认关闭的开发特性下，由 ironside-xtask 强制审计零 Web DOM/WebView 依赖与产物，未来类 Web 声明式语法仅允许编译期 AOT 降低为 Native Atom 原生程序。",
+          "官方生产 GUI 目标严格限定为 Windows / macOS / Linux / Android / iOS / HarmonyOS / 嵌入式 MCU（ESP32）七大原生平台外加终端与无头协议。明确不支持 Web 浏览器端生产交付，wasm-debug-host 隔离在默认关闭的开发特性下，由 ironside-xtask 强制审计零 Web DOM/WebView 依赖与产物，未来类 Web 声明式语法仅允许编译期 AOT 降低为 Native Atom 原生程序。",
         ],
       },
     ],
@@ -370,13 +369,18 @@ export const DOC_PAGES_ZH_REFERENCE: DocPage[] = [
         id: "quality-gates",
         heading: "提交前与统一发版门禁",
         paragraphs: [
-          "本地 `cargo release --dry-run` 与线上 GitHub Actions `release.yml` 共用同一份 `cargo xtask verify-release` 单一真源门禁，完整覆盖代码格式、8/8 零残留架构审计、多目标 Clippy（宿主 + Linux/Windows + WASM）、最小切片零 winit/Web DOM 校验、全量与 wasm32-wasip2/可选特性测试、示例运行、ABI bindgen 零漂移校验及 crates.io 打包干跑。",
+          "本地 `cargo release <version> --dry-run` 与线上 GitHub Actions `release.yml` 共用同一份 `cargo xtask verify-release` 单一真源门禁，完整覆盖代码格式、8/8 零残留架构审计、多目标 Clippy（宿主 + Linux/Windows + WASM）、最小切片零 winit/Web DOM 校验、全量与 wasm32-wasip2/可选特性测试、示例运行、ABI bindgen 零漂移校验及 crates.io 打包干跑。",
         ],
         code: {
           filename: "ci-gates.sh",
           lang: "bash",
           code: `# 快速运行 8/8 架构、零残留与源码结构审计
-cargo run -p ironside-xtask --locked -- audit
+cargo xtask audit
+
+# 一键运行与 ci.yml / web.yml 对齐的本地 CI 门禁
+cargo gate:crates
+cargo gate:web
+cargo gate:all
 
 # 运行完整统一发版门禁（与 GitHub Actions release.yml 100% 同源）
 cargo run -p ironside-xtask --locked -- verify-release --allow-dirty`,

@@ -1,5 +1,9 @@
 //! Procedural macros for declarative UI construction in `ironside-widget` (ADR-0015 §6).
 //!
+//! **Prefer [`rsx!`] as the primary declarative UI syntax** (re-exported via `ironside::prelude::*`
+//! and `ironside_widget::rsx!`), compiling XML/JSX-style views at build time with zero runtime
+//! overhead directly to native widget trees; [`ui!`] is also provided for block-style authoring.
+//!
 //! **Stability Tier:** Tier 2 (0.x convergence toward 1.0 freeze — see `docs/STABILITY.md`).
 
 mod codegen;

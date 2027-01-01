@@ -3,7 +3,7 @@
     "homeTitle": "Ironside：面向人类与 AI Agent 的 Rust 跨平台框架"
   },
   "hero": {
-    "versionTag": "IRONSIDE · v0.6.0",
+    "versionTag": "IRONSIDE · v0.7.0",
     "stageStack": "AGENT KERNEL · WGPU · WGSL · CROSSTERM",
     "headlineLine1": "Agent-First Rust 框架",
     "headlineLine2": "零 Web 运行时全端原生渲染",
@@ -103,9 +103,9 @@
     "act2Eyebrow": "02 / 03 · 着色器与渲染管线",
     "act2Title": "一份 RenderScene，直达全部硬件后端",
     "act2Body": "基于纯 WGSL 着色器与 wgpu（MSAA 4x、圆角 SDF 裁剪、ROI Dual-Kawase 模糊与 cosmic-text 文本塑形缓存）构建 GPU 渲染管线，并原生并行输出至 crossterm 终端。",
-    "act3Eyebrow": "03 / 03 · 开箱即用的 CARGO 生态 · v0.6.0",
+    "act3Eyebrow": "03 / 03 · 开箱即用的 CARGO 生态 · v0.7.0",
     "act3Title": "准备好交付 Agent-First 原生 Rust 应用了吗？",
-    "act3Body": "从可本地运行的 v0.6.0 工作区示例起步，完整覆盖无头 Agent CLI/MCP 2026-07-28、wgpu 桌面、macOS AppKit 原生岛与终端字符网格渲染。",
+    "act3Body": "从可本地运行的 v0.7.0 工作区示例起步，完整覆盖无头 Agent CLI/MCP 2026-07-28、wgpu 桌面、macOS AppKit 原生岛与终端字符网格渲染。",
     "act3PrimaryCta": "阅读文档",
     "act3SecondaryCta": "查看 22 个核心 Crate"
   },
@@ -266,7 +266,7 @@
   "platforms": {
     "eyebrow": "// 05 · 目标宿主与快速上手",
     "title": "七大原生平台、终端与无头协议",
-    "subtitle": "无头 Agent CLI/MCP、桌面 GPU（Windows/macOS/Linux）、Terminal TUI 与无头 WASI 已在 v0.6.0 通过 CI 实证验证。iOS、Android、HarmonyOS 与 ESP32 MCU 通过 58 符号分层 C-FFI 与 BinaryV1 线协议接入。明确不支持 Web 浏览器端生产交付（未来类 Web 语法仅编译期 AOT 降低为 Native Atom）。",
+    "subtitle": "无头 Agent CLI/MCP、桌面 GPU（Windows/macOS/Linux）、HarmonyOS、Terminal TUI 与无头 WASI 已在 v0.7.0 通过实证验证（Verified）；iOS 与 ESP32 MCU 为部分验证（Partial），Android 为脚手架阶段（Scaffold），通过 58 符号分层 C-FFI 与 BinaryV1 线协议接入。明确不支持 Web 浏览器端生产交付（未来类 Web 语法仅编译期 AOT 降低为 Native Atom）。",
     "runExamplesHeader": "运行工作区示例",
     "copy": "复制",
     "copied": "已复制",
@@ -314,8 +314,8 @@
       },
       {
         "id": "v040-status",
-        "q": "v0.6.0 当前的各平台验证状态如何？",
-        "a": "无头 Agent CLI/MCP、桌面 GPU（Windows / macOS / Linux）、Terminal Cell 与无头 WASI（wasm32-wasip2）均已通过自动化 CI 门禁验证（详见仓库根目录 FEATURE_MATRIX.md）；iOS（Tier 1）、Android（Tier 2）、HarmonyOS（Tier 2）与 ESP32 MCU（Tier 3）已接入 22 包五层单向架构（19 个可发布包）。"
+        "q": "v0.7.0 当前的各平台验证状态如何？",
+        "a": "无头 Agent CLI/MCP、桌面 GPU（Windows / macOS / Linux）、HarmonyOS（已真机验收）、Terminal Cell 与无头 WASI（wasm32-wasip2）均为 Verified 状态（详见仓库根目录 FEATURE_MATRIX.md）；iOS（Tier 1）与 ESP32 MCU（Tier 3）为 Partial，Android（Tier 2）为 Scaffold，整体接入 22 包五层单向架构（19 个可发布包）。"
       }
     ]
   }

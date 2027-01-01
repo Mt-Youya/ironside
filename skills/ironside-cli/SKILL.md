@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the `is` binary on PATH (`cargo install --path crates/cli --locked`). Offline & simulated hardware commands require no network or auth; live commands attach to local Debug Mode IPC or hardware serial/TCP endpoints.
 metadata:
   author: yundu-ai
-  version: "0.6.0"
+  version: "0.7.0"
   spec: "https://agentskills.io/specification"
 ---
 
@@ -86,7 +86,13 @@ is --json invoke <action> --params '<json>' [--target <semantic-key>] [--expecte
 # 2) Execute with optimistic concurrency guard
 is --json invoke <action> --params '<json>' [--target <semantic-key>] [--expected-revision <n>]
 
-# 3) Zero-reflash hardware live preview & controlled bridge commands (see `ironside-hardware`)
+# 3) Project scaffolding, live DevTools/QR dev loop, run & packaging
+is --json new <dir> --template <minimal|desktop-agent|six-platform>
+is dev --devtools [--devtools-port 7799] [--qr]
+is run --target <desktop|ios|android|harmonyos|esp32>
+is package --target <desktop|ios|android|harmonyos|esp32>
+
+# 4) Zero-reflash hardware live preview & controlled bridge commands (see `ironside-hardware`)
 is --json dev --target esp32 --device <device-id> [--transport serial|tcp|sim] [--baud 921600] [--once]
 is --json hardware init-bridge <dir> [--board esp32s3|esp32c3] [--display st7789-rgb565|ssd1306-mono1] --dry-run
 is --json hardware flash-bridge <dir> --device <device-id> --dry-run

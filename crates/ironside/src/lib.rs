@@ -4,6 +4,10 @@
 //! with default AccessKit accessibility, programmable [`DesktopSession`] for testing, and
 //! [`HeadlessSession`] for Sans-I/O `AgentKernel` governance.
 //!
+//! For declarative UI authoring, **prefer the [`rsx!`] proc-macro** (from `ironside-widget-macros`,
+//! re-exported in [`prelude`]), which compiles at build time with zero runtime overhead directly
+//! into native widget trees.
+//!
 //! **Stability Tier:** Tier 2 (0.x convergence toward 1.0 freeze — see `docs/STABILITY.md`).
 
 mod app;

@@ -1,5 +1,9 @@
 //! Standard UI component library and `SemanticTree` surface projection for Ironside (ADR-0015).
 //!
+//! For declarative UI construction, **prefer the [`rsx!`] proc-macro** from `ironside-widget-macros`
+//! (re-exported here as `ironside_widget::rsx!` and via `ironside::prelude::*`), compiling directly
+//! to native `WidgetNode`/`StyledNode`/`Component` trees with zero runtime overhead.
+//!
 //! **Stability Tier:** Tier 2 (0.x convergence toward 1.0 freeze — see `docs/STABILITY.md`).
 
 pub mod controls;

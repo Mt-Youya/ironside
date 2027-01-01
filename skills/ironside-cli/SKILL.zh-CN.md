@@ -61,6 +61,12 @@ is --json hardware inspect <device-id> [--baud <u32>]
 is --json invoke <action> --params '<json>' [--target <semantic-key>] [--expected-revision <n>] --dry-run
 is --json invoke <action> --params '<json>' [--target <semantic-key>] [--expected-revision <n>]
 
+# 工程脚手架、7 面板 Web DevTools / QR 热更新循环、运行与打包
+is --json new <dir> --template <minimal|desktop-agent|six-platform>
+is dev --devtools [--devtools-port 7799] [--qr]
+is run --target <desktop|ios|android|harmonyos|esp32>
+is package --target <desktop|ios|android|harmonyos|esp32>
+
 # 免烧录硬件实时预览与受控桥接写操作（详见 `ironside-hardware` 技能）
 is --json dev --target esp32 --device <device-id> [--transport serial|tcp|sim] [--baud 921600] [--once]
 is --json hardware init-bridge <dir> [--board esp32s3|esp32c3] [--display st7789-rgb565|ssd1306-mono1] --dry-run

@@ -15,7 +15,12 @@ command -v is
 
 ## Command Surface (`clig.dev`)
 
-- `is doctor [--json]` — Offline environment, protocol version, schema count, and discovery check
+- `is new <name> [--template minimal|desktop-agent|six-platform] [--dir <path>] [--json]` — Scaffold a new pure-native Ironside project
+- `is doctor [--target <platform>] [--json]` — Offline environment, protocol version, schema count, local discovery, and optional target-platform toolchain diagnostics
+- `is run [--target <platform>] [--device <id>] [--release] [--dry-run] [--json]` — Build, sign, install, and run a native Ironside app in one command
+- `is dev [--target <platform>] [--device <id>] [--devtools | --debug] [--devtools-port <port>] [--qr] [--usb] [--host <ip>] [--port <port>] [--watch <dir>] [--state-file <path>] [--once] [--json]` — Start the native dev loop with asset/token/i18n hot reload, Action-Log state-preserving incremental restart, optional localhost 7-panel Web DevTools (`--devtools`), LAN `RenderScene` preview relay + QR (`--qr`), and embedded hardware preview (`--transport`/`--baud`/`--display`)
+- `is hardware <subcommand> [--json]` — Discover, inspect, initialize, flash, and interact with embedded MCU hardware preview targets (ADR-0044)
+- `is package [--target <platform>] [--dry-run] [--json]` — Package a distributable native bundle via `ironside-xtask` with zero Web DOM & Debug audit
 - `is apps list [--prune] [--json]` / `is apps resolve <query> [--json]` — Discover and resolve live Debug Mode apps
 - `is observe [--pid <id> | --endpoint <path>] [--key <k>] [--offset N] [--limit N] [--full] [--json]` — Observe the Semantic Tree
 - `is actions [--pid <id> | --endpoint <path>] [--json]` — List authorized Actions and Draft 2020-12 schemas

@@ -2,10 +2,10 @@
 name: ironside-protocol
 description: Use when integrating with or debugging Ironside's external protocol layer (`ironside-protocol`, `ironside-devtools`, `ironside-render-embedded` wire frames, and `is mcp`). Covers stateless MCP `2026-07-28`, `server/discover`, Streamable HTTP `/mcp`, all 14 `ironside_*` developer tools (incl. hardware discovery/inspect/input), offline validation of 22 JSON Schema Draft 2020-12 contracts, `PreviewEncoding::BinaryV1` (COBS + IEEE Std 802.3-2022 CRC-32 + RLE + `FrameAck`), `.ironside-trace` / Perfetto export, read-only `Revision` time-travel replay, and local discovery.
 license: Apache-2.0
-compatibility: Applies to `ironside-protocol`, `ironside-devtools`, and `ironside-cli` 0.6.0+; supports MCP `2026-07-28` with `2025-03-26` fallback and offline JSON Schema Draft 2020-12 validation.
+compatibility: Applies to `ironside-protocol`, `ironside-devtools`, and `ironside-cli` 0.7.0+; supports MCP `2026-07-28` with `2025-03-26` fallback and offline JSON Schema Draft 2020-12 validation.
 metadata:
   author: yundu-ai
-  version: "0.6.0"
+  version: "0.7.0"
   spec: "https://agentskills.io/specification"
 ---
 

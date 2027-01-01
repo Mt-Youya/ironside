@@ -18,11 +18,11 @@ Ironside 是一个**面向人类与 AI Agent 双主体的纯原生七端 Rust-fi
 - **统一语义树（Semantic Tree）**：单一语义真相源（稳定 `SemanticKey` 路径 + 8 大标准语义族），统一服务 AI Agent 观测、无头自动化、终端降级与无障碍树投影
 - **权威规范协议适配**：独立的 `ironside-protocol` 层承载 JSON Schema Draft 2020-12 契约校验、无状态 JSON-RPC 2.0 / MCP（`2026-07-28`，向后兼容 `2025-03-26`）stdio / Unix socket / Win32 Named Pipe / Streamable HTTP `/mcp` 适配器以及遵循 `clig.dev` 的无头 CLI（`--json` + 确定性退出码）
 - **统一 `is` CLI、开发者 MCP 与公开 Agent Skills**：纯 Rust 统一二进制 `is`（`crates/cli`，内置 `is mcp` 开发者 MCP `2026-07-28` 服务端）与符合 `agentskills.io/specification` 的根目录 `skills/`（支持 `npx skills add yundu-ai/ironside`）
-- **Rust First & No Web Runtime**：核心组件、响应式状态、Taffy 布局与事件分发均以 Rust 原生实现，零 HTML、CSS、DOM 或 WebView 依赖
+- **Rust First、`rsx!` 首选 & No Web Runtime**：核心组件、响应式状态、Taffy 布局与事件分发均以 Rust 原生实现，零 HTML、CSS、DOM 或 WebView 依赖。编写声明式界面时**优先推荐使用 `ironside-widget-macros` 提供的 `rsx!` 过程宏**（经 `ironside::prelude::*` 与 `ironside_widget::rsx!` 直接导出），零运行期开销直编译为原生控件树
 - **Renderer Independent**：组件模型、语义默认渲染映射面与 `RenderScene` 同具体 Renderer 解耦
 - **GPU First + Native Island**：默认采用 GPU 自绘（`wgpu` + `cosmic-text`），按需通过 Native View Island 混合原生控件
 - **Terminal Is First-class**：独立的 Terminal Cell Renderer 后端（`crossterm` + `CellBuffer`），支持外部异步唤醒同步
-- **清晰分层模块化**：22 包 Cargo Workspace（v0.6.0），五大渲染后端统一收敛于 `crates/render/`，重型可选扩展归入 `crates/extras/`，提供轻量可发布单一公开入口（`crates/ironside`），严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端与 `#![no_std]` `ironside-render-embedded`）
+- **清晰分层模块化**：22 包 Cargo Workspace（v0.7.0），五大渲染后端统一收敛于 `crates/render/`，重型可选扩展归入 `crates/extras/`，提供轻量可发布单一公开入口（`crates/ironside`），严格五层单向依赖（含纯 Rust CPU `ironside-render-software` 自动兜底后端与 `#![no_std]` `ironside-render-embedded`）
 - **Plugin System**：正式的运行期插件协议、清单模型与统一的默认拒绝 `Capability` 治理
 
 ## 目标平台
@@ -54,7 +54,7 @@ crates/
 ├── core/             # 第 2 层 · ironside-core：纯数据与协议内核（types / geometry / style / component / widget / scene / render / text / a11y / semantic / agent）
 ├── kernel/           # 第 3 层 · ironside-kernel：Sans-I/O 无头 Agent Kernel、Semantic Tree、Action/Revision/EditLease/Capability/Approval/Action Log
 ├── engine/           # 第 3 层 · ironside-engine：核心引擎（runtime、组件持久状态、Taffy layout、Hit Test、SceneBuilder、dirty_diff、memory_renderer）
-├── platform/         # 第 4 层 · ironside-platform：平台宿主（可选 winit-host、Window、Surface、Native View Island、桌面系统服务与 AppUpdater）
+├── platform/         # 第 4 层 · ironside-platform：平台宿主（可选 winit-host、Window、Surface、Native View Island 与桌面系统服务）
 ├── render/           # 第 4 层 · 渲染后端家族统一分组（`crates/render/*`，ADR-0045）
 │   ├── gpu/          # 第 4 层 · ironside-render-gpu：wgpu（WGSL）+ cosmic-text GPU 自绘后端、独立渲染线程、PipelineCache 与 Apple Metal IOSurface 零拷贝 YUV 媒体（非 Apple 平台显式上传回退）
 │   ├── pdf/          # 第 4 层 · ironside-render-pdf：可选纯 Rust 可检索矢量 PDF 1.4 导出与原生打印桥接
@@ -92,13 +92,15 @@ bash scripts/demo-agent-first.sh
 #    可复现 --release 性能基准：docs/BENCHMARKS.md
 cargo run -p ironside-ui --example workspace-pilot -- --gpu
 
-# 4. 统一 CLI（`is`）、MCP 2026-07-28 开发者服务与公开 Agent Skills
+# 4. 统一 CLI（`is`）、MCP 2026-07-28 开发者服务与公开 Agent Skills（含 `ironside-rsx`）
 cargo install --path crates/cli --locked
 is --json doctor
 is --json schema list
 is mcp --transport stdio
 npx skills add yundu-ai/ironside
 ```
+
+> 完整命令总手册（`cargo gate:*` 本地 CI 门禁、`is` CLI、发版流水线与多端构建脚本）：见 [docs/COMMANDS.md](docs/COMMANDS.md)。
 
 ### 实测性能基准与 Agent-First 旗舰样板
 
@@ -166,10 +168,10 @@ cargo publish --workspace --dry-run --locked
 
 ```bash
 # 1. 本地演练（自动改版本、同步 Cargo.lock、跑完全量门禁与打包干跑，结束后自动还原）
-cargo release 0.6.0 --dry-run
+cargo release 0.7.1 --dry-run
 
-# 2. 一键正式发布（改版本 → 全量门禁 → commit → 打 v0.6.0 Tag → 推送触发 GitHub Actions）
-cargo release 0.6.0 --push
+# 2. 一键正式发布（改版本 → 全量门禁 → commit → 打 v0.7.1 Tag → 推送触发 GitHub Actions）
+cargo release 0.7.1 --push
 ```
 
 完整的首次 Token / Environment 配置、可发布 crate 清单与常见问题见 [docs/RELEASE.md](docs/RELEASE.md)。

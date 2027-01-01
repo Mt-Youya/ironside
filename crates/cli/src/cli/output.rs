@@ -1,12 +1,19 @@
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 
 use ironside_protocol::cli::{CliErrorBody, CliJsonEnvelope, EXIT_OK};
 use serde_json::Value;
 
-/// Returns true when ANSI color output should be suppressed per `NO_COLOR` / `CLICOLOR=0`.
+/// Returns true when ANSI color output should be suppressed per `NO_COLOR`, `CLICOLOR=0`, or non-TTY stdout.
 pub fn no_color_enabled() -> bool {
-    std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
-        || std::env::var("CLICOLOR").ok().as_deref() == Some("0")
+    no_color_enabled_for(
+        std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()),
+        std::env::var("CLICOLOR").ok().as_deref() == Some("0"),
+        std::io::stdout().is_terminal(),
+    )
+}
+
+fn no_color_enabled_for(no_color: bool, clicolor_zero: bool, is_tty: bool) -> bool {
+    no_color || clicolor_zero || !is_tty
 }
 
 pub struct IoContext<'a, O: Write, E: Write> {
@@ -81,4 +88,17 @@ pub fn emit_json_error(
         }),
     };
     let _ = writeln!(stdout, "{}", serde_json::to_string(&env).unwrap());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::no_color_enabled_for;
+
+    #[test]
+    fn suppresses_color_for_no_color_clicolor_zero_or_non_tty() {
+        assert!(!no_color_enabled_for(false, false, true));
+        assert!(no_color_enabled_for(true, false, true));
+        assert!(no_color_enabled_for(false, true, true));
+        assert!(no_color_enabled_for(false, false, false));
+    }
 }

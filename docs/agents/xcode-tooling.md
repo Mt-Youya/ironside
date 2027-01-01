@@ -18,7 +18,7 @@
 | **`device-interaction`** | 在模拟器或真机上自动安装运行、截屏、读取 UI/无障碍层级（含 `hitPoint` 坐标）并合成点击、滑动、多指缩放、软键盘输入与横竖屏旋转；自动化覆盖 **ADR-0025 验收第 2、4、5、6 项**（首帧/灵动岛安全区、1:1 触摸命中、VoiceOver `IronsideAccessibility.swift` 语义树映射、旋转与生命周期回归）。 | Xcode MCP（`xcrun mcpbridge`） |
 | **`app-resizability`** | 针对 UIKit 的现代化审查：替换 `UIScreen.main` / `interfaceOrientation` / 对称安全区假设，规范 `SceneDelegate`、`traitCollection.displayScale` 与动态改尺寸；自动校验 `App/Info.plist` 启动屏与方向键（规避 iOS 27 `ITMS-90870` 提审拒绝），适配 iPad 分屏与折叠屏。 | 直接可用 |
 | **`audit-xcode-security-settings`** | 审计 `platform-shells/ios/IronsideDemoApp.xcodeproj` 与 `.xcconfig` 的安全编译选项、Enhanced Security、`arm64e` Pointer Authentication、Hardware Memory Tagging 与 Entitlements，处理链接 `IronsideCore.xcframework` 静态库缺少 `arm64e` slice 时的精准兼容策略。 | Xcode MCP（`xcrun mcpbridge`） |
-| **`adopt-c-bounds-safety`** | 支持头文件只加注解模式（header-only），使用 `__counted_by(...)` 等注解约束指针与长度配对；可直接加固 `platform-shells/ios/IronsideBridge.h` 中成对出现的 `(const uint8_t *ptr, size_t len)` FFI 接口（如 `ironside_app_create_registered` 与 IME/无障碍缓冲区）。 | 直接可用 |
+| **`adopt-c-bounds-safety`** | **已落地**：`platform-shells/ios/IronsideBridge.h` 已通过 header-only 注解接入 `IRONSIDE_COUNTED_BY` 约束成对 `(const uint8_t *ptr, size_t len)` FFI 缓冲区；后续新增 C-FFI 指针+长度接口时同步维护。 | 直接可用 |
 
 ---
 
@@ -55,4 +55,4 @@
 ### 推荐落地顺序
 
 1. 当前 iOS 真机冲刺阶段：在 Agent 客户端接入 `xcrun mcpbridge`，启用 `xctrace`、`device-interaction`、`app-resizability` 与 `audit-xcode-security-settings` 完成 ADR-0025 验收；
-2. 首个真实业务应用稳定后：启用 `adopt-c-bounds-safety` 加固 `IronsideBridge.h`，并逐步引入 `App Intents`、`Siri` 与 `FoundationModels` 系统能力。
+2. 首个真实业务应用稳定后：逐步引入 `App Intents`、`Siri` 与 `FoundationModels` 系统能力（`adopt-c-bounds-safety` 已落地于 `IronsideBridge.h`，后续新增 FFI 时同步维护）。

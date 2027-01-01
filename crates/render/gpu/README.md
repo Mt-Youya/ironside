@@ -4,7 +4,15 @@
 
 Hardware-accelerated GPU rendering backend for the [Ironside](https://github.com/yundu-ai/ironside) framework, powered by `wgpu` and `cosmic-text`.
 
-`ironside-render-gpu` sits at **Layer 4** of the Ironside workspace architecture. It depends only on `ironside-core`, `ironside-engine`, `wgpu`, `bytemuck`, `pollster`, and `cosmic-text`, staying decoupled from window creation—surfaces are handed in as `wgpu::SurfaceTarget<'static>` by the platform host.
+`ironside-render-gpu` sits at **Layer 4** of the Ironside workspace architecture. It depends only on `ironside-core`, `ironside-engine`, `wgpu`, `bytemuck`, `pollster` (non-WASM), and `cosmic-text` (plus default-enabled `tiny-skia` / `svgtypes` via `vector` and `ironside-engine/svg` via `svg`, Apple `metal`/`objc`/`wgpu-hal` on macOS/iOS, and optional `ironside-debug` via `debug`), staying decoupled from window creation—surfaces are handed in as `wgpu::SurfaceTarget<'static>` by the platform host.
+
+## Feature Flags
+
+| Feature  | Default | Dependencies                                             | Description                                                                                         |
+| -------- | ------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `vector` | On      | `tiny-skia`, `svgtypes`                                  | Enables CPU-assisted vector path rasterization and GPU texture caching for `VectorGraphic` draw calls |
+| `svg`    | On      | `ironside-engine/svg`                                    | Enables safe SVG subset parsing support in `ironside-engine` for vector graphics                    |
+| `debug`  | Off     | `ironside-debug`, `ironside-engine/debug`                | Emits zero-residue GPU render timing, pipeline, and surface telemetry events                        |
 
 ## Key Capabilities
 

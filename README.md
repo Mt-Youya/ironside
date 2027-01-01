@@ -18,11 +18,11 @@ Ironside is a **Rust-first, zero-Web-runtime, pure-native seven-platform applica
 - **Unified Semantic Tree**: Single semantic source of truth (`Semantic Tree` with stable `SemanticKey` paths and 8 standard semantic node families) serving AI Agent observation, headless automation, terminal fallback, and accessibility projection.
 - **Standards-Based Protocol Adapters**: Dedicated `ironside-protocol` crate providing JSON Schema Draft 2020-12 contract validation, stateless JSON-RPC 2.0 / MCP (`2026-07-28`, with `2025-03-26` fallback) over stdio, Unix socket, Win32 Named Pipe, and Streamable HTTP `/mcp`, plus a `clig.dev`-aligned headless CLI (`--json` + POSIX exit codes).
 - **Unified CLI (`is`), Developer MCP & Agent Skills**: Standalone pure-Rust `is` CLI (`crates/cli`, built-in `is mcp` developer server) and open-standard `skills/` (`agentskills.io/specification`) installable via `npx skills add yundu-ai/ironside`.
-- **Rust First & No Web Runtime**: Components, reactive state, Taffy layout, hit testing, and event dispatch are built natively in Rust without HTML, CSS, DOM, or embedded WebView.
+- **Rust First, `rsx!`-First & No Web Runtime**: Components, reactive state, Taffy layout, hit testing, and event dispatch are built natively in Rust without HTML, CSS, DOM, or embedded WebView. **Prefer the `rsx!` proc-macro from `ironside-widget-macros`** (re-exported via `ironside::prelude::*` and `ironside_widget::rsx!`) as the primary declarative UI syntax—it compiles at build time with zero runtime overhead directly to native widget trees.
 - **Renderer Independent**: The component/widget model, `Semantic Tree` default surface mapping, and `RenderScene` are decoupled from concrete rendering backends.
 - **GPU First with Native Islands**: Defaults to custom GPU rendering (`wgpu` + `cosmic-text`) with opt-in Native View Islands for platform controls.
 - **Terminal as a First-Class Citizen**: Dedicated `TerminalRenderer` backend (`crossterm` + `CellBuffer`) with external wakeup sync.
-- **Clean Layered Modularity**: 22-crate Cargo workspace (v0.6.0) with all five render backends grouped under `crates/render/`, optional heavy extras under `crates/extras/`, a lightweight publishable single-crate public entry (`crates/ironside`), and strict 5-layer unidirectional dependencies (including pure-Rust CPU `ironside-render-software` automatic fallback).
+- **Clean Layered Modularity**: 22-crate Cargo workspace (v0.7.0) with all five render backends grouped under `crates/render/`, optional heavy extras under `crates/extras/`, a lightweight publishable single-crate public entry (`crates/ironside`), and strict 5-layer unidirectional dependencies (including pure-Rust CPU `ironside-render-software` automatic fallback).
 - **Plugin System**: Formal runtime plugin API, manifest model, and unified Default-Deny `Capability` governance.
 
 ## Target Platforms
@@ -55,8 +55,6 @@ crates/
 ├── kernel/           # Layer 3 · ironside-kernel: Sans-I/O headless Agent Kernel, Semantic Tree, Action/Revision/EditLease/Capability/Approval/Action Log
 ├── engine/           # Layer 3 · ironside-engine: reactive runtime, retained component state, Taffy layout, LazyAsset, Hit Test, SceneBuilder, dirty_diff, memory_renderer
 ├── platform/         # Layer 4 · ironside-platform: platform host (optional winit-host, Window, Surface, Native View Island & desktop services)
-├── extras/           # Layer 4 · optional heavy ecosystem crates (`crates/extras/*`)
-│   └── updater/      # Layer 4 · ironside-updater: signed Ed25519 + rustls HTTPS desktop auto-updater (`AppUpdater`)
 ├── render/           # Layer 4 · grouped render backends (`crates/render/*`, ADR-0045)
 │   ├── gpu/          # Layer 4 · ironside-render-gpu: wgpu (WGSL) + cosmic-text GPU renderer, render thread, PipelineCache & Apple Metal IOSurface verified zero-copy YUV media (explicit upload fallback on non-Apple)
 │   ├── pdf/          # Layer 4 · ironside-render-pdf: optional pure-Rust searchable vector PDF 1.4 renderer (CJK Type0/SVG/Shading/Image) & SystemPrintBridge
@@ -94,13 +92,15 @@ bash scripts/demo-agent-first.sh
 #    Reproducible --release metrics: docs/BENCHMARKS.md
 cargo run -p ironside-ui --example workspace-pilot -- --gpu
 
-# 4. Unified CLI (`is`), one-line installer (`scripts/install.sh`), MCP server, and Agent Skills
+# 4. Unified CLI (`is`), one-line installer (`scripts/install.sh`), MCP server, and Agent Skills (incl. `ironside-rsx`)
 cargo install --path crates/cli --locked
 is --json doctor
 is --json schema list
 is mcp --transport stdio
 npx skills add yundu-ai/ironside
 ```
+
+> Full command catalog (local `cargo gate:*` CI gates, `is` CLI, release pipeline, and platform build scripts): see [docs/COMMANDS.md](docs/COMMANDS.md).
 
 ### Verified Benchmarks & Flagship Showcase
 
@@ -168,10 +168,10 @@ Releases are orchestrated via the built-in CLI (`cargo release`, powered by `cra
 
 ```bash
 # 1. Local dry run (bumps versions, syncs Cargo.lock, runs all gates & publish dry-run, then restores)
-cargo release 0.6.0 --dry-run
+cargo release 0.7.1 --dry-run
 
-# 2. Full automated release (bump -> gates -> commit -> tag v0.6.0 -> push to trigger GitHub Actions)
-cargo release 0.6.0 --push
+# 2. Full automated release (bump -> gates -> commit -> tag v0.7.1 -> push to trigger GitHub Actions)
+cargo release 0.7.1 --push
 ```
 
 See [docs/RELEASE.md](docs/RELEASE.md) for one-time token/environment setup, publish scope, and troubleshooting.

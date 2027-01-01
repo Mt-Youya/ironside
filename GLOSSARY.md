@@ -129,7 +129,7 @@ _Avoid_: Picking、Raycast
 _Avoid_: Render Tree、Draw List
 
 **SceneBuilder**：
-将 **Widget Tree** 与 **Computed Geometry** 翻译为统一 **RenderScene** 的转换组件，供 **GPU Renderer** 与 **Terminal Renderer** 共享消费。
+将 **Widget Tree** 与 **Computed Geometry** 翻译为统一 **RenderScene** 的转换组件，供 **GPU Renderer**、**Software Renderer**、**Terminal Renderer**、**Embedded Renderer** 与矢量 PDF 渲染后端（`ironside-render-pdf`）共 5 套渲染后端共享消费。
 _Avoid_: Paint Pipeline、Draw Builder
 
 **Renderer**：

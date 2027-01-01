@@ -1,6 +1,6 @@
 # JSON Schema Draft 2020-12, Traces, Time-Travel & Local Discovery
 
-Reference for `ironside-protocol` (`crates/protocol/src/schema.rs`) and `ironside-devtools` (`crates/devtools/src/{trace,time_travel,discovery}.rs`).
+Reference for `ironside-protocol` (`crates/protocol/src/schema.rs`) and `ironside-devtools` (`crates/devtools/src/trace/` including `time_travel.rs`, and `crates/devtools/src/attach/discovery.rs`).
 
 ## 1. Offline JSON Schema Draft 2020-12 Validation
 

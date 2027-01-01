@@ -27,11 +27,11 @@ Crates converging toward `1.0` after API ergonomics and multi-platform runtime f
 | :--- | :---: | :--- |
 | `ironside-engine` | Layer 3 | `Runtime`, `LayoutTree`, `SceneBuilder`, `MotionEngine`, `GestureArena`, `ImeCollector` |
 | `ironside-widget` | Layer 4 | Standard & enterprise controls, fluent `StyledNode`, `AdaptiveScaffold`, `DockWorkspace`, `StreamingMarkdownView`, `KernelSurface` |
-| `ironside-widget-macros` | Layer 4 | Compile-time `ui!` proc-macro (spanned diagnostics & shorthand parity with `ironside-widget`) |
+| `ironside-widget-macros` | Layer 4 | Compile-time `rsx!` & `ui!` proc-macros (spanned diagnostics & shorthand parity with `ironside-widget`) |
 | `ironside-render-terminal` | Layer 4 | Deterministic `CellBuffer`, `TerminalRenderer`, `TerminalTextLayoutEngine`, and `TerminalHost` |
 | `ironside-render-embedded` | Layer 4 | `#![no_std]` `Embedded Renderer`, MIPI DBI-2/SSD1306 pixel encoders, O(1) RLE, COBS+CRC-32 `BinaryV1` wire codec, `EmbeddedDisplaySink`, and standalone `scene` rasterizer (ADR-0044) |
 | `ironside` | Layer 5 | Lightweight single-crate public entry point (`ironside::prelude::*`, `rsx!`, `run_window`, `AppBuilder`, `DesktopSession`, `HeadlessSession`, default desktop AccessKit, Platform Slice pruning; zero `publish = false` transitive deps) |
-| `ironside-cli` | Layer 5 | Unified `is` developer CLI (`new`, `doctor`, `dev`, `hardware`, `run`, `package`, `observe`, `invoke`, `mcp`, `schema`, `trace`) |
+| `ironside-cli` | Layer 5 | Unified `is` developer CLI (`new`, `doctor`, `dev`, `hardware`, `run`, `package`, `apps`, `observe`, `actions`, `invoke`, `rpc`, `mcp`, `schema`, `trace`, `completions`) |
 
 ### Tier 3 — Evolving Platform, Renderer & Tooling Layer
 

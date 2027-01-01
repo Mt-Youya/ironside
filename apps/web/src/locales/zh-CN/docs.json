@@ -4,7 +4,7 @@
     "docSuffix": "Ironside 文档",
     "notFoundTitle": "页面未找到 — Ironside 文档"
   },
-  "badgeVersion": "文档 // v0.6.0",
+  "badgeVersion": "文档 // v0.7.0",
   "badgeToolchain": "Rust 1.85 · Edition 2024",
   "title": "Ironside 开发文档",
   "summary": "与 22 包五层纯原生七端架构同步的 Agent Kernel 与 Semantic Tree 指南、System UI 与原生 Sticky、实时 7 面板 Web DevTools、协议适配契约、渲染后端、领域术语表（含 Native Atom）、ADR-0001 至 ADR-0054 归档与统一发版门禁。",
@@ -27,7 +27,7 @@
   "sectionsCount": "共 {{count}} 节",
   "notFoundHeading": "未找到该文档页面",
   "notFoundPrefix": "文档指南",
-  "notFoundSuffix": "不在当前 v0.6.0 文档索引中。",
+  "notFoundSuffix": "不在当前 v0.7.0 文档索引中。",
   "returnToHub": "返回文档中心",
   "sidebarAria": "文档目录导航",
   "allDocumentation": "全部文档",

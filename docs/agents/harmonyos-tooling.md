@@ -16,7 +16,7 @@
 | Skill | 本项目落点与使用时机 | 前提 / 备注 |
 | :--- | :--- | :--- |
 | **`deveco-cli`** | HarmonyOS 任务的默认路由 skill：覆盖 `devecocli` 的 `create` / `build` / `check arkts` / `run`（含 `--apply`、`--hotreload`）/ `device` / `emulator` / `ui` / `log` / `docs` / `skills` / `signature` / `serve mcp`。工作区含 `build-profile.json5` 或 `oh-package.json5`，或任务涉及鸿蒙文档/构建/部署/日志/UI 时优先加载。 | DevEco Code 已内置 Router-aware 版本；不要用 `devecocli init --skill` 覆盖。 |
-| **`hmos-arkui-develop-skill`** | 单次会话**首次书写 `.ets` 前必读**：ArkTS 致命陷阱、状态管理 V1/V2 约束、组件属性 / 事件参数速查、`@Observed` + `@ObjectLink`、`ForEach` key 与 `build()` 结构规则。直接保护 `platform-shells/harmonyos/**/*.ets` 与 `apps/mobile/harmonyos/**/*.ets`。 | 无外部依赖；先查表再写组件。 |
+| **`hmos-arkui-develop-skill`** | 单次会话**首次书写 `.ets` 前必读**：ArkTS 致命陷阱、状态管理 V1/V2 约束、组件属性 / 事件参数速查、`@Observed` + `@ObjectLink`、`ForEach` key 与 `build()` 结构规则。直接保护 `platform-shells/harmonyos/**/*.ets`（以及脚手架生成的 `harmonyos/` 目录）。 | 无外部依赖；先查表再写组件。 |
 | **`hmos-arkts-knowledge-retriever`** | 纯 ArkTS（非 UI）语法与 API 细节有疑问时检索本地仓库级权威资料，替代凭记忆作答。 | 与 `devecocli docs search` 互补：前者查语言/API 约束，后者查本地鸿蒙开发文档。 |
 | **`hmos-arkts-syntax-checker`** | ArkTS 编译报错、`hvigorw` 构建失败时的静态语法检查与修复闭环（含 HAP 产物定位）。 | 实际执行仍优先 `devecocli check arkts` + `devecocli build`。 |
 | **`hmos-arkts-deprecated-interface-checker`** | 清理 SDK 废弃接口、升级 API 版本时使用（当前 ArkTS 编译警告中 `vp2px` / `getContext` 提示即属此类，迁移前先小范围验证）。 | 无外部依赖。 |

@@ -1,13 +1,24 @@
 # Ironside Full CI Quality Gate Commands
 
-Run these gates before committing or releasing. All `clippy` commands enforce `-D warnings` and `--locked`.
+Run these gates before committing or releasing. Prefer the zero-dependency built-in `cargo gate:*` orchestrator (mirrors `.github/workflows/{ci,web}.yml`, sets `CARGO_INCREMENTAL=0` / `CARGO_PROFILE_DEV_DEBUG=0`, supports `--json` and `--dry-run`):
+
+```bash
+cargo gate:crates   # ci.yml `check` (fmt, audit, host/Linux/Win/WASM clippy, tests, examples, bindgen)
+cargo gate:web      # web.yml `web` + local oxlint
+cargo gate:docs     # ci.yml `docs-check`
+cargo gate:native   # ci.yml `native-desktop`
+cargo gate:android  # ci.yml `android-check`
+cargo gate:all      # full ci.yml + web.yml
+```
+
+All individual `clippy` commands below enforce `-D warnings` and `--locked`.
 
 ## 1. Formatting, Structure Hygiene & Host Clippy
 
 ```bash
 cargo fmt --all -- --check
 python3 -c 'import pathlib; bad=[(sum(1 for _ in p.open("rb")), str(p)) for p in sorted(pathlib.Path("crates").glob("**/src/**/*.rs"))]; assert not [x for x in bad if x[0]>500], bad'
-! grep -rn "module_inception\|#\[path" crates/*/src/ crates/render/*/src/
+! grep -rn "module_inception\|#\[path" crates/*/src/ crates/render/*/src/ crates/extras/*/src/
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 

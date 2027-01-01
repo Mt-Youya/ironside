@@ -11,9 +11,9 @@
 
 ## 打包与依赖隔离说明
 
-- `crates/ui/Cargo.toml` 已配置 `crate-type = ["rlib", "staticlib", "cdylib"]` 并将直接依赖 `winit` 隔离在可选 `desktop-winit` feature 后，可通过 `--no-default-features --features bitmap` 编译产出 `libironside_ui.so` 与 `libironside_ui.a`（供 `napi/CMakeLists.txt` 链接）。
+- `crates/ui/Cargo.toml` 已配置 `crate-type = ["rlib", "staticlib", "cdylib"]` 并将直接依赖 `winit` 隔离在可选 `desktop-winit` feature 后，可通过 `--no-default-features --features bitmap,mobile-bridge` 编译产出 `libironside_ui.so` 与 `libironside_ui.a`（供 `napi/CMakeLists.txt` 链接）。
 - `napi/ironside_napi.c` 与 `IronsidePage.ets` 已集成 `@kit.IMEKit` / `TextInput` 输入法预览与 `exportA11ySnapshotJson` / `dispatchA11yActionJson` 无障碍桥接。
-- 注：完整 `aarch64-unknown-linux-ohos` 交叉链接仍需本机安装 HarmonyOS NDK，并需 `ironside-platform` 侧完成 OHOS 下 `winit` 隔离。
+- 注：完整 `aarch64-unknown-linux-ohos` 交叉链接仍需本机安装 HarmonyOS NDK。
 
 ## `@ironside/shell` ohpm HAR 分发（ADR-0048）
 
