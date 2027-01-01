@@ -109,10 +109,10 @@ fn fixture_path(relative: &str) -> PathBuf {
 fn embedded_fixture_bytes(relative: &str) -> &'static [u8] {
     match relative {
         "16.0.0/BidiTest.txt.gz" => {
-            include_bytes!("../../fixtures/unicode/16.0.0/BidiTest.txt.gz")
+            include_bytes!("../fixtures/unicode/16.0.0/BidiTest.txt.gz")
         }
         "16.0.0/BidiCharacterTest.txt.gz" => {
-            include_bytes!("../../fixtures/unicode/16.0.0/BidiCharacterTest.txt.gz")
+            include_bytes!("../fixtures/unicode/16.0.0/BidiCharacterTest.txt.gz")
         }
         other => panic!("unregistered wasm32 unicode fixture: {other}"),
     }
