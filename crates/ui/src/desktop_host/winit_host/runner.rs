@@ -115,6 +115,7 @@ impl<E: Send + 'static> WinitRunner<E> {
             hook(handle, logical, sanitized_scale);
         }
         if let Some(win) = self.table.get_mut(window_id) {
+            win.sync_fullscreen_state();
             let _ = win.app.flush_external_updates();
             win.window.request_redraw();
             win.sync_a11y_if_active();

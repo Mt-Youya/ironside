@@ -175,7 +175,12 @@ pub unsafe extern "C" fn ironside_app_state(handle: *const IronsideAppHandle) ->
     }
 }
 
-/// Attaches a headless GPU surface (`0` on success, `-1` on null handle, `-2` on error).
+fn valid_surface_params(physical_width: u32, physical_height: u32, scale_factor: f32) -> bool {
+    physical_width > 0 && physical_height > 0 && scale_factor.is_finite() && scale_factor > 0.0
+}
+
+/// Attaches a headless GPU surface (`0` on success, `-1` on null handle or invalid dimensions/scale,
+/// `-2` on error).
 ///
 /// # Safety
 /// `handle` must be null or a valid, exclusively owned UI-thread [`IronsideAppHandle`] pointer.
@@ -187,7 +192,7 @@ pub unsafe extern "C" fn ironside_app_attach_headless(
     physical_height: u32,
     scale_factor: f32,
 ) -> i32 {
-    if handle.is_null() {
+    if handle.is_null() || !valid_surface_params(physical_width, physical_height, scale_factor) {
         return -1;
     }
     // SAFETY: Caller guarantees exclusive UI-thread access to `handle`.
@@ -201,7 +206,8 @@ pub unsafe extern "C" fn ironside_app_attach_headless(
     }
 }
 
-/// Updates physical dimensions and scale factor (`0` on success, `-1` on null handle).
+/// Updates physical dimensions and scale factor (`0` on success, `-1` on null handle or invalid
+/// dimensions/scale).
 ///
 /// # Safety
 /// `handle` must be null or a valid, exclusively owned UI-thread [`IronsideAppHandle`] pointer.
@@ -213,7 +219,7 @@ pub unsafe extern "C" fn ironside_app_resize(
     physical_height: u32,
     scale_factor: f32,
 ) -> i32 {
-    if handle.is_null() {
+    if handle.is_null() || !valid_surface_params(physical_width, physical_height, scale_factor) {
         return -1;
     }
     // SAFETY: Caller guarantees exclusive UI-thread access to `handle`.
@@ -312,7 +318,7 @@ pub unsafe extern "C" fn ironside_app_resume_headless(
     physical_height: u32,
     scale_factor: f32,
 ) -> i32 {
-    if handle.is_null() {
+    if handle.is_null() || !valid_surface_params(physical_width, physical_height, scale_factor) {
         return -1;
     }
     // SAFETY: Caller guarantees exclusive UI-thread access to `handle`.
@@ -387,7 +393,7 @@ pub unsafe extern "C" fn ironside_app_attach_native_surface(
     physical_height: u32,
     scale_factor: f32,
 ) -> i32 {
-    if handle.is_null() {
+    if handle.is_null() || !valid_surface_params(physical_width, physical_height, scale_factor) {
         return -1;
     }
     let target = match build_native_surface_target(native_surface_ptr) {

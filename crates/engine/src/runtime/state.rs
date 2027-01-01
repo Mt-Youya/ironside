@@ -77,49 +77,6 @@ impl Runtime {
         }
     }
 
-    /// Updates the read-only responsive viewport environment (`ViewportClass` + `InputModality`).
-    pub fn set_viewport_environment(&mut self, env: ironside_core::viewport::ViewportEnvironment) {
-        if self.viewport_env != env {
-            self.viewport_env = env;
-            self.mark_dirty(RuntimeDirtyFlags::WIDGET_TREE);
-        }
-    }
-
-    /// Updates only the primary [`ironside_core::viewport::InputModality`] while preserving size.
-    pub fn set_input_modality(&mut self, modality: ironside_core::viewport::InputModality) {
-        let mut env = self.viewport_env;
-        env.input_modality = modality;
-        self.set_viewport_environment(env);
-    }
-
-    pub const fn viewport_environment(&self) -> ironside_core::viewport::ViewportEnvironment {
-        self.viewport_env
-    }
-
-    /// Updates six-platform accessibility preferences (`font_scale`, `high_contrast`,
-    /// `forced_colors`, `reduced_motion`, `reduced_transparency`, `screen_reader_active`).
-    pub fn set_accessibility_preferences(
-        &mut self,
-        prefs: ironside_core::a11y::AccessibilityPreferences,
-    ) {
-        let prev = self.accessibility_prefs;
-        self.accessibility_prefs = prefs;
-        self.set_reduced_motion(prefs.reduced_motion);
-        if (prev.clamped_font_scale() - prefs.clamped_font_scale()).abs() > 1e-4 {
-            self.mark_dirty(RuntimeDirtyFlags::WIDGET_TREE);
-        }
-        if prev.reduced_transparency != prefs.reduced_transparency
-            || prev.high_contrast != prefs.high_contrast
-            || prev.forced_colors != prefs.forced_colors
-        {
-            self.mark_dirty(RuntimeDirtyFlags::WIDGET_TREE);
-        }
-    }
-
-    pub const fn accessibility_preferences(&self) -> ironside_core::a11y::AccessibilityPreferences {
-        self.accessibility_prefs
-    }
-
     /// Mounts a root component, unmounting any existing tree first, and returns its `WidgetId`.
     pub fn mount<C: Component>(&mut self, root: C) -> WidgetId {
         self.unmount();
@@ -148,7 +105,8 @@ impl Runtime {
 
     /// Unmounts the root component and all descendants in post-order, clearing focus and signal subscriptions.
     pub fn unmount(&mut self) {
-        if self.focused_widget.take().is_some() {
+        if let Some(focused_id) = self.focused_widget.take() {
+            self.dispatch_blur_for_unmount(focused_id);
             self.mark_dirty(RuntimeDirtyFlags::FOCUS);
         }
         self.pointer.clear();
@@ -226,6 +184,7 @@ impl Runtime {
         }
         self.transitions.remove_widget(id);
         if self.focused_widget == Some(id) {
+            self.dispatch_blur_for_unmount(id);
             self.focused_widget = None;
             self.mark_dirty(RuntimeDirtyFlags::FOCUS);
         }
@@ -253,7 +212,10 @@ impl Runtime {
                 key: entry.key,
                 outer_style: entry.outer_style,
                 event_handlers: entry.event_handlers,
+                capture_handlers: entry.capture_handlers,
                 focusable: entry.focusable,
+                tab_index: entry.tab_index,
+                inert: entry.inert,
                 local_state: entry.local_state,
                 scope,
             },
@@ -308,9 +270,17 @@ impl Runtime {
     }
 
     pub(super) fn dispatch_event_with_handled(&self, event: Event) -> Result<bool, Error> {
+        self.dispatch_event_outcome(event)
+            .map(dispatch::DispatchOutcome::is_handled)
+    }
+
+    pub(super) fn dispatch_event_outcome(
+        &self,
+        event: Event,
+    ) -> Result<dispatch::DispatchOutcome, Error> {
         self.restart_caret_on_input(&event);
         let _timer_scope = DeferredTimerScope::enter(&self.deferred_timers, self.clock.now());
-        dispatch::dispatch_event_with_handled(self.widget_tree.as_ref(), &self.mounted, event)
+        dispatch::dispatch_event_outcome(self.widget_tree.as_ref(), &self.mounted, event)
     }
 
     pub fn set_viewport_offset(&mut self, offset: (f32, f32)) {
@@ -422,12 +392,20 @@ impl Runtime {
         };
 
         // Commit tree, subscriptions, and mounted state before firing lifecycle hooks so hook re-entrancy or panics cannot leave partial state.
+        let rebuild_inert = rebuild.inert;
         self.adapter.set_dependencies(id, rebuild.deps);
         if let Some(entry) = self.mounted.get_mut(&id) {
             entry.event_handlers = rebuild.event_handlers;
+            entry.capture_handlers = rebuild.capture_handlers;
             entry.focusable = rebuild.focusable;
+            entry.tab_index = rebuild.tab_index;
+            entry.inert = rebuild_inert;
         }
-        if self.focused_widget == Some(id) && !rebuild.focusable {
+        if let Some(focused_id) = self.focused_widget
+            && ((focused_id == id && !self.is_focusable(id))
+                || (rebuild_inert && self.is_descendant_of(focused_id, id)))
+        {
+            self.dispatch_blur_for_unmount(focused_id);
             self.focused_widget = None;
             self.mark_dirty(RuntimeDirtyFlags::FOCUS);
         }
@@ -459,9 +437,13 @@ impl Runtime {
         }
 
         for updated in plan.updated_components {
-            let updated_focusable = updated.focusable;
+            let updated_inert = updated.inert;
             let updated_id = self.upsert_mounted(updated);
-            if self.focused_widget == Some(updated_id) && !updated_focusable {
+            if let Some(focused_id) = self.focused_widget
+                && ((focused_id == updated_id && !self.is_focusable(updated_id))
+                    || (updated_inert && self.is_descendant_of(focused_id, updated_id)))
+            {
+                self.dispatch_blur_for_unmount(focused_id);
                 self.focused_widget = None;
                 self.mark_dirty(RuntimeDirtyFlags::FOCUS);
             }

@@ -7,7 +7,7 @@ use ironside_core::component::{
     WidgetNode, WidgetSemantics,
 };
 use ironside_core::geometry::{Insets, LogicalInsets};
-use ironside_core::semantic::{SemanticKey, SemanticRole};
+use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{Border, BorderStyle, CursorShape, LayoutDirection, Position, Style};
 use ironside_engine::runtime::{release_pointer_capture, request_pointer_capture};
 use ironside_reactivity::Signal;
@@ -39,6 +39,7 @@ pub struct Slider {
     step: f32,
     width: f32,
     direction: LayoutDirection,
+    disabled: bool,
     on_change: Option<F32Callback>,
     semantic_key: Option<SemanticKey>,
     label: Option<String>,
@@ -55,10 +56,16 @@ impl Slider {
             step: 1.0,
             width: 200.0,
             direction: LayoutDirection::Ltr,
+            disabled: false,
             on_change: None,
             semantic_key: None,
             label: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Sets the layout direction (`Ltr` or `Rtl`); in RTL, dragging/stepping left increases value.
@@ -95,7 +102,7 @@ impl Slider {
 
 impl Component for Slider {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        ctx.set_focusable(true);
+        ctx.set_focusable(!self.disabled);
 
         let widget_id = ctx.widget_id();
         let value_sig = self.value;
@@ -105,9 +112,13 @@ impl Component for Slider {
         let step = self.step;
         let width = self.width;
         let is_rtl = self.direction.is_rtl();
+        let disabled = self.disabled;
         let on_change = self.on_change.clone();
 
         ctx.on_event(move |event| {
+            if disabled {
+                return EventPropagation::Continue;
+            }
             let apply_x = |local_x: f32| {
                 let raw_ratio = (local_x / width).clamp(0.0, 1.0);
                 let ratio = if is_rtl { 1.0 - raw_ratio } else { raw_ratio };
@@ -218,13 +229,21 @@ impl Component for Slider {
             direction: Some(self.direction),
             width: Some(self.width),
             height: Some(thumb_size),
-            cursor: Some(CursorShape::Pointer),
+            cursor: Some(if self.disabled {
+                CursorShape::NotAllowed
+            } else {
+                CursorShape::Pointer
+            }),
             ..Style::default()
         });
 
         if let Some(key) = &self.semantic_key {
             let mut sem = WidgetSemantics::new(key.clone(), SemanticRole::Slider)
-                .with_value(format!("{cur}"));
+                .with_value(format!("{cur}"))
+                .with_state(SemanticState {
+                    disabled: self.disabled,
+                    ..SemanticState::default()
+                });
             if let Some(label) = &self.label {
                 sem = sem.with_label(label.clone());
             }

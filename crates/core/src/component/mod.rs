@@ -11,13 +11,13 @@ mod semantics;
 mod traits;
 
 pub use clipboard::{Clipboard, ClipboardImage, ClipboardText};
-pub use context::{BuildContext, LocalStateStore};
+pub use context::{BuildContext, BuildContextParts, LocalStateStore};
 pub use event::{
-    DismissEvent, DragEvent, DragEventKind, DragPayload, DropPayload, DroppedFile, Event,
-    EventHandler, EventPropagation, ExternalDropEvent, ExternalDropKind, FocusEvent, GestureEvent,
-    GestureKind, ImeEvent, ImeEventKind, Key, KeyboardEvent, Modifiers, PointerButton,
-    PointerEvent, PointerEventKind, PointerType, ScrollDelta, SwipeDirection, WheelEvent,
-    WindowEvent,
+    DismissEvent, DragEvent, DragEventKind, DragPayload, DropEffect, DropPayload, DroppedFile,
+    Event, EventHandler, EventPropagation, ExternalDropEvent, ExternalDropKind, FocusEvent,
+    GestureEvent, GestureKind, ImeEvent, ImeEventKind, Key, KeyboardEvent, Modifiers,
+    PointerButton, PointerEvent, PointerEventKind, PointerType, ScrollDelta, SwipeDirection,
+    WheelEvent, WindowEvent,
 };
 pub use node::WidgetNode;
 pub use overlay::{

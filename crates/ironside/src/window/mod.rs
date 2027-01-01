@@ -1,5 +1,6 @@
 //! Native desktop `winit` + `GpuRenderer` + `WinitAccessKitAdapter` window host.
 
+mod active;
 mod input;
 #[cfg(test)]
 mod tests;
@@ -12,8 +13,8 @@ use ironside_core::geometry::Size;
 use ironside_core::text::set_active_text_layout_engine;
 use ironside_core::types::Error;
 use ironside_engine::runtime::{
-    ImeEventKind, Modifiers as KeyModifiers, PointerButton, PointerEventKind, PointerType,
-    ScrollDelta,
+    ExternalDropKind, ImeEventKind, Key, Modifiers as KeyModifiers, PointerButton,
+    PointerEventKind, PointerType, ScrollDelta,
 };
 use ironside_kernel::KernelSubscription;
 use ironside_platform::{
@@ -21,16 +22,19 @@ use ironside_platform::{
 };
 use ironside_render_gpu::{CosmicTextLayoutEngine, GpuRenderer};
 use ironside_widget::semantic_surface::KernelSurfaceSync;
-use ironside_widget::{ThemeMode, set_system_color_scheme, theme_signal};
+use ironside_widget::set_system_color_scheme;
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{Theme, Window, WindowAttributes, WindowId, WindowLevel};
+use winit::window::WindowId;
 
 use crate::app::AppConfig;
 use crate::session::{BoxedComponent, DesktopSession, sanitize_scale};
-use input::{map_cursor_icon, map_winit_key_event, map_winit_theme};
+use active::ActiveWindow;
+use input::{
+    build_window_attributes, map_cursor_icon, map_winit_key_event, map_winit_theme,
+    path_to_drop_payload,
+};
 
 #[derive(Debug)]
 enum WindowWakeEvent {
@@ -42,55 +46,6 @@ enum WindowWakeEvent {
 impl From<ironside_platform::a11y::accesskit_winit::Event> for WindowWakeEvent {
     fn from(value: ironside_platform::a11y::accesskit_winit::Event) -> Self {
         Self::AccessKit(value)
-    }
-}
-
-struct ActiveWindow {
-    renderer: GpuRenderer,
-    window: Arc<Window>,
-    session: DesktopSession,
-    a11y: WinitAccessKitAdapter,
-    cursor_pos: (f64, f64),
-    applied_theme: Option<Option<Theme>>,
-}
-
-impl ActiveWindow {
-    fn sync_window_theme(&mut self) {
-        let desired = match theme_signal().get_untracked().mode {
-            ThemeMode::Light => Some(Theme::Light),
-            ThemeMode::Dark => Some(Theme::Dark),
-            ThemeMode::System => None,
-        };
-        if self.applied_theme != Some(desired) {
-            self.applied_theme = Some(desired);
-            self.window.set_theme(desired);
-        }
-    }
-
-    fn sync_ime(&self) {
-        if let Some(rect) = self.session.ime_cursor_area() {
-            self.window.set_ime_allowed(true);
-            self.window.set_ime_cursor_area(
-                LogicalPosition::new(rect.x, rect.y),
-                LogicalSize::new(rect.width.max(1.0), rect.height.max(1.0)),
-            );
-        } else {
-            self.window.set_ime_allowed(false);
-        }
-    }
-
-    fn sync_a11y(&mut self) {
-        let session = &mut self.session;
-        self.a11y
-            .update_if_active(|| session.take_a11y_update(false));
-    }
-
-    fn handle_resize(&mut self, phys_w: u32, phys_h: u32, scale: f32) {
-        self.session.resize(phys_w, phys_h, scale);
-        self.renderer
-            .resize(self.session.logical_size(), self.session.scale_factor());
-        self.window.request_redraw();
-        self.sync_a11y();
     }
 }
 
@@ -180,6 +135,7 @@ impl ApplicationHandler<WindowWakeEvent> for SingleWindowRunner {
         window.set_visible(true);
         window.request_redraw();
 
+        let is_fullscreen = window.fullscreen().is_some();
         let mut active = ActiveWindow {
             renderer,
             window,
@@ -187,6 +143,8 @@ impl ApplicationHandler<WindowWakeEvent> for SingleWindowRunner {
             a11y,
             cursor_pos: (0.0, 0.0),
             applied_theme: None,
+            is_fullscreen,
+            next_drop_handle: 1,
         };
         active.sync_window_theme();
         self.active = Some(active);
@@ -346,10 +304,71 @@ impl ApplicationHandler<WindowWakeEvent> for SingleWindowRunner {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Some(key) = map_winit_key_event(&event) {
-                    if win.session.handle_keyboard(key, self.modifiers) {
+                    let is_escape = matches!(key, Key::Escape);
+                    let (dirty, handled) = win
+                        .session
+                        .handle_keyboard_with_handled(key, self.modifiers);
+                    if dirty {
                         win.window.request_redraw();
                     }
+                    if is_escape
+                        && !handled
+                        && (win.is_fullscreen || win.window.fullscreen().is_some())
+                    {
+                        win.is_fullscreen = true;
+                        win.exit_fullscreen_and_notify();
+                    }
                     win.sync_ime();
+                    win.sync_a11y();
+                }
+            }
+            WindowEvent::HoveredFile(path) => {
+                let handle = win.allocate_drop_handle();
+                let scale = win.session.scale_factor();
+                let pos = (
+                    win.cursor_pos.0 as f32 / scale,
+                    win.cursor_pos.1 as f32 / scale,
+                );
+                let payload = path_to_drop_payload(path, handle);
+                if win.session.handle_external_drop(
+                    win.cursor_pos.0,
+                    win.cursor_pos.1,
+                    ExternalDropKind::Hover {
+                        payload,
+                        position: pos,
+                    },
+                ) {
+                    win.window.request_redraw();
+                    win.sync_a11y();
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                let handle = win.allocate_drop_handle();
+                let scale = win.session.scale_factor();
+                let pos = (
+                    win.cursor_pos.0 as f32 / scale,
+                    win.cursor_pos.1 as f32 / scale,
+                );
+                let payload = path_to_drop_payload(path, handle);
+                if win.session.handle_external_drop(
+                    win.cursor_pos.0,
+                    win.cursor_pos.1,
+                    ExternalDropKind::Drop {
+                        payload,
+                        position: pos,
+                    },
+                ) {
+                    win.window.request_redraw();
+                    win.sync_a11y();
+                }
+            }
+            WindowEvent::HoveredFileCancelled => {
+                if win.session.handle_external_drop(
+                    win.cursor_pos.0,
+                    win.cursor_pos.1,
+                    ExternalDropKind::Cancel,
+                ) {
+                    win.window.request_redraw();
                     win.sync_a11y();
                 }
             }
@@ -369,6 +388,7 @@ impl ApplicationHandler<WindowWakeEvent> for SingleWindowRunner {
             WindowEvent::Resized(new_size) => {
                 let scale = win.window.scale_factor() as f32;
                 win.handle_resize(new_size.width, new_size.height, scale);
+                win.sync_fullscreen_state();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let phys = win.window.inner_size();
@@ -434,24 +454,4 @@ pub(crate) fn run_native_window<C: Component>(
         return Err(err);
     }
     Ok(())
-}
-
-pub(crate) fn build_window_attributes(config: &AppConfig) -> WindowAttributes {
-    let mut attrs = Window::default_attributes()
-        .with_title(config.title.clone())
-        .with_inner_size(LogicalSize::new(
-            f64::from(config.width),
-            f64::from(config.height),
-        ))
-        .with_resizable(config.resizable)
-        .with_decorations(config.decorations)
-        .with_visible(false);
-
-    if config.always_on_top {
-        attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
-    }
-    if let Some((mw, mh)) = config.min_size {
-        attrs = attrs.with_min_inner_size(LogicalSize::new(f64::from(mw), f64::from(mh)));
-    }
-    attrs
 }

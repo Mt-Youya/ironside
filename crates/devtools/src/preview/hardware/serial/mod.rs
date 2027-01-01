@@ -3,10 +3,18 @@
 //! Zero external serial crates required; USB VID/PID identification aligns with Espressif's
 //! official USB PID registry (`VID 0x303A`) and `espflash` recognized bridge adapters.
 
+mod options;
 #[cfg(unix)]
 mod posix;
+#[cfg(test)]
+mod tests;
 #[cfg(windows)]
 mod win32;
+
+pub use options::{
+    DEFAULT_SERIAL_BUFFER_SIZE, SerialDataBits, SerialFlowControl, SerialOptions, SerialParity,
+    SerialStopBits,
+};
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -249,7 +257,7 @@ impl HardwarePreviewTransport for TcpHardwareTransport {
     }
 }
 
-/// Native OS raw 8N1 serial transport (IEEE Std 1003.1-2024 / POSIX.1-2024 `termios` + Darwin `IOSSIOSPEED`, or Win32 COM).
+/// Native OS raw serial transport (IEEE Std 1003.1-2024 / POSIX.1-2024 `termios` + Darwin `IOSSIOSPEED`, or Win32 COM).
 pub struct SerialPortTransport {
     #[cfg(unix)]
     inner: posix::PosixSerial,
@@ -261,25 +269,67 @@ pub struct SerialPortTransport {
 }
 
 impl SerialPortTransport {
+    /// Opens a serial port with 8N1 defaults and the requested `baud` rate.
     pub fn open(port: &str, baud: u32) -> Result<Self, String> {
+        Self::open_with_options(port, SerialOptions::new(baud))
+    }
+
+    /// Opens a serial port using Web Serial-aligned [`SerialOptions`].
+    pub fn open_with_options(port: &str, options: SerialOptions) -> Result<Self, String> {
+        options.validate()?;
         #[cfg(unix)]
         {
             Ok(Self {
-                inner: posix::PosixSerial::open(port, baud)?,
+                inner: posix::PosixSerial::open(port, options)?,
                 rx_buf: Vec::new(),
             })
         }
         #[cfg(windows)]
         {
             Ok(Self {
-                inner: win32::Win32Serial::open(port, baud)?,
+                inner: win32::Win32Serial::open(port, options)?,
                 rx_buf: Vec::new(),
             })
         }
         #[cfg(not(any(unix, windows)))]
         {
-            let _ = (port, baud);
+            let _ = (port, options);
             Err("native serial transport is only supported on Unix and Windows hosts".to_string())
+        }
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn from_raw_fd_for_test(fd: std::os::fd::RawFd) -> Self {
+        Self {
+            inner: posix::PosixSerial::from_raw_fd_for_test(fd),
+            rx_buf: Vec::new(),
+        }
+    }
+
+    /// Returns `true` if the underlying OS serial handle is currently open.
+    pub fn is_open(&self) -> bool {
+        #[cfg(any(unix, windows))]
+        {
+            self.inner.is_open()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            false
+        }
+    }
+
+    /// Flushes/drains pending output and closes the underlying OS serial handle.
+    ///
+    /// Safe to call multiple times; subsequent calls after closing return `Ok(())`.
+    pub fn close(&mut self) -> Result<(), String> {
+        self.rx_buf.clear();
+        #[cfg(any(unix, windows))]
+        {
+            self.inner.close()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            Ok(())
         }
     }
 }

@@ -6,11 +6,46 @@ use crate::types::WidgetId;
 
 use super::overlay::DismissReason;
 
-/// Controls whether an event continues bubbling to ancestor widgets.
+/// Controls event propagation and default-action cancellation during 3-phase DOM dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventPropagation {
     Continue,
     Stop,
+    StopImmediate,
+    PreventDefault,
+    StopAndPreventDefault,
+    StopImmediateAndPreventDefault,
+}
+
+impl EventPropagation {
+    /// Returns `true` when propagation to subsequent nodes in the path should stop.
+    pub const fn stops_propagation(&self) -> bool {
+        matches!(
+            self,
+            Self::Stop
+                | Self::StopImmediate
+                | Self::StopAndPreventDefault
+                | Self::StopImmediateAndPreventDefault
+        )
+    }
+
+    /// Returns `true` when remaining handlers on the current node should also be skipped.
+    pub const fn stops_immediate(&self) -> bool {
+        matches!(
+            self,
+            Self::StopImmediate | Self::StopImmediateAndPreventDefault
+        )
+    }
+
+    /// Returns `true` when the runtime's default action (e.g. Tab focus cycling) should be prevented.
+    pub const fn prevents_default(&self) -> bool {
+        matches!(
+            self,
+            Self::PreventDefault
+                | Self::StopAndPreventDefault
+                | Self::StopImmediateAndPreventDefault
+        )
+    }
 }
 
 pub type EventHandler = Box<dyn Fn(&Event) -> EventPropagation>;
@@ -26,6 +61,10 @@ pub enum Event {
     ExternalDrop(ExternalDropEvent),
     Drag(DragEvent),
     Focus(FocusEvent),
+    /// Bubbling focus-gained event dispatched alongside non-bubbling [`Event::Focus`].
+    FocusIn(FocusEvent),
+    /// Bubbling focus-lost event dispatched alongside non-bubbling [`Event::Focus`].
+    FocusOut(FocusEvent),
     Dismiss(DismissEvent),
     Window(WindowEvent),
     /// Inbound event emitted by a `.native()` OS control back to its owning Rust widget (ADR-0041).
@@ -46,7 +85,7 @@ impl Event {
             Event::Ime(e) => Some(e.widget_id),
             Event::ExternalDrop(e) => Some(e.widget_id),
             Event::Drag(e) => Some(e.widget_id),
-            Event::Focus(e) => Some(e.widget_id),
+            Event::Focus(e) | Event::FocusIn(e) | Event::FocusOut(e) => Some(e.widget_id),
             Event::Dismiss(e) => Some(e.widget_id),
             Event::Window(_) => None,
             Event::NativeControl(e) => Some(e.widget_id()),
@@ -278,13 +317,28 @@ pub enum DropPayload {
     Text(String),
 }
 
+/// Visual and semantic effect of an active Drag-and-Drop operation (WHATWG HTML §6.11).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum DropEffect {
+    None,
+    #[default]
+    Copy,
+    Move,
+    Link,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum ExternalDropKind {
+    Enter {
+        payload: DropPayload,
+        position: (f32, f32),
+    },
     Hover {
         payload: DropPayload,
         position: (f32, f32),
     },
+    Leave,
     Drop {
         payload: DropPayload,
         position: (f32, f32),
@@ -322,6 +376,10 @@ pub enum DragEventKind {
         payload: DragPayload,
         position: (f32, f32),
     },
+    Enter {
+        payload: DragPayload,
+        position: (f32, f32),
+    },
     Over {
         payload: DragPayload,
         position: (f32, f32),
@@ -355,4 +413,5 @@ pub enum WindowEvent {
     Close,
     Focus,
     Blur,
+    FullscreenChanged(bool),
 }

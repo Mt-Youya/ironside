@@ -30,6 +30,14 @@ pub struct OsNotificationRequest {
     pub badge: Option<u32>,
     #[serde(default = "default_true")]
     pub sound: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub silent: bool,
+    #[serde(default)]
+    pub require_interaction: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<OsNotificationAction>,
 }
@@ -47,8 +55,47 @@ impl OsNotificationRequest {
             body: body.into(),
             badge: None,
             sound: true,
+            tag: None,
+            icon: None,
+            silent: false,
+            require_interaction: false,
             actions: Vec::new(),
         }
+    }
+
+    /// Returns `true` when notification sound should be played (`sound && !silent`).
+    pub const fn effective_sound(&self) -> bool {
+        self.sound && !self.silent
+    }
+
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub fn with_badge(mut self, badge: u32) -> Self {
+        self.badge = Some(badge);
+        self
+    }
+
+    pub fn with_tag(mut self, tag: impl Into<String>) -> Self {
+        self.tag = Some(tag.into());
+        self
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn with_silent(mut self, silent: bool) -> Self {
+        self.silent = silent;
+        self
+    }
+
+    pub fn with_require_interaction(mut self, require_interaction: bool) -> Self {
+        self.require_interaction = require_interaction;
+        self
     }
 }
 

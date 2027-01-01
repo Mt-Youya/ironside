@@ -7,6 +7,7 @@ use std::rc::{Rc, Weak};
 use ironside_core::component::{BuildContext, Component, WidgetNode};
 use ironside_reactivity::Scope;
 
+use super::pattern::{RouteMatch, RoutePattern, normalize_path};
 use super::{NavigationStack, RouteEntry, RouteRenderer};
 
 type LazyRouteFactory = Rc<dyn Fn(&RouteEntry, &NavigationStack, &Scope) -> Box<dyn Component>>;
@@ -71,6 +72,7 @@ impl LazyRouteMetricsHandle {
 pub struct LazyRoute {
     pub path: String,
     pub unmount_policy: UnmountPolicy,
+    pattern: RoutePattern,
     factory: LazyRouteFactory,
 }
 
@@ -89,11 +91,19 @@ impl LazyRoute {
         policy: UnmountPolicy,
         factory: impl Fn(&RouteEntry, &NavigationStack, &Scope) -> C + 'static,
     ) -> Self {
+        let path = path.into();
+        let pattern = RoutePattern::new(path.clone());
         Self {
-            path: path.into(),
+            path,
             unmount_policy: policy,
+            pattern,
             factory: Rc::new(move |entry, nav, scope| Box::new(factory(entry, nav, scope))),
         }
+    }
+
+    /// Returns the compiled URLPattern-style [`RoutePattern`] for this route.
+    pub fn pattern(&self) -> &RoutePattern {
+        &self.pattern
     }
 
     pub fn with_unmount_policy(mut self, policy: UnmountPolicy) -> Self {
@@ -130,9 +140,13 @@ impl LazyRouteRegistry {
         self
     }
 
-    /// Mutably registers (or replaces by path) a [`LazyRoute`] definition.
+    /// Mutably registers (or replaces by normalized pattern) a [`LazyRoute`] definition.
     pub fn add(&mut self, route: LazyRoute) {
-        if let Some(existing) = self.routes.iter_mut().find(|r| r.path == route.path) {
+        if let Some(existing) = self
+            .routes
+            .iter_mut()
+            .find(|r| r.pattern.normalized() == route.pattern.normalized())
+        {
             *existing = route;
         } else {
             self.routes.push(route);
@@ -167,7 +181,15 @@ impl LazyRouteRegistry {
     }
 
     pub fn contains_path(&self, path: &str) -> bool {
-        self.routes.iter().any(|r| r.path == path)
+        let normalized = normalize_path(path);
+        self.routes
+            .iter()
+            .any(|r| r.path == path || r.pattern.normalized() == normalized)
+    }
+
+    /// Resolves the highest-specificity matching route and extracted parameters for `path`.
+    pub fn match_path(&self, path: &str) -> Option<(&LazyRoute, RouteMatch)> {
+        find_best_route_match(&self.routes, path)
     }
 
     pub fn into_routes(self) -> Vec<LazyRoute> {
@@ -210,7 +232,7 @@ impl LazyRoutePool {
         for route in routes {
             if let Some(existing) = deduped
                 .iter_mut()
-                .find(|r: &&mut LazyRoute| r.path == route.path)
+                .find(|r: &&mut LazyRoute| r.pattern.normalized() == route.pattern.normalized())
             {
                 *existing = route;
             } else {
@@ -228,7 +250,11 @@ impl LazyRoutePool {
     }
 
     pub(super) fn register_route(&mut self, route: LazyRoute) {
-        if let Some(existing) = self.routes.iter_mut().find(|r| r.path == route.path) {
+        if let Some(existing) = self
+            .routes
+            .iter_mut()
+            .find(|r| r.pattern.normalized() == route.pattern.normalized())
+        {
             *existing = route;
         } else {
             self.routes.push(route);
@@ -248,8 +274,9 @@ impl LazyRoutePool {
         entry: &RouteEntry,
         stack: &NavigationStack,
     ) -> ResolvedRoute {
+        let normalized_path = normalize_path(&entry.path);
         if let Some(prev) = self.active_path.as_deref()
-            && prev != entry.path
+            && prev != normalized_path
         {
             let should_destroy = self
                 .mounted
@@ -261,17 +288,18 @@ impl LazyRoutePool {
                 self.dispose_count += 1;
             }
         }
-        self.active_path = Some(entry.path.clone());
+        self.active_path = Some(normalized_path.clone());
 
-        if !self.mounted.contains_key(&entry.path)
-            && let Some(def) = self.routes.iter().find(|r| r.path == entry.path)
+        if !self.mounted.contains_key(&normalized_path)
+            && let Some((def, matched)) = find_best_route_match(&self.routes, &entry.path)
         {
+            let resolved_entry = matched.merge_into_entry(entry);
             let scope = Scope::new();
             let factory = Rc::clone(&def.factory);
             let policy = def.unmount_policy;
-            let boxed = scope.run(|| factory(entry, stack, &scope));
+            let boxed = scope.run(|| factory(&resolved_entry, stack, &scope));
             self.mounted.insert(
-                entry.path.clone(),
+                normalized_path.clone(),
                 MountedLazyRoute {
                     scope,
                     unmount_policy: policy,
@@ -281,7 +309,7 @@ impl LazyRoutePool {
             self.mount_count += 1;
         }
 
-        if let Some(mounted) = self.mounted.get(&entry.path) {
+        if let Some(mounted) = self.mounted.get(&normalized_path) {
             ResolvedRoute::Mounted(Rc::clone(&mounted.component))
         } else if let Some(fb) = &self.fallback {
             ResolvedRoute::Fallback(Rc::clone(fb))
@@ -291,11 +319,12 @@ impl LazyRoutePool {
     }
 
     pub(super) fn evict(&mut self, path: &str) -> bool {
-        if let Some(removed) = self.mounted.remove(path) {
+        let key = normalize_path(path);
+        if let Some(removed) = self.mounted.remove(&key) {
             drop(removed.component);
             removed.scope.dispose();
             self.dispose_count += 1;
-            if self.active_path.as_deref() == Some(path) {
+            if self.active_path.as_deref() == Some(key.as_str()) {
                 self.active_path = None;
             }
             true
@@ -325,4 +354,22 @@ impl LazyRoutePool {
             dispose_count: self.dispose_count,
         }
     }
+}
+
+fn find_best_route_match<'a>(
+    routes: &'a [LazyRoute],
+    path: &str,
+) -> Option<(&'a LazyRoute, RouteMatch)> {
+    let mut best: Option<(&'a LazyRoute, RouteMatch)> = None;
+    for route in routes {
+        if let Some(matched) = route.pattern.matches(path) {
+            let is_better = best
+                .as_ref()
+                .is_none_or(|(_, current)| matched.specificity > current.specificity);
+            if is_better {
+                best = Some((route, matched));
+            }
+        }
+    }
+    best
 }

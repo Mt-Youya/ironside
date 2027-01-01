@@ -349,6 +349,11 @@ fn terminal_app_wheel_scrolls_hit_tests_overlays_and_dismisses_on_outside_click(
         row: 0,
         button: PointerButton::Left,
     }));
+    let _ = app.handle_input(TerminalInput::PointerUp {
+        col: 2,
+        row: 0,
+        button: PointerButton::Left,
+    });
     assert_eq!(clicked_item.get(), Some(3));
 
     // Verify Button hover in TerminalApp triggers redraw via INTERACTION_STATE dirty flag.

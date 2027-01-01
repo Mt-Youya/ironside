@@ -69,7 +69,7 @@ impl Runtime {
             let still_live = live.iter().any(|(id, _, _)| *id == entry.widget_id);
             if !still_live {
                 changed = true;
-                if entry.spec.modal {
+                if entry.spec.modal && closed_modal_restore.is_none() {
                     closed_modal_restore = Some((entry.saved_focus, entry.parent_id));
                 }
             }
@@ -111,14 +111,22 @@ impl Runtime {
         }
 
         if let Some(modal_id) = newly_opened_modal {
-            let mut modal_focusables = Vec::new();
-            if let Some(tree) = self.widget_tree() {
-                self.collect_focusable_node(tree, modal_id, &mut modal_focusables);
-            }
+            let modal_focusables = self.collect_focusable_in_subtree(modal_id);
             let target = modal_focusables.first().copied();
             let _ = self.set_focus(target);
         } else if let Some((saved_focus, parent_id)) = closed_modal_restore {
-            if self.top_modal_overlay().is_none() {
+            if let Some(outer_modal_id) = self.top_modal_overlay() {
+                let restore = saved_focus
+                    .filter(|&id| {
+                        self.is_focusable(id) && self.is_descendant_of(id, outer_modal_id)
+                    })
+                    .or_else(|| {
+                        self.collect_focusable_in_subtree(outer_modal_id)
+                            .into_iter()
+                            .next()
+                    });
+                let _ = self.set_focus(restore);
+            } else {
                 let restore = saved_focus
                     .filter(|&id| self.is_focusable(id))
                     .or_else(|| parent_id.and_then(|p| self.nearest_focusable(p)));
@@ -127,8 +135,8 @@ impl Runtime {
         }
     }
 
-    /// Top-down hit test across the overlay stack, respecting `pass_through` and modal backdrop
-    /// blocking, before falling back to the main widget tree (ADR-0017 §3).
+    /// Top-down hit test across the overlay stack, respecting `pass_through`, `inert` subtrees,
+    /// and modal backdrop blocking, before falling back to the main widget tree (ADR-0017 §3).
     pub fn hit_test_with_overlays(
         &self,
         layout: &LayoutTree,
@@ -139,12 +147,19 @@ impl Runtime {
             let off = self.scroll_offset(id);
             (off.x, off.y)
         };
+        let is_inert_node = |id| self.mounted.get(&id).is_some_and(|e| e.inert);
 
         for entry in self.overlay_stack.iter().rev() {
             if entry.spec.pass_through {
                 continue;
             }
-            if let Some(hit) = layout.hit_test_subtree(tree, entry.widget_id, point, scroll_for) {
+            if let Some(hit) = layout.hit_test_subtree_with_filter(
+                tree,
+                entry.widget_id,
+                point,
+                scroll_for,
+                is_inert_node,
+            ) {
                 return Some(hit);
             }
             if entry.spec.modal {
@@ -152,7 +167,7 @@ impl Runtime {
             }
         }
 
-        layout.hit_test_with_scroll(tree, point, scroll_for)
+        layout.hit_test_with_scroll_and_filter(tree, point, scroll_for, is_inert_node)
     }
 
     /// Dispatches `Event::Dismiss(Escape)` to the topmost overlay whose policy enables Escape.

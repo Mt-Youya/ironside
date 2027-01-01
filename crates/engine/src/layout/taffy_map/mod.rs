@@ -9,7 +9,7 @@ use super::geometry::Constraints;
 use helpers::{
     apply_axis_constraints, apply_flex_layout, apply_grid_layout, apply_stack_layout, map_border,
     map_cross_align, map_margin, map_overflow, map_padding, opt_dimension_or_percent,
-    opt_length_or_percent_auto, update_stack_tracks,
+    opt_length_or_percent_auto, sanitize_non_negative, update_stack_tracks,
 };
 
 pub(crate) fn is_stack_layout(style: Option<&Style>) -> bool {
@@ -72,10 +72,13 @@ pub(crate) fn to_taffy_style_with_direction(
                 FlexWrap::WrapReverse => taffy::FlexWrap::WrapReverse,
             };
         }
-        taffy_style.flex_grow = s.flex_grow.unwrap_or(0.0);
-        taffy_style.flex_shrink = s.flex_shrink.unwrap_or(1.0);
+        taffy_style.flex_grow = s.flex_grow.map_or(0.0, sanitize_non_negative);
+        taffy_style.flex_shrink = s
+            .flex_shrink
+            .filter(|v| v.is_finite())
+            .map_or(1.0, |v| v.max(0.0));
         if let Some(basis) = s.flex_basis.filter(|v| v.is_finite()) {
-            taffy_style.flex_basis = taffy::Dimension::length(basis);
+            taffy_style.flex_basis = taffy::Dimension::length(basis.max(0.0));
         }
         if let Some(align_self) = s.align_self {
             taffy_style.align_self = Some(map_cross_align(align_self));

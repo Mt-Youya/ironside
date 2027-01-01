@@ -1,11 +1,16 @@
 //! `winit` keyboard, cursor, and system theme mappers for the native desktop window host.
 
+use std::path::PathBuf;
+
 use ironside_core::style::CursorShape;
-use ironside_engine::runtime::Key;
+use ironside_engine::runtime::{DropPayload, DroppedFile, Key};
 use ironside_widget::SystemColorScheme;
+use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key as WinitKey, NamedKey};
-use winit::window::{CursorIcon, Theme};
+use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowLevel};
+
+use crate::app::AppConfig;
 
 pub(super) fn map_winit_theme(theme: Theme) -> SystemColorScheme {
     match theme {
@@ -69,4 +74,37 @@ pub(super) fn map_winit_key_event(event: &KeyEvent) -> Option<Key> {
         }
         _ => None,
     }
+}
+
+pub(super) fn path_to_drop_payload(path: PathBuf, handle: u64) -> DropPayload {
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    DropPayload::Files(vec![DroppedFile {
+        name,
+        path: Some(path),
+        size: None,
+        handle,
+    }])
+}
+
+pub(crate) fn build_window_attributes(config: &AppConfig) -> WindowAttributes {
+    let mut attrs = Window::default_attributes()
+        .with_title(config.title.clone())
+        .with_inner_size(LogicalSize::new(
+            f64::from(config.width),
+            f64::from(config.height),
+        ))
+        .with_resizable(config.resizable)
+        .with_decorations(config.decorations)
+        .with_visible(false);
+
+    if config.always_on_top {
+        attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
+    }
+    if let Some((mw, mh)) = config.min_size {
+        attrs = attrs.with_min_inner_size(LogicalSize::new(f64::from(mw), f64::from(mh)));
+    }
+    attrs
 }

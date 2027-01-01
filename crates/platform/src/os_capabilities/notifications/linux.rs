@@ -18,8 +18,8 @@ pub fn encode_close_notification_body(id: u32) -> Vec<u8> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn cancel(id: &str) -> OsCapabilityResult<bool> {
-    let Some(num) = parse_numeric_notification_id(id) else {
+pub fn cancel(id: &str, resolved_os_id: Option<u32>) -> OsCapabilityResult<bool> {
+    let Some(num) = resolved_os_id.or_else(|| parse_numeric_notification_id(id)) else {
         return Ok(false);
     };
     let mut conn = SessionDbusConnection::connect().map_err(|_| OsCapabilityError::Unavailable)?;

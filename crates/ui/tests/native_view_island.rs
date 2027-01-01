@@ -19,8 +19,8 @@ use ironside_platform::{
 use ironside_ui::{
     BuildContext, Color, Component, DesktopApp, Event, EventPropagation, FlexLayout, Insets, Key,
     KeyModifiers, LayoutMode, MockNativeViewHost, NativeHostCall, NativeIslandManager,
-    NativeTextInputState, PointerButton, Rect, Signal, Size, Style, WidgetId, WidgetKind,
-    WidgetNode, signal,
+    NativeTextInputState, PointerButton, PointerEventKind, Rect, Signal, Size, Style, WidgetId,
+    WidgetKind, WidgetNode, signal,
 };
 use winit::raw_window_handle::{RawWindowHandle, WaylandWindowHandle};
 
@@ -83,7 +83,7 @@ impl Component for ClearGpuButton {
         ctx.set_focusable(true);
         let (text, clicks) = (self.text, Rc::clone(&self.clicks));
         ctx.on_event(move |event| {
-            if matches!(event, Event::Pointer(_)) {
+            if matches!(event, Event::Pointer(p) if p.kind == PointerEventKind::Up) {
                 clicks.set(clicks.get() + 1);
                 text.set(String::new());
                 return EventPropagation::Stop;

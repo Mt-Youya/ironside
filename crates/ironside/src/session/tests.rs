@@ -110,3 +110,182 @@ fn non_dismissible_modal_backdrop_click_preserves_inner_focus() {
         "clicking backdrop of non-dismissible modal must preserve focus inside modal"
     );
 }
+
+#[test]
+fn external_drop_dispatches_enter_hover_leave_drop_and_cancel_across_targets() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use ironside_core::component::{DropPayload, ExternalDropKind};
+    use ironside_core::style::{FlexLayout, LayoutMode};
+
+    struct DropZone {
+        name: &'static str,
+        log: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Component for DropZone {
+        fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+            let name = self.name;
+            let log = Rc::clone(&self.log);
+            ctx.on_event(move |event| {
+                if let Event::ExternalDrop(ev) = event {
+                    let entry = match &ev.kind {
+                        ExternalDropKind::Enter { .. } => format!("{name}:Enter"),
+                        ExternalDropKind::Hover { .. } => format!("{name}:Hover"),
+                        ExternalDropKind::Leave => format!("{name}:Leave"),
+                        ExternalDropKind::Drop { .. } => format!("{name}:Drop"),
+                        ExternalDropKind::Cancel => format!("{name}:Cancel"),
+                        _ => format!("{name}:Other"),
+                    };
+                    log.borrow_mut().push(entry);
+                    EventPropagation::Stop
+                } else {
+                    EventPropagation::Continue
+                }
+            });
+            WidgetNode::container(vec![]).with_style(Style::default().width(100.0).height(100.0))
+        }
+    }
+
+    struct TwoZones(Rc<RefCell<Vec<String>>>);
+    impl Component for TwoZones {
+        fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+            WidgetNode::container(vec![
+                WidgetNode::keyed_component(
+                    "a",
+                    DropZone {
+                        name: "a",
+                        log: Rc::clone(&self.0),
+                    },
+                ),
+                WidgetNode::keyed_component(
+                    "b",
+                    DropZone {
+                        name: "b",
+                        log: Rc::clone(&self.0),
+                    },
+                ),
+            ])
+            .with_style(Style {
+                layout: Some(LayoutMode::Flex(FlexLayout::row())),
+                width: Some(200.0),
+                height: Some(100.0),
+                ..Style::default()
+            })
+        }
+    }
+
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut session = DesktopSession::new(TwoZones(Rc::clone(&log)), 200, 100);
+    let payload = DropPayload::Text("hello".into());
+
+    // Hover on zone A twice -> Enter once, Hover twice.
+    session.handle_external_drop(
+        40.0,
+        40.0,
+        ExternalDropKind::Hover {
+            payload: payload.clone(),
+            position: (40.0, 40.0),
+        },
+    );
+    session.handle_external_drop(
+        50.0,
+        40.0,
+        ExternalDropKind::Hover {
+            payload: payload.clone(),
+            position: (50.0, 40.0),
+        },
+    );
+    // Move hover to zone B -> Leave(A), Enter(B), Hover(B).
+    session.handle_external_drop(
+        150.0,
+        40.0,
+        ExternalDropKind::Hover {
+            payload: payload.clone(),
+            position: (150.0, 40.0),
+        },
+    );
+    // Drop on zone B -> Drop(B).
+    session.handle_external_drop(
+        150.0,
+        40.0,
+        ExternalDropKind::Drop {
+            payload: payload.clone(),
+            position: (150.0, 40.0),
+        },
+    );
+
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            "a:Enter", "a:Hover", "a:Hover", "a:Leave", "b:Enter", "b:Hover", "b:Drop",
+        ]
+    );
+
+    // Hover on zone A then Cancel -> Enter(A), Hover(A), Leave(A), Cancel(A).
+    log.borrow_mut().clear();
+    session.handle_external_drop(
+        40.0,
+        40.0,
+        ExternalDropKind::Hover {
+            payload,
+            position: (40.0, 40.0),
+        },
+    );
+    session.handle_external_drop(40.0, 40.0, ExternalDropKind::Cancel);
+    assert_eq!(
+        *log.borrow(),
+        vec!["a:Enter", "a:Hover", "a:Leave", "a:Cancel"]
+    );
+}
+
+#[test]
+fn fullscreen_changed_event_and_unhandled_escape_detection() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use ironside_core::component::{EventPropagation, Key, Modifiers, WindowEvent};
+
+    struct FullscreenListener {
+        received: Rc<RefCell<Vec<bool>>>,
+    }
+
+    impl Component for FullscreenListener {
+        fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
+            let received = Rc::clone(&self.received);
+            ctx.on_event(move |event| {
+                if let Event::Window(WindowEvent::FullscreenChanged(is_fs)) = event {
+                    received.borrow_mut().push(*is_fs);
+                }
+                EventPropagation::Continue
+            });
+            WidgetNode::text("fullscreen-host")
+        }
+    }
+
+    let received = Rc::new(RefCell::new(Vec::new()));
+    let mut session = DesktopSession::new(
+        FullscreenListener {
+            received: Rc::clone(&received),
+        },
+        420,
+        180,
+    );
+
+    // FullscreenChanged must be delivered to mounted component listeners.
+    let _ = session.handle_fullscreen_changed(true);
+    let _ = session.handle_fullscreen_changed(false);
+    assert_eq!(
+        *received.borrow(),
+        vec![true, false],
+        "FullscreenChanged window events must be delivered to component listeners"
+    );
+
+    // Unhandled Escape returns handled == false so the host can exit fullscreen.
+    let (_dirty, handled) = session.handle_keyboard_with_handled(Key::Escape, Modifiers::default());
+    assert!(
+        !handled,
+        "plain view with no overlay should not handle Escape"
+    );
+}

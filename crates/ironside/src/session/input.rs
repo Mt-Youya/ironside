@@ -6,8 +6,9 @@ use ironside_core::style::CursorShape;
 use ironside_core::types::WidgetId;
 use ironside_core::widget::{WidgetKind, WidgetTree};
 use ironside_engine::runtime::{
-    Event, ImeEvent, ImeEventKind, Key, Modifiers, PointerButton, PointerEvent, PointerEventKind,
-    PointerType, ScrollDelta, WheelEvent,
+    Event, ExternalDropEvent, ExternalDropKind, ImeEvent, ImeEventKind, Key, Modifiers,
+    PointerButton, PointerEvent, PointerEventKind, PointerType, ScrollDelta, WheelEvent,
+    WindowEvent,
 };
 
 use super::DesktopSession;
@@ -123,9 +124,134 @@ impl DesktopSession {
     }
 
     pub fn handle_keyboard(&mut self, key: Key, modifiers: Modifiers) -> bool {
+        self.handle_keyboard_with_handled(key, modifiers).0
+    }
+
+    /// Dispatches a keyboard event and returns `(needs_redraw, handled)`, where `handled` is `true`
+    /// when an overlay dismissed, focus cycled, or a widget consumed/prevented the event.
+    pub fn handle_keyboard_with_handled(&mut self, key: Key, modifiers: Modifiers) -> (bool, bool) {
+        let handled = self
+            .runtime
+            .dispatch_keyboard_handled_with_layout(&self.layout, key, modifiers)
+            .unwrap_or(false);
+        (self.flush(), handled)
+    }
+
+    /// Dispatches an external OS drop lifecycle event (`Hover`, `Drop`, `Cancel`), synthesizing
+    /// [`ExternalDropKind::Enter`] and [`ExternalDropKind::Leave`] on hover target transitions.
+    pub fn handle_external_drop(
+        &mut self,
+        physical_x: f64,
+        physical_y: f64,
+        kind: ExternalDropKind,
+    ) -> bool {
+        let logical = self.logical_point(physical_x, physical_y);
+        let target_id = self
+            .runtime
+            .hit_test_with_overlays(&self.layout, logical)
+            .or_else(|| self.runtime.focused_widget())
+            .or_else(|| self.runtime.widget_tree().map(|t| t.root().id()));
+
+        match kind {
+            ExternalDropKind::Hover { payload, position } => {
+                let prev = self.external_drop_hovered;
+                self.external_drop_hovered = target_id;
+                if prev != target_id {
+                    if let Some(prev_id) = prev
+                        && self.runtime.get_widget(prev_id).is_some()
+                    {
+                        let _ =
+                            self.runtime
+                                .dispatch_event(Event::ExternalDrop(ExternalDropEvent {
+                                    widget_id: prev_id,
+                                    kind: ExternalDropKind::Leave,
+                                }));
+                    }
+                    if let Some(widget_id) = target_id {
+                        let _ =
+                            self.runtime
+                                .dispatch_event(Event::ExternalDrop(ExternalDropEvent {
+                                    widget_id,
+                                    kind: ExternalDropKind::Enter {
+                                        payload: payload.clone(),
+                                        position,
+                                    },
+                                }));
+                    }
+                }
+                if let Some(widget_id) = target_id {
+                    let _ = self
+                        .runtime
+                        .dispatch_event(Event::ExternalDrop(ExternalDropEvent {
+                            widget_id,
+                            kind: ExternalDropKind::Hover { payload, position },
+                        }));
+                }
+            }
+            ExternalDropKind::Drop { payload, position } => {
+                let prev = self.external_drop_hovered.take();
+                if let Some(prev_id) = prev
+                    && Some(prev_id) != target_id
+                    && self.runtime.get_widget(prev_id).is_some()
+                {
+                    let _ = self
+                        .runtime
+                        .dispatch_event(Event::ExternalDrop(ExternalDropEvent {
+                            widget_id: prev_id,
+                            kind: ExternalDropKind::Leave,
+                        }));
+                }
+                if let Some(widget_id) = target_id {
+                    let _ = self
+                        .runtime
+                        .dispatch_event(Event::ExternalDrop(ExternalDropEvent {
+                            widget_id,
+                            kind: ExternalDropKind::Drop { payload, position },
+                        }));
+                }
+            }
+            ExternalDropKind::Cancel => {
+                let prev = self.external_drop_hovered.take();
+                if let Some(prev_id) = prev
+                    && self.runtime.get_widget(prev_id).is_some()
+                {
+                    let _ = self
+                        .runtime
+                        .dispatch_event(Event::ExternalDrop(ExternalDropEvent {
+                            widget_id: prev_id,
+                            kind: ExternalDropKind::Leave,
+                        }));
+                }
+                if let Some(widget_id) = prev.or(target_id)
+                    && self.runtime.get_widget(widget_id).is_some()
+                {
+                    let _ = self
+                        .runtime
+                        .dispatch_event(Event::ExternalDrop(ExternalDropEvent {
+                            widget_id,
+                            kind: ExternalDropKind::Cancel,
+                        }));
+                }
+            }
+            other => {
+                if let Some(widget_id) = target_id {
+                    let _ = self
+                        .runtime
+                        .dispatch_event(Event::ExternalDrop(ExternalDropEvent {
+                            widget_id,
+                            kind: other,
+                        }));
+                }
+            }
+        }
+        self.flush()
+    }
+
+    /// Dispatches [`WindowEvent::FullscreenChanged`] to the session runtime.
+    pub fn handle_fullscreen_changed(&mut self, is_fullscreen: bool) -> bool {
         let _ = self
             .runtime
-            .dispatch_keyboard_with_layout(&self.layout, key, modifiers);
+            .dispatch_event(Event::Window(WindowEvent::FullscreenChanged(is_fullscreen)));
         self.flush()
     }
 

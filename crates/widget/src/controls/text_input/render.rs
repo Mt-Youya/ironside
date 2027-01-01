@@ -8,7 +8,7 @@ use ironside_core::geometry::{Insets, Point};
 use ironside_core::rich_text::{TextSpan, TextSpanStyle};
 use ironside_core::style::{
     CaretShape, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Position, Style,
-    TextModifiers,
+    TextModifiers, TextWrap,
 };
 use ironside_core::text::{
     DEFAULT_LINE_HEIGHT_RATIO, ParagraphSpec, ShapedParagraph, TextEditor, TextLayoutAffinity,
@@ -251,6 +251,7 @@ pub(super) fn build_input_lines(
             (display, full_cursor, full_sel, full_preedit)
         };
 
+    let is_single_line = single_line_byte_window.is_some();
     if is_focused {
         let caret_height = shape_input_paragraph(view_text, font_size)
             .caret_rect(view_cursor, TextLayoutAffinity::Downstream)
@@ -258,6 +259,7 @@ pub(super) fn build_input_lines(
             .height;
         let caret = Caret {
             visible: caret_visible,
+            single_line: is_single_line,
             font_size,
             caret_height,
             color: tokens.text_primary,
@@ -281,14 +283,16 @@ pub(super) fn build_input_lines(
                 tokens.text_primary
             },
             font_size,
+            is_single_line,
         )]
     }
 }
 
-fn text_node(text: &str, color: Color, font_size: f32) -> WidgetNode {
+fn text_node(text: &str, color: Color, font_size: f32, single_line: bool) -> WidgetNode {
     WidgetNode::text(text).with_style(Style {
         color: Some(color),
         font_size: Some(font_size),
+        text_wrap: single_line.then_some(TextWrap::NoWrap),
         ..Style::default()
     })
 }
@@ -328,6 +332,7 @@ fn display_preedit_range(ed: &TextEditor, masked: bool) -> Option<(usize, usize)
 
 struct Caret {
     visible: bool,
+    single_line: bool,
     font_size: f32,
     caret_height: f32,
     color: Color,
@@ -372,7 +377,7 @@ impl Caret {
         let has_sel = sel.is_some_and(|(s, e)| s < seg_end && e > seg_start);
         let has_pre = preedit.is_some_and(|(s, e)| s < seg_end && e > seg_start);
         if !has_sel && !has_pre {
-            return text_node(seg, self.color, self.font_size);
+            return text_node(seg, self.color, self.font_size, self.single_line);
         }
 
         let mut cuts = vec![seg_start, seg_end];
@@ -411,6 +416,7 @@ impl Caret {
             color: Some(self.color),
             font_size: Some(self.font_size),
             text_modifiers: has_pre.then_some(TextModifiers::UNDERLINE),
+            text_wrap: self.single_line.then_some(TextWrap::NoWrap),
             ..Style::default()
         })
     }
@@ -448,7 +454,12 @@ impl Caret {
         if line_end > line_start {
             row.push(self.styled_segment(display, line_start, line_end, sel, preedit));
         } else if let Some(hint) = placeholder {
-            row.push(text_node(hint, self.muted, self.font_size));
+            row.push(text_node(
+                hint,
+                self.muted,
+                self.font_size,
+                self.single_line,
+            ));
         }
         row.push(self.bar(caret_x));
         out.push(WidgetNode::container(row).with_style(Style {
@@ -471,21 +482,17 @@ impl Caret {
 
 #[cfg(test)]
 pub(crate) fn caret_lines_for_test(ed: &TextEditor) -> usize {
-    let tokens = ThemeTokens::dark();
     let display = ed.display_text(false);
-    let cursor = display_cursor(ed, false);
-    let caret_height = shape_input_paragraph(&display, 14.0)
-        .caret_rect(cursor, TextLayoutAffinity::Downstream)
-        .rect
-        .height;
-    let caret = Caret {
-        visible: true,
-        font_size: 14.0,
-        caret_height,
-        color: tokens.text_primary,
-        muted: tokens.text_muted,
-        accent: tokens.accent_primary,
-        sel_bg: Color::rgba(59, 130, 246, 110),
-    };
-    caret.lines(&display, cursor, None, None, None).len()
+    build_input_lines(
+        ed,
+        &display,
+        true,
+        true,
+        false,
+        None,
+        14.0,
+        None,
+        ThemeTokens::dark(),
+    )
+    .len()
 }

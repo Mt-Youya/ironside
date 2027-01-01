@@ -8,6 +8,7 @@
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+pub(crate) mod registry;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -19,11 +20,60 @@ use ironside_core::os_capabilities::{
     PushTokenResponse,
 };
 
-use crate::desktop_services::{NotificationSpec, send_desktop_notification_with_id};
+use crate::desktop_services::notify::{
+    NotificationCloseEvent, NotificationCloseReason, NotificationSpec, dispatch_notification_close,
+    send_desktop_notification_with_replaces_id,
+};
 
-/// Dispatches a native desktop local notification without spawning external subprocesses.
-pub fn notification_send(
+use self::registry::global_registry;
+
+/// Converts an [`OsNotificationRequest`] into a platform [`NotificationSpec`], forwarding all
+/// WHATWG extended options (`badge`, `sound`/`silent`, `tag`, `icon`, `require_interaction`,
+/// `custom_id`, `subtitle`, and `actions`).
+pub(crate) fn build_notification_spec(request: &OsNotificationRequest) -> NotificationSpec {
+    let mut spec = NotificationSpec::new(request.title.clone(), request.body.clone())
+        .with_sound(request.sound)
+        .with_silent(request.silent)
+        .with_require_interaction(request.require_interaction);
+    if let Some(sub) = request.subtitle.as_deref().filter(|s| !s.trim().is_empty()) {
+        spec = spec.with_subtitle(sub);
+    }
+    if let Some(badge) = request.badge {
+        spec = spec.with_badge(badge);
+    }
+    if let Some(tag) = request
+        .tag
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        spec = spec.with_tag(tag);
+    }
+    if let Some(icon) = request
+        .icon
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        spec = spec.with_icon(icon);
+    }
+    if let Some(cid) = request
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        spec = spec.with_custom_id(cid);
+    }
+    for action in &request.actions {
+        spec = spec.with_action(action.id.clone(), action.label.clone());
+    }
+    spec
+}
+
+pub(crate) fn send_with_backend(
     request: &OsNotificationRequest,
+    backend_send: impl FnOnce(&NotificationSpec, u32) -> Result<u32, String>,
 ) -> OsCapabilityResult<OsNotificationReceipt> {
     if request.title.trim().is_empty() && request.body.trim().is_empty() {
         return Err(OsCapabilityError::InvalidInput);
@@ -34,50 +84,88 @@ pub fn notification_send(
         }
     }
 
-    let mut spec = NotificationSpec::new(request.title.clone(), request.body.clone());
-    if let Some(sub) = request.subtitle.as_deref().filter(|s| !s.trim().is_empty()) {
-        spec = spec.with_subtitle(sub);
-    }
-    for action in &request.actions {
-        spec = spec.with_action(action.id.clone(), action.label.clone());
+    let spec = build_notification_spec(request);
+    let replaces_id = global_registry()
+        .read()
+        .map(|reg| reg.resolve_replaces_id(spec.custom_id.as_deref(), spec.tag.as_deref()))
+        .unwrap_or(0);
+
+    let os_id = backend_send(&spec, replaces_id).map_err(|err| map_notification_error(&err))?;
+
+    if let Ok(mut reg) = global_registry().write() {
+        reg.register(os_id, spec.custom_id.as_deref(), spec.tag.as_deref());
     }
 
-    let id =
-        send_desktop_notification_with_id(&spec).map_err(|err| map_notification_error(&err))?;
     Ok(OsNotificationReceipt {
-        id: request
-            .id
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| id.to_string()),
+        id: spec.custom_id.unwrap_or_else(|| os_id.to_string()),
         delivered: true,
     })
 }
 
-/// Cancels a previously presented or pending desktop local notification without subprocesses.
-pub fn notification_cancel(id: &str) -> OsCapabilityResult<bool> {
+/// Dispatches a native desktop local notification without spawning external subprocesses.
+pub fn notification_send(
+    request: &OsNotificationRequest,
+) -> OsCapabilityResult<OsNotificationReceipt> {
+    send_with_backend(request, send_desktop_notification_with_replaces_id)
+}
+
+pub(crate) fn cancel_with_backend(
+    id: &str,
+    backend_cancel: impl FnOnce(&str, Option<u32>, &[String]) -> OsCapabilityResult<bool>,
+) -> OsCapabilityResult<bool> {
     let trimmed = id.trim();
     if trimmed.is_empty() {
         return Err(OsCapabilityError::InvalidInput);
     }
-    #[cfg(target_os = "macos")]
-    {
-        macos::cancel(trimmed)
+
+    let target = global_registry()
+        .read()
+        .map(|reg| reg.resolve_target(trimmed))
+        .unwrap_or_else(|_| registry::ResolvedNotificationTarget {
+            os_id: parse_numeric_notification_id(trimmed),
+            aliases: vec![trimmed.to_string()],
+        });
+
+    let cancelled = backend_cancel(trimmed, target.os_id, &target.aliases)?;
+    if cancelled {
+        let removed_os_id = global_registry()
+            .write()
+            .ok()
+            .and_then(|mut reg| reg.remove_by_key(trimmed))
+            .or(target.os_id);
+        if let Some(notification_id) = removed_os_id {
+            dispatch_notification_close(NotificationCloseEvent {
+                notification_id,
+                reason: NotificationCloseReason::Cancelled,
+            });
+        }
     }
-    #[cfg(target_os = "windows")]
-    {
-        windows::cancel(trimmed)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        linux::cancel(trimmed)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    {
-        let _ = trimmed;
-        Err(OsCapabilityError::Unsupported)
-    }
+    Ok(cancelled)
+}
+
+/// Cancels a previously presented or pending desktop local notification without subprocesses.
+pub fn notification_cancel(id: &str) -> OsCapabilityResult<bool> {
+    cancel_with_backend(id, |trimmed, resolved_os_id, aliases| {
+        #[cfg(target_os = "macos")]
+        {
+            macos::cancel(trimmed, resolved_os_id, aliases)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = aliases;
+            windows::cancel(trimmed, resolved_os_id)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = aliases;
+            linux::cancel(trimmed, resolved_os_id)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        {
+            let _ = (trimmed, resolved_os_id, aliases);
+            Err(OsCapabilityError::Unsupported)
+        }
+    })
 }
 
 /// Desktop processes do not own a mobile push registration daemon; surfaces structured

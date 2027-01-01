@@ -108,13 +108,18 @@ pub(super) fn resolve_scene_text_style(
             ..SceneTextStyle::default()
         };
     };
+    let effective_box_width = if style.is_single_line_text() {
+        None
+    } else {
+        box_width.filter(|w| w.is_finite() && *w > 0.0)
+    };
     SceneTextStyle {
         font_family: style.font_family.clone(),
         font_weight: style.font_weight,
         line_height: style.line_height.filter(|v| v.is_finite() && *v > 0.0),
         letter_spacing: style.letter_spacing.filter(|v| v.is_finite()),
         text_align: style.explicit_resolved_text_align(direction),
-        box_width: box_width.filter(|w| w.is_finite() && *w > 0.0),
+        box_width: effective_box_width,
     }
 }
 

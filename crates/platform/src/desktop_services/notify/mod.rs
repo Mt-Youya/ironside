@@ -5,9 +5,20 @@
 //!   deferred async `NIM_DELETE` cleanup so the notification stays visible; no `powershell`)
 //! - Linux: pure-Rust D-Bus `org.freedesktop.Notifications.Notify` (no `notify-send` subprocess)
 
+mod codec;
 mod native;
+#[cfg(test)]
+mod tests;
 
 use std::sync::{Arc, OnceLock, RwLock};
+
+pub use codec::{
+    build_linux_notify_send_args, build_macos_osascript, build_windows_powershell_script,
+    build_windows_toast_xml, encode_linux_notify_body, escape_applescript_string,
+    escape_windows_toast_text,
+};
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+use codec::{combine_subtitle_and_body, sanitize_plain_arg};
 
 /// Interactive action button attached to a desktop notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,13 +80,98 @@ pub fn dispatch_notification_activation(event: NotificationActivationEvent) -> b
     }
 }
 
+/// Reason a desktop notification was closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NotificationCloseReason {
+    Dismissed,
+    Expired,
+    Cancelled,
+    ActionInvoked,
+    Unknown,
+}
+
+/// Callback event emitted when a desktop notification is closed or cancelled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationCloseEvent {
+    pub notification_id: u32,
+    pub reason: NotificationCloseReason,
+}
+
+type NotificationCloseHandler = Arc<dyn Fn(NotificationCloseEvent) + Send + Sync>;
+
+fn close_handler_slot() -> &'static RwLock<Option<NotificationCloseHandler>> {
+    static HANDLER: OnceLock<RwLock<Option<NotificationCloseHandler>>> = OnceLock::new();
+    HANDLER.get_or_init(|| RwLock::new(None))
+}
+
+/// Registers a global close callback notified when a desktop notification is closed or cancelled.
+pub fn set_notification_close_handler(
+    handler: impl Fn(NotificationCloseEvent) + Send + Sync + 'static,
+) {
+    if let Ok(mut guard) = close_handler_slot().write() {
+        *guard = Some(Arc::new(handler));
+    }
+}
+
+/// Clears any registered desktop notification close callback.
+pub fn clear_notification_close_handler() {
+    if let Ok(mut guard) = close_handler_slot().write() {
+        *guard = None;
+    }
+}
+
+/// Dispatches a notification close event to the registered handler (if any).
+pub fn dispatch_notification_close(event: NotificationCloseEvent) -> bool {
+    let handler = close_handler_slot()
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone());
+    if let Some(cb) = handler {
+        cb(event);
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn callback_test_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
 /// Declarative cross-platform desktop notification payload.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationSpec {
     pub title: String,
     pub body: String,
     pub subtitle: Option<String>,
+    pub badge: Option<u32>,
+    pub sound: bool,
+    pub silent: bool,
+    pub tag: Option<String>,
+    pub icon: Option<String>,
+    pub require_interaction: bool,
+    pub custom_id: Option<String>,
     pub actions: Vec<NotificationAction>,
+}
+
+impl Default for NotificationSpec {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            body: String::new(),
+            subtitle: None,
+            badge: None,
+            sound: true,
+            silent: false,
+            tag: None,
+            icon: None,
+            require_interaction: false,
+            custom_id: None,
+            actions: Vec::new(),
+        }
+    }
 }
 
 impl NotificationSpec {
@@ -83,8 +179,7 @@ impl NotificationSpec {
         Self {
             title: title.into(),
             body: body.into(),
-            subtitle: None,
-            actions: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -93,167 +188,99 @@ impl NotificationSpec {
         self
     }
 
+    pub fn with_badge(mut self, badge: u32) -> Self {
+        self.badge = Some(badge);
+        self
+    }
+
+    pub fn with_sound(mut self, sound: bool) -> Self {
+        self.sound = sound;
+        self
+    }
+
+    pub fn with_silent(mut self, silent: bool) -> Self {
+        self.silent = silent;
+        self
+    }
+
+    pub fn with_tag(mut self, tag: impl Into<String>) -> Self {
+        self.tag = Some(tag.into());
+        self
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn with_require_interaction(mut self, require_interaction: bool) -> Self {
+        self.require_interaction = require_interaction;
+        self
+    }
+
+    pub fn with_custom_id(mut self, custom_id: impl Into<String>) -> Self {
+        self.custom_id = Some(custom_id.into());
+        self
+    }
+
     pub fn with_action(mut self, id: impl Into<String>, label: impl Into<String>) -> Self {
         self.actions.push(NotificationAction::new(id, label));
         self
     }
-}
 
-/// Escapes a string for safe double-quoted literal serialization.
-pub fn escape_applescript_string(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Formats a declarative AppleScript expression for compatibility/diagnostics (never spawned by
-/// [`send_desktop_notification`], which uses native `UNUserNotificationCenter`).
-pub fn build_macos_osascript(spec: &NotificationSpec) -> String {
-    let body = escape_applescript_string(&spec.body);
-    let title = escape_applescript_string(&spec.title);
-    match spec.subtitle.as_deref().filter(|s| !s.is_empty()) {
-        Some(sub) => format!(
-            "display notification \"{body}\" with title \"{title}\" subtitle \"{}\"",
-            escape_applescript_string(sub)
-        ),
-        None => format!("display notification \"{body}\" with title \"{title}\""),
+    /// Returns `true` when notification sound should be played (`sound && !silent`).
+    pub const fn effective_sound(&self) -> bool {
+        self.sound && !self.silent
     }
 }
 
-pub(super) fn sanitize_plain_arg(input: &str) -> String {
-    input
-        .chars()
-        .filter(|&c| c == '\n' || c == '\t' || !c.is_control())
-        .collect()
-}
-
-/// Formats sanitized summary/body fields compatible with freedesktop notification payloads.
-pub fn build_linux_notify_send_args(spec: &NotificationSpec) -> Vec<String> {
-    let summary = sanitize_plain_arg(&spec.title);
-    let body_clean = sanitize_plain_arg(&spec.body);
-    let combined_body = combine_subtitle_and_body(spec.subtitle.as_deref(), &body_clean);
-
-    let mut args = vec!["--".to_string(), summary];
-    if !combined_body.is_empty() {
-        args.push(combined_body);
+/// Resolves the macOS `UNNotificationRequest` identifier, preferring `tag` for WHATWG
+/// notification replacement, then `custom_id`, then `ironside-notify-{fallback_id}`.
+pub fn resolve_macos_notification_identifier(spec: &NotificationSpec, fallback_id: u32) -> String {
+    if let Some(tag) = spec.tag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return tag.to_string();
     }
-    args
-}
-
-pub(super) fn combine_subtitle_and_body(subtitle: Option<&str>, body: &str) -> String {
-    match subtitle.map(sanitize_plain_arg) {
-        Some(sub) if !sub.is_empty() && !body.is_empty() => format!("{sub}\n{body}"),
-        Some(sub) if !sub.is_empty() => sub,
-        _ => body.to_string(),
+    if let Some(cid) = spec
+        .custom_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return cid.to_string();
     }
+    format!("ironside-notify-{fallback_id}")
 }
 
-/// Escapes text for WinRT Toast XML payload serialization.
-pub fn escape_windows_toast_text(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            '\n' => out.push_str("&#10;"),
-            '\t' => out.push_str("&#9;"),
-            '\r' => {}
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Builds a WinRT Toast Generic XML template string for diagnostics/native Toast binding.
-pub fn build_windows_toast_xml(spec: &NotificationSpec) -> String {
-    let mut lines = String::new();
-    lines.push_str(&format!(
-        "<text>{}</text>",
-        escape_windows_toast_text(&spec.title)
-    ));
-    if let Some(sub) = spec.subtitle.as_deref().filter(|s| !s.is_empty()) {
-        lines.push_str(&format!("<text>{}</text>", escape_windows_toast_text(sub)));
-    }
-    if !spec.body.is_empty() {
-        lines.push_str(&format!(
-            "<text>{}</text>",
-            escape_windows_toast_text(&spec.body)
-        ));
-    }
-    let actions_xml = if spec.actions.is_empty() {
-        String::new()
-    } else {
-        let mut buf = String::from("<actions>");
-        for act in &spec.actions {
-            buf.push_str(&format!(
-                "<action content=\"{}\" arguments=\"{}\" activationType=\"foreground\"/>",
-                escape_windows_toast_text(&act.label),
-                escape_windows_toast_text(&act.id)
-            ));
-        }
-        buf.push_str("</actions>");
-        buf
-    };
-    format!(
-        "<toast><visual><binding template=\"ToastGeneric\">{lines}</binding></visual>{actions_xml}</toast>"
-    )
-}
-
-/// Legacy compatibility formatter returning a single-line Toast script representation (never
-/// spawned by [`send_desktop_notification`], which uses native Win32/Toast APIs directly).
-pub fn build_windows_powershell_script(spec: &NotificationSpec) -> String {
-    let xml = build_windows_toast_xml(spec);
-    format!(
-        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
-         [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; \
-         $xml = New-Object Windows.Data.Xml.Dom.XmlDocument; \
-         $xml.LoadXml('{xml}'); \
-         $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
-         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Ironside').Show($toast)"
-    )
-}
-
-/// Dispatches a native OS desktop notification without spawning any external shell subprocess.
-///
-/// Returns the assigned notification identifier on success or a structured platform error when
-/// running in a headless/unbundled environment.
-pub fn send_desktop_notification_with_id(spec: &NotificationSpec) -> Result<u32, String> {
+/// Dispatches a native OS desktop notification without spawning any external shell subprocess,
+/// optionally replacing an existing OS notification when `replaces_id > 0`.
+pub fn send_desktop_notification_with_replaces_id(
+    spec: &NotificationSpec,
+    replaces_id: u32,
+) -> Result<u32, String> {
     if spec.title.trim().is_empty() && spec.body.trim().is_empty() {
         return Err("notification title and body cannot both be empty".to_string());
     }
 
     #[cfg(target_arch = "wasm32")]
     {
+        let _ = replaces_id;
         Err("desktop notifications are unsupported on wasm".to_string())
     }
 
     #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
     {
+        let _ = replaces_id;
         native::send_macos_native(spec)
     }
 
     #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
     {
-        native::send_linux_dbus(spec)
+        native::send_linux_dbus(spec, replaces_id)
     }
 
     #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
     {
-        native::send_windows_native(spec)
+        native::send_windows_native(spec, replaces_id)
     }
 
     #[cfg(not(any(
@@ -263,8 +290,17 @@ pub fn send_desktop_notification_with_id(spec: &NotificationSpec) -> Result<u32,
         target_os = "windows"
     )))]
     {
+        let _ = replaces_id;
         Err("desktop notifications are unsupported on this platform".to_string())
     }
+}
+
+/// Dispatches a native OS desktop notification without spawning any external shell subprocess.
+///
+/// Returns the assigned notification identifier on success or a structured platform error when
+/// running in a headless/unbundled environment.
+pub fn send_desktop_notification_with_id(spec: &NotificationSpec) -> Result<u32, String> {
+    send_desktop_notification_with_replaces_id(spec, 0)
 }
 
 /// Dispatches a native OS desktop notification via platform-native APIs (zero subprocesses).

@@ -388,9 +388,11 @@ mod tests {
             Constraints::tight(Size::new(300.0, 200.0)),
             &MonospaceTextMeasurer::default(),
         );
-        // Force focus onto the unnamed icon button OUTSIDE the modal overlay.
+        // Attempting to move focus onto the unnamed icon button OUTSIDE the modal overlay
+        // is blocked by the runtime's WHATWG modal focus trap.
         let icon_btn_id = rt.widget_tree().unwrap().get(root).unwrap().children()[1];
         rt.set_focus(Some(icon_btn_id)).unwrap();
+        assert_ne!(rt.focused_widget(), Some(icon_btn_id));
 
         let report = WcagAuditor::audit(rt.widget_tree().unwrap(), &rt, &layout, true);
         assert!(!report.is_compliant());
@@ -413,7 +415,7 @@ mod tests {
                 .any(|v| v.rule == WcagRule::TouchTargetTooSmall)
         );
         assert!(
-            report
+            !report
                 .violations
                 .iter()
                 .any(|v| v.rule == WcagRule::ModalFocusTrapViolation)

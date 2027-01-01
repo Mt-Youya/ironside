@@ -24,6 +24,7 @@ pub enum WindowHostCommand {
     SetTitle(WindowHandle, String),
     SetMinimized(WindowHandle, bool),
     SetAlwaysOnTop(WindowHandle, bool),
+    SetFullscreen(WindowHandle, bool),
     ExitApp,
 }
 
@@ -126,6 +127,14 @@ impl<E: Send + 'static> DesktopEventProxy<E> {
         always_on_top: bool,
     ) -> std::result::Result<(), Error> {
         self.send_window_command(WindowHostCommand::SetAlwaysOnTop(handle, always_on_top))
+    }
+
+    pub fn set_window_fullscreen(
+        &self,
+        handle: WindowHandle,
+        fullscreen: bool,
+    ) -> std::result::Result<(), Error> {
+        self.send_window_command(WindowHostCommand::SetFullscreen(handle, fullscreen))
     }
 
     pub fn exit_app(&self) -> std::result::Result<(), Error> {

@@ -52,6 +52,50 @@ fn deep_link_uri_handles_empty_host_opaque_paths_ipv6_and_invalid_inputs() {
 }
 
 #[test]
+fn deep_link_uri_validates_ipv6_ports_and_control_characters() {
+    // Valid IPv6 normalization and boundary ports.
+    let v6 = DeepLinkUri::parse("https://[2001:DB8::1]:65535/api").expect("valid ipv6");
+    assert_eq!(v6.host.as_deref(), Some("[2001:db8::1]"));
+    assert_eq!(v6.path, "/api");
+
+    let empty_port = DeepLinkUri::parse("ironside://example.com:/ok").expect("empty port");
+    assert_eq!(empty_port.host.as_deref(), Some("example.com"));
+
+    let zero_port = DeepLinkUri::parse("ironside://[::1]:0/ok").expect("port 0");
+    assert_eq!(zero_port.host.as_deref(), Some("[::1]"));
+
+    // Leading/trailing ASCII whitespace is trimmed cleanly.
+    let padded = DeepLinkUri::parse("  ironside://open/doc  \r\n").expect("padded uri");
+    assert_eq!(padded.scheme, "ironside");
+    assert_eq!(padded.host.as_deref(), Some("open"));
+    assert_eq!(padded.path, "/doc");
+
+    // Malformed IPv6 hosts (including percent-encoded literals) must be rejected.
+    assert!(DeepLinkUri::parse("https://[not-ipv6]/path").is_err());
+    assert!(DeepLinkUri::parse("https://[::1%25eth0]/path").is_err());
+    assert!(DeepLinkUri::parse("https://[1:2:3:4:5:6:7:8:9]/path").is_err());
+    assert!(DeepLinkUri::parse("https://[::1/path").is_err());
+    assert!(DeepLinkUri::parse("https://host]/path").is_err());
+    assert!(DeepLinkUri::parse("https://[::1]extra/path").is_err());
+
+    // Overflowing or non-numeric ports must be rejected.
+    assert!(DeepLinkUri::parse("https://example.com:65536/path").is_err());
+    assert!(DeepLinkUri::parse("https://example.com:9999999999/path").is_err());
+    assert!(DeepLinkUri::parse("https://[::1]:65536/path").is_err());
+    assert!(DeepLinkUri::parse("https://[::1]:9999999999/path").is_err());
+    assert!(DeepLinkUri::parse("https://example.com:abc/path").is_err());
+    assert!(DeepLinkUri::parse("https://example.com:+80/path").is_err());
+    assert!(DeepLinkUri::parse("https://example.com:80:90/path").is_err());
+
+    // Control characters (interior or non-stripped C0/C1) must be rejected.
+    assert!(DeepLinkUri::parse("ironside://host/a\tb").is_err());
+    assert!(DeepLinkUri::parse("ironside://host/a\rb").is_err());
+    assert!(DeepLinkUri::parse("\0ironside://host/ok").is_err());
+    assert!(DeepLinkUri::parse("ironside://host/ok\0").is_err());
+    assert!(DeepLinkUri::parse("\u{0085}ironside://host/ok").is_err());
+}
+
+#[test]
 fn parse_launch_deep_links_extracts_only_allowed_schemes_from_argv() {
     let args = vec![
         "/usr/local/bin/ironside".to_string(),

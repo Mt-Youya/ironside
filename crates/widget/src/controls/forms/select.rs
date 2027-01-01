@@ -46,6 +46,7 @@ pub struct Select {
     selected: Signal<String>,
     open: Signal<bool>,
     highlighted: Signal<usize>,
+    disabled: bool,
     on_change: Option<SelectCallback>,
     semantic_key: Option<SemanticKey>,
     placeholder: String,
@@ -60,12 +61,18 @@ impl Select {
             selected,
             open: Signal::new(false),
             highlighted: Signal::new(0),
+            disabled: false,
             on_change: None,
             semantic_key: None,
             placeholder: "Select...".to_string(),
             width: 180.0,
             use_native: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn open_signal(mut self, open: Signal<bool>) -> Self {
@@ -156,19 +163,22 @@ impl Component for SelectOptionRow {
 
 impl Component for Select {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        ctx.set_focusable(true);
+        ctx.set_focusable(!self.disabled);
 
         let options = self.options.clone();
         let selected = self.selected;
         let open = self.open;
         let highlighted = self.highlighted;
+        let disabled = self.disabled;
         let on_change = self.on_change.clone();
 
         if self.use_native {
             let sel_sig = selected;
             let cb_sig = on_change.clone();
             ctx.on_event(move |event| match event {
-                Event::NativeControl(NativeControlEvent::SelectionChanged { value, .. }) => {
+                Event::NativeControl(NativeControlEvent::SelectionChanged { value, .. })
+                    if !disabled =>
+                {
                     sel_sig.set(value.clone());
                     if let Some(cb) = &cb_sig {
                         cb(value.clone());
@@ -188,7 +198,7 @@ impl Component for Select {
                 options: native_opts,
                 selected_value: cur.clone(),
                 placeholder: self.placeholder.clone(),
-                disabled: false,
+                disabled: self.disabled,
             })
             .with_corner_radius(10.0)
             .with_accent_color(tokens.accent_primary)
@@ -199,6 +209,10 @@ impl Component for Select {
                 .unwrap_or_else(|| SemanticKey::new("native/select").expect("valid fallback key"));
             let semantics = WidgetSemantics::new(key, SemanticRole::Select)
                 .with_value(cur)
+                .with_state(SemanticState {
+                    disabled: self.disabled,
+                    ..SemanticState::default()
+                })
                 .with_native_control(desc);
             return WidgetNode::placeholder("native_select")
                 .semantics(semantics)
@@ -210,98 +224,103 @@ impl Component for Select {
                 });
         }
 
-        ctx.on_event(move |event| match event {
-            Event::Dismiss(_) => {
-                if open.get() {
-                    open.set(false);
-                    EventPropagation::Stop
-                } else {
-                    EventPropagation::Continue
-                }
+        ctx.on_event(move |event| {
+            if disabled {
+                return EventPropagation::Continue;
             }
-            Event::Pointer(p)
-                if p.kind == PointerEventKind::Down && p.button == PointerButton::Left =>
-            {
-                let next_open = !open.get();
-                if next_open {
-                    let cur = selected.get();
-                    let idx = options.iter().position(|o| o.value == cur).unwrap_or(0);
-                    highlighted.set(idx);
-                }
-                open.set(next_open);
-                EventPropagation::Stop
-            }
-            Event::Keyboard(k) => {
-                if options.is_empty() {
-                    return EventPropagation::Continue;
-                }
-                match &k.key {
-                    Key::ArrowDown => {
-                        if !open.get() {
-                            open.set(true);
-                        }
-                        let next = (highlighted.get() + 1) % options.len();
-                        highlighted.set(next);
-                        EventPropagation::Stop
-                    }
-                    Key::ArrowUp => {
-                        if !open.get() {
-                            open.set(true);
-                        }
-                        let cur = highlighted.get();
-                        let next = if cur == 0 { options.len() - 1 } else { cur - 1 };
-                        highlighted.set(next);
-                        EventPropagation::Stop
-                    }
-                    Key::Enter => {
-                        if open.get() {
-                            let idx = highlighted.get().min(options.len() - 1);
-                            let val = options[idx].value.clone();
-                            selected.set(val.clone());
-                            open.set(false);
-                            if let Some(cb) = &on_change {
-                                cb(val);
-                            }
-                        } else {
-                            open.set(true);
-                        }
-                        EventPropagation::Stop
-                    }
-                    Key::Escape if open.get() => {
+            match event {
+                Event::Dismiss(_) => {
+                    if open.get() {
                         open.set(false);
                         EventPropagation::Stop
-                    }
-                    Key::Space => {
-                        open.set(!open.get());
-                        EventPropagation::Stop
-                    }
-                    Key::Character(ch) if ch == " " => {
-                        open.set(!open.get());
-                        EventPropagation::Stop
-                    }
-                    Key::Character(ch) if !ch.trim().is_empty() => {
-                        let needle = ch.to_lowercase();
-                        let start = (highlighted.get() + 1) % options.len();
-                        for offset in 0..options.len() {
-                            let idx = (start + offset) % options.len();
-                            if options[idx].label.to_lowercase().starts_with(&needle) {
-                                highlighted.set(idx);
-                                if !open.get() {
-                                    let val = options[idx].value.clone();
-                                    selected.set(val.clone());
-                                    if let Some(cb) = &on_change {
-                                        cb(val);
-                                    }
-                                }
-                                return EventPropagation::Stop;
-                            }
-                        }
+                    } else {
                         EventPropagation::Continue
                     }
-                    _ => EventPropagation::Continue,
                 }
+                Event::Pointer(p)
+                    if p.kind == PointerEventKind::Down && p.button == PointerButton::Left =>
+                {
+                    let next_open = !open.get();
+                    if next_open {
+                        let cur = selected.get();
+                        let idx = options.iter().position(|o| o.value == cur).unwrap_or(0);
+                        highlighted.set(idx);
+                    }
+                    open.set(next_open);
+                    EventPropagation::Stop
+                }
+                Event::Keyboard(k) => {
+                    if options.is_empty() {
+                        return EventPropagation::Continue;
+                    }
+                    match &k.key {
+                        Key::ArrowDown => {
+                            if !open.get() {
+                                open.set(true);
+                            }
+                            let next = (highlighted.get() + 1) % options.len();
+                            highlighted.set(next);
+                            EventPropagation::Stop
+                        }
+                        Key::ArrowUp => {
+                            if !open.get() {
+                                open.set(true);
+                            }
+                            let cur = highlighted.get();
+                            let next = if cur == 0 { options.len() - 1 } else { cur - 1 };
+                            highlighted.set(next);
+                            EventPropagation::Stop
+                        }
+                        Key::Enter => {
+                            if open.get() {
+                                let idx = highlighted.get().min(options.len() - 1);
+                                let val = options[idx].value.clone();
+                                selected.set(val.clone());
+                                open.set(false);
+                                if let Some(cb) = &on_change {
+                                    cb(val);
+                                }
+                            } else {
+                                open.set(true);
+                            }
+                            EventPropagation::Stop
+                        }
+                        Key::Escape if open.get() => {
+                            open.set(false);
+                            EventPropagation::Stop
+                        }
+                        Key::Space => {
+                            open.set(!open.get());
+                            EventPropagation::Stop
+                        }
+                        Key::Character(ch) if ch == " " => {
+                            open.set(!open.get());
+                            EventPropagation::Stop
+                        }
+                        Key::Character(ch) if !ch.trim().is_empty() => {
+                            let needle = ch.to_lowercase();
+                            let start = (highlighted.get() + 1) % options.len();
+                            for offset in 0..options.len() {
+                                let idx = (start + offset) % options.len();
+                                if options[idx].label.to_lowercase().starts_with(&needle) {
+                                    highlighted.set(idx);
+                                    if !open.get() {
+                                        let val = options[idx].value.clone();
+                                        selected.set(val.clone());
+                                        if let Some(cb) = &on_change {
+                                            cb(val);
+                                        }
+                                    }
+                                    return EventPropagation::Stop;
+                                }
+                            }
+                            EventPropagation::Continue
+                        }
+                        _ => EventPropagation::Continue,
+                    }
+                }
+                _ => EventPropagation::Continue,
             }
-            _ => EventPropagation::Continue,
         });
 
         let tokens = current_theme_tokens();
@@ -312,13 +331,17 @@ impl Component for Select {
             .find(|o| o.value == cur_val)
             .map(|o| o.label.clone())
             .unwrap_or_else(|| self.placeholder.clone());
-        let is_open = self.open.get();
+        let is_open = !self.disabled && self.open.get();
         let hi_idx = self.highlighted.get();
         let chevron = chevron_icon(is_open, tokens.text_muted, 12.0);
 
         let trigger_row = WidgetNode::container(vec![
             WidgetNode::text(display_label.clone()).with_style(Style {
-                color: Some(tokens.text_primary),
+                color: Some(if self.disabled {
+                    tokens.text_muted
+                } else {
+                    tokens.text_primary
+                }),
                 ..Style::empty()
             }),
             chevron,
@@ -372,7 +395,11 @@ impl Component for Select {
         let mut node = WidgetNode::container(children).with_style(Style {
             width: Some(self.width),
             padding: Some(Insets::new(6.0, 10.0, 6.0, 10.0)),
-            background_color: Some(tokens.surface_control),
+            background_color: Some(if self.disabled {
+                tokens.disabled_bg
+            } else {
+                tokens.surface_control
+            }),
             border: Some(Border {
                 width: 1.0,
                 color: if is_open || ctx.is_focused() {
@@ -383,13 +410,18 @@ impl Component for Select {
                 style: BorderStyle::Solid,
             }),
             corner_radius: Some(6.0),
-            cursor: Some(CursorShape::Pointer),
+            cursor: Some(if self.disabled {
+                CursorShape::NotAllowed
+            } else {
+                CursorShape::Pointer
+            }),
             ..Style::default()
         });
 
         if let Some(key) = &self.semantic_key {
             let state = SemanticState {
                 expanded: Some(is_open),
+                disabled: self.disabled,
                 ..SemanticState::default()
             };
             node = node.semantics(

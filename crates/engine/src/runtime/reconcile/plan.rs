@@ -16,7 +16,10 @@ pub(crate) struct MountedEntry {
     pub(crate) key: Option<String>,
     pub(crate) outer_style: Option<Style>,
     pub(crate) event_handlers: Vec<EventHandler>,
+    pub(crate) capture_handlers: Vec<EventHandler>,
     pub(crate) focusable: bool,
+    pub(crate) tab_index: Option<i32>,
+    pub(crate) inert: bool,
     pub(crate) local_state: Rc<LocalStateStore>,
     pub(crate) scope: Scope,
 }
@@ -28,7 +31,10 @@ pub(crate) struct BuiltComponent {
     pub(crate) outer_style: Option<Style>,
     pub(crate) deps: TrackedDependencies,
     pub(crate) event_handlers: Vec<EventHandler>,
+    pub(crate) capture_handlers: Vec<EventHandler>,
     pub(crate) focusable: bool,
+    pub(crate) tab_index: Option<i32>,
+    pub(crate) inert: bool,
     pub(crate) local_state: Rc<LocalStateStore>,
     pub(crate) scope: Option<Scope>,
 }
@@ -36,7 +42,10 @@ pub(crate) struct BuiltComponent {
 pub(crate) struct RebuildPlan {
     pub(crate) deps: TrackedDependencies,
     pub(crate) event_handlers: Vec<EventHandler>,
+    pub(crate) capture_handlers: Vec<EventHandler>,
     pub(crate) focusable: bool,
+    pub(crate) tab_index: Option<i32>,
+    pub(crate) inert: bool,
     pub(crate) plan: ReconcilePlan,
 }
 

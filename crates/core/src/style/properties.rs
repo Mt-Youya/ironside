@@ -64,6 +64,7 @@ pub struct Style {
     pub text_modifiers: Option<TextModifiers>,
     pub line_height: Option<f32>,
     pub letter_spacing: Option<f32>,
+    pub text_wrap: Option<TextWrap>,
     pub text_overflow: Option<TextOverflow>,
     pub text_align: Option<TextAlign>,
     pub text_align_logical: Option<LogicalTextAlign>,
@@ -176,6 +177,7 @@ impl Style {
             },
             line_height: source.line_height.or(self.line_height),
             letter_spacing: source.letter_spacing.or(self.letter_spacing),
+            text_wrap: source.text_wrap.or(self.text_wrap),
             text_overflow: source.text_overflow.or(self.text_overflow),
             text_align,
             text_align_logical,
@@ -233,6 +235,26 @@ impl Style {
     pub fn effective_overflow_y(&self) -> Overflow {
         self.overflow_y.or(self.overflow).unwrap_or_default()
     }
+
+    /// Returns `true` when soft line-wrapping is explicitly disabled (`white-space: nowrap`).
+    pub fn is_nowrap(&self) -> bool {
+        self.text_wrap == Some(TextWrap::NoWrap)
+    }
+
+    /// Returns `true` when text must measure and paint as a single unwrapped line (`nowrap` or `ellipsis`).
+    pub fn is_single_line_text(&self) -> bool {
+        self.is_nowrap() || self.text_overflow == Some(TextOverflow::Ellipsis)
+    }
+}
+
+/// Controls soft line-wrapping behavior for text nodes (W3C CSS Text 4 `text-wrap` / `white-space: nowrap`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextWrap {
+    /// Allows soft wrapping when constrained by available width.
+    #[default]
+    Wrap,
+    /// Disables soft wrapping; text measures at its intrinsic single-line width.
+    NoWrap,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

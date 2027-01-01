@@ -7,7 +7,7 @@ use ironside_core::component::{
 use ironside_core::native_control::{
     KeyboardKind, NativeControlDescriptor, NativeControlEvent, NativeControlKind, ReturnKeyKind,
 };
-use ironside_core::semantic::{SemanticKey, SemanticRole};
+use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::Style;
 
 use crate::theme::current_theme_tokens;
@@ -34,10 +34,14 @@ impl TextInput {
     /// Builds the Native View Island placeholder node when `.native()` is enabled.
     pub(super) fn build_native_island(&self, ctx: &mut BuildContext) -> WidgetNode {
         let editor_sig = self.editor;
+        let disabled = self.disabled;
+        let readonly = self.readonly;
         let on_change = self.on_change.clone();
         let on_submit = self.on_submit.clone();
         ctx.on_event(move |event| match event {
-            Event::NativeControl(NativeControlEvent::TextChanged { value, .. }) => {
+            Event::NativeControl(NativeControlEvent::TextChanged { value, .. })
+                if !disabled && !readonly =>
+            {
                 let mut changed = false;
                 editor_sig.update(|ed| {
                     if ed.text != *value {
@@ -54,7 +58,7 @@ impl TextInput {
                 }
                 EventPropagation::Stop
             }
-            Event::NativeControl(NativeControlEvent::Submitted { value, .. }) => {
+            Event::NativeControl(NativeControlEvent::Submitted { value, .. }) if !disabled => {
                 if let Some(cb) = &on_submit {
                     cb(value);
                 }
@@ -71,7 +75,7 @@ impl TextInput {
                 value: current_text.clone(),
                 placeholder: self.placeholder.clone(),
                 max_lines: None,
-                disabled: false,
+                disabled: self.disabled,
             },
             TextInputMode::SingleLine | TextInputMode::Password => NativeControlKind::TextInput {
                 value: current_text.clone(),
@@ -82,7 +86,7 @@ impl TextInput {
                     self.keyboard_kind
                 },
                 return_key: self.return_key,
-                disabled: false,
+                disabled: self.disabled,
             },
         };
         let descriptor = NativeControlDescriptor::new(kind)
@@ -96,6 +100,11 @@ impl TextInput {
             .unwrap_or_else(|| SemanticKey::new("native/text_input").expect("valid fallback key"));
         let mut semantics = WidgetSemantics::new(key, SemanticRole::TextInput)
             .with_value(current_text)
+            .with_state(SemanticState {
+                disabled: self.disabled,
+                readonly: self.readonly,
+                ..SemanticState::default()
+            })
             .with_native_control(descriptor);
         if let Some(label) = &self.label {
             semantics = semantics.with_label(label.clone());

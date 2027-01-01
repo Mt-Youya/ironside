@@ -7,6 +7,7 @@ mod clock;
 mod dirty;
 mod dispatch;
 mod dnd;
+mod env;
 mod focus;
 pub mod gesture;
 mod ime;
@@ -38,7 +39,7 @@ pub use gesture::{
 pub use ime::ImeSnapshot;
 pub use ironside_core::component::{
     Clipboard, ClipboardText, DismissEvent, DismissPolicy, DismissReason, DragEvent, DragEventKind,
-    DragPayload, DropPayload, DroppedFile, Event, EventPropagation, ExternalDropEvent,
+    DragPayload, DropEffect, DropPayload, DroppedFile, Event, EventPropagation, ExternalDropEvent,
     ExternalDropKind, FocusEvent, GestureEvent, GestureKind, ImeEvent, ImeEventKind, Key,
     KeyboardEvent, Modifiers, OverlayAnchor, OverlaySpec, Placement, PlacementAlign, PlacementSide,
     PointerButton, PointerEvent, PointerEventKind, PointerType, ScrollDelta, SwipeDirection,

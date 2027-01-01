@@ -17,7 +17,7 @@ pub use logical::{LogicalBorderSides, LogicalTextAlign};
 pub use properties::{
     Border, BorderSides, BorderStyle, BoxShadow, CaretShape, CornerRadii, CursorShape, FontWeight,
     LinearGradient, RadialGradient, StateStyle, Style, StyleTransition, TextModifiers,
-    TextOverflow, TransitionEasing, WidgetInteractionState,
+    TextOverflow, TextWrap, TransitionEasing, WidgetInteractionState,
 };
 
 #[cfg(test)]
@@ -77,6 +77,7 @@ mod tests {
             text_modifiers: Some(TextModifiers::UNDERLINE),
             line_height: None,
             letter_spacing: None,
+            text_wrap: None,
             text_overflow: None,
             text_align: Some(TextAlign::Left),
             text_align_logical: None,
@@ -154,6 +155,7 @@ mod tests {
             text_modifiers: Some(TextModifiers::ITALIC),
             line_height: Some(1.4),
             letter_spacing: Some(0.5),
+            text_wrap: Some(TextWrap::NoWrap),
             text_overflow: Some(TextOverflow::Ellipsis),
             text_align: Some(TextAlign::Center),
             text_align_logical: None,

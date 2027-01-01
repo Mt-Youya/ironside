@@ -65,6 +65,18 @@ impl LayoutTree {
         point: Point<f32>,
         scroll_for: impl Fn(WidgetId) -> (f32, f32),
     ) -> Option<WidgetId> {
+        self.hit_test_with_scroll_and_filter(tree, point, scroll_for, |_| false)
+    }
+
+    /// Scroll-aware hit test that skips any subtree for which `skip_subtree(id)` returns `true`
+    /// (used to exclude `inert` subtrees from pointer hit-testing).
+    pub fn hit_test_with_scroll_and_filter(
+        &self,
+        tree: &WidgetTree,
+        point: Point<f32>,
+        scroll_for: impl Fn(WidgetId) -> (f32, f32),
+        skip_subtree: impl Fn(WidgetId) -> bool,
+    ) -> Option<WidgetId> {
         let hit = self.hit_test_node(
             tree,
             tree.root_id(),
@@ -72,6 +84,7 @@ impl LayoutTree {
             None,
             StickyContext::default(),
             &scroll_for,
+            &skip_subtree,
             tree.len(),
         );
         #[cfg(feature = "debug")]
@@ -98,6 +111,22 @@ impl LayoutTree {
         point: Point<f32>,
         scroll_for: impl Fn(WidgetId) -> (f32, f32),
     ) -> Option<WidgetId> {
+        self.hit_test_subtree_with_filter(tree, overlay_id, point, scroll_for, |_| false)
+    }
+
+    /// Hit-tests a specific overlay subtree rooted at `overlay_id`, skipping subtrees matched by
+    /// `skip_subtree`.
+    pub fn hit_test_subtree_with_filter(
+        &self,
+        tree: &WidgetTree,
+        overlay_id: WidgetId,
+        point: Point<f32>,
+        scroll_for: impl Fn(WidgetId) -> (f32, f32),
+        skip_subtree: impl Fn(WidgetId) -> bool,
+    ) -> Option<WidgetId> {
+        if skip_subtree(overlay_id) {
+            return None;
+        }
         let widget = tree.get(overlay_id)?;
         let geom = self.computed_entry(overlay_id)?.geometry;
         let local_point = match widget
@@ -124,6 +153,7 @@ impl LayoutTree {
                 child_clip,
                 StickyContext::default(),
                 &scroll_for,
+                &skip_subtree,
                 tree.len(),
             ) {
                 return Some(hit);
@@ -133,7 +163,7 @@ impl LayoutTree {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn hit_test_node<F: Fn(WidgetId) -> (f32, f32)>(
+    fn hit_test_node<F: Fn(WidgetId) -> (f32, f32), S: Fn(WidgetId) -> bool>(
         &self,
         tree: &WidgetTree,
         id: WidgetId,
@@ -141,9 +171,10 @@ impl LayoutTree {
         clip: Option<ClipBounds>,
         sticky: StickyContext,
         scroll_for: &F,
+        skip_subtree: &S,
         remaining_steps: usize,
     ) -> Option<WidgetId> {
-        if remaining_steps == 0 {
+        if remaining_steps == 0 || skip_subtree(id) {
             return None;
         }
         let widget = tree.get(id)?;
@@ -159,6 +190,7 @@ impl LayoutTree {
                     clip,
                     sticky,
                     scroll_for,
+                    skip_subtree,
                     remaining_steps - 1,
                 )
             }
@@ -256,6 +288,7 @@ impl LayoutTree {
                             child_clip,
                             child_sticky,
                             scroll_for,
+                            skip_subtree,
                             remaining_steps - 1,
                         ) {
                             return Some(hit);

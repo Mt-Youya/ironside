@@ -11,10 +11,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
     any(target_os = "macos", target_os = "linux", target_os = "windows")
 ))]
 use super::NotificationSpec;
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(target_os = "linux", target_os = "windows")
-))]
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+use super::resolve_macos_notification_identifier;
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 use super::{combine_subtitle_and_body, sanitize_plain_arg};
 
 #[cfg(all(
@@ -150,8 +149,25 @@ pub(super) fn send_macos_native(spec: &NotificationSpec) -> Result<u32, String> 
                 let sub_ns = NSString::from_str(sub);
                 let _: () = msg_send![content.0, setSubtitle: &*sub_ns];
             }
+            if spec.effective_sound()
+                && let Some(sound_cls) = AnyClass::get(c"UNNotificationSound")
+            {
+                let default_sound: *mut AnyObject = msg_send![sound_cls, defaultSound];
+                if !default_sound.is_null() {
+                    let _: () = msg_send![content.0, setSound: default_sound];
+                }
+            }
+            if let Some(badge) = spec.badge
+                && let Some(num_cls) = AnyClass::get(c"NSNumber")
+            {
+                let badge_num: *mut AnyObject = msg_send![num_cls, numberWithUnsignedInt: badge];
+                if !badge_num.is_null() {
+                    let _: () = msg_send![content.0, setBadge: badge_num];
+                }
+            }
 
-            let req_id = NSString::from_str(&format!("ironside-notify-{id}"));
+            let identifier = resolve_macos_notification_identifier(spec, id);
+            let req_id = NSString::from_str(&identifier);
             let nil_trigger: *mut AnyObject = std::ptr::null_mut();
             let req: *mut AnyObject = msg_send![
                 req_cls,
@@ -171,21 +187,10 @@ pub(super) fn send_macos_native(spec: &NotificationSpec) -> Result<u32, String> 
 }
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
-pub(super) fn send_linux_dbus(spec: &NotificationSpec) -> Result<u32, String> {
-    use super::super::dbus::{
-        SessionDbusConnection, decode_plain_u32, encode_freedesktop_notify_body,
-    };
+pub(super) fn send_linux_dbus(spec: &NotificationSpec, replaces_id: u32) -> Result<u32, String> {
+    use super::super::dbus::{SessionDbusConnection, decode_plain_u32};
 
-    let summary = sanitize_plain_arg(&spec.title);
-    let body = combine_subtitle_and_body(spec.subtitle.as_deref(), &sanitize_plain_arg(&spec.body));
-    let mut action_pairs: Vec<&str> = Vec::with_capacity(spec.actions.len() * 2);
-    for act in &spec.actions {
-        action_pairs.push(&act.id);
-        action_pairs.push(&act.label);
-    }
-
-    let payload =
-        encode_freedesktop_notify_body("Ironside", 0, "", &summary, &body, &action_pairs, -1);
+    let payload = super::encode_linux_notify_body(spec, replaces_id);
     let mut conn = SessionDbusConnection::connect()?;
     let reply = conn.call(
         "org.freedesktop.Notifications",
@@ -207,17 +212,32 @@ pub(super) fn send_linux_dbus(spec: &NotificationSpec) -> Result<u32, String> {
 /// Windows Action Center without interactive WinRT XML action buttons.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 #[allow(unsafe_code)]
-pub(super) fn send_windows_native(spec: &NotificationSpec) -> Result<u32, String> {
+pub(super) fn send_windows_native(
+    spec: &NotificationSpec,
+    replaces_id: u32,
+) -> Result<u32, String> {
     use windows_sys::Win32::UI::Shell::{
-        NIF_INFO, NIIF_INFO, NIM_ADD, NOTIFYICONDATAW, Shell_NotifyIconW,
+        NIF_INFO, NIIF_INFO, NIIF_NOSOUND, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
     };
 
-    let id = NEXT_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed);
+    let id = if replaces_id > 0 {
+        let mut old: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        old.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        old.uID = replaces_id;
+        let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &old) };
+        replaces_id
+    } else {
+        NEXT_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed)
+    };
     let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     data.uID = id;
     data.uFlags = NIF_INFO;
-    data.dwInfoFlags = NIIF_INFO;
+    data.dwInfoFlags = if spec.effective_sound() {
+        NIIF_INFO
+    } else {
+        NIIF_INFO | NIIF_NOSOUND
+    };
 
     let title = sanitize_plain_arg(&spec.title);
     let body = combine_subtitle_and_body(spec.subtitle.as_deref(), &sanitize_plain_arg(&spec.body));

@@ -10,11 +10,14 @@
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mime;
 #[cfg(target_os = "windows")]
 mod windows;
 
 #[cfg(test)]
 mod tests;
+
+pub use mime::{infer_mime_type, sniff_mime_type};
 
 use std::path::Path;
 
@@ -67,7 +70,7 @@ pub fn pick_files(request: &FilePickerRequest) -> OsCapabilityResult<Vec<PickedI
     #[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
     {
         ensure_picker_session_available()?;
-        let dlg = build_dialog_request(request.title.as_deref(), None, &request.filters);
+        let dlg = build_pick_files_dialog_request(request);
         let paths: Vec<std::path::PathBuf> = if request.directory {
             crate::desktop_services::pick_folder(&dlg)
                 .into_iter()
@@ -112,11 +115,7 @@ pub fn save_file(request: &SaveFileRequest) -> OsCapabilityResult<Option<PickedI
     #[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
     {
         ensure_picker_session_available()?;
-        let dlg = build_dialog_request(
-            request.title.as_deref(),
-            request.suggested_name.as_deref(),
-            &request.filters,
-        );
+        let dlg = build_save_file_dialog_request(request);
         Ok(crate::desktop_services::save_file(&dlg).map(|p| path_to_picked_item(&p)))
     }
     #[cfg(not(all(feature = "desktop-dialogs", not(target_arch = "wasm32"))))]
@@ -143,34 +142,6 @@ pub fn media_filter_spec(kind: MediaKind) -> FileFilterSpec {
     }
 }
 
-/// Infers a standard MIME type from a file extension for [`PickedItem`] metadata.
-pub fn infer_mime_type(path: &Path) -> Option<String> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "heic" => "image/heic",
-        "svg" => "image/svg+xml",
-        "mp4" => "video/mp4",
-        "mov" => "video/quicktime",
-        "mkv" => "video/x-matroska",
-        "webm" => "video/webm",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "pdf" => "application/pdf",
-        "json" => "application/json",
-        "txt" | "log" => "text/plain",
-        "md" => "text/markdown",
-        "html" | "htm" => "text/html",
-        "csv" => "text/csv",
-        "zip" => "application/zip",
-        _ => return None,
-    };
-    Some(mime.to_string())
-}
-
 fn validate_optional_path_field(value: Option<&str>) -> OsCapabilityResult<()> {
     if let Some(raw) = value
         && (raw.trim().is_empty() || raw.contains('\0'))
@@ -194,10 +165,35 @@ fn ensure_picker_session_available() -> OsCapabilityResult<()> {
     Ok(())
 }
 
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
+#[cfg(any(all(feature = "desktop-dialogs", not(target_arch = "wasm32")), test))]
+pub(crate) fn build_pick_files_dialog_request(
+    request: &FilePickerRequest,
+) -> crate::desktop_services::FileDialogRequest {
+    build_dialog_request(
+        request.title.as_deref(),
+        None,
+        request.default_directory.as_deref(),
+        &request.filters,
+    )
+}
+
+#[cfg(any(all(feature = "desktop-dialogs", not(target_arch = "wasm32")), test))]
+pub(crate) fn build_save_file_dialog_request(
+    request: &SaveFileRequest,
+) -> crate::desktop_services::FileDialogRequest {
+    build_dialog_request(
+        request.title.as_deref(),
+        request.suggested_name.as_deref(),
+        request.default_directory.as_deref(),
+        &request.filters,
+    )
+}
+
+#[cfg(any(all(feature = "desktop-dialogs", not(target_arch = "wasm32")), test))]
 fn build_dialog_request(
     title: Option<&str>,
     default_name: Option<&str>,
+    default_directory: Option<&str>,
     filters: &[FileFilterSpec],
 ) -> crate::desktop_services::FileDialogRequest {
     let mut dlg = crate::desktop_services::FileDialogRequest::new();
@@ -206,6 +202,9 @@ fn build_dialog_request(
     }
     if let Some(n) = default_name {
         dlg = dlg.default_file_name(n);
+    }
+    if let Some(dir) = default_directory {
+        dlg = dlg.default_directory(dir);
     }
     for f in filters {
         dlg = dlg.filter(crate::desktop_services::FileDialogFilter::new(
@@ -223,7 +222,7 @@ fn build_dialog_request(
 pub(crate) fn path_to_picked_item(path: &Path) -> PickedItem {
     let display_name = path.file_name().map(|n| n.to_string_lossy().into_owned());
     let size_bytes = std::fs::metadata(path).ok().map(|m| m.len());
-    let mime_type = infer_mime_type(path);
+    let mime_type = mime::sniff_file_mime_type(path).or_else(|| infer_mime_type(path));
     PickedItem {
         path_or_uri: path.to_string_lossy().into_owned(),
         display_name,

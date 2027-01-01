@@ -11,7 +11,7 @@ use super::layout::{
 use super::properties::{
     Border, BorderSides, BorderStyle, BoxShadow, CaretShape, CornerRadii, CursorShape, FontWeight,
     LinearGradient, RadialGradient, StateStyle, Style, StyleTransition, TextModifiers,
-    TextOverflow, TransitionEasing,
+    TextOverflow, TextWrap, TransitionEasing,
 };
 
 impl Style {
@@ -373,6 +373,15 @@ impl Style {
     pub fn letter_spacing(mut self, spacing: f32) -> Self {
         self.letter_spacing = Some(spacing);
         self
+    }
+
+    pub fn text_wrap(mut self, wrap: TextWrap) -> Self {
+        self.text_wrap = Some(wrap);
+        self
+    }
+
+    pub fn nowrap(self) -> Self {
+        self.text_wrap(TextWrap::NoWrap)
     }
 
     pub fn text_overflow(mut self, overflow: TextOverflow) -> Self {

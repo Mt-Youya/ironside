@@ -208,15 +208,17 @@ fn internal_drag_and_drop_lifecycle_drop_cancel_and_detach_cleanup() {
         *log.borrow(),
         vec![
             "source:Start(task-42)",
+            "target_a:Enter(task-42)",
             "target_a:Over(task-42)",
             "target_a:Leave",
+            "target_b:Enter(task-42)",
             "target_b:Over(task-42)",
             "target_b:Drop(task-42)",
             "source:End(true)",
         ]
     );
 
-    // 2. Cancel lifecycle: Start -> Over(A) -> cancel_drag => Leave(A) + End(false)
+    // 2. Cancel lifecycle: Start -> Enter/Over(A) -> cancel_drag => Leave(A) + End(false)
     log.borrow_mut().clear();
     rt.start_drag(source_id, DragPayload::text("task-99"), (10.0, 10.0))
         .unwrap();
@@ -231,6 +233,7 @@ fn internal_drag_and_drop_lifecycle_drop_cancel_and_detach_cleanup() {
         *log.borrow(),
         vec![
             "source:Start(task-99)",
+            "target_a:Enter(task-99)",
             "target_a:Over(task-99)",
             "target_a:Leave",
             "source:End(false)",
@@ -251,6 +254,7 @@ fn internal_drag_and_drop_lifecycle_drop_cancel_and_detach_cleanup() {
         *log.borrow(),
         vec![
             "source:Start(miss)",
+            "target_a:Enter(miss)",
             "target_a:Over(miss)",
             "target_a:Leave",
             "source:End(false)",
@@ -272,4 +276,78 @@ fn internal_drag_and_drop_lifecycle_drop_cancel_and_detach_cleanup() {
     assert!(rt.active_drag().is_some());
     rt.unmount();
     assert!(rt.active_drag().is_none());
+}
+
+#[test]
+fn internal_drag_enter_leave_and_drop_effect_none_rejects_drop() {
+    let show_source = Signal::new(true);
+    let log = Rc::new(RefCell::new(Vec::<String>::new()));
+
+    let mut rt = Runtime::new();
+    let root = rt.mount(DndBoardApp {
+        show_source,
+        log: Rc::clone(&log),
+    });
+    let mut layout = LayoutTree::new();
+    layout.sync_widget_tree(rt.widget_tree().unwrap());
+    layout.compute(Size::new(300.0, 60.0), &MonospaceTextMeasurer::default());
+
+    let children = rt.get_widget(root).unwrap().children().to_vec();
+    let source_id = children[0];
+    let target_a_id = children[1];
+
+    // Idle drag_drop_effect is None; active drag defaults to Copy.
+    assert_eq!(rt.drag_drop_effect(), DropEffect::None);
+    rt.start_drag(source_id, DragPayload::text("deny"), (20.0, 20.0))
+        .unwrap();
+    assert_eq!(rt.drag_drop_effect(), DropEffect::Copy);
+
+    // Moving twice within target_a emits Enter once and Over twice.
+    assert_eq!(
+        rt.update_drag(&layout, (140.0, 30.0)).unwrap(),
+        Some(target_a_id)
+    );
+    assert_eq!(
+        rt.update_drag(&layout, (160.0, 30.0)).unwrap(),
+        Some(target_a_id)
+    );
+
+    // Explicitly setting DropEffect::None rejects the drop on finish_drag.
+    rt.set_drag_drop_effect(DropEffect::None);
+    assert_eq!(rt.drag_drop_effect(), DropEffect::None);
+    assert!(!rt.finish_drag(&layout, (160.0, 30.0)).unwrap());
+    assert!(rt.active_drag().is_none());
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            "source:Start(deny)",
+            "target_a:Enter(deny)",
+            "target_a:Over(deny)",
+            "target_a:Over(deny)",
+            "target_a:Leave",
+            "source:End(false)",
+        ]
+    );
+
+    // Setting DropEffect::Move succeeds on finish_drag.
+    log.borrow_mut().clear();
+    rt.start_drag(source_id, DragPayload::text("move-ok"), (20.0, 20.0))
+        .unwrap();
+    rt.set_drag_drop_effect(DropEffect::Move);
+    assert_eq!(rt.drag_drop_effect(), DropEffect::Move);
+    assert_eq!(
+        rt.update_drag(&layout, (150.0, 30.0)).unwrap(),
+        Some(target_a_id)
+    );
+    assert!(rt.finish_drag(&layout, (150.0, 30.0)).unwrap());
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            "source:Start(move-ok)",
+            "target_a:Enter(move-ok)",
+            "target_a:Over(move-ok)",
+            "target_a:Drop(move-ok)",
+            "source:End(true)",
+        ]
+    );
 }

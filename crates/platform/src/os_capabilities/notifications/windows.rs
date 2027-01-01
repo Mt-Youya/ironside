@@ -7,8 +7,8 @@ use windows_sys::Win32::UI::Shell::{NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIco
 
 use super::parse_numeric_notification_id;
 
-pub fn cancel(id: &str) -> OsCapabilityResult<bool> {
-    let Some(num) = parse_numeric_notification_id(id) else {
+pub fn cancel(id: &str, resolved_os_id: Option<u32>) -> OsCapabilityResult<bool> {
+    let Some(num) = resolved_os_id.or_else(|| parse_numeric_notification_id(id)) else {
         return Ok(false);
     };
     let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };

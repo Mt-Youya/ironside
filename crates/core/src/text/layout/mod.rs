@@ -99,6 +99,11 @@ impl ParagraphSpec {
                 self.align = ParagraphAlign::from(align);
             }
         }
+        if style.is_some_and(Style::is_single_line_text) {
+            self.max_width = None;
+            self.wrap = WrapMode::None;
+            return;
+        }
         self.max_width = max_width.filter(|w| w.is_finite() && *w > 0.0);
         if self.max_width.is_some() {
             if self.wrap == WrapMode::None {

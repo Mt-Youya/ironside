@@ -285,3 +285,69 @@ fn ffi_approvals_json_and_decision_roundtrip_and_error_codes() {
         ironside_app_destroy(handle);
     }
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn ffi_rejects_non_finite_floats_and_invalid_surface_params() {
+    unsafe {
+        let handle = ironside_app_create_todo();
+        assert!(!handle.is_null());
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(ironside_app_on_touch(handle, 0, bad, 10.0), -1);
+            assert_eq!(ironside_app_on_touch(handle, 0, 10.0, bad), -1);
+            assert_eq!(ironside_app_on_touch_at(handle, 0, bad, 10.0, 1), -1);
+            assert_eq!(ironside_app_on_touch_at(handle, 0, 10.0, bad, 1), -1);
+            assert_eq!(ironside_app_on_multi_touch(handle, 1, 0, bad, 10.0, 1), -1);
+            assert_eq!(ironside_app_on_multi_touch(handle, 1, 0, 10.0, bad, 1), -1);
+
+            assert_eq!(
+                ironside_app_set_safe_area_insets(handle, bad, 0.0, 0.0, 0.0),
+                -1
+            );
+            assert_eq!(
+                ironside_app_set_safe_area_insets(handle, 0.0, bad, 0.0, 0.0),
+                -1
+            );
+            assert_eq!(
+                ironside_app_set_safe_area_insets(handle, 0.0, 0.0, bad, 0.0),
+                -1
+            );
+            assert_eq!(
+                ironside_app_set_safe_area_insets(handle, 0.0, 0.0, 0.0, bad),
+                -1
+            );
+            assert_eq!(ironside_app_set_soft_keyboard_height(handle, bad), -1.0);
+        }
+
+        let mut dummy_surface = 0u8;
+        let surface_ptr = (&mut dummy_surface as *mut u8).cast::<c_void>();
+        for bad_scale in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0] {
+            assert_eq!(
+                ironside_app_attach_headless(handle, 400, 640, bad_scale),
+                -1
+            );
+            assert_eq!(ironside_app_resize(handle, 400, 640, bad_scale), -1);
+            assert_eq!(
+                ironside_app_resume_headless(handle, 400, 640, bad_scale),
+                -1
+            );
+            assert_eq!(
+                ironside_app_attach_native_surface(handle, surface_ptr, 400, 640, bad_scale),
+                -1
+            );
+        }
+
+        for (w, h) in [(0, 640), (400, 0), (0, 0)] {
+            assert_eq!(ironside_app_attach_headless(handle, w, h, 2.0), -1);
+            assert_eq!(ironside_app_resize(handle, w, h, 2.0), -1);
+            assert_eq!(ironside_app_resume_headless(handle, w, h, 2.0), -1);
+            assert_eq!(
+                ironside_app_attach_native_surface(handle, surface_ptr, w, h, 2.0),
+                -1
+            );
+        }
+
+        ironside_app_destroy(handle);
+    }
+}

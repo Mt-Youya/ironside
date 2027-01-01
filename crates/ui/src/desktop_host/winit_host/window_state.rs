@@ -212,6 +212,11 @@ impl WindowTable {
                     let _ = win.controller.set_always_on_top(always_on_top);
                 }
             }
+            WindowHostCommand::SetFullscreen(handle, fullscreen) => {
+                if let Some(win) = self.get_mut_by_handle(handle) {
+                    win.set_fullscreen_and_notify(fullscreen);
+                }
+            }
             WindowHostCommand::ExitApp => self.close_all(event_loop),
         }
     }
@@ -230,6 +235,7 @@ pub(super) struct HostWindow {
     pub(super) app: DesktopApp,
     pub(super) cursor_pos: (f64, f64),
     applied_window_theme: Option<Option<Theme>>,
+    pub(super) is_fullscreen: bool,
     #[cfg(feature = "a11y-accesskit")]
     pub(super) a11y_adapter: Option<WinitAccessKitAdapter>,
 }
@@ -303,6 +309,7 @@ impl HostWindow {
         }
 
         let controller = WinitWindowController::new(Arc::clone(&window));
+        let is_fullscreen = controller.is_fullscreen().unwrap_or(false);
 
         let mut host_window = Self {
             handle: params.handle,
@@ -315,11 +322,36 @@ impl HostWindow {
             app,
             cursor_pos: (0.0, 0.0),
             applied_window_theme: None,
+            is_fullscreen,
             #[cfg(feature = "a11y-accesskit")]
             a11y_adapter,
         };
         host_window.sync_window_theme();
         Ok(host_window)
+    }
+
+    pub(super) fn sync_fullscreen_state(&mut self) {
+        let current = self
+            .controller
+            .is_fullscreen()
+            .unwrap_or(self.is_fullscreen);
+        if current != self.is_fullscreen {
+            self.is_fullscreen = current;
+            if self.app.handle_fullscreen_changed(current) {
+                self.window.request_redraw();
+                self.sync_a11y_if_active();
+            }
+        }
+    }
+
+    pub(super) fn set_fullscreen_and_notify(&mut self, fullscreen: bool) {
+        if self.controller.set_fullscreen(fullscreen).is_ok() && fullscreen != self.is_fullscreen {
+            self.is_fullscreen = fullscreen;
+            if self.app.handle_fullscreen_changed(fullscreen) {
+                self.window.request_redraw();
+                self.sync_a11y_if_active();
+            }
+        }
     }
 
     pub(super) fn sync_window_theme(&mut self) {

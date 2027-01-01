@@ -76,9 +76,12 @@ pub fn decode_uri_list(raw: &str, start_handle: u64) -> Option<DropPayload> {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("file://") {
-            let path_str = rest.strip_prefix("localhost").unwrap_or(rest);
-            let decoded = percent_decode_utf8(path_str);
+        if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "file://") {
+            let path_str = match strip_ascii_prefix_ignore_case(rest, "localhost") {
+                Some(after) if after.is_empty() || after.starts_with('/') => after,
+                _ => rest,
+            };
+            let decoded = normalize_decoded_file_path(percent_decode_utf8(path_str));
             let path = PathBuf::from(&decoded);
             let name = path
                 .file_name()
@@ -148,21 +151,42 @@ pub fn encode_uri_list(paths: &[PathBuf]) -> String {
     let mut out = String::new();
     for path in paths {
         let raw = path.to_string_lossy();
-        out.push_str("file://");
-        for byte in raw.as_bytes() {
-            match *byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
-                    out.push(*byte as char);
-                }
-                b => {
-                    use std::fmt::Write as _;
-                    let _ = write!(&mut out, "%{b:02X}");
-                }
-            }
+        let bytes = raw.as_bytes();
+        let is_win_drive = bytes.len() >= 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes.len() == 2 || matches!(bytes[2], b'\\' | b'/'));
+        if is_win_drive {
+            out.push_str("file:///");
+            out.push(bytes[0] as char);
+            out.push(':');
+            encode_uri_path_bytes(&mut out, &bytes[2..], true);
+        } else {
+            out.push_str("file://");
+            encode_uri_path_bytes(&mut out, bytes, false);
         }
         out.push_str("\r\n");
     }
     out
+}
+
+fn encode_uri_path_bytes(out: &mut String, bytes: &[u8], convert_backslash: bool) {
+    use std::fmt::Write as _;
+    for &byte in bytes {
+        let byte = if convert_backslash && byte == b'\\' {
+            b'/'
+        } else {
+            byte
+        };
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(byte as char);
+            }
+            b => {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
 }
 
 /// Encodes an outbound [`DragSourcePayload`] for host drag-source pasteboards/XDND offers.
@@ -230,6 +254,32 @@ fn is_url_like(s: &str) -> bool {
     SCHEMES.iter().any(|scheme| lower.starts_with(scheme))
 }
 
+fn strip_ascii_prefix_ignore_case<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
+    let bytes = input.as_bytes();
+    let prefix_bytes = prefix.as_bytes();
+    if bytes.len() >= prefix_bytes.len()
+        && bytes[..prefix_bytes.len()].eq_ignore_ascii_case(prefix_bytes)
+    {
+        Some(&input[prefix_bytes.len()..])
+    } else {
+        None
+    }
+}
+
+fn normalize_decoded_file_path(decoded: String) -> String {
+    let bytes = decoded.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+        && (bytes.len() == 3 || matches!(bytes[3], b'/' | b'\\'))
+    {
+        decoded[1..].to_string()
+    } else {
+        decoded
+    }
+}
+
 fn percent_decode_utf8(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -246,7 +296,8 @@ fn percent_decode_utf8(input: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+    String::from_utf8(out)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -343,5 +394,86 @@ mod tests {
             fallback.start_drag(&DragSourcePayload::Text("ok".into())),
             DragSourceOutcome::Unsupported(_)
         ));
+    }
+
+    #[test]
+    fn decode_uri_list_handles_case_insensitive_file_localhost_windows_drives_and_lossy_utf8() {
+        let upper = decode_uri_list("FILE://LOCALHOST/tmp/my%20doc.txt\r\n", 1).unwrap();
+        assert_eq!(
+            upper,
+            DropPayload::Files(vec![DroppedFile {
+                name: "my doc.txt".into(),
+                path: Some(PathBuf::from("/tmp/my doc.txt")),
+                size: None,
+                handle: 1,
+            }])
+        );
+
+        let win = decode_uri_list(
+            "File://LocalHost/C:/Users/Alice/report%201.txt\nfile:///D%3A/work/a.txt\n",
+            5,
+        )
+        .unwrap();
+        assert_eq!(
+            win,
+            DropPayload::Files(vec![
+                DroppedFile {
+                    name: "report 1.txt".into(),
+                    path: Some(PathBuf::from("C:/Users/Alice/report 1.txt")),
+                    size: None,
+                    handle: 5,
+                },
+                DroppedFile {
+                    name: "a.txt".into(),
+                    path: Some(PathBuf::from("D:/work/a.txt")),
+                    size: None,
+                    handle: 6,
+                },
+            ])
+        );
+
+        // Non-UTF-8 percent-encoded bytes must use U+FFFD replacement rather than raw input.
+        let lossy = decode_uri_list("file:///tmp/bad%20%FF%FE.txt\n", 9).unwrap();
+        assert_eq!(
+            lossy,
+            DropPayload::Files(vec![DroppedFile {
+                name: "bad \u{FFFD}\u{FFFD}.txt".into(),
+                path: Some(PathBuf::from("/tmp/bad \u{FFFD}\u{FFFD}.txt")),
+                size: None,
+                handle: 9,
+            }])
+        );
+    }
+
+    #[test]
+    fn encode_uri_list_encodes_windows_drive_paths_and_roundtrips() {
+        let win_paths = vec![
+            PathBuf::from(r"C:\foo bar\a.txt"),
+            PathBuf::from("D:/work/report #1.pdf"),
+        ];
+        let encoded = encode_uri_list(&win_paths);
+        assert_eq!(
+            encoded,
+            "file:///C:/foo%20bar/a.txt\r\nfile:///D:/work/report%20%231.pdf\r\n"
+        );
+
+        let decoded = decode_uri_list(&encoded, 1).unwrap();
+        assert_eq!(
+            decoded,
+            DropPayload::Files(vec![
+                DroppedFile {
+                    name: "a.txt".into(),
+                    path: Some(PathBuf::from("C:/foo bar/a.txt")),
+                    size: None,
+                    handle: 1,
+                },
+                DroppedFile {
+                    name: "report #1.pdf".into(),
+                    path: Some(PathBuf::from("D:/work/report #1.pdf")),
+                    size: None,
+                    handle: 2,
+                },
+            ])
+        );
     }
 }

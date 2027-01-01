@@ -1,6 +1,9 @@
 //! Pure-Rust RFC 3986 deep-link URI parser, launch-argument extractor, and OS URL-scheme
 //! registration artifact generators (macOS Info.plist, Linux .desktop, Windows Registry).
 
+use std::net::Ipv6Addr;
+use std::str::FromStr;
+
 /// Parsed RFC 3986 deep-link URI with percent-decoded components.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeepLinkUri {
@@ -14,7 +17,7 @@ pub struct DeepLinkUri {
 impl DeepLinkUri {
     /// Parses an RFC 3986 URI string and percent-decodes host, path, query pairs, and fragment.
     pub fn parse(raw: &str) -> Result<Self, String> {
-        let trimmed = raw.trim();
+        let trimmed = raw.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n'));
         if trimmed.is_empty() {
             return Err("deep-link URI cannot be empty".to_string());
         }
@@ -113,30 +116,48 @@ fn parse_authority_host(authority: &str) -> Result<Option<String>, String> {
     if host_port.is_empty() {
         return Ok(None);
     }
-    let host_raw = if let Some(rest) = host_port.strip_prefix('[') {
+    if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ipv6, tail)) = rest.split_once(']') else {
             return Err(format!("unclosed IPv6 host bracket in `{authority}`"));
         };
-        if !tail.is_empty() && !tail.starts_with(':') {
-            return Err(format!("invalid authority port suffix `{tail}`"));
+        if !tail.is_empty() {
+            let Some(port) = tail.strip_prefix(':') else {
+                return Err(format!("invalid authority port suffix `{tail}`"));
+            };
+            validate_port(port, authority)?;
         }
-        format!("[{ipv6}]")
-    } else {
-        match host_port.split_once(':') {
-            Some((h, port)) => {
-                if !port.is_empty() && !port.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err(format!("invalid port `{port}` in authority `{authority}`"));
-                }
-                h.to_string()
-            }
-            None => host_port.to_string(),
+        let parsed = Ipv6Addr::from_str(ipv6)
+            .map_err(|_| format!("invalid IPv6 host `[{ipv6}]` in authority `{authority}`"))?;
+        return Ok(Some(format!("[{parsed}]")));
+    }
+    if host_port.contains('[') || host_port.contains(']') {
+        return Err(format!("unexpected bracket in authority `{authority}`"));
+    }
+    let host_raw = match host_port.split_once(':') {
+        Some((h, port)) => {
+            validate_port(port, authority)?;
+            h
         }
+        None => host_port,
     };
     if host_raw.is_empty() {
         return Ok(None);
     }
-    let decoded = percent_decode(&host_raw)?;
+    let decoded = percent_decode(host_raw)?;
     Ok(Some(decoded.to_ascii_lowercase()))
+}
+
+fn validate_port(port: &str, authority: &str) -> Result<Option<u16>, String> {
+    if port.is_empty() {
+        return Ok(None);
+    }
+    if !port.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("invalid port `{port}` in authority `{authority}`"));
+    }
+    let parsed = port
+        .parse::<u16>()
+        .map_err(|_| format!("port `{port}` out of range in authority `{authority}`"))?;
+    Ok(Some(parsed))
 }
 
 fn decode_hex_nibble(b: u8) -> Option<u8> {
@@ -180,7 +201,7 @@ pub fn parse_launch_deep_links(args: &[String], allowed_schemes: &[&str]) -> Vec
     }
     let mut results = Vec::new();
     for arg in args {
-        let trimmed = arg.trim();
+        let trimmed = arg.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n'));
         // Skip Windows drive paths like `C:\app\bin.exe` even if a single-letter scheme is tested.
         if trimmed.len() >= 3
             && trimmed.as_bytes()[0].is_ascii_alphabetic()

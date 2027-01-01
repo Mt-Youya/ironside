@@ -1,5 +1,6 @@
 //! Mutually exclusive [`RadioGroup`] control mapped to `SemanticRole::Radio`.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use ironside_core::component::{
@@ -37,6 +38,7 @@ impl RadioOption {
 pub struct RadioGroup {
     options: Vec<RadioOption>,
     selected: Signal<String>,
+    disabled: bool,
     on_change: Option<StringCallback>,
     semantic_key: Option<SemanticKey>,
 }
@@ -46,9 +48,15 @@ impl RadioGroup {
         Self {
             options,
             selected,
+            disabled: false,
             on_change: None,
             semantic_key: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn on_change(mut self, f: impl Fn(String) + 'static) -> Self {
@@ -65,24 +73,43 @@ impl RadioGroup {
 struct RadioItem {
     option: RadioOption,
     selected: Signal<String>,
+    disabled: bool,
+    tab_stop: bool,
     on_change: Option<StringCallback>,
     semantic_key: Option<SemanticKey>,
 }
 
 impl Component for RadioItem {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        ctx.set_focusable(true);
+        ctx.set_focusable(!self.disabled);
+        ctx.set_tab_index((!self.disabled).then_some(if self.tab_stop { 0 } else { -1 }));
         let value = self.option.value.clone();
         let selected = self.selected;
+        let disabled = self.disabled;
         let on_change = self.on_change.clone();
+        let pressed = ctx.use_state("pressed", || Rc::new(Cell::new(false)));
         ctx.on_event(move |event| {
+            if disabled {
+                pressed.set(false);
+                return EventPropagation::Continue;
+            }
             let picked = match event {
-                Event::Pointer(p) => {
-                    p.kind == PointerEventKind::Down && p.button == PointerButton::Left
-                }
+                Event::Pointer(p) => match p.kind {
+                    PointerEventKind::Down if p.button == PointerButton::Left => {
+                        pressed.set(true);
+                        return EventPropagation::Stop;
+                    }
+                    PointerEventKind::Leave | PointerEventKind::Cancel => {
+                        pressed.set(false);
+                        return EventPropagation::Continue;
+                    }
+                    PointerEventKind::Up if p.button == PointerButton::Left => {
+                        pressed.replace(false)
+                    }
+                    _ => false,
+                },
                 Event::Keyboard(k) => {
-                    matches!(k.key, Key::Enter | Key::Space)
-                        || matches!(&k.key, Key::Character(c) if c == " ")
+                    matches!(k.key, Key::Space) || matches!(&k.key, Key::Character(c) if c == " ")
                 }
                 _ => false,
             };
@@ -140,7 +167,9 @@ impl Component for RadioItem {
         let mut node = WidgetNode::container(vec![
             radio_ring,
             WidgetNode::text(self.option.label.clone()).with_style(Style {
-                color: Some(if is_selected {
+                color: Some(if self.disabled {
+                    tokens.text_muted
+                } else if is_selected {
                     tokens.text_on_accent
                 } else {
                     tokens.text_primary
@@ -156,18 +185,25 @@ impl Component for RadioItem {
                 gap: 8.0,
             })),
             padding: Some(Insets::new(4.0, 8.0, 4.0, 8.0)),
-            background_color: Some(if is_selected {
+            background_color: Some(if self.disabled {
+                tokens.disabled_bg
+            } else if is_selected {
                 tokens.accent_primary
             } else {
                 tokens.surface_control
             }),
             corner_radius: Some(4.0),
-            cursor: Some(CursorShape::Pointer),
+            cursor: Some(if self.disabled {
+                CursorShape::NotAllowed
+            } else {
+                CursorShape::Pointer
+            }),
             ..Style::default()
         });
         if let Some(key) = &self.semantic_key {
             let state = SemanticState {
                 selected: is_selected,
+                disabled: self.disabled,
                 ..SemanticState::default()
             };
             node = node.semantics(
@@ -184,8 +220,12 @@ impl Component for RadioGroup {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         let options = self.options.clone();
         let selected = self.selected;
+        let disabled = self.disabled;
         let on_change = self.on_change.clone();
         ctx.on_event(move |event| {
+            if disabled {
+                return EventPropagation::Continue;
+            }
             let Event::Keyboard(k) = event else {
                 return EventPropagation::Continue;
             };
@@ -208,6 +248,12 @@ impl Component for RadioGroup {
             EventPropagation::Stop
         });
 
+        let cur = self.selected.get();
+        let active_idx = self
+            .options
+            .iter()
+            .position(|o| o.value == cur)
+            .unwrap_or(0);
         let mut children = Vec::with_capacity(self.options.len());
         for (idx, opt) in self.options.iter().enumerate() {
             let item_key = self
@@ -219,6 +265,8 @@ impl Component for RadioGroup {
                 RadioItem {
                     option: opt.clone(),
                     selected: self.selected,
+                    disabled: self.disabled,
+                    tab_stop: !self.disabled && idx == active_idx,
                     on_change: self.on_change.clone(),
                     semantic_key: item_key,
                 },
@@ -235,7 +283,12 @@ impl Component for RadioGroup {
             ..Style::default()
         });
         if let Some(key) = &self.semantic_key {
-            node = node.semantics(WidgetSemantics::new(key.clone(), SemanticRole::Region));
+            node = node.semantics(
+                WidgetSemantics::new(key.clone(), SemanticRole::Region).with_state(SemanticState {
+                    disabled: self.disabled,
+                    ..SemanticState::default()
+                }),
+            );
         }
         node
     }

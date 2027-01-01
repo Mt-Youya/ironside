@@ -6,10 +6,10 @@
 //! driven inside a dedicated single-threaded Tokio runtime so portal I/O always has an active
 //! reactor.
 
+use std::path::PathBuf;
+
 #[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
 use std::future::Future;
-#[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
-use std::path::PathBuf;
 #[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
 use std::sync::{Arc, Condvar, Mutex};
 #[cfg(all(feature = "desktop-dialogs", not(target_arch = "wasm32")))]
@@ -46,6 +46,7 @@ impl FileDialogFilter {
 pub struct FileDialogRequest {
     pub title: Option<String>,
     pub default_file_name: Option<String>,
+    pub default_directory: Option<PathBuf>,
     pub filters: Vec<FileDialogFilter>,
 }
 
@@ -61,6 +62,11 @@ impl FileDialogRequest {
 
     pub fn default_file_name(mut self, name: impl Into<String>) -> Self {
         self.default_file_name = Some(name.into());
+        self
+    }
+
+    pub fn default_directory(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.default_directory = Some(dir.into());
         self
     }
 
@@ -83,6 +89,9 @@ fn build_rfd_dialog(req: &FileDialogRequest) -> rfd::FileDialog {
     if let Some(file_name) = &req.default_file_name {
         dialog = dialog.set_file_name(file_name);
     }
+    if let Some(dir) = &req.default_directory {
+        dialog = dialog.set_directory(dir);
+    }
     for f in &req.filters {
         let exts: Vec<&str> = f.extensions.iter().map(String::as_str).collect();
         dialog = dialog.add_filter(&f.name, &exts);
@@ -98,6 +107,9 @@ fn build_rfd_async_dialog(req: &FileDialogRequest) -> rfd::AsyncFileDialog {
     }
     if let Some(file_name) = &req.default_file_name {
         dialog = dialog.set_file_name(file_name);
+    }
+    if let Some(dir) = &req.default_directory {
+        dialog = dialog.set_directory(dir);
     }
     for f in &req.filters {
         let exts: Vec<&str> = f.extensions.iter().map(String::as_str).collect();

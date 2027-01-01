@@ -101,6 +101,12 @@ pub trait WindowController {
         ))
     }
 
+    fn is_fullscreen(&self) -> Result<bool, WindowControlError> {
+        Err(WindowControlError::Unsupported(
+            "window fullscreen query is not supported by this controller",
+        ))
+    }
+
     fn outer_position(&self) -> Result<(i32, i32), WindowControlError> {
         Err(WindowControlError::Unsupported(
             "window position query is not supported by this controller",

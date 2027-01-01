@@ -1,5 +1,6 @@
 //! Toggle [`Switch`] control mapped to `SemanticRole::Switch` (issue 21).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use ironside_core::component::{
@@ -117,14 +118,27 @@ impl Component for Switch {
         let checked_sig = self.checked;
         let disabled = self.disabled;
         let on_change = self.on_change.clone();
+        let pressed = ctx.use_state("pressed", || Rc::new(Cell::new(false)));
         ctx.on_event(move |event| {
             if disabled {
+                pressed.set(false);
                 return EventPropagation::Continue;
             }
             let toggled = match event {
-                Event::Pointer(p) => {
-                    p.kind == PointerEventKind::Down && p.button == PointerButton::Left
-                }
+                Event::Pointer(p) => match p.kind {
+                    PointerEventKind::Down if p.button == PointerButton::Left => {
+                        pressed.set(true);
+                        return EventPropagation::Stop;
+                    }
+                    PointerEventKind::Leave | PointerEventKind::Cancel => {
+                        pressed.set(false);
+                        return EventPropagation::Continue;
+                    }
+                    PointerEventKind::Up if p.button == PointerButton::Left => {
+                        pressed.replace(false)
+                    }
+                    _ => false,
+                },
                 Event::Keyboard(k) => {
                     matches!(k.key, Key::Enter | Key::Space)
                         || matches!(&k.key, Key::Character(c) if c == " ")

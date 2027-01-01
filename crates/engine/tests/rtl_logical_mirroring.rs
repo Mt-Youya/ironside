@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ironside_core::component::{BuildContext, Component, Key, Modifiers, WidgetNode};
+use ironside_core::component::{BuildContext, Component, Key, WidgetNode};
 use ironside_core::geometry::{LogicalInsets, Size};
 use ironside_core::semantic::{VectorColor, VectorGraphicData, VectorPrimitive};
 use ironside_core::style::{
@@ -192,11 +192,15 @@ fn rtl_mirrors_arrow_focus_navigation_and_edge_back_swipe() {
     rt.set_focus(Some(kids[0])).unwrap();
 
     // In RTL, logical next (kids[0] -> kids[1]) is physically to the LEFT (ArrowLeft).
-    rt.dispatch_keyboard_with_layout(&layout, Key::ArrowLeft, Modifiers::default())
-        .unwrap();
+    assert_eq!(
+        rt.focus_horizontal_with_layout(&layout, Key::ArrowLeft),
+        Some(kids[1])
+    );
     assert_eq!(rt.focused_widget(), Some(kids[1]));
-    rt.dispatch_keyboard_with_layout(&layout, Key::ArrowRight, Modifiers::default())
-        .unwrap();
+    assert_eq!(
+        rt.focus_horizontal_with_layout(&layout, Key::ArrowRight),
+        Some(kids[0])
+    );
     assert_eq!(rt.focused_widget(), Some(kids[0]));
 
     // Edge back swipe yields on the right edge swiping left in RTL.

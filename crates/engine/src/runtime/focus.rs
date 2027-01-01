@@ -14,8 +14,55 @@ impl super::Runtime {
         self.focused_widget
     }
 
+    /// Returns `true` when `id` or any of its ancestors is marked `inert`.
+    pub fn is_inert(&self, id: WidgetId) -> bool {
+        let Some(tree) = self.widget_tree() else {
+            return false;
+        };
+        let mut current = Some(id);
+        let mut steps = tree.len().saturating_add(1);
+        while let Some(cur) = current {
+            if steps == 0 {
+                break;
+            }
+            steps -= 1;
+            if self.mounted.get(&cur).is_some_and(|entry| entry.inert) {
+                return true;
+            }
+            current = tree.get(cur).and_then(|w| w.parent());
+        }
+        false
+    }
+
+    /// Returns `true` when `id` is equal to `ancestor` or lies within `ancestor`'s subtree.
+    pub(super) fn is_descendant_of(&self, id: WidgetId, ancestor: WidgetId) -> bool {
+        let Some(tree) = self.widget_tree() else {
+            return false;
+        };
+        let mut current = Some(id);
+        let mut steps = tree.len().saturating_add(1);
+        while let Some(cur) = current {
+            if cur == ancestor {
+                return true;
+            }
+            if steps == 0 {
+                break;
+            }
+            steps -= 1;
+            current = tree.get(cur).and_then(|w| w.parent());
+        }
+        false
+    }
+
+    /// Returns `true` when `id` can receive programmatic or pointer focus (HTML §6.6:
+    /// `focusable == true` or any explicit `tab_index`, and neither disabled nor inert).
     pub fn is_focusable(&self, id: WidgetId) -> bool {
-        !self.is_disabled(id) && self.mounted.get(&id).is_some_and(|entry| entry.focusable)
+        !self.is_disabled(id)
+            && !self.is_inert(id)
+            && self
+                .mounted
+                .get(&id)
+                .is_some_and(|entry| entry.focusable || entry.tab_index.is_some())
     }
 
     /// Walks upward from `id` (inclusive) to the root and returns the nearest focusable `WidgetId`.
@@ -157,33 +204,93 @@ impl super::Runtime {
             return Vec::new();
         };
         let start = self.top_modal_overlay().unwrap_or_else(|| tree.root_id());
-        let mut out = Vec::new();
-        self.collect_focusable_node(tree, start, &mut out);
+        self.collect_focusable_in_subtree(start)
+    }
+
+    pub(super) fn collect_focusable_in_subtree(&self, root: WidgetId) -> Vec<WidgetId> {
+        let Some(tree) = self.widget_tree() else {
+            return Vec::new();
+        };
+        let mut positive: Vec<(i32, usize, WidgetId)> = Vec::new();
+        let mut normal: Vec<WidgetId> = Vec::new();
+        let mut order_idx = 0usize;
+        self.collect_focusable_node(tree, root, &mut positive, &mut normal, &mut order_idx);
+        positive.sort_by_key(|&(tab_index, idx, _)| (tab_index, idx));
+        let mut out = Vec::with_capacity(positive.len() + normal.len());
+        out.extend(positive.into_iter().map(|(_, _, id)| id));
+        out.extend(normal);
         out
     }
 
-    pub(super) fn collect_focusable_node(
+    fn collect_focusable_node(
         &self,
         tree: &WidgetTree,
         id: WidgetId,
-        out: &mut Vec<WidgetId>,
+        positive: &mut Vec<(i32, usize, WidgetId)>,
+        normal: &mut Vec<WidgetId>,
+        order_idx: &mut usize,
     ) {
         let Some(widget) = tree.get(id) else {
             return;
         };
-        if self.is_focusable(id) {
-            out.push(id);
+        if self.mounted.get(&id).is_some_and(|entry| entry.inert) {
+            return;
+        }
+        if !self.is_disabled(id)
+            && let Some(entry) = self.mounted.get(&id)
+        {
+            match entry.tab_index {
+                Some(n) if n < 0 => {}
+                Some(n) if n > 0 => {
+                    positive.push((n, *order_idx, id));
+                    *order_idx += 1;
+                }
+                Some(_) => {
+                    normal.push(id);
+                    *order_idx += 1;
+                }
+                None if entry.focusable => {
+                    normal.push(id);
+                    *order_idx += 1;
+                }
+                None => {}
+            }
         }
         for &child_id in widget.children() {
-            self.collect_focusable_node(tree, child_id, out);
+            self.collect_focusable_node(tree, child_id, positive, normal, order_idx);
         }
     }
 
-    /// Moves focus to `target`, dispatching a blur `FocusEvent` to the previous target and a focus event to the new one.
+    /// Dispatches non-bubbling `Event::Focus { focused: false }` and bubbling `Event::FocusOut`
+    /// before clearing focus on unmount or when a focused widget becomes unfocusable.
+    pub(super) fn dispatch_blur_for_unmount(&self, widget_id: WidgetId) {
+        if self.get_widget(widget_id).is_some() {
+            let _ = self.dispatch_event(Event::Focus(FocusEvent {
+                widget_id,
+                focused: false,
+            }));
+            let _ = self.dispatch_event(Event::FocusOut(FocusEvent {
+                widget_id,
+                focused: false,
+            }));
+        }
+    }
+
+    /// Moves focus to `target`, enforcing `inert` subtrees and modal focus trapping, then
+    /// dispatching non-bubbling `Focus` + bubbling `FocusOut` to the previous target and
+    /// non-bubbling `Focus` + bubbling `FocusIn` to the new target.
     pub fn set_focus(&mut self, target: Option<WidgetId>) -> Result<(), Error> {
         if let Some(id) = target {
             if self.get_widget(id).is_none() {
                 return Err(Error::WidgetError(format!("widget {:?} not found", id)));
+            }
+            if self.is_inert(id) {
+                return Ok(());
+            }
+            if let Some(modal_id) = self.top_modal_overlay()
+                && !self.is_descendant_of(id, modal_id)
+            {
+                return Ok(());
             }
         }
 
@@ -202,10 +309,18 @@ impl super::Runtime {
                     widget_id: old_id,
                     focused: false,
                 }))?;
+                self.dispatch_event(Event::FocusOut(FocusEvent {
+                    widget_id: old_id,
+                    focused: false,
+                }))?;
             }
         }
         if let Some(new_id) = target {
             self.dispatch_event(Event::Focus(FocusEvent {
+                widget_id: new_id,
+                focused: true,
+            }))?;
+            self.dispatch_event(Event::FocusIn(FocusEvent {
                 widget_id: new_id,
                 focused: true,
             }))?;
@@ -245,40 +360,24 @@ impl super::Runtime {
 
     /// Routes untargeted keyboard input: `Escape` dismisses the topmost overlay when allowed,
     /// `Tab`/`Shift+Tab` are dispatched to the focused widget first and only cycle focus (trapped
-    /// inside any active modal overlay) when the widget returns `EventPropagation::Continue`, and
-    /// other keys dispatch to the focused widget (returning `Ok(false)` if none).
+    /// inside any active modal overlay) when neither `preventDefault` nor `stopPropagation` was
+    /// returned, and other keys dispatch to the focused widget (returning `Ok(false)` if none).
     pub fn dispatch_keyboard(&mut self, key: Key, modifiers: Modifiers) -> Result<bool, Error> {
         if matches!(key, Key::Escape) && self.try_dismiss_on_escape()? {
             return Ok(true);
         }
         if matches!(key, Key::Tab) {
-            if let Some(widget_id) = self.focused_widget
-                && self.dispatch_event_with_handled(Event::Keyboard(KeyboardEvent {
+            if let Some(widget_id) = self.focused_widget {
+                let outcome = self.dispatch_event_outcome(Event::Keyboard(KeyboardEvent {
                     widget_id,
                     key,
                     modifiers,
-                }))?
-            {
-                return Ok(true);
+                }))?;
+                if outcome.default_prevented || outcome.stopped {
+                    return Ok(true);
+                }
             }
             self.cycle_focus(!modifiers.shift);
-            return Ok(true);
-        }
-
-        if matches!(key, Key::ArrowLeft | Key::ArrowRight)
-            && !modifiers.ctrl
-            && !modifiers.alt
-            && !modifiers.meta
-            && let Some(widget_id) = self.focused_widget
-        {
-            if self.dispatch_event_with_handled(Event::Keyboard(KeyboardEvent {
-                widget_id,
-                key: key.clone(),
-                modifiers,
-            }))? {
-                return Ok(true);
-            }
-            self.focus_horizontal(key);
             return Ok(true);
         }
 
@@ -312,8 +411,8 @@ impl super::Runtime {
     }
 
     /// Routes untargeted keyboard input like [`Self::dispatch_keyboard`], returning `Ok(true)`
-    /// only when an overlay dismissed, focus cycled, or a widget handler explicitly stopped
-    /// propagation (`EventPropagation::Stop`).
+    /// only when an overlay dismissed, focus cycled, or a widget handler stopped propagation or
+    /// prevented default.
     pub fn dispatch_keyboard_handled(
         &mut self,
         key: Key,
@@ -323,32 +422,18 @@ impl super::Runtime {
             return Ok(true);
         }
         if matches!(key, Key::Tab) {
-            if let Some(widget_id) = self.focused_widget
-                && self.dispatch_event_with_handled(Event::Keyboard(KeyboardEvent {
+            if let Some(widget_id) = self.focused_widget {
+                let outcome = self.dispatch_event_outcome(Event::Keyboard(KeyboardEvent {
                     widget_id,
                     key,
                     modifiers,
-                }))?
-            {
-                return Ok(true);
+                }))?;
+                if outcome.default_prevented || outcome.stopped {
+                    return Ok(true);
+                }
             }
             self.cycle_focus(!modifiers.shift);
             return Ok(true);
-        }
-        if matches!(key, Key::ArrowLeft | Key::ArrowRight)
-            && !modifiers.ctrl
-            && !modifiers.alt
-            && !modifiers.meta
-            && let Some(widget_id) = self.focused_widget
-        {
-            if self.dispatch_event_with_handled(Event::Keyboard(KeyboardEvent {
-                widget_id,
-                key: key.clone(),
-                modifiers,
-            }))? {
-                return Ok(true);
-            }
-            return Ok(self.focus_horizontal(key).is_some());
         }
 
         if let Some(widget_id) = self.focused_widget {

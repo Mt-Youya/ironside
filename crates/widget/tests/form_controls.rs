@@ -31,6 +31,9 @@ fn button_checkbox_radio_and_switch_handle_events_callbacks_and_semantics() {
         PointerButton::Left,
     )))
     .unwrap();
+    let mut btn_up = PointerEvent::down(btn_root, (5.0, 5.0), PointerButton::Left);
+    btn_up.kind = PointerEventKind::Up;
+    rt.dispatch_event(Event::Pointer(btn_up)).unwrap();
     assert_eq!(*clicks.borrow(), 1);
     let sem = project_widget_tree_to_semantic_tree(
         rt.widget_tree().unwrap(),
@@ -96,6 +99,9 @@ fn button_checkbox_radio_and_switch_handle_events_callbacks_and_semantics() {
         PointerButton::Left,
     )))
     .unwrap();
+    let mut sw_up = PointerEvent::down(sw_root, (10.0, 5.0), PointerButton::Left);
+    sw_up.kind = PointerEventKind::Up;
+    rt.dispatch_event(Event::Pointer(sw_up)).unwrap();
     rt.update();
     assert!(enabled.get());
 }

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use ironside_core::component::{
-    BuildContext, Component, EventHandler, LocalStateStore, WidgetNode,
+    BuildContext, BuildContextParts, Component, LocalStateStore, WidgetNode,
 };
 use ironside_core::types::WidgetId;
 use ironside_reactivity::Scope;
@@ -19,7 +19,7 @@ impl Reconciler<'_> {
         component: &dyn Component,
         local_state: &Rc<LocalStateStore>,
         scope: &Scope,
-    ) -> (WidgetNode, TrackedDependencies, Vec<EventHandler>, bool) {
+    ) -> (WidgetNode, TrackedDependencies, BuildContextParts) {
         let focused = self.focused == Some(id);
         let mut ctx = BuildContext::new(id)
             .with_focused(focused)
@@ -36,7 +36,6 @@ impl Reconciler<'_> {
         if focused && ctx.caret_requested() {
             self.caret.mark_active();
         }
-        let (event_handlers, focusable) = ctx.into_parts();
-        (node, deps, event_handlers, focusable)
+        (node, deps, ctx.into_mount_parts())
     }
 }

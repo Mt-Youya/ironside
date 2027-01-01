@@ -16,7 +16,7 @@ pub(super) fn apply_flex_layout(taffy_style: &mut taffy::Style, flex: &FlexLayou
     taffy_style.justify_content = map_main_align(flex.main_align);
     taffy_style.align_items = map_cross_align(flex.cross_align);
 
-    let gap = flex.gap.max(0.0);
+    let gap = sanitize_non_negative(flex.gap);
     taffy_style.gap = taffy::Size {
         width: taffy::LengthPercentage::length(gap),
         height: taffy::LengthPercentage::length(gap),
@@ -28,8 +28,8 @@ pub(super) fn apply_grid_layout(taffy_style: &mut taffy::Style, grid: &GridLayou
     taffy_style.grid_template_columns = grid.columns.iter().copied().map(map_grid_track).collect();
     taffy_style.grid_template_rows = grid.rows.iter().copied().map(map_grid_track).collect();
     taffy_style.gap = taffy::Size {
-        width: taffy::LengthPercentage::length(grid.column_gap.max(0.0)),
-        height: taffy::LengthPercentage::length(grid.row_gap.max(0.0)),
+        width: taffy::LengthPercentage::length(sanitize_non_negative(grid.column_gap)),
+        height: taffy::LengthPercentage::length(sanitize_non_negative(grid.row_gap)),
     };
 }
 
@@ -149,7 +149,11 @@ fn length_auto_value(dim: taffy::LengthPercentageAuto) -> Option<f32> {
     }
 }
 
-fn sanitize_non_negative(value: f32) -> f32 {
+fn sanitize_finite(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0.0 }
+}
+
+pub(super) fn sanitize_non_negative(value: f32) -> f32 {
     if value.is_finite() {
         value.max(0.0)
     } else {
@@ -162,10 +166,12 @@ fn sanitize_percent_ratio(pct: f32) -> f32 {
 }
 
 pub(super) fn opt_dimension_or_percent(px: Option<f32>, percent: Option<f32>) -> taffy::Dimension {
-    match (px, percent) {
-        (Some(v), _) => taffy::Dimension::length(v),
-        (None, Some(pct)) if pct.is_finite() => taffy::Dimension::percent(pct / 100.0),
-        _ => taffy::Dimension::auto(),
+    if let Some(v) = px.filter(|v| v.is_finite()) {
+        taffy::Dimension::length(v.max(0.0))
+    } else if let Some(pct) = percent.filter(|p| p.is_finite()) {
+        taffy::Dimension::percent(pct.max(0.0) / 100.0)
+    } else {
+        taffy::Dimension::auto()
     }
 }
 
@@ -173,10 +179,12 @@ pub(super) fn opt_length_or_percent_auto(
     px: Option<f32>,
     percent: Option<f32>,
 ) -> taffy::LengthPercentageAuto {
-    match (px, percent) {
-        (Some(v), _) => taffy::LengthPercentageAuto::length(v),
-        (None, Some(pct)) if pct.is_finite() => taffy::LengthPercentageAuto::percent(pct / 100.0),
-        _ => taffy::LengthPercentageAuto::auto(),
+    if let Some(v) = px.filter(|v| v.is_finite()) {
+        taffy::LengthPercentageAuto::length(v)
+    } else if let Some(pct) = percent.filter(|p| p.is_finite()) {
+        taffy::LengthPercentageAuto::percent(pct / 100.0)
+    } else {
+        taffy::LengthPercentageAuto::auto()
     }
 }
 
@@ -185,14 +193,15 @@ pub(super) fn map_padding(
     padding_percent: Option<Insets<f32>>,
 ) -> taffy::Rect<taffy::LengthPercentage> {
     if let Some(p) = padding {
+        let len = |v| taffy::LengthPercentage::length(sanitize_non_negative(v));
         taffy::Rect {
-            left: taffy::LengthPercentage::length(p.left),
-            right: taffy::LengthPercentage::length(p.right),
-            top: taffy::LengthPercentage::length(p.top),
-            bottom: taffy::LengthPercentage::length(p.bottom),
+            left: len(p.left),
+            right: len(p.right),
+            top: len(p.top),
+            bottom: len(p.bottom),
         }
     } else if let Some(p) = padding_percent {
-        let pct = |v| taffy::LengthPercentage::percent(sanitize_percent_ratio(v));
+        let pct = |v| taffy::LengthPercentage::percent(sanitize_non_negative(v) / 100.0);
         taffy::Rect {
             left: pct(p.left),
             right: pct(p.right),
@@ -212,7 +221,7 @@ fn map_margin_side(
     if is_auto {
         taffy::LengthPercentageAuto::auto()
     } else if let Some(v) = px {
-        taffy::LengthPercentageAuto::length(v)
+        taffy::LengthPercentageAuto::length(sanitize_finite(v))
     } else if let Some(p) = pct {
         taffy::LengthPercentageAuto::percent(sanitize_percent_ratio(p))
     } else {

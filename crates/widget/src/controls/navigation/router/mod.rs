@@ -1,6 +1,7 @@
 //! Cross-platform declarative navigation stack and [`RouterView`].
 
 mod lazy;
+mod pattern;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +22,7 @@ use crate::theme::current_theme_tokens;
 pub use lazy::{
     LazyRoute, LazyRouteMetrics, LazyRouteMetricsHandle, LazyRouteRegistry, UnmountPolicy,
 };
+pub use pattern::{PatternSegment, RouteMatch, RoutePattern, RouteSpecificity, normalize_path};
 
 use lazy::{LazyRoutePool, ResolvedRoute};
 

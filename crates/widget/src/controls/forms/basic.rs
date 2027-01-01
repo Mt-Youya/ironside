@@ -1,5 +1,6 @@
 //! Basic form controls: [`Button`], [`Checkbox`], and [`RadioGroup`] (issue 21).
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use ironside_core::semantic::{
 };
 use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, StateStyle,
-    Style,
+    Style, TextWrap,
 };
 use ironside_reactivity::Signal;
 
@@ -27,6 +28,10 @@ pub use super::radio::{RadioGroup, RadioOption};
 
 fn is_activate_key(key: &Key) -> bool {
     matches!(key, Key::Enter | Key::Space) || matches!(key, Key::Character(c) if c == " ")
+}
+
+fn is_space_key(key: &Key) -> bool {
+    matches!(key, Key::Space) || matches!(key, Key::Character(c) if c == " ")
 }
 
 fn checkmark_graphic(color: ironside_core::style::Color) -> Arc<VectorGraphicData> {
@@ -119,24 +124,41 @@ impl Component for Button {
         ctx.set_focusable(!self.disabled);
         let disabled = self.disabled;
         let on_click = self.on_click.clone();
+        let pressed = ctx.use_state("pressed", || Rc::new(Cell::new(false)));
         ctx.on_event(move |event| {
             if disabled {
+                pressed.set(false);
                 return EventPropagation::Continue;
             }
-            let activated = match event {
-                Event::Pointer(p) => {
-                    p.kind == PointerEventKind::Down && p.button == PointerButton::Left
+            match event {
+                Event::Pointer(p) => match p.kind {
+                    PointerEventKind::Down if p.button == PointerButton::Left => {
+                        pressed.set(true);
+                        EventPropagation::Stop
+                    }
+                    PointerEventKind::Leave | PointerEventKind::Cancel => {
+                        pressed.set(false);
+                        EventPropagation::Continue
+                    }
+                    PointerEventKind::Up if p.button == PointerButton::Left => {
+                        if pressed.replace(false) {
+                            if let Some(cb) = &on_click {
+                                cb();
+                            }
+                            EventPropagation::Stop
+                        } else {
+                            EventPropagation::Continue
+                        }
+                    }
+                    _ => EventPropagation::Continue,
+                },
+                Event::Keyboard(k) if is_activate_key(&k.key) => {
+                    if let Some(cb) = &on_click {
+                        cb();
+                    }
+                    EventPropagation::Stop
                 }
-                Event::Keyboard(k) => is_activate_key(&k.key),
-                _ => false,
-            };
-            if activated {
-                if let Some(cb) = &on_click {
-                    cb();
-                }
-                EventPropagation::Stop
-            } else {
-                EventPropagation::Continue
+                _ => EventPropagation::Continue,
             }
         });
 
@@ -249,6 +271,7 @@ impl Component for Button {
                 Style {
                     color: Some(label_color),
                     font_size: Some(label_font),
+                    text_wrap: Some(TextWrap::NoWrap),
                     ..Style::empty()
                 },
             )])
@@ -310,15 +333,28 @@ impl Component for Checkbox {
         let checked_sig = self.checked;
         let disabled = self.disabled;
         let on_change = self.on_change.clone();
+        let pressed = ctx.use_state("pressed", || Rc::new(Cell::new(false)));
         ctx.on_event(move |event| {
             if disabled {
+                pressed.set(false);
                 return EventPropagation::Continue;
             }
             let toggled = match event {
-                Event::Pointer(p) => {
-                    p.kind == PointerEventKind::Down && p.button == PointerButton::Left
-                }
-                Event::Keyboard(k) => is_activate_key(&k.key),
+                Event::Pointer(p) => match p.kind {
+                    PointerEventKind::Down if p.button == PointerButton::Left => {
+                        pressed.set(true);
+                        return EventPropagation::Stop;
+                    }
+                    PointerEventKind::Leave | PointerEventKind::Cancel => {
+                        pressed.set(false);
+                        return EventPropagation::Continue;
+                    }
+                    PointerEventKind::Up if p.button == PointerButton::Left => {
+                        pressed.replace(false)
+                    }
+                    _ => false,
+                },
+                Event::Keyboard(k) => is_space_key(&k.key),
                 _ => false,
             };
             if toggled {

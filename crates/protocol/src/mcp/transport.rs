@@ -1,4 +1,6 @@
+use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -15,8 +17,83 @@ use crate::jsonrpc::{
 
 use super::server::McpServerAdapter;
 
+/// Maximum number of kernel change events buffered per MCP transport before the oldest
+/// unprocessed event is evicted to prevent unbounded memory growth under burst load.
+pub const MAX_PENDING_MCP_EVENTS: usize = 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_WAKE_CHANNEL_CAPACITY: usize = 256;
+
 #[cfg(not(target_arch = "wasm32"))]
 const PUSH_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// Bounded FIFO queue for pending [`KernelChangeEvent`] notifications.
+///
+/// When the queue reaches `capacity`, the oldest queued event is deterministically evicted
+/// and [`BoundedEventQueue::dropped_events`] is incremented so burst load never causes OOM.
+pub struct BoundedEventQueue {
+    capacity: usize,
+    events: Mutex<VecDeque<KernelChangeEvent>>,
+    dropped: AtomicU64,
+}
+
+impl BoundedEventQueue {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            events: Mutex::new(VecDeque::with_capacity(
+                capacity.min(MAX_PENDING_MCP_EVENTS),
+            )),
+            dropped: AtomicU64::new(0),
+        }
+    }
+
+    pub fn push(&self, event: KernelChangeEvent) {
+        if self.capacity == 0 {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if let Ok(mut queue) = self.events.lock() {
+            if queue.len() >= self.capacity {
+                queue.pop_front();
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            queue.push_back(event);
+        }
+    }
+
+    pub fn drain_all(&self) -> io::Result<Vec<KernelChangeEvent>> {
+        let mut queue = self
+            .events
+            .lock()
+            .map_err(|_| io::Error::other("event queue mutex poisoned"))?;
+        if queue.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(queue.drain(..).collect())
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.events.lock().map(|q| q.len()).unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[cfg(test)]
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Returns the cumulative number of oldest events evicted due to queue backpressure.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn dropped_events(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 enum WakeSignal {
@@ -59,13 +136,11 @@ where
     W: Write + Send + 'static,
 {
     let shared_writer = Arc::new(Mutex::new(writer));
-    let pending_events: Arc<Mutex<Vec<KernelChangeEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let pending_events = Arc::new(BoundedEventQueue::new(MAX_PENDING_MCP_EVENTS));
     let event_sink = Arc::clone(&pending_events);
 
     let _sub = adapter.kernel().subscribe(move |event| {
-        if let Ok(mut queue) = event_sink.lock() {
-            queue.push(event.clone());
-        }
+        event_sink.push(event.clone());
     });
 
     while let Some(raw_line) = read_json_line(&mut reader)? {
@@ -98,16 +173,14 @@ where
     R: BufRead + Send + 'static,
     W: Write,
 {
-    let pending_events: Arc<Mutex<Vec<KernelChangeEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let (wake_tx, wake_rx) = mpsc::channel::<WakeSignal>();
+    let pending_events = Arc::new(BoundedEventQueue::new(MAX_PENDING_MCP_EVENTS));
+    let (wake_tx, wake_rx) = mpsc::sync_channel::<WakeSignal>(MAX_WAKE_CHANNEL_CAPACITY);
 
     let event_sink = Arc::clone(&pending_events);
     let kernel_wake = wake_tx.clone();
     let _sub = adapter.kernel().subscribe(move |event| {
-        if let Ok(mut queue) = event_sink.lock() {
-            queue.push(event.clone());
-        }
-        let _ = kernel_wake.send(WakeSignal::KernelEvent);
+        event_sink.push(event.clone());
+        let _ = kernel_wake.try_send(WakeSignal::KernelEvent);
     });
 
     let reader_wake = wake_tx;
@@ -163,18 +236,10 @@ where
 #[cfg(not(target_arch = "wasm32"))]
 fn flush_pending_to_writer<W: Write>(
     adapter: &McpServerAdapter,
-    pending_events: &Arc<Mutex<Vec<KernelChangeEvent>>>,
+    pending_events: &BoundedEventQueue,
     writer: &mut W,
 ) -> io::Result<()> {
-    let drained: Vec<_> = {
-        let mut queue = pending_events
-            .lock()
-            .map_err(|_| io::Error::other("event queue mutex poisoned"))?;
-        if queue.is_empty() {
-            return Ok(());
-        }
-        std::mem::take(&mut *queue)
-    };
+    let drained = pending_events.drain_all()?;
     for event in &drained {
         for note in adapter.notifications_for_change(event) {
             write_json_line(writer, &note)?;
@@ -185,18 +250,13 @@ fn flush_pending_to_writer<W: Write>(
 
 fn flush_pending_notifications<W: Write>(
     adapter: &McpServerAdapter,
-    pending_events: &Arc<Mutex<Vec<KernelChangeEvent>>>,
+    pending_events: &BoundedEventQueue,
     shared_writer: &Arc<Mutex<W>>,
 ) -> io::Result<()> {
-    let drained: Vec<_> = {
-        let mut queue = pending_events
-            .lock()
-            .map_err(|_| io::Error::other("event queue mutex poisoned"))?;
-        if queue.is_empty() {
-            return Ok(());
-        }
-        std::mem::take(&mut *queue)
-    };
+    let drained = pending_events.drain_all()?;
+    if drained.is_empty() {
+        return Ok(());
+    }
     let mut guard = shared_writer
         .lock()
         .map_err(|_| io::Error::other("writer mutex poisoned"))?;
@@ -308,4 +368,84 @@ pub fn serve_named_pipe(adapter: &mut McpServerAdapter, pipe_name: &str) -> io::
     let file = unsafe { File::from_raw_handle(pipe) };
     let writer = file.try_clone()?;
     serve_stream_with_push(adapter, BufReader::new(file), writer)
+}
+
+#[cfg(test)]
+mod tests {
+    use ironside_core::agent::Revision;
+
+    use super::*;
+
+    fn sample_event(rev: u64) -> KernelChangeEvent {
+        KernelChangeEvent {
+            revision: Revision(rev),
+            patch: None,
+            pending_approvals: 0,
+        }
+    }
+
+    #[test]
+    fn bounded_event_queue_evicts_oldest_under_burst_and_tracks_drops() {
+        let queue = BoundedEventQueue::new(4);
+        assert_eq!(queue.capacity(), 4);
+        assert!(queue.is_empty());
+
+        for rev in 1..=10 {
+            queue.push(sample_event(rev));
+        }
+
+        assert_eq!(queue.len(), 4);
+        assert_eq!(queue.dropped_events(), 6);
+
+        let drained = queue.drain_all().expect("drain succeeds");
+        let revisions: Vec<u64> = drained.iter().map(|e| e.revision.0).collect();
+        assert_eq!(revisions, vec![7, 8, 9, 10]);
+        assert!(queue.is_empty());
+
+        // Subsequent bursts accumulate dropped count accurately without growing past capacity.
+        for rev in 11..=16 {
+            queue.push(sample_event(rev));
+        }
+        assert_eq!(queue.len(), 4);
+        assert_eq!(queue.dropped_events(), 8);
+    }
+
+    #[test]
+    fn bounded_event_queue_handles_default_capacity_burst_and_zero_capacity() {
+        let queue = BoundedEventQueue::new(MAX_PENDING_MCP_EVENTS);
+        let burst = MAX_PENDING_MCP_EVENTS * 3 + 17;
+        for rev in 0..burst as u64 {
+            queue.push(sample_event(rev));
+        }
+        assert_eq!(queue.len(), MAX_PENDING_MCP_EVENTS);
+        assert_eq!(
+            queue.dropped_events(),
+            (burst - MAX_PENDING_MCP_EVENTS) as u64
+        );
+
+        let zero = BoundedEventQueue::new(0);
+        for rev in 0..5 {
+            zero.push(sample_event(rev));
+        }
+        assert!(zero.is_empty());
+        assert_eq!(zero.dropped_events(), 5);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn wake_sync_channel_applies_backpressure_without_blocking_kernel_callback() {
+        let (tx, rx) = mpsc::sync_channel::<WakeSignal>(MAX_WAKE_CHANNEL_CAPACITY);
+        let mut accepted = 0usize;
+        let mut coalesced = 0usize;
+        for _ in 0..(MAX_WAKE_CHANNEL_CAPACITY * 4) {
+            match tx.try_send(WakeSignal::KernelEvent) {
+                Ok(()) => accepted += 1,
+                Err(mpsc::TrySendError::Full(_)) => coalesced += 1,
+                Err(mpsc::TrySendError::Disconnected(_)) => panic!("unexpected disconnect"),
+            }
+        }
+        assert_eq!(accepted, MAX_WAKE_CHANNEL_CAPACITY);
+        assert_eq!(coalesced, MAX_WAKE_CHANNEL_CAPACITY * 3);
+        drop(rx);
+    }
 }

@@ -7,7 +7,10 @@ use ironside_core::style::{
 
 use super::super::geometry::Constraints;
 use super::helpers::{map_cross_align, map_main_align, map_stack_align};
-use super::{to_root_taffy_style, to_taffy_style, to_taffy_style_with_direction};
+use super::{
+    constraints_to_available_space, to_root_taffy_style, to_taffy_style,
+    to_taffy_style_with_direction,
+};
 
 #[test]
 fn dimension_and_box_spacing_mappings_use_taffy_016_compact_types() {
@@ -406,4 +409,87 @@ fn logical_padding_margin_inset_border_and_inherit_resolve_by_direction() {
     let rtl_phys = to_taffy_style_with_direction(Some(&physical_only), false, LayoutDirection::Rtl);
     assert_eq!(rtl_phys.padding.left, taffy::LengthPercentage::length(24.0));
     assert_eq!(rtl_phys.padding.right, taffy::LengthPercentage::length(4.0));
+}
+
+#[test]
+fn non_finite_style_floats_are_sanitized_and_layout_produces_finite_rects() {
+    let hostile = Style {
+        width: Some(f32::NAN),
+        height: Some(f32::INFINITY),
+        min_width: Some(f32::NEG_INFINITY),
+        min_height: Some(f32::NAN),
+        max_width: Some(f32::INFINITY),
+        max_height: Some(f32::NAN),
+        padding: Some(Insets::new(
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -5.0,
+        )),
+        margin: Some(Insets::new(
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -8.0,
+        )),
+        flex_grow: Some(f32::NAN),
+        flex_shrink: Some(f32::INFINITY),
+        flex_basis: Some(f32::INFINITY),
+        layout: Some(LayoutMode::Flex(FlexLayout {
+            direction: FlexDirection::Row,
+            main_align: FlexAlign::Start,
+            cross_align: FlexAlign::Start,
+            gap: f32::INFINITY,
+        })),
+        ..Style::empty()
+    };
+
+    let mapped = to_taffy_style(Some(&hostile), false);
+    assert_eq!(mapped.size.width, taffy::Dimension::auto());
+    assert_eq!(mapped.size.height, taffy::Dimension::auto());
+    assert_eq!(mapped.min_size.width, taffy::LengthPercentageAuto::auto());
+    assert_eq!(mapped.max_size.width, taffy::LengthPercentageAuto::auto());
+    assert_eq!(mapped.padding, taffy::Rect::zero());
+    assert_eq!(mapped.margin.top, taffy::LengthPercentageAuto::length(0.0));
+    assert_eq!(
+        mapped.margin.right,
+        taffy::LengthPercentageAuto::length(0.0)
+    );
+    assert_eq!(
+        mapped.margin.bottom,
+        taffy::LengthPercentageAuto::length(0.0)
+    );
+    assert_eq!(
+        mapped.margin.left,
+        taffy::LengthPercentageAuto::length(-8.0)
+    );
+    assert_eq!(mapped.flex_grow, 0.0);
+    assert_eq!(mapped.flex_shrink, 1.0);
+    assert_eq!(mapped.gap.width, taffy::LengthPercentage::length(0.0));
+
+    let neg_flex = to_taffy_style(
+        Some(&Style {
+            flex_grow: Some(-3.0),
+            flex_shrink: Some(-2.0),
+            ..Style::empty()
+        }),
+        false,
+    );
+    assert_eq!(neg_flex.flex_grow, 0.0);
+    assert_eq!(neg_flex.flex_shrink, 0.0);
+
+    let mut tree: taffy::TaffyTree<()> = taffy::TaffyTree::new();
+    let child = tree.new_leaf(mapped).expect("child leaf");
+    let constraints = Constraints::tight(Size::new(320.0, 240.0));
+    let root_style = to_root_taffy_style(Some(&hostile), constraints);
+    let root = tree.new_with_children(root_style, &[child]).expect("root");
+    tree.compute_layout(root, constraints_to_available_space(constraints))
+        .expect("compute layout");
+    for node in [root, child] {
+        let layout = tree.layout(node).expect("node layout");
+        assert!(layout.location.x.is_finite());
+        assert!(layout.location.y.is_finite());
+        assert!(layout.size.width.is_finite());
+        assert!(layout.size.height.is_finite());
+    }
 }

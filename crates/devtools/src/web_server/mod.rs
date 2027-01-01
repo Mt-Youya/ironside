@@ -46,6 +46,8 @@ impl Default for DevToolsWebConfig {
     }
 }
 
+pub(super) const MAX_WS_CONNECTIONS: usize = 32;
+
 pub(super) struct DevToolsSharedState {
     pub(super) snapshot: Mutex<DevToolsSnapshot>,
     pub(super) trace_buffer: Mutex<Vec<TraceRecord>>,
@@ -65,6 +67,29 @@ impl DevToolsSharedState {
             connected_clients: AtomicUsize::new(0),
             shutdown: AtomicBool::new(false),
         }
+    }
+
+    pub(super) fn try_acquire_ws_slot(&self) -> bool {
+        let mut current = self.connected_clients.load(Ordering::Acquire);
+        loop {
+            if current >= MAX_WS_CONNECTIONS {
+                return false;
+            }
+            match self.connected_clients.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    pub(super) fn release_ws_slot(&self) {
+        self.connected_clients.fetch_sub(1, Ordering::AcqRel);
+        self.bump_revision();
     }
 
     pub(super) fn bump_revision(&self) -> u64 {

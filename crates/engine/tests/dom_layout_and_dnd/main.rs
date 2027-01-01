@@ -10,7 +10,9 @@ use ironside_core::style::{
 };
 use ironside_core::text::TextAlign;
 use ironside_engine::layout::{LayoutTree, MonospaceTextMeasurer, SceneBuilder};
-use ironside_engine::runtime::{DragEventKind, DragPayload, Event, EventPropagation, Runtime};
+use ironside_engine::runtime::{
+    DragEventKind, DragPayload, DropEffect, Event, EventPropagation, Runtime,
+};
 use ironside_reactivity::Signal;
 
 mod part_1;
@@ -260,6 +262,9 @@ impl Component for DragTile {
                 let entry = match &drag.kind {
                     DragEventKind::Start { payload, .. } => {
                         format!("{name}:Start({})", payload.data)
+                    }
+                    DragEventKind::Enter { payload, .. } => {
+                        format!("{name}:Enter({})", payload.data)
                     }
                     DragEventKind::Over { payload, .. } => {
                         format!("{name}:Over({})", payload.data)

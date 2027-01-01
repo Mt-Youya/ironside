@@ -65,11 +65,23 @@ impl fmt::Debug for LocalStateStore {
     }
 }
 
+/// Extracted event handlers and focus/inert metadata produced by `Component::build`.
+pub struct BuildContextParts {
+    pub event_handlers: Vec<EventHandler>,
+    pub capture_handlers: Vec<EventHandler>,
+    pub focusable: bool,
+    pub tab_index: Option<i32>,
+    pub inert: bool,
+}
+
 /// Context provided by `Runtime` during `Component::build`.
 pub struct BuildContext {
     widget_id: WidgetId,
     event_handlers: Vec<EventHandler>,
+    capture_handlers: Vec<EventHandler>,
     focusable: bool,
+    tab_index: Option<i32>,
+    inert: bool,
     focused: bool,
     caret_visible: bool,
     caret_requested: Cell<bool>,
@@ -81,7 +93,10 @@ impl BuildContext {
         Self {
             widget_id,
             event_handlers: Vec::new(),
+            capture_handlers: Vec::new(),
             focusable: false,
+            tab_index: None,
+            inert: false,
             focused: false,
             caret_visible: true,
             caret_requested: Cell::new(false),
@@ -146,12 +161,37 @@ impl BuildContext {
         self.event_handlers.push(Box::new(handler));
     }
 
+    /// Registers an event listener invoked during Phase 1 (Capture) and Phase 2 (Target)
+    /// before bubble-phase handlers.
+    pub fn on_event_capture(&mut self, handler: impl Fn(&Event) -> EventPropagation + 'static) {
+        self.capture_handlers.push(Box::new(handler));
+    }
+
     pub fn set_focusable(&mut self, focusable: bool) {
         self.focusable = focusable;
     }
 
     pub fn is_focusable(&self) -> bool {
         self.focusable
+    }
+
+    /// Sets HTML §6.6 `tabindex`: `< 0` allows programmatic/pointer focus but skips Tab order,
+    /// `0` participates in document preorder, `> 0` precedes `0` in ascending `(tab_index, preorder)`.
+    pub fn set_tab_index(&mut self, tab_index: Option<i32>) {
+        self.tab_index = tab_index;
+    }
+
+    pub fn tab_index(&self) -> Option<i32> {
+        self.tab_index
+    }
+
+    /// Marks this component's subtree as `inert` (excluded from focus and pointer hit-testing).
+    pub fn set_inert(&mut self, inert: bool) {
+        self.inert = inert;
+    }
+
+    pub fn is_inert(&self) -> bool {
+        self.inert
     }
 
     pub fn into_event_handlers(self) -> Vec<EventHandler> {
@@ -162,6 +202,17 @@ impl BuildContext {
     pub fn into_parts(self) -> (Vec<EventHandler>, bool) {
         (self.event_handlers, self.focusable)
     }
+
+    /// Consumes the context and returns all handlers and focus/inert metadata for `Runtime`.
+    pub fn into_mount_parts(self) -> BuildContextParts {
+        BuildContextParts {
+            event_handlers: self.event_handlers,
+            capture_handlers: self.capture_handlers,
+            focusable: self.focusable,
+            tab_index: self.tab_index,
+            inert: self.inert,
+        }
+    }
 }
 
 impl fmt::Debug for BuildContext {
@@ -169,7 +220,10 @@ impl fmt::Debug for BuildContext {
         f.debug_struct("BuildContext")
             .field("widget_id", &self.widget_id)
             .field("event_handler_count", &self.event_handlers.len())
+            .field("capture_handler_count", &self.capture_handlers.len())
             .field("focusable", &self.focusable)
+            .field("tab_index", &self.tab_index)
+            .field("inert", &self.inert)
             .finish()
     }
 }

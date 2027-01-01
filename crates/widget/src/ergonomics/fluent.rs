@@ -11,7 +11,7 @@ use ironside_core::style::{
     Border, BorderSides, BorderStyle, BoxShadow, Color, CornerRadii, CursorShape, FlexAlign,
     FlexDirection, FlexWrap, FontWeight, GridTrack, LayoutDirection, LinearGradient, MarginAuto,
     Overflow, Position, RadialGradient, StackAlign, Style, StyleTransition, TextModifiers,
-    TextOverflow, TransitionEasing,
+    TextOverflow, TextWrap, TransitionEasing,
 };
 use ironside_core::text::TextAlign;
 use ironside_reactivity::unscoped;
@@ -195,6 +195,7 @@ pub trait StyledNode: Sized {
         font_weight(weight: FontWeight) => font_weight;
         line_height(line_height: f32) => line_height;
         letter_spacing(spacing: f32) => letter_spacing;
+        text_wrap(wrap: TextWrap) => text_wrap;
         text_overflow(overflow: TextOverflow) => text_overflow;
         transition_spec(transition: StyleTransition) => transition;
     }
@@ -313,6 +314,12 @@ pub trait StyledNode: Sized {
         self.mutate_style(|s| {
             s.text_align = Some(align);
             s.text_align_logical = None;
+        })
+    }
+
+    fn nowrap(self) -> Self {
+        self.mutate_style(|s| {
+            s.text_wrap = Some(TextWrap::NoWrap);
         })
     }
 

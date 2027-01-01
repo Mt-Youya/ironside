@@ -33,6 +33,7 @@ pub struct DatePicker {
     open: Option<Signal<bool>>,
     label: Option<String>,
     width: f32,
+    disabled: bool,
     on_change: Option<DateCallback>,
     semantic_key: Option<SemanticKey>,
     picker_mode: DatePickerMode,
@@ -46,11 +47,17 @@ impl DatePicker {
             open: None,
             label: None,
             width: 190.0,
+            disabled: false,
             on_change: None,
             semantic_key: None,
             picker_mode: DatePickerMode::Date,
             use_native: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn open_signal(mut self, open: Signal<bool>) -> Self {
@@ -95,6 +102,7 @@ struct DateTrigger {
     is_open: bool,
     width: f32,
     focused_ring: bool,
+    disabled: bool,
     selected: Signal<SimpleDate>,
     view_month: Signal<SimpleDate>,
     focused_day: Signal<SimpleDate>,
@@ -107,7 +115,11 @@ impl Component for DateTrigger {
         let view_month = self.view_month;
         let focused_day = self.focused_day;
         let open = self.open;
+        let disabled = self.disabled;
         ctx.on_event(move |event| {
+            if disabled {
+                return EventPropagation::Continue;
+            }
             if let Event::Pointer(p) = event
                 && p.kind == PointerEventKind::Down
                 && p.button == PointerButton::Left
@@ -129,7 +141,11 @@ impl Component for DateTrigger {
         let chevron = chevron_icon(self.is_open, tokens.text_muted, 12.0);
         WidgetNode::container(vec![
             WidgetNode::text(self.display.clone()).with_style(Style {
-                color: Some(tokens.text_primary),
+                color: Some(if self.disabled {
+                    tokens.text_muted
+                } else {
+                    tokens.text_primary
+                }),
                 ..Style::empty()
             }),
             chevron,
@@ -143,7 +159,11 @@ impl Component for DateTrigger {
             })),
             width: Some(self.width),
             padding: Some(Insets::new(6.0, 10.0, 6.0, 10.0)),
-            background_color: Some(tokens.surface_control),
+            background_color: Some(if self.disabled {
+                tokens.disabled_bg
+            } else {
+                tokens.surface_control
+            }),
             border: Some(Border {
                 width: 1.0,
                 color: if self.focused_ring {
@@ -154,7 +174,11 @@ impl Component for DateTrigger {
                 style: BorderStyle::Solid,
             }),
             corner_radius: Some(6.0),
-            cursor: Some(CursorShape::Pointer),
+            cursor: Some(if self.disabled {
+                CursorShape::NotAllowed
+            } else {
+                CursorShape::Pointer
+            }),
             ..Style::default()
         })
     }
@@ -162,14 +186,15 @@ impl Component for DateTrigger {
 
 impl Component for DatePicker {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        ctx.set_focusable(true);
+        ctx.set_focusable(!self.disabled);
         if self.use_native {
             let selected_sig = self.selected;
+            let disabled = self.disabled;
             let on_change = self.on_change.clone();
             ctx.on_event(move |event| match event {
                 Event::NativeControl(NativeControlEvent::DateChanged {
                     year, month, day, ..
-                }) => {
+                }) if !disabled => {
                     let picked = SimpleDate::new(*year, *month, *day);
                     selected_sig.set(picked);
                     if let Some(cb) = &on_change {
@@ -186,7 +211,7 @@ impl Component for DatePicker {
                 month: cur.month,
                 day: cur.day,
                 mode: self.picker_mode,
-                disabled: false,
+                disabled: self.disabled,
             })
             .with_corner_radius(10.0)
             .with_accent_color(tokens.accent_primary)
@@ -196,6 +221,10 @@ impl Component for DatePicker {
             });
             let mut semantics = WidgetSemantics::new(key, SemanticRole::TextInput)
                 .with_value(cur.format_iso())
+                .with_state(SemanticState {
+                    disabled: self.disabled,
+                    ..SemanticState::default()
+                })
                 .with_native_control(desc);
             if let Some(label) = &self.label {
                 semantics = semantics.with_label(label.clone());
@@ -223,75 +252,81 @@ impl Component for DatePicker {
         let view_month = view_month_state;
         let focused_day = focused_day_state;
         let open = open_state;
+        let disabled = self.disabled;
         let on_change = self.on_change.clone();
 
-        ctx.on_event(move |event| match event {
-            Event::Dismiss(_) => {
-                if open.get() {
-                    open.set(false);
-                    EventPropagation::Stop
-                } else {
-                    EventPropagation::Continue
-                }
+        ctx.on_event(move |event| {
+            if disabled {
+                return EventPropagation::Continue;
             }
-            Event::Keyboard(k) => {
-                if !open.get() {
-                    if is_activate_key(&k.key) || matches!(k.key, Key::ArrowDown) {
-                        let cur = selected.get();
-                        focused_day.set(cur);
-                        view_month.set(SimpleDate::new(cur.year, cur.month, 1));
-                        open.set(true);
+            match event {
+                Event::Dismiss(_) => {
+                    if open.get() {
+                        open.set(false);
+                        EventPropagation::Stop
+                    } else {
+                        EventPropagation::Continue
+                    }
+                }
+                Event::Keyboard(k) => {
+                    if !open.get() {
+                        if is_activate_key(&k.key) || matches!(k.key, Key::ArrowDown) {
+                            let cur = selected.get();
+                            focused_day.set(cur);
+                            view_month.set(SimpleDate::new(cur.year, cur.month, 1));
+                            open.set(true);
+                            return EventPropagation::Stop;
+                        }
+                        return EventPropagation::Continue;
+                    }
+                    let step = match &k.key {
+                        Key::ArrowLeft => Some(-1),
+                        Key::ArrowRight => Some(1),
+                        Key::ArrowUp => Some(-7),
+                        Key::ArrowDown => Some(7),
+                        _ => None,
+                    };
+                    if let Some(delta) = step {
+                        let next = focused_day.get().add_days(delta);
+                        focused_day.set(next);
+                        view_month.set(SimpleDate::new(next.year, next.month, 1));
                         return EventPropagation::Stop;
                     }
-                    return EventPropagation::Continue;
-                }
-                let step = match &k.key {
-                    Key::ArrowLeft => Some(-1),
-                    Key::ArrowRight => Some(1),
-                    Key::ArrowUp => Some(-7),
-                    Key::ArrowDown => Some(7),
-                    _ => None,
-                };
-                if let Some(delta) = step {
-                    let next = focused_day.get().add_days(delta);
-                    focused_day.set(next);
-                    view_month.set(SimpleDate::new(next.year, next.month, 1));
-                    return EventPropagation::Stop;
-                }
-                match &k.key {
-                    Key::PageUp => {
-                        let next = focused_day.get().prev_month();
-                        focused_day.set(next);
-                        view_month.set(SimpleDate::new(next.year, next.month, 1));
-                        EventPropagation::Stop
-                    }
-                    Key::PageDown => {
-                        let next = focused_day.get().next_month();
-                        focused_day.set(next);
-                        view_month.set(SimpleDate::new(next.year, next.month, 1));
-                        EventPropagation::Stop
-                    }
-                    Key::Escape => {
-                        open.set(false);
-                        EventPropagation::Stop
-                    }
-                    key if is_activate_key(key) => {
-                        let picked = focused_day.get();
-                        selected.set(picked);
-                        open.set(false);
-                        if let Some(cb) = &on_change {
-                            cb(picked);
+                    match &k.key {
+                        Key::PageUp => {
+                            let next = focused_day.get().prev_month();
+                            focused_day.set(next);
+                            view_month.set(SimpleDate::new(next.year, next.month, 1));
+                            EventPropagation::Stop
                         }
-                        EventPropagation::Stop
+                        Key::PageDown => {
+                            let next = focused_day.get().next_month();
+                            focused_day.set(next);
+                            view_month.set(SimpleDate::new(next.year, next.month, 1));
+                            EventPropagation::Stop
+                        }
+                        Key::Escape => {
+                            open.set(false);
+                            EventPropagation::Stop
+                        }
+                        key if is_activate_key(key) => {
+                            let picked = focused_day.get();
+                            selected.set(picked);
+                            open.set(false);
+                            if let Some(cb) = &on_change {
+                                cb(picked);
+                            }
+                            EventPropagation::Stop
+                        }
+                        _ => EventPropagation::Continue,
                     }
-                    _ => EventPropagation::Continue,
                 }
+                _ => EventPropagation::Continue,
             }
-            _ => EventPropagation::Continue,
         });
 
         let cur_selected = self.selected.get();
-        let is_open = open_state.get();
+        let is_open = !self.disabled && open_state.get();
         let iso = cur_selected.format_iso();
 
         let trigger = WidgetNode::keyed_component(
@@ -301,6 +336,7 @@ impl Component for DatePicker {
                 is_open,
                 width: self.width,
                 focused_ring: is_open || ctx.is_focused(),
+                disabled: self.disabled,
                 selected: self.selected,
                 view_month: view_month_state,
                 focused_day: focused_day_state,
@@ -330,6 +366,7 @@ impl Component for DatePicker {
                 .with_value(iso)
                 .with_state(SemanticState {
                     expanded: Some(is_open),
+                    disabled: self.disabled,
                     ..SemanticState::default()
                 });
             if let Some(label) = &self.label {

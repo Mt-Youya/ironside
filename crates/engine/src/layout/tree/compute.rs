@@ -1,6 +1,6 @@
 use ironside_core::component::OverlayAnchor;
 use ironside_core::geometry::{Point, Rect, Size, Transform};
-use ironside_core::style::Style;
+use ironside_core::style::{Style, TextOverflow};
 use ironside_core::types::WidgetId;
 
 use crate::{WidgetMap, WidgetSet};
@@ -59,6 +59,59 @@ fn measure_text_leaf(
                 return taffy::Size {
                     width: w,
                     height: h,
+                };
+            }
+
+            let is_nowrap = ctx.style.as_ref().is_some_and(Style::is_nowrap);
+            let is_ellipsis =
+                ctx.style.as_ref().and_then(|s| s.text_overflow) == Some(TextOverflow::Ellipsis);
+
+            if is_ellipsis {
+                let single_measured = if let Some(spans) = ctx.rich_spans.as_deref() {
+                    measurer.measure_rich_text(spans, ctx.style.as_ref(), None)
+                } else {
+                    let first_line = ctx.text.lines().next().unwrap_or("");
+                    if first_line.is_empty() && !ctx.text.is_empty() {
+                        let probe = measurer.measure(" ", ctx.style.as_ref(), None);
+                        Size::new(0.0, probe.height)
+                    } else {
+                        measurer.measure(first_line, ctx.style.as_ref(), None)
+                    }
+                };
+                let width = match (
+                    known_dimensions.width,
+                    explicit_width,
+                    available_space.width,
+                ) {
+                    (Some(w), _, _) => w.max(0.0),
+                    (None, Some(w), _) => w,
+                    (None, None, taffy::AvailableSpace::Definite(w)) => {
+                        single_measured.width.min(w.max(0.0))
+                    }
+                    (None, None, taffy::AvailableSpace::MinContent) => {
+                        if is_nowrap {
+                            single_measured.width
+                        } else {
+                            0.0
+                        }
+                    }
+                    (None, None, taffy::AvailableSpace::MaxContent) => single_measured.width,
+                };
+                return taffy::Size {
+                    width,
+                    height: known_dimensions.height.unwrap_or(single_measured.height),
+                };
+            }
+
+            if is_nowrap {
+                let measured = if let Some(spans) = ctx.rich_spans.as_deref() {
+                    measurer.measure_rich_text(spans, ctx.style.as_ref(), None)
+                } else {
+                    measurer.measure(&ctx.text, ctx.style.as_ref(), None)
+                };
+                return taffy::Size {
+                    width: known_dimensions.width.unwrap_or(measured.width),
+                    height: known_dimensions.height.unwrap_or(measured.height),
                 };
             }
 

@@ -119,6 +119,10 @@ fn web_window_controller_explicitly_rejects_desktop_controls_and_raw_handles() {
         Err(WindowControlError::Unsupported(_))
     ));
     assert!(matches!(
+        web.is_fullscreen(),
+        Err(WindowControlError::Unsupported(_))
+    ));
+    assert!(matches!(
         web.outer_position(),
         Err(WindowControlError::Unsupported(_))
     ));
@@ -216,10 +220,66 @@ fn window_controller_default_request_user_attention_is_unsupported_and_maps_atte
     }
 }
 
+#[test]
+fn window_controller_default_is_fullscreen_is_unsupported_and_can_be_overridden() {
+    let stub = MinimalController;
+    assert!(matches!(
+        stub.is_fullscreen(),
+        Err(WindowControlError::Unsupported(_))
+    ));
+
+    struct FullscreenController(bool);
+    impl WindowController for FullscreenController {
+        fn show(&self) -> Result<(), WindowControlError> {
+            Ok(())
+        }
+        fn hide(&self) -> Result<(), WindowControlError> {
+            Ok(())
+        }
+        fn focus(&self) -> Result<(), WindowControlError> {
+            Ok(())
+        }
+        fn set_title(&self, _title: &str) -> Result<(), WindowControlError> {
+            Ok(())
+        }
+        fn set_minimized(&self, _minimized: bool) -> Result<(), WindowControlError> {
+            Ok(())
+        }
+        fn set_always_on_top(&self, _always_on_top: bool) -> Result<(), WindowControlError> {
+            Ok(())
+        }
+        fn drag_window(&self) -> Result<(), WindowControlError> {
+            Ok(())
+        }
+        fn set_taskbar_progress(
+            &self,
+            _state: TaskbarProgressState,
+        ) -> Result<(), WindowControlError> {
+            Ok(())
+        }
+        fn raw_window_handle(&self) -> Result<RawWindowHandle, WindowControlError> {
+            Err(WindowControlError::Unsupported("stub"))
+        }
+        fn raw_display_handle(&self) -> Result<RawDisplayHandle, WindowControlError> {
+            Err(WindowControlError::Unsupported("stub"))
+        }
+        fn is_fullscreen(&self) -> Result<bool, WindowControlError> {
+            Ok(self.0)
+        }
+    }
+
+    assert_eq!(FullscreenController(false).is_fullscreen(), Ok(false));
+    assert_eq!(FullscreenController(true).is_fullscreen(), Ok(true));
+}
+
 #[cfg(not(feature = "winit-host"))]
 #[test]
 fn winit_window_controller_stub_rejects_controls_when_winit_host_disabled() {
     let stub = WinitWindowController::disabled_stub();
+    assert!(matches!(
+        stub.is_fullscreen(),
+        Err(WindowControlError::Unsupported(_))
+    ));
     assert!(matches!(
         stub.show(),
         Err(WindowControlError::Unsupported(_))

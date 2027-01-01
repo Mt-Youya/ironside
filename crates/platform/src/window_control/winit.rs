@@ -240,6 +240,19 @@ impl WindowController for WinitWindowController {
         }
     }
 
+    fn is_fullscreen(&self) -> Result<bool, WindowControlError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Err(WindowControlError::Unsupported(
+                "window fullscreen query is not supported on web host",
+            ))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Ok(self.window.fullscreen().is_some())
+        }
+    }
+
     fn outer_position(&self) -> Result<(i32, i32), WindowControlError> {
         #[cfg(target_arch = "wasm32")]
         {

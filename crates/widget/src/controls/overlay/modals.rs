@@ -236,6 +236,15 @@ impl Component for Tooltip {
                 delay_ctrl.borrow_mut().on_hover_leave_deferred();
                 EventPropagation::Continue
             }
+            Event::FocusIn(_) => {
+                delay_ctrl.borrow_mut().cancel_pending_deferred();
+                vis.set(true);
+                EventPropagation::Continue
+            }
+            Event::FocusOut(_) => {
+                delay_ctrl.borrow_mut().on_hover_leave_deferred();
+                EventPropagation::Continue
+            }
             Event::Focus(f) => {
                 if f.focused {
                     delay_ctrl.borrow_mut().cancel_pending_deferred();

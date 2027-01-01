@@ -6,11 +6,13 @@ use std::time::Duration;
 use ironside_core::geometry::Point;
 use ironside_engine::runtime::{
     DropPayload, DroppedFile, Event, ExternalDropKind, GestureEvent, GestureKind, ImeEventKind,
-    Modifiers as KeyModifiers, PointerButton, PointerEventKind, PointerType, ScrollDelta,
+    Key, Modifiers as KeyModifiers, PointerButton, PointerEventKind, PointerType, ScrollDelta,
 };
 #[cfg(feature = "a11y-accesskit")]
 use ironside_platform::{AccessKitAdapterEvent, from_accesskit_action};
-use ironside_platform::{classify_dropped_text, decode_uri_list, map_winit_mouse_button};
+use ironside_platform::{
+    WindowController, classify_dropped_text, decode_uri_list, map_winit_mouse_button,
+};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, Touch, TouchPhase};
 
 use super::window_state::HostWindow;
@@ -399,8 +401,17 @@ impl HostWindow {
         let Some(key) = map_winit_key_event(event) else {
             return;
         };
-        if self.app.handle_keyboard(key, modifiers) {
+        let is_escape = matches!(key, Key::Escape);
+        let (dirty, handled) = self.app.handle_keyboard_with_handled(key, modifiers);
+        if dirty {
             self.window.request_redraw();
+        }
+        if is_escape
+            && !handled
+            && (self.is_fullscreen || self.controller.is_fullscreen().unwrap_or(false))
+        {
+            self.is_fullscreen = true;
+            self.set_fullscreen_and_notify(false);
         }
         self.sync_ime();
         self.sync_a11y_if_active();

@@ -64,7 +64,7 @@ impl<'a> Reconciler<'a> {
             prefer_inner_key: true,
         };
 
-        let (node, deps, event_handlers, focusable) = self.run_build(
+        let (node, deps, parts) = self.run_build(
             id,
             entry.component.as_ref(),
             &entry.local_state,
@@ -75,8 +75,11 @@ impl<'a> Reconciler<'a> {
         self.reconcile_node(id, parent, node, outer, true, &mut plan);
         Some(RebuildPlan {
             deps,
-            event_handlers,
-            focusable,
+            event_handlers: parts.event_handlers,
+            capture_handlers: parts.capture_handlers,
+            focusable: parts.focusable,
+            tab_index: parts.tab_index,
+            inert: parts.inert,
             plan,
         })
     }
@@ -92,8 +95,7 @@ impl<'a> Reconciler<'a> {
         let id = self.id_generator.next_widget_id();
         let local_state = Rc::new(LocalStateStore::new());
         let scope = Scope::new();
-        let (node, deps, event_handlers, focusable) =
-            self.run_build(id, component.as_ref(), &local_state, &scope);
+        let (node, deps, parts) = self.run_build(id, component.as_ref(), &local_state, &scope);
         let outer_style = outer.style.clone();
         self.instantiate_new_node(id, parent, node, outer, plan);
         plan.new_components.push(BuiltComponent {
@@ -102,8 +104,11 @@ impl<'a> Reconciler<'a> {
             key,
             outer_style,
             deps,
-            event_handlers,
-            focusable,
+            event_handlers: parts.event_handlers,
+            capture_handlers: parts.capture_handlers,
+            focusable: parts.focusable,
+            tab_index: parts.tab_index,
+            inert: parts.inert,
             local_state,
             scope: Some(scope),
         });
@@ -342,7 +347,7 @@ impl<'a> Reconciler<'a> {
                             .get(&old_id)
                             .expect("matched_id exists in mounted map");
                         let local_state = Rc::clone(&old_entry.local_state);
-                        let (built_node, child_deps, event_handlers, focusable) = self.run_build(
+                        let (built_node, child_deps, parts) = self.run_build(
                             old_id,
                             component.as_ref(),
                             &local_state,
@@ -356,8 +361,11 @@ impl<'a> Reconciler<'a> {
                             key,
                             outer_style: child_outer_style,
                             deps: child_deps,
-                            event_handlers,
-                            focusable,
+                            event_handlers: parts.event_handlers,
+                            capture_handlers: parts.capture_handlers,
+                            focusable: parts.focusable,
+                            tab_index: parts.tab_index,
+                            inert: parts.inert,
                             local_state,
                             scope: None,
                         });

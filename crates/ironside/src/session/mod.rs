@@ -74,6 +74,7 @@ pub struct DesktopSession {
     logical_size: Size<f32>,
     pub(super) scale_factor: f32,
     pub(super) needs_redraw: bool,
+    pub(super) external_drop_hovered: Option<WidgetId>,
     pub(super) a11y: SessionA11yBridge,
 }
 
@@ -138,6 +139,7 @@ impl DesktopSession {
             logical_size,
             scale_factor: scale,
             needs_redraw: true,
+            external_drop_hovered: None,
             a11y: SessionA11yBridge::standalone(),
         }
     }

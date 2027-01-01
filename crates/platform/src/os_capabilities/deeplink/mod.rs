@@ -162,27 +162,50 @@ pub(crate) fn format_deep_link_uri(uri: &DeepLinkUri) -> String {
     let mut out = format!("{}:", uri.scheme);
     if let Some(host) = &uri.host {
         out.push_str("//");
-        out.push_str(host);
+        if host.starts_with('[') && host.ends_with(']') {
+            out.push_str(host);
+        } else {
+            percent_encode_into(&mut out, host, is_unreserved);
+        }
+    } else if uri.scheme == "file" {
+        out.push_str("//");
     }
-    out.push_str(&uri.path);
+    percent_encode_into(&mut out, &uri.path, is_path_safe);
     if !uri.query.is_empty() {
         out.push('?');
         for (i, (k, v)) in uri.query.iter().enumerate() {
             if i > 0 {
                 out.push('&');
             }
-            out.push_str(k);
-            if !v.is_empty() {
-                out.push('=');
-                out.push_str(v);
-            }
+            percent_encode_into(&mut out, k, is_unreserved);
+            out.push('=');
+            percent_encode_into(&mut out, v, is_unreserved);
         }
     }
     if let Some(frag) = &uri.fragment {
         out.push('#');
-        out.push_str(frag);
+        percent_encode_into(&mut out, frag, is_unreserved);
     }
     out
+}
+
+fn is_unreserved(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
+}
+
+fn is_path_safe(b: u8) -> bool {
+    is_unreserved(b) || matches!(b, b'/' | b':' | b'@')
+}
+
+fn percent_encode_into(out: &mut String, input: &str, is_safe: fn(u8) -> bool) {
+    use std::fmt::Write as _;
+    for &byte in input.as_bytes() {
+        if is_safe(byte) {
+            out.push(byte as char);
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
 }
 
 /// Validates an outbound or inbound URL against RFC 3986 syntax and forbidden script schemes.

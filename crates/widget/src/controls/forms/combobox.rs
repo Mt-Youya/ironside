@@ -32,6 +32,7 @@ pub struct ComboBox {
     empty_text: String,
     width: f32,
     max_height: f32,
+    disabled: bool,
     on_change: Option<ComboCallback>,
     semantic_key: Option<SemanticKey>,
 }
@@ -47,9 +48,15 @@ impl ComboBox {
             empty_text: "No matches".into(),
             width: 220.0,
             max_height: 220.0,
+            disabled: false,
             on_change: None,
             semantic_key: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn query_signal(mut self, query: Signal<TextEditor>) -> Self {
@@ -172,51 +179,57 @@ impl Component for ComboBox {
         let query = query_state;
         let open = open_state;
         let highlighted = highlighted_state;
+        let disabled = self.disabled;
         let on_change = self.on_change.clone();
 
-        ctx.on_event(move |event| match event {
-            Event::Dismiss(_) => {
-                if open.get() {
-                    open.set(false);
-                    EventPropagation::Stop
-                } else {
-                    EventPropagation::Continue
-                }
+        ctx.on_event(move |event| {
+            if disabled {
+                return EventPropagation::Continue;
             }
-            Event::Keyboard(k) if !filtered_ev.is_empty() => match k.key {
-                Key::ArrowDown => {
-                    open.set(true);
-                    highlighted.set((highlighted.get() + 1) % filtered_ev.len());
-                    EventPropagation::Stop
-                }
-                Key::ArrowUp => {
-                    open.set(true);
-                    let cur = highlighted.get();
-                    highlighted.set(if cur == 0 {
-                        filtered_ev.len() - 1
+            match event {
+                Event::Dismiss(_) => {
+                    if open.get() {
+                        open.set(false);
+                        EventPropagation::Stop
                     } else {
-                        cur - 1
-                    });
-                    EventPropagation::Stop
-                }
-                Key::Enter if open.get() => {
-                    let idx = highlighted.get().min(filtered_ev.len() - 1);
-                    let picked = &filtered_ev[idx];
-                    selected.set(picked.value.clone());
-                    query.set(TextEditor::with_text(picked.label.clone()));
-                    open.set(false);
-                    if let Some(cb) = &on_change {
-                        cb(picked.value.clone());
+                        EventPropagation::Continue
                     }
-                    EventPropagation::Stop
                 }
-                Key::Escape if open.get() => {
-                    open.set(false);
-                    EventPropagation::Stop
-                }
+                Event::Keyboard(k) if !filtered_ev.is_empty() => match k.key {
+                    Key::ArrowDown => {
+                        open.set(true);
+                        highlighted.set((highlighted.get() + 1) % filtered_ev.len());
+                        EventPropagation::Stop
+                    }
+                    Key::ArrowUp => {
+                        open.set(true);
+                        let cur = highlighted.get();
+                        highlighted.set(if cur == 0 {
+                            filtered_ev.len() - 1
+                        } else {
+                            cur - 1
+                        });
+                        EventPropagation::Stop
+                    }
+                    Key::Enter if open.get() => {
+                        let idx = highlighted.get().min(filtered_ev.len() - 1);
+                        let picked = &filtered_ev[idx];
+                        selected.set(picked.value.clone());
+                        query.set(TextEditor::with_text(picked.label.clone()));
+                        open.set(false);
+                        if let Some(cb) = &on_change {
+                            cb(picked.value.clone());
+                        }
+                        EventPropagation::Stop
+                    }
+                    Key::Escape if open.get() => {
+                        open.set(false);
+                        EventPropagation::Stop
+                    }
+                    _ => EventPropagation::Continue,
+                },
                 _ => EventPropagation::Continue,
-            },
-            _ => EventPropagation::Continue,
+            }
         });
 
         let open_on_change = open_state;
@@ -230,6 +243,7 @@ impl Component for ComboBox {
         let input = TextInput::new(query_state)
             .placeholder(self.placeholder.clone())
             .width(self.width)
+            .disabled(self.disabled)
             .on_change(move |_| {
                 open_on_change.set(true);
                 hi_reset.set(0);
@@ -248,8 +262,9 @@ impl Component for ComboBox {
             });
 
         let tokens = current_theme_tokens();
+        let is_open = !self.disabled && open_state.get();
         let mut children = vec![WidgetNode::component(input)];
-        if open_state.get() {
+        if is_open {
             let rows: Vec<WidgetNode> = if filtered.is_empty() {
                 vec![
                     WidgetNode::container(vec![
@@ -311,7 +326,8 @@ impl Component for ComboBox {
                 WidgetSemantics::new(key.clone(), SemanticRole::Select)
                     .with_value(self.selected.get())
                     .with_state(SemanticState {
-                        expanded: Some(open_state.get()),
+                        expanded: Some(is_open),
+                        disabled: self.disabled,
                         ..SemanticState::default()
                     }),
             );

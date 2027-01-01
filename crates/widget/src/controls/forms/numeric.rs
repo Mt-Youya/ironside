@@ -10,9 +10,10 @@ use ironside_core::geometry::Insets;
 use ironside_core::native_control::{
     NativeControlDescriptor, NativeControlEvent, NativeControlKind,
 };
-use ironside_core::semantic::{SemanticKey, SemanticRole};
+use ironside_core::semantic::{SemanticKey, SemanticRole, SemanticState};
 use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
+    TextWrap,
 };
 use ironside_reactivity::Signal;
 
@@ -45,6 +46,8 @@ pub struct NumberInput {
     max: f64,
     step: f64,
     precision: usize,
+    disabled: bool,
+    readonly: bool,
     on_change: Option<F64Callback>,
     semantic_key: Option<SemanticKey>,
     label: Option<String>,
@@ -61,11 +64,23 @@ impl NumberInput {
             max: hi,
             step: 1.0,
             precision: 0,
+            disabled: false,
+            readonly: false,
             on_change: None,
             semantic_key: None,
             label: None,
             use_native: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn readonly(mut self, readonly: bool) -> Self {
+        self.readonly = readonly;
+        self
     }
 
     pub fn step(mut self, step: f64) -> Self {
@@ -121,6 +136,8 @@ struct SpinStepButton {
     min: f64,
     max: f64,
     step: f64,
+    disabled: bool,
+    readonly: bool,
     on_change: Option<F64Callback>,
 }
 
@@ -132,8 +149,12 @@ impl Component for SpinStepButton {
         let min = self.min;
         let max = self.max;
         let step = self.step;
+        let blocked = self.disabled || self.readonly;
         let on_change = self.on_change.clone();
         ctx.on_event(move |event| {
+            if blocked {
+                return EventPropagation::Continue;
+            }
             if let Event::Pointer(p) = event
                 && p.kind == PointerEventKind::Down
                 && p.button == PointerButton::Left
@@ -151,20 +172,34 @@ impl Component for SpinStepButton {
         });
         let tokens = current_theme_tokens();
         WidgetNode::container(vec![WidgetNode::text(self.symbol).with_style(Style {
-            color: Some(tokens.text_primary),
+            color: Some(if blocked {
+                tokens.text_muted
+            } else {
+                tokens.text_primary
+            }),
             ..Style::empty()
         })])
         .with_style(Style {
             padding: Some(Insets::new(2.0, 6.0, 2.0, 6.0)),
             flex_shrink: Some(0.0),
-            background_color: Some(tokens.surface_panel),
+            background_color: Some(if self.disabled {
+                tokens.disabled_bg
+            } else {
+                tokens.surface_panel
+            }),
             border: Some(Border {
                 width: 1.0,
                 color: tokens.border_normal,
                 style: BorderStyle::Solid,
             }),
             corner_radius: Some(4.0),
-            cursor: Some(CursorShape::Pointer),
+            cursor: Some(if self.disabled {
+                CursorShape::NotAllowed
+            } else if self.readonly {
+                CursorShape::Default
+            } else {
+                CursorShape::Pointer
+            }),
             ..Style::default()
         })
     }
@@ -172,15 +207,18 @@ impl Component for SpinStepButton {
 
 impl Component for NumberInput {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
-        ctx.set_focusable(true);
+        ctx.set_focusable(!self.disabled);
         if self.use_native {
             let value_sig = self.value;
             let min = self.min;
             let max = self.max;
             let step = self.step;
+            let blocked = self.disabled || self.readonly;
             let on_change = self.on_change.clone();
             ctx.on_event(move |event| match event {
-                Event::NativeControl(NativeControlEvent::NumberChanged { value, .. }) => {
+                Event::NativeControl(NativeControlEvent::NumberChanged { value, .. })
+                    if !blocked =>
+                {
                     let next = snap_and_clamp_f64(*value, min, max, step);
                     value_sig.set(next);
                     if let Some(cb) = &on_change {
@@ -198,7 +236,7 @@ impl Component for NumberInput {
                 max: self.max,
                 step: self.step,
                 precision: self.precision as u8,
-                disabled: false,
+                disabled: self.disabled,
             })
             .with_corner_radius(10.0)
             .with_accent_color(tokens.accent_primary)
@@ -208,6 +246,11 @@ impl Component for NumberInput {
             });
             let mut semantics = WidgetSemantics::new(key, SemanticRole::SpinButton)
                 .with_value(format!("{val:.prec$}", prec = self.precision))
+                .with_state(SemanticState {
+                    disabled: self.disabled,
+                    readonly: self.readonly,
+                    ..SemanticState::default()
+                })
                 .with_native_control(desc);
             if let Some(label) = &self.label {
                 semantics = semantics.with_label(label.clone());
@@ -222,114 +265,113 @@ impl Component for NumberInput {
                 });
         }
         let value_sig = self.value;
-        let draft_sig = self.draft;
+        let draft_sig = ctx.use_state("draft", || self.draft);
         let min = self.min;
         let max = self.max;
         let step = self.step;
+        let blocked = self.disabled || self.readonly;
         let on_change = self.on_change.clone();
 
-        ctx.on_event(move |event| match event {
-            Event::Focus(f) if !f.focused => {
-                if let Some(raw) = draft_sig.get() {
-                    if let Some(parsed) = parse_and_validate_num(&raw, min, max, step) {
-                        value_sig.set(parsed);
-                        if let Some(cb) = &on_change {
-                            cb(parsed);
-                        }
-                    }
-                    draft_sig.set(None);
-                }
-                EventPropagation::Continue
+        ctx.on_event(move |event| {
+            if blocked {
+                return EventPropagation::Continue;
             }
-            Event::Keyboard(k) => {
-                let delta = if step > 0.0 { step } else { 1.0 };
-                let cur = value_sig.get();
-                match &k.key {
-                    Key::ArrowUp => {
-                        let next = snap_and_clamp_f64(cur + delta, min, max, step);
-                        draft_sig.set(None);
-                        value_sig.set(next);
-                        if let Some(cb) = &on_change {
-                            cb(next);
-                        }
-                        EventPropagation::Stop
-                    }
-                    Key::ArrowDown => {
-                        let next = snap_and_clamp_f64(cur - delta, min, max, step);
-                        draft_sig.set(None);
-                        value_sig.set(next);
-                        if let Some(cb) = &on_change {
-                            cb(next);
-                        }
-                        EventPropagation::Stop
-                    }
-                    Key::Home => {
-                        draft_sig.set(None);
-                        value_sig.set(min);
-                        if let Some(cb) = &on_change {
-                            cb(min);
-                        }
-                        EventPropagation::Stop
-                    }
-                    Key::End => {
-                        draft_sig.set(None);
-                        value_sig.set(max);
-                        if let Some(cb) = &on_change {
-                            cb(max);
-                        }
-                        EventPropagation::Stop
-                    }
-                    Key::Enter => {
-                        if let Some(raw) = draft_sig.get() {
-                            if let Some(parsed) = parse_and_validate_num(&raw, min, max, step) {
-                                value_sig.set(parsed);
-                                if let Some(cb) = &on_change {
-                                    cb(parsed);
-                                }
-                            }
-                            draft_sig.set(None);
-                        }
-                        EventPropagation::Stop
-                    }
-                    Key::Escape if draft_sig.get().is_some() => {
-                        draft_sig.set(None);
-                        EventPropagation::Stop
-                    }
-                    Key::Backspace => {
-                        let mut text = draft_sig.get().unwrap_or_else(|| format!("{cur}"));
-                        text.pop();
-                        draft_sig.set(Some(text));
-                        EventPropagation::Stop
-                    }
-                    Key::Character(ch)
-                        if !k.modifiers.ctrl
-                            && !k.modifiers.alt
-                            && !k.modifiers.meta
-                            && ch
-                                .chars()
-                                .all(|c| c.is_ascii_digit() || c == '.' || c == '-') =>
-                    {
-                        let mut text = draft_sig.get().unwrap_or_default();
-                        text.push_str(ch);
-                        if let Some(parsed) = parse_and_validate_num(&text, min, max, step) {
+            match event {
+                Event::Focus(f) if !f.focused => {
+                    if let Some(raw) = draft_sig.get() {
+                        if let Some(parsed) = parse_and_validate_num(&raw, min, max, step) {
                             value_sig.set(parsed);
                             if let Some(cb) = &on_change {
                                 cb(parsed);
                             }
                         }
-                        draft_sig.set(Some(text));
-                        EventPropagation::Stop
+                        draft_sig.set(None);
                     }
-                    _ => EventPropagation::Continue,
+                    EventPropagation::Continue
                 }
+                Event::Keyboard(k) => {
+                    let delta = if step > 0.0 { step } else { 1.0 };
+                    let cur = value_sig.get();
+                    match &k.key {
+                        Key::ArrowUp => {
+                            let next = snap_and_clamp_f64(cur + delta, min, max, step);
+                            draft_sig.set(None);
+                            value_sig.set(next);
+                            if let Some(cb) = &on_change {
+                                cb(next);
+                            }
+                            EventPropagation::Stop
+                        }
+                        Key::ArrowDown => {
+                            let next = snap_and_clamp_f64(cur - delta, min, max, step);
+                            draft_sig.set(None);
+                            value_sig.set(next);
+                            if let Some(cb) = &on_change {
+                                cb(next);
+                            }
+                            EventPropagation::Stop
+                        }
+                        Key::Home => {
+                            draft_sig.set(None);
+                            value_sig.set(min);
+                            if let Some(cb) = &on_change {
+                                cb(min);
+                            }
+                            EventPropagation::Stop
+                        }
+                        Key::End => {
+                            draft_sig.set(None);
+                            value_sig.set(max);
+                            if let Some(cb) = &on_change {
+                                cb(max);
+                            }
+                            EventPropagation::Stop
+                        }
+                        Key::Enter => {
+                            if let Some(raw) = draft_sig.get() {
+                                if let Some(parsed) = parse_and_validate_num(&raw, min, max, step) {
+                                    value_sig.set(parsed);
+                                    if let Some(cb) = &on_change {
+                                        cb(parsed);
+                                    }
+                                }
+                                draft_sig.set(None);
+                            }
+                            EventPropagation::Stop
+                        }
+                        Key::Escape if draft_sig.get().is_some() => {
+                            draft_sig.set(None);
+                            EventPropagation::Stop
+                        }
+                        Key::Backspace => {
+                            let mut text = draft_sig.get().unwrap_or_else(|| format!("{cur}"));
+                            text.pop();
+                            draft_sig.set(Some(text));
+                            EventPropagation::Stop
+                        }
+                        Key::Character(ch)
+                            if !k.modifiers.ctrl
+                                && !k.modifiers.alt
+                                && !k.modifiers.meta
+                                && ch
+                                    .chars()
+                                    .all(|c| c.is_ascii_digit() || c == '.' || c == '-') =>
+                        {
+                            let mut text = draft_sig.get().unwrap_or_default();
+                            text.push_str(ch);
+                            draft_sig.set(Some(text));
+                            EventPropagation::Stop
+                        }
+                        _ => EventPropagation::Continue,
+                    }
+                }
+                _ => EventPropagation::Continue,
             }
-            _ => EventPropagation::Continue,
         });
 
         let tokens = current_theme_tokens();
         let cur = snap_and_clamp_f64(self.value.get(), self.min, self.max, self.step);
-        let formatted = self
-            .draft
+        let formatted = draft_sig
             .get()
             .unwrap_or_else(|| format!("{cur:.*}", self.precision));
         let step_val = if self.step > 0.0 { self.step } else { 1.0 };
@@ -340,10 +382,12 @@ impl Component for NumberInput {
                 symbol: "-",
                 delta: -step_val,
                 value: self.value,
-                draft: self.draft,
+                draft: draft_sig,
                 min: self.min,
                 max: self.max,
                 step: self.step,
+                disabled: self.disabled,
+                readonly: self.readonly,
                 on_change: self.on_change.clone(),
             },
         );
@@ -353,10 +397,12 @@ impl Component for NumberInput {
                 symbol: "+",
                 delta: step_val,
                 value: self.value,
-                draft: self.draft,
+                draft: draft_sig,
                 min: self.min,
                 max: self.max,
                 step: self.step,
+                disabled: self.disabled,
+                readonly: self.readonly,
                 on_change: self.on_change.clone(),
             },
         );
@@ -364,9 +410,14 @@ impl Component for NumberInput {
         let mut node = WidgetNode::container(vec![
             dec,
             WidgetNode::text(formatted.clone()).with_style(Style {
-                color: Some(tokens.text_primary),
+                color: Some(if self.disabled {
+                    tokens.text_muted
+                } else {
+                    tokens.text_primary
+                }),
                 min_width: Some(36.0),
                 flex_shrink: Some(0.0),
+                text_wrap: Some(TextWrap::NoWrap),
                 ..Style::empty()
             }),
             inc,
@@ -380,7 +431,11 @@ impl Component for NumberInput {
             })),
             padding: Some(Insets::new(4.0, 8.0, 4.0, 8.0)),
             flex_shrink: Some(0.0),
-            background_color: Some(tokens.surface_control),
+            background_color: Some(if self.disabled {
+                tokens.disabled_bg
+            } else {
+                tokens.surface_control
+            }),
             border: Some(Border {
                 width: 1.0,
                 color: if ctx.is_focused() {
@@ -395,8 +450,13 @@ impl Component for NumberInput {
         });
 
         if let Some(key) = &self.semantic_key {
-            let mut sem =
-                WidgetSemantics::new(key.clone(), SemanticRole::SpinButton).with_value(formatted);
+            let mut sem = WidgetSemantics::new(key.clone(), SemanticRole::SpinButton)
+                .with_value(formatted)
+                .with_state(SemanticState {
+                    disabled: self.disabled,
+                    readonly: self.readonly,
+                    ..SemanticState::default()
+                });
             if let Some(label) = &self.label {
                 sem = sem.with_label(label.clone());
             }

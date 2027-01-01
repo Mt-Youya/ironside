@@ -142,8 +142,17 @@ fn event_bubbles_from_deep_target_and_inline_node_up_to_root() {
         ]
     );
 
+    // Event::Focus does not bubble per WHATWG DOM; Event::FocusIn does bubble.
     log.borrow_mut().clear();
     rt.dispatch_event(focus_gained(parent_id)).unwrap();
+    assert_eq!(*log.borrow(), vec![format!("parent:Some({parent_id:?})")]);
+
+    log.borrow_mut().clear();
+    rt.dispatch_event(Event::FocusIn(FocusEvent {
+        widget_id: parent_id,
+        focused: true,
+    }))
+    .unwrap();
     assert_eq!(
         *log.borrow(),
         vec![

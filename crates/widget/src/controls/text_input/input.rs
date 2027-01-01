@@ -18,6 +18,7 @@ pub(super) fn handle_keyboard_event(
     ed: &mut TextEditor,
     kb: &KeyboardEvent,
     mode: TextInputMode,
+    readonly: bool,
     font_size: f32,
     inner_width: f32,
     keymap: &Keymap,
@@ -39,7 +40,7 @@ pub(super) fn handle_keyboard_event(
                     clipboard.write_text(sel);
                 }
             }
-            EditCommand::Cut => {
+            EditCommand::Cut if !readonly => {
                 if mode != TextInputMode::Password
                     && let Some(sel) = ed.selected_text()
                 {
@@ -47,15 +48,15 @@ pub(super) fn handle_keyboard_event(
                     ed.delete_backward();
                 }
             }
-            EditCommand::Paste => {
+            EditCommand::Paste if !readonly => {
                 if let ClipboardText::Ready(Some(pasted)) = clipboard.read_text() {
                     ed.insert(&filter_for_mode(&pasted, mode));
                 }
             }
-            EditCommand::Undo => {
+            EditCommand::Undo if !readonly => {
                 ed.undo();
             }
-            EditCommand::Redo => {
+            EditCommand::Redo if !readonly => {
                 ed.redo();
             }
             EditCommand::MoveLeft => ed.move_left(false),
@@ -70,11 +71,13 @@ pub(super) fn handle_keyboard_event(
             EditCommand::MoveLineEnd => ed.move_line_end(false),
             EditCommand::SelectLineStart => ed.move_line_start(true),
             EditCommand::SelectLineEnd => ed.move_line_end(true),
-            EditCommand::DeleteBackward => ed.delete_backward(),
-            EditCommand::DeleteForward => ed.delete_forward(),
-            EditCommand::DeleteWordBackward => ed.delete_word_backward(),
-            EditCommand::DeleteWordForward => ed.delete_word_forward(),
-            EditCommand::NewLine if mode == TextInputMode::MultiLine => ed.insert("\n"),
+            EditCommand::DeleteBackward if !readonly => ed.delete_backward(),
+            EditCommand::DeleteForward if !readonly => ed.delete_forward(),
+            EditCommand::DeleteWordBackward if !readonly => ed.delete_word_backward(),
+            EditCommand::DeleteWordForward if !readonly => ed.delete_word_forward(),
+            EditCommand::NewLine if !readonly && mode == TextInputMode::MultiLine => {
+                ed.insert("\n")
+            }
             EditCommand::Submit if ed.preedit.is_none() => submitted = true,
             _ => {}
         }
@@ -88,10 +91,14 @@ pub(super) fn handle_keyboard_event(
                 keep_preferred_x = true;
                 render::move_vertically(ed, preferred_x_sig, 1, font_size, kb.modifiers.shift);
             }
-            Key::Space if !kb.modifiers.ctrl && !kb.modifiers.alt && !kb.modifiers.meta => {
+            Key::Space
+                if !readonly && !kb.modifiers.ctrl && !kb.modifiers.alt && !kb.modifiers.meta =>
+            {
                 ed.insert(" ");
             }
-            Key::Character(ch) if !kb.modifiers.ctrl && !kb.modifiers.alt && !kb.modifiers.meta => {
+            Key::Character(ch)
+                if !readonly && !kb.modifiers.ctrl && !kb.modifiers.alt && !kb.modifiers.meta =>
+            {
                 ed.insert(&filter_for_mode(ch, mode));
             }
             _ => {

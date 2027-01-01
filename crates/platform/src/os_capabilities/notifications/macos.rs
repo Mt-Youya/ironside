@@ -27,7 +27,11 @@ fn has_valid_app_bundle() -> bool {
     }
 }
 
-pub fn cancel(id: &str) -> OsCapabilityResult<bool> {
+pub fn cancel(
+    id: &str,
+    resolved_os_id: Option<u32>,
+    aliases: &[String],
+) -> OsCapabilityResult<bool> {
     autoreleasepool(|_| {
         if !has_valid_app_bundle() {
             return Err(OsCapabilityError::Unavailable);
@@ -45,14 +49,20 @@ pub fn cancel(id: &str) -> OsCapabilityResult<bool> {
             if ids.is_null() {
                 return Err(OsCapabilityError::Unavailable);
             }
-            let primary = NSString::from_str(id);
-            let _: () = msg_send![ids, addObject: &*primary];
-            if let Some(num) = parse_numeric_notification_id(id) {
-                let prefixed = format!("ironside-notify-{num}");
-                if prefixed != id {
-                    let alt = NSString::from_str(&prefixed);
-                    let _: () = msg_send![ids, addObject: &*alt];
+            let mut seen = Vec::new();
+            let mut push_id = |candidate: &str| {
+                if !candidate.is_empty() && !seen.iter().any(|existing| existing == candidate) {
+                    seen.push(candidate.to_string());
+                    let ns = NSString::from_str(candidate);
+                    let _: () = msg_send![ids, addObject: &*ns];
                 }
+            };
+            push_id(id);
+            for alias in aliases {
+                push_id(alias);
+            }
+            if let Some(num) = resolved_os_id.or_else(|| parse_numeric_notification_id(id)) {
+                push_id(&format!("ironside-notify-{num}"));
             }
             let _: () = msg_send![center, removeDeliveredNotificationsWithIdentifiers: ids];
             let _: () = msg_send![center, removePendingNotificationRequestsWithIdentifiers: ids];

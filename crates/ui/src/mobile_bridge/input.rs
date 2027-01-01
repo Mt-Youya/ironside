@@ -29,7 +29,7 @@ pub unsafe extern "C" fn ironside_app_on_touch(
     physical_x: f32,
     physical_y: f32,
 ) -> i32 {
-    if handle.is_null() {
+    if handle.is_null() || !physical_x.is_finite() || !physical_y.is_finite() {
         return -1;
     }
     let Some(phase) = decode_touch_phase(phase_code) else {
@@ -173,7 +173,12 @@ pub unsafe extern "C" fn ironside_app_set_safe_area_insets(
     bottom: f32,
     left: f32,
 ) -> i32 {
-    if handle.is_null() {
+    if handle.is_null()
+        || !top.is_finite()
+        || !right.is_finite()
+        || !bottom.is_finite()
+        || !left.is_finite()
+    {
         return -1;
     }
     // SAFETY: Caller guarantees exclusive UI-thread access to `handle`.
@@ -187,7 +192,7 @@ pub unsafe extern "C" fn ironside_app_set_safe_area_insets(
 }
 
 /// Updates soft-keyboard height in logical pixels and returns the avoidance offset (`-1.0` on null
-/// handle).
+/// handle or non-finite height).
 ///
 /// # Safety
 /// `handle` must be null or a valid, exclusively owned UI-thread [`IronsideAppHandle`] pointer.
@@ -197,7 +202,7 @@ pub unsafe extern "C" fn ironside_app_set_soft_keyboard_height(
     handle: *mut IronsideAppHandle,
     logical_height: f32,
 ) -> f32 {
-    if handle.is_null() {
+    if handle.is_null() || !logical_height.is_finite() {
         return -1.0;
     }
     // SAFETY: Caller guarantees exclusive UI-thread access to `handle`.
@@ -251,7 +256,7 @@ pub unsafe extern "C" fn ironside_app_on_touch_at(
     physical_y: f32,
     timestamp_ms: u64,
 ) -> i32 {
-    if handle.is_null() {
+    if handle.is_null() || !physical_x.is_finite() || !physical_y.is_finite() {
         return -1;
     }
     let Some(phase) = decode_touch_phase(phase_code) else {
@@ -283,7 +288,7 @@ pub unsafe extern "C" fn ironside_app_on_multi_touch(
     physical_y: f32,
     timestamp_ms: u64,
 ) -> i32 {
-    if handle.is_null() {
+    if handle.is_null() || !physical_x.is_finite() || !physical_y.is_finite() {
         return -1;
     }
     let Some(phase) = decode_touch_phase(phase_code) else {

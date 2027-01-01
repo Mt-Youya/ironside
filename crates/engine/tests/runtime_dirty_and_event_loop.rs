@@ -214,12 +214,15 @@ fn dirty_flags_track_tree_hover_pressed_scroll_scrollbar_transition_overlay_and_
     rt.advance_time(Duration::from_millis(120));
     assert!(!rt.has_visual_dirty());
 
-    // Overlay open marks OVERLAY + WIDGET_TREE.
+    // Overlay open marks OVERLAY + WIDGET_TREE; close modal before focusing background button.
     show_overlay.set(true);
     rt.update();
     let overlay_dirty = rt.take_dirty_flags();
     assert!(overlay_dirty.contains(RuntimeDirtyFlags::OVERLAY));
     assert!(overlay_dirty.contains(RuntimeDirtyFlags::WIDGET_TREE));
+    show_overlay.set(false);
+    rt.update();
+    let _ = rt.take_dirty_flags();
 
     // Focus change marks FOCUS.
     rt.set_focus(Some(btn_id)).unwrap();

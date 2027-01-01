@@ -5,14 +5,79 @@ use std::io::{self, Read, Write};
 use crate::inspector::encode_base64;
 
 const WS_MAGIC_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const MAX_WS_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CONTROL_PAYLOAD_BYTES: usize = 125;
 
-/// Decoded WebSocket client frame.
+/// Decoded WebSocket frame/message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum WsFrame {
     Text(String),
     Ping(Vec<u8>),
     Pong(Vec<u8>),
-    Close,
+    Close { code: Option<u16>, reason: String },
+}
+
+/// WebSocket framing or transport error with RFC 6455 close status mapping.
+#[derive(Debug)]
+pub(super) enum WsError {
+    Io,
+    Protocol(&'static str),
+    InvalidUtf8,
+    MessageTooBig,
+}
+
+impl WsError {
+    pub(super) fn close_code(&self) -> Option<u16> {
+        match self {
+            Self::Io => None,
+            Self::Protocol(_) => Some(1002),
+            Self::InvalidUtf8 => Some(1007),
+            Self::MessageTooBig => Some(1009),
+        }
+    }
+
+    pub(super) fn reason(&self) -> &'static str {
+        match self {
+            Self::Io => "io error",
+            Self::Protocol(msg) => msg,
+            Self::InvalidUtf8 => "invalid utf-8 payload",
+            Self::MessageTooBig => "message exceeds 2 MiB limit",
+        }
+    }
+}
+
+impl From<io::Error> for WsError {
+    fn from(_err: io::Error) -> Self {
+        Self::Io
+    }
+}
+
+/// Validates that `Sec-WebSocket-Key` is canonical standard Base64 decoding to 16 bytes (RFC 6455 §4.2.1).
+pub(super) fn is_valid_ws_key(key: &str) -> bool {
+    let bytes = key.trim().as_bytes();
+    if bytes.len() != 24 || bytes[22] != b'=' || bytes[23] != b'=' {
+        return false;
+    }
+    let mut last_val = 0u8;
+    for &b in &bytes[..22] {
+        let Some(val) = decode_base64_char(b) else {
+            return false;
+        };
+        last_val = val;
+    }
+    // 16 bytes = 128 bits = 21*6 + 2 bits; the lower 4 bits of the 22nd sextet must be zero.
+    (last_val & 0x0F) == 0
+}
+
+fn decode_base64_char(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
 }
 
 /// Computes the RFC 6455 `Sec-WebSocket-Accept` response header value for `client_key`.
@@ -31,8 +96,25 @@ pub(super) fn write_ws_text_frame<W: Write>(writer: &mut W, payload: &str) -> io
 
 /// Writes an unmasked server-to-client WebSocket Pong frame (opcode `0xA`).
 pub(super) fn write_ws_pong_frame<W: Write>(writer: &mut W, payload: &[u8]) -> io::Result<()> {
-    let capped = &payload[..payload.len().min(125)];
+    let capped = &payload[..payload.len().min(MAX_CONTROL_PAYLOAD_BYTES)];
     write_ws_frame(writer, 0x8A, capped)
+}
+
+/// Writes an unmasked server-to-client WebSocket Close frame (opcode `0x8`) with status code and reason.
+pub(super) fn write_ws_close_frame<W: Write>(
+    writer: &mut W,
+    code: u16,
+    reason: &str,
+) -> io::Result<()> {
+    let max_reason_bytes = MAX_CONTROL_PAYLOAD_BYTES - 2;
+    let mut end = reason.len().min(max_reason_bytes);
+    while end > 0 && !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut payload = Vec::with_capacity(2 + end);
+    payload.extend_from_slice(&code.to_be_bytes());
+    payload.extend_from_slice(&reason.as_bytes()[..end]);
+    write_ws_frame(writer, 0x88, &payload)
 }
 
 fn write_ws_frame<W: Write>(writer: &mut W, first_byte: u8, payload: &[u8]) -> io::Result<()> {
@@ -53,8 +135,16 @@ fn write_ws_frame<W: Write>(writer: &mut W, first_byte: u8, payload: &[u8]) -> i
     writer.flush()
 }
 
-/// Attempts to read a single WebSocket frame. Returns `Ok(None)` on non-blocking `WouldBlock`/`TimedOut`.
-pub(super) fn read_ws_frame<R: Read>(reader: &mut R) -> io::Result<Option<WsFrame>> {
+struct RawWsFrame {
+    fin: bool,
+    opcode: u8,
+    data: Vec<u8>,
+}
+
+fn read_raw_frame<R: Read>(
+    reader: &mut R,
+    require_mask: bool,
+) -> Result<Option<RawWsFrame>, WsError> {
     let mut head = [0u8; 2];
     match reader.read_exact(&mut head) {
         Ok(()) => {}
@@ -66,28 +156,55 @@ pub(super) fn read_ws_frame<R: Read>(reader: &mut R) -> io::Result<Option<WsFram
         {
             return Ok(None);
         }
-        Err(e) => return Err(e),
+        Err(_) => return Err(WsError::Io),
     }
 
+    if (head[0] & 0x70) != 0 {
+        return Err(WsError::Protocol("non-zero RSV bits"));
+    }
+
+    let fin = (head[0] & 0x80) != 0;
     let opcode = head[0] & 0x0F;
     let masked = (head[1] & 0x80) != 0;
-    let mut payload_len = u64::from(head[1] & 0x7F);
+    let len7 = head[1] & 0x7F;
 
-    if payload_len == 126 {
-        let mut ext = [0u8; 2];
-        reader.read_exact(&mut ext)?;
-        payload_len = u64::from(u16::from_be_bytes(ext));
-    } else if payload_len == 127 {
-        let mut ext = [0u8; 8];
-        reader.read_exact(&mut ext)?;
-        payload_len = u64::from_be_bytes(ext);
+    if require_mask && !masked {
+        return Err(WsError::Protocol("client frame must be masked"));
+    }
+    if !require_mask && masked {
+        return Err(WsError::Protocol("server frame must be unmasked"));
     }
 
-    if payload_len > 2 * 1024 * 1024 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "websocket frame exceeds 2 MiB limit",
-        ));
+    let is_control = opcode >= 0x8;
+    if is_control {
+        if !fin {
+            return Err(WsError::Protocol("control frame must not be fragmented"));
+        }
+        if len7 > MAX_CONTROL_PAYLOAD_BYTES as u8 {
+            return Err(WsError::Protocol("control frame payload exceeds 125 bytes"));
+        }
+    }
+
+    let payload_len = match len7 {
+        0..=125 => u64::from(len7),
+        126 => {
+            let mut ext = [0u8; 2];
+            reader.read_exact(&mut ext)?;
+            u64::from(u16::from_be_bytes(ext))
+        }
+        _ => {
+            let mut ext = [0u8; 8];
+            reader.read_exact(&mut ext)?;
+            let len = u64::from_be_bytes(ext);
+            if (len & (1u64 << 63)) != 0 {
+                return Err(WsError::Protocol("64-bit payload length has MSB set"));
+            }
+            len
+        }
+    };
+
+    if payload_len > MAX_WS_MESSAGE_BYTES as u64 {
+        return Err(WsError::MessageTooBig);
     }
 
     let mask = if masked {
@@ -106,17 +223,97 @@ pub(super) fn read_ws_frame<R: Read>(reader: &mut R) -> io::Result<Option<WsFram
         }
     }
 
-    match opcode {
-        0x1 => {
-            let text = String::from_utf8(data)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            Ok(Some(WsFrame::Text(text)))
-        }
-        0x8 => Ok(Some(WsFrame::Close)),
-        0x9 => Ok(Some(WsFrame::Ping(data))),
-        0xA => Ok(Some(WsFrame::Pong(data))),
-        _ => Ok(None),
+    Ok(Some(RawWsFrame { fin, opcode, data }))
+}
+
+/// Stateful RFC 6455 message decoder supporting fragmented text messages and interleaved control frames.
+#[derive(Debug, Default)]
+pub(super) struct WsMessageAssembler {
+    fragment_buf: Option<Vec<u8>>,
+}
+
+impl WsMessageAssembler {
+    /// Reads the next complete client-to-server WebSocket message or control frame.
+    /// Returns `Ok(None)` on non-blocking `WouldBlock`/`TimedOut`.
+    pub(super) fn read_message<R: Read>(
+        &mut self,
+        reader: &mut R,
+    ) -> Result<Option<WsFrame>, WsError> {
+        self.read_message_with_mask(reader, true)
     }
+
+    fn read_message_with_mask<R: Read>(
+        &mut self,
+        reader: &mut R,
+        require_mask: bool,
+    ) -> Result<Option<WsFrame>, WsError> {
+        loop {
+            let Some(frame) = read_raw_frame(reader, require_mask)? else {
+                return Ok(None);
+            };
+
+            match frame.opcode {
+                0x8 => {
+                    if frame.data.len() == 1 {
+                        return Err(WsError::Protocol("invalid 1-byte close frame payload"));
+                    }
+                    let (code, reason) = if frame.data.is_empty() {
+                        (None, String::new())
+                    } else {
+                        let code = u16::from_be_bytes([frame.data[0], frame.data[1]]);
+                        let reason = String::from_utf8(frame.data[2..].to_vec())
+                            .map_err(|_| WsError::InvalidUtf8)?;
+                        (Some(code), reason)
+                    };
+                    return Ok(Some(WsFrame::Close { code, reason }));
+                }
+                0x9 => return Ok(Some(WsFrame::Ping(frame.data))),
+                0xA => return Ok(Some(WsFrame::Pong(frame.data))),
+                0x1 => {
+                    if self.fragment_buf.is_some() {
+                        return Err(WsError::Protocol(
+                            "unexpected data frame during fragmented message",
+                        ));
+                    }
+                    if frame.fin {
+                        let text =
+                            String::from_utf8(frame.data).map_err(|_| WsError::InvalidUtf8)?;
+                        return Ok(Some(WsFrame::Text(text)));
+                    }
+                    self.fragment_buf = Some(frame.data);
+                }
+                0x0 => {
+                    let Some(buf) = self.fragment_buf.as_mut() else {
+                        return Err(WsError::Protocol("unexpected continuation frame"));
+                    };
+                    if buf.len().saturating_add(frame.data.len()) > MAX_WS_MESSAGE_BYTES {
+                        self.fragment_buf = None;
+                        return Err(WsError::MessageTooBig);
+                    }
+                    buf.extend_from_slice(&frame.data);
+                    if frame.fin {
+                        let assembled = self.fragment_buf.take().unwrap_or_default();
+                        let text =
+                            String::from_utf8(assembled).map_err(|_| WsError::InvalidUtf8)?;
+                        return Ok(Some(WsFrame::Text(text)));
+                    }
+                }
+                _ => return Err(WsError::Protocol("unknown or unsupported opcode")),
+            }
+        }
+    }
+}
+
+/// Attempts to read a single client-to-server WebSocket message (including fragmented text).
+#[cfg(test)]
+pub(super) fn read_ws_frame<R: Read>(reader: &mut R) -> Result<Option<WsFrame>, WsError> {
+    WsMessageAssembler::default().read_message(reader)
+}
+
+/// Attempts to read a single unmasked server-to-client WebSocket message (used in tests).
+#[cfg(test)]
+pub(super) fn read_ws_server_frame<R: Read>(reader: &mut R) -> Result<Option<WsFrame>, WsError> {
+    WsMessageAssembler::default().read_message_with_mask(reader, false)
 }
 
 /// Pure-Rust FIPS 180-4 SHA-1 used exclusively for RFC 6455 `Sec-WebSocket-Accept` handshake.

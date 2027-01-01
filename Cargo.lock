@@ -2699,9 +2699,12 @@ name = "ironside-testing"
 version = "0.7.1"
 dependencies = [
  "ironside-core",
+ "ironside-debug",
  "ironside-devtools",
  "ironside-engine",
  "ironside-kernel",
+ "ironside-platform",
+ "ironside-protocol",
  "ironside-reactivity",
  "ironside-render-gpu",
  "ironside-render-software",
