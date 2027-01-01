@@ -17,7 +17,7 @@ export const DOC_PAGES_EN_CORE: DocPage[] = [
           "Ironside targets Rust 1.85 with Rust Edition 2024 and Cargo resolver 3. Clone the workspace and run headless Agent Kernel or native UI examples directly through Cargo with zero WebView or bundler setup.",
         ],
         bullets: [
-          "Workspace version: 0.7.0 (Apache-2.0 license)",
+          "Workspace version: 0.7.1 (Apache-2.0 license)",
           "Minimum Rust version: 1.85 (declared via rust-version = \"1.85\" in root Cargo.toml; rust-toolchain.toml tracks stable)",
           "Headless Agent CLI and MCP stdio run with zero display or GPU dependency",
           "Desktop GPU backend requires a wgpu-capable graphics adapter (Metal, Vulkan or DirectX 12)",

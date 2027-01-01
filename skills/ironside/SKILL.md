@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Rust 1.85+ (Edition 2024), Cargo workspace; supports seven native production targets (Windows/macOS/Linux/Android/iOS/HarmonyOS/Embedded MCU), Terminal Renderer, Headless CLI/MCP, and WebAssembly (`wasm32-wasip2` / `#![no_std]` `render-embedded`).
 metadata:
   author: yundu-ai
-  version: "0.7.0"
+  version: "0.7.1"
   spec: "https://agentskills.io/specification"
 ---
 

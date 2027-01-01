@@ -1,6 +1,6 @@
 # Ironside 项目全局上下文（CONTEXT.md）
 
-> 本文档是 **跨 Agent / 跨 Session 的统一入场上下文**（当前版本：`v0.7.0`，Rust Edition 2024，`rust-version = 1.85`，22-crate 五层单向架构：19 个可发布 crate + 3 个 `publish = false` 内部/展示 crate）。
+> 本文档是 **跨 Agent / 跨 Session 的统一入场上下文**（当前版本：`v0.7.1`，Rust Edition 2024，`rust-version = 1.85`，22-crate 五层单向架构：19 个可发布 crate + 3 个 `publish = false` 内部/展示 crate）。
 > 任何新开启的 Agent Session 在读完 `AGENTS.md` 后，先读本文件，再按需下钻 `.agents/rules/` 与 `docs/`。
 >
 > **🔁 会话成果沉淀铁律（防失忆规范）**：每次会话只要产出实质性成果（新增/修订 ADR、核心功能或架构重构落地、平台能力状态变化、关键工程缺陷修复、CI/门禁升级或新踩坑结论），**收尾前必须做一次成果沉淀，并主动检查是否需要同步更新本文件（`CONTEXT.md`）**，防止下一次开启新 Session 时遗忘最新架构边界、已修复问题与真实进度。

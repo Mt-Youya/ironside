@@ -48,10 +48,10 @@ describe("i18next JSON namespaces", () => {
     expect(resources["zh-CN"].home.crates.items.filter((item) => item.published)).toHaveLength(19)
   })
 
-  it("stays aligned on v0.7.0 across English and Simplified Chinese bundles", () => {
+  it("stays aligned on v0.7.1 across English and Simplified Chinese bundles", () => {
     for (const bundle of [resources.en, resources["zh-CN"]]) {
       const serialized = JSON.stringify(bundle)
-      expect(serialized).toContain("v0.7.0")
+      expect(serialized).toContain("v0.7.1")
       expect(serialized).not.toContain("v0.4.")
       expect(serialized).not.toMatch(/slang/i)
       expect(serialized).not.toMatch(/ray tracing/i)

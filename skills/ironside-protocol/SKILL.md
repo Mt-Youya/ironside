@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Applies to `ironside-protocol`, `ironside-devtools`, and `ironside-cli` 0.7.0+; supports MCP `2026-07-28` with `2025-03-26` fallback and offline JSON Schema Draft 2020-12 validation.
 metadata:
   author: yundu-ai
-  version: "0.7.0"
+  version: "0.7.1"
   spec: "https://agentskills.io/specification"
 ---
 
