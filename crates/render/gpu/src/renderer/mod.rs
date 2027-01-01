@@ -12,6 +12,7 @@ mod pass;
 pub(crate) mod pipeline;
 mod present;
 mod readback;
+mod software_guard;
 mod targets;
 mod text;
 mod vector;
@@ -43,6 +44,7 @@ use pipeline::{
     BlendedPipelines, MAIN_WGSL_SOURCE, VectorGradientPool, create_shader_module, request_adapter,
     request_device,
 };
+use software_guard::SoftwareDriverPermit;
 
 struct ActiveSurface {
     surface: wgpu::Surface<'static>,
@@ -75,6 +77,8 @@ pub struct GpuRenderer {
     surface: Option<ActiveSurface>,
     lifecycle: SurfaceLifecycle,
     last_scene: Option<RenderScene>,
+    // Kept last so all wgpu/Vulkan resources drop before releasing the software driver permit.
+    _software_driver_permit: Option<SoftwareDriverPermit>,
 }
 
 impl GpuRenderer {
@@ -123,9 +127,11 @@ impl GpuRenderer {
         sample_count: u32,
         cache_config: PipelineCacheConfig,
     ) -> Result<Self, Error> {
+        let probe_permit = SoftwareDriverPermit::acquire_for_probe();
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let adapter = request_adapter(&instance, None).await?;
         let adapter_info = adapter.get_info();
+        let permit = SoftwareDriverPermit::finalize_for_adapter(probe_permit, &adapter_info);
         let target_format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let format_flags = adapter.get_texture_format_features(target_format).flags;
         let negotiated = negotiate_sample_count(sample_count, format_flags)?;
@@ -141,6 +147,7 @@ impl GpuRenderer {
             negotiated,
             None,
             SurfaceLifecycle::new(Size::new(1.0, 1.0), 1.0),
+            permit,
         ))
     }
 
@@ -310,6 +317,7 @@ impl GpuRenderer {
                 supports_copy_src,
             }),
             lifecycle,
+            None,
         ))
     }
 
@@ -324,6 +332,7 @@ impl GpuRenderer {
         sample_count: u32,
         surface: Option<ActiveSurface>,
         lifecycle: SurfaceLifecycle,
+        software_driver_permit: Option<SoftwareDriverPermit>,
     ) -> Self {
         let wgsl_hash = cache_config
             .wgsl_override_hash
@@ -405,6 +414,7 @@ impl GpuRenderer {
             surface,
             lifecycle,
             last_scene: None,
+            _software_driver_permit: software_driver_permit,
         }
     }
 
