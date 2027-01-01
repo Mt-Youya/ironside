@@ -19,7 +19,7 @@ use ironside_devtools::{
     clear_captured_frame, clear_ui_snapshot, explain_frame, export_chrome_trace_json, flush_frame,
     latest_ui_snapshot, publish_captured_frame, set_highlighted_widget,
 };
-use ironside_engine::runtime::{Modifiers, PointerButton, PointerEventKind, PointerType};
+use ironside_engine::runtime::PointerButton;
 use ironside_reactivity::Signal;
 use ironside_render_gpu::GpuRenderer;
 use ironside_ui::DesktopApp;
@@ -96,14 +96,7 @@ fn debug_mode_full_headless_loop_spans_doctor_perfetto_mcp_highlight_and_cffi() 
 
     // Frame 2: click button -> HitTest + SignalWrite + WidgetRebuild + LayoutPass + Scene + GPU
     let f2 = ironside_debug::begin_frame();
-    let _ = app.handle_physical_pointer(
-        PointerEventKind::Down,
-        40.0,
-        35.0,
-        PointerButton::Left,
-        PointerType::Mouse,
-        Modifiers::default(),
-    );
+    let _ = app.handle_physical_click(40.0, 35.0, PointerButton::Left);
     assert_eq!(count.get(), 1);
 
     let scene1 = app.take_scene_if_needed().expect("updated scene");
