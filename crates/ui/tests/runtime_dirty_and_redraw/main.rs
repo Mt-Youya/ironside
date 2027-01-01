@@ -216,6 +216,11 @@ impl Component for TerminalScrollAndOverlayHost {
                 .with_style(Style {
                     height: Some(1.0),
                     padding: Some(ironside_core::geometry::Insets::all(0.0)),
+                    border: Some(ironside_core::style::Border {
+                        width: 0.0,
+                        color: ironside_core::style::Color::transparent(),
+                        style: ironside_core::style::BorderStyle::Solid,
+                    }),
                     flex_shrink: Some(0.0),
                     ..Style::empty()
                 })

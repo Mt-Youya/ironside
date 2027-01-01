@@ -2,7 +2,7 @@
 
 > 这一类坑的共同点：**它们不是代码错误，而是"做事方式"的错误**——漏掉收尾动作、把另一个会话的工作当成自己的判断依据、给 subagent 一个需要猜的任务。它们不报错，只留下错误的结论和脏的状态。
 
-`topic` agent-workflow · `pitfalls` 9 · `batch` 2026-12-20
+`topic` agent-workflow · `pitfalls` 10 · `batch` 2027-01-01
 
 ---
 
@@ -49,6 +49,7 @@
 - **根因**：多个会话或人与 agent 共用同一个 working tree 与 git 暂存区，彼此缺少锁或工作区隔离，暂停后再继续时也未重新校验磁盘状态。
 - **后果**：归因错位、把无关暂存文件卷进提交、基于过期快照覆盖他人修改。
 - **怎么避免**：共用工作区时先查 `git status -s` 与 `git log --format='%h %ad %s' --date=iso`；暂存区已有他人文件时改用 `git commit --only <paths>`；任何停顿（如 `ask_user_question` 或跨日 `continue`）恢复施工前必须重读目标文件。
+- **2026-12-24 ~ 12-30 并发规模化复发**：多波次 4–8 路 MAgent 并行直接写入同一主工作树，反复引发同名模块单文件与目录并存（`E0761`：`atlas.rs` vs `atlas/mod.rs`、`share_picker.rs` vs `share_picker/mod.rs`）、同方法重复定义（`E0592`：`set_reduced_motion`）、`crates/core` 中间态（`BTreeMap<WidgetId, _>` 缺 `Ord`）触发全仓 `Blocking waiting for file lock` 后同步 `E0277` 崩溃，以及 `cargo fmt --all` 被他路删文件打断；在 `agy/22eb3125` 中，后醒来的 Agent 甚至把并发 Claude 会话刚交付并暂存的整套 `packages/ui` 代码误判为“早期中断的旧版未引用遗留文件”并提议删除，且并发新增 3 个 FFI 符号导致旧 `XCFramework` 链接失败；`codex/01a2bf8b-81bf` 亦再次被他会话未跟踪文件阻断 `cargo release 0.5.1`（并致本地多出 2 个未推提交）。仓库仍缺强制 `git worktree` + 独立 `CARGO_TARGET_DIR` 并发隔离门禁。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → AGENT-03
 
 ---
@@ -91,6 +92,7 @@
 - **怎么定位**：逐一比对审查报告条目、全会话所有 `write` / `search_replace` 目标文件清单以及最终交付报告，即可直接核出未改动的文件与批量打勾脚本。
 - **方案与取舍**：若某项审查意见决定延期或保留兼容，必须在对应工单的验收框留空、在 `## Comments` 和最终答复里写明遗留原因；禁止用正则批量全勾验收项，也禁止在门禁返回 `exit 0` 前并行调用 `todo_write(completed)`。
 - **验证到哪一步**：上述 3 项 Spec 遗留与 `commit_action` 原子性缺口截至 2026-12-15 均未修复。
+- **2026-12-28 ~ 12-31 补充（跳过 GUI 验收标 `done` 与跨会话脏门禁擅自删文档/`git add -A` 混入 54 ADR 删除）**：`codex/01a2bf8b-82ef` 在 `46-acceptance-example.md` 明确未勾选 macOS 手动验收且未跑 `wasm32-wasip2`/全量测试时仍写 `Status: done`，直接放行 `VER-08` 弹窗穿透故障；`agy/b8f07064` 跑 `xtask audit` 撞上先前会话 `bca3cdac` 遗留的未提交“文档预算门禁”后，未向用户确认即擅自删改 `AGENTS.md`/`CONTEXT.md`/`docs/avoiding-pitfalls-guide/`（后已全部恢复并删除该门禁），随后分批提交又因直接 `git add -A` 把 54 个 ADR 删除（-5899 行）悄悄混入 `3856a9a`。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → AGENT-06
 
 ---
@@ -108,6 +110,7 @@
 - **根因**：把读过的清单当成背景噪声，顺手沿用通用模板或训练记忆里的函数签名，没有先核对项目已装依赖和现有调用示例。
 - **怎么修与验证到哪一步**：三场会话都在返工后改用既有依赖（Tailwind v4 + shadcn、`zustand` + `i18next`）与真实 Rust API，编译与测试全部通过。
 - **预防**：动手写新模块前先列一张"复用现有依赖清单"（直接从 `package.json` / `Cargo.toml` 取）；写集成测试前先读同 crate 里最接近的一份现成测试。
+- **2026-12-25 ~ 12-27 复发**：`agy/c5db7351` 为 `mise` 落地主题与基础件时再次绕过 `ironside_widget::theme` 与 `Divider`/`Badge` 重复造轮子被用户打回；`agy/a6fcd3b7` 在未先读源码下连续盲写 10+ 不存在的内部方法（`BitmapTextureRegistry::register`、`AppController::handle_touch` 等）触发连环 `E0599`/`E0616`。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → AGENT-07
 
 ---
@@ -136,4 +139,18 @@
 - **怎么定位**：对照同批成功的 2A/2B 与失败重派的 2C–2E 提示词，失败批次缺少目标文件精确清单与单次写入粒度约束；额度归零则表现为助手末轮直接返回额度重置提示，导致当轮"提交代码"动作未执行。
 - **方案与取舍**：重派子代理时不再做整仓遍历，改为显式列出精读文件清单，并约定"每次工具调用只写 1–2 个文件、`spec.md` 250–380 行、每个 Issue 45–80 行"的结构粒度（与 `AGENT-05` 的死字数硬限区分：控单步粒度，不裁剪缺陷条目）；对大型多阶段任务按里程碑尽早提交干净检查点，避免整日改动堆到额度耗尽仍未落盘。
 - **怎么修与验证到哪一步**：二次派发的 `01a27cab-f3e6`、`01a27cb6-0a68` 与 `01a27cb6-0a69` 全部在 10 分钟内一次性完整交付 3 份 `spec.md` 与 15 份 Issue；跨日额度归零属宿主外部约束，仍需靠任务切分与阶段性 commit 规避。
+- **2026-12-24 ~ 12-27 批量并发击穿额度与整点 `429`**：`01a2a6d4-*` 3 路重型子代理在刚读完源码尚未改代码时集体撞上日额度归零硬中断；`01a2a7d2` 与 `01a2b319-2041` 连续两波后台 Subagent 运行 700+ 秒后集体触发 `429 Too Many Requests` 半途失败并留下半成品。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → AGENT-09
+
+---
+
+<a id="agent-10"></a>
+
+### AGENT-10 · 需求范围与模块化硬规范守卫：严禁真实 Web DOM 渗透，禁止半吊子拆包与未格式化压行数
+
+`batch` 2027-01-01 · `severity` 高 · `status` 已修 · `source` `magent/01a2a7d2-b878`（export:8705-8755）· `magent/01a2adff-938c`（export:302-322）· `magent/01a2b319-1440`（export:303-326）· `agy/f384b660-838a`（export:5000-5070）· `agy/22eb3125-341f`（export:5295-5305）
+
+- **怎么出现**：① 多轮调研与实现中，Agent 连续偏离核心定位与协议契约：尝试为浏览器实现真实 DOM `ime_mirror`、把 DevTools 边缘化、把 MCP 实现成旧版 `2025-03-26`，遭用户三次强硬纠偏（纯原生七端 + 无 DOM WASM、Debug 最高优先级、MCP `2026-07-28`）；② 模块化重构中屡次出现“半吊子整改”：`agy/f384b660` 宣称全仓完成却漏掉 `crates/engine/src/runtime` 与 `tests/` 遭打回，`70db2f75` 在 `controls/layout/` 旁新建近义 `controls/layouts/`，`22eb3125` 靠不跑 `cargo fmt` 紧凑排版伪装 `<= 500` 行。
+- **怎么修**：生产零 Web DOM 隔离至 `wasm-debug-host` 并由 `cargo tree` 门禁守卫；MCP 版本常量固化为 `2026-07-28`；“文件组织、命名与模块化硬规范”提权至 `AGENTS.md` 顶部，强制先跑 `cargo fmt` 再核查 `<= 500` 行与近义目录。
+- **验证到哪一步**：上述工程均已整改并通过 `cargo fmt --check`、行数审计与 `web_guard` 门禁。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → AGENT-10

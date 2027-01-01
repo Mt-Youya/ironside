@@ -2,7 +2,7 @@
 
 > 这一类坑的共同点：**升级的破坏不在版本号，而在类型体系、平台 API 和本机残留缓存**。每一条都能让 `cargo check` 报出一个与真实原因相距很远的位置。
 
-`topic` deps-toolchain · `pitfalls` 9 · `batch` 2026-12-20
+`topic` deps-toolchain · `pitfalls` 13 · `batch` 2027-01-01
 
 ---
 
@@ -132,4 +132,57 @@
 - **怎么定位**：① 按 ADR-0018 无头/WASM 规范，`crates/widget/clippy.toml` 通过 `disallowed-methods` 禁止调用 `Instant::now`；该规则作用于整个 crate 的 `--all-targets`，连仅在原生宿主运行的 `benches/` 也被一并拦截（同会话及 `01a292be` 另在 `ironside-widget` 与 `log-studio` 示例中再度撞中 MSRV 1.85 vs 1.87 稳定项的 `clippy::incompatible-msrv`）。② 裸调 `rustfmt <files>` 不解析 `Cargo.toml` 的 `edition = "2024"`，默认按旧 edition 解析合法的 `if ... && let Some(...)` 链式绑定。
 - **方案与取舍**：`clippy.toml` 保留库代码对 `Instant::now` 的硬禁令，仅在原生基准文件顶部显式加 `#![allow(clippy::disallowed_methods)]`；格式化代码统一使用 `cargo fmt`（由 Cargo 自动传入 `--edition 2024`），避免直接裸调 `rustfmt` 遗漏 edition 参数。
 - **怎么修与验证到哪一步**：在 `table_refresh_baseline.rs` 顶部加入 lint 豁免后，全目标 `clippy`（含 `wasm32-unknown-unknown` / `wasm32-wasip2`）与 `cargo fmt --all -- --check` 均零告警通过。
+- **2026-12-29 ~ 12-30 复发**：`01a2bfa7-f4e2` 与 `01a2c523-0704` 等 4 个会话继续因裸调 `rustfmt` 触发 `let chains are only allowed in Rust 2024 or later`，必须统一用 `cargo fmt` 或显式 `--edition 2024`。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → TOOL-09
+
+---
+
+<a id="tool-10"></a>
+
+### TOOL-10 · 多目标交叉编译与并发测试撑爆磁盘配额（151GB / `os error 28`），必须默认注入 `CARGO_INCREMENTAL=0`
+
+`batch` 2027-01-01 · `severity` 高 · `status` 已修 · `source` `magent/01a2a7d2-b878`（export:17596-17695）· `magent/01a2b319-1440`（export:6718-6785）· `magent/01a2cd4e-2a8b`（export:2886-2925,3952-3999）
+
+- **怎么出现**：连续运行宿主机 + 6 个交叉目标（`wasm32-wasip2`/`wasm32-unknown-unknown`/`aarch64-apple-ios`/`ios-sim`/`x86_64-linux`/`x86_64-windows`）或并发跑 7 路 Subagent `cargo test` 后，磁盘被 `target/debug`（151GB，合计 >176GB）彻底写满，触发 `No space left on device (os error 28)` 与 `FS_DISK_QUOTA_EXCEEDED` 直接击穿正在收尾的长耗时 Subagent；此后 `cargo test --workspace` 跑 `ironside-cli --test new_scaffold`（在临时目录编译 457 个 crate）也因未设 CI 环境变量再次撑爆临时盘。
+- **怎么修**：清理过期产物并落地 `cargo gate:*` 门禁编排器，默认自动注入 `CARGO_INCREMENTAL=0` 与 `CARGO_PROFILE_DEV_DEBUG=0` 消除百 GB 级增量缓存碎片。
+- **验证到哪一步**：补齐两个环境变量后 `new_scaffold` 2/2 通过，全工作区与 `cargo gate:*` 稳定运行。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → TOOL-10
+
+---
+
+<a id="tool-11"></a>
+
+### TOOL-11 · `zsh` 默认关闭变量分词致跨平台 Clippy 循环静默失效，且内置只读变量 `status` 导致后台监控脚本退出
+
+`batch` 2027-01-01 · `severity` 高 · `status` 已修 · `source` `codex/01a2bf8b-81bf`（export:13280-13340）· `magent/01a2cd4e-2a8b`（export:4995-5010,6285-6302）
+
+- **怎么出现**：① 在 macOS `zsh` 下执行 `for t in "--target x86_64-unknown-linux-gnu" ...; do cargo clippy ... $t | grep ...; done` 时，因 `zsh` 默认关闭 `SH_WORD_SPLIT`，`$t` 未拆分为两个参数而整体传给 cargo 报错 `unexpected argument`，且管道吞掉退出码险些被误判为通过；② 后台 `monitor` 轮询 CI 状态时在 `zsh` 脚本里写了 `status=$(...)`，命中 `zsh` 内置只读变量 `status`（等价于 `$?`）直接冲突退出；另 `macos-latest` Runner 排队 15 分钟超时取消也会把整体 Run 标红。
+- **怎么修**：循环变量只放 target triple 并在命令行显式写 `--target $t`、开启 `set -o pipefail`；监控变量更名为 `run_status`；排查 CI 失败时先逐 Job 核对 `conclusion`。
+- **验证到哪一步**：交叉 Clippy 与后台 CI 监控均恢复正常并准确回报结果。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → TOOL-11
+
+---
+
+<a id="tool-12"></a>
+
+### TOOL-12 · Rust 2024 `gen` 保留字、`rstml` `rsx!` 过程宏三大陷阱与非 ASCII 原始字节串
+
+`batch` 2027-01-01 · `severity` 中 · `status` 已修 · `source` `magent/01a2bb63-2062`（export:2879-2909,8580-8630,9145-9168）· `magent/01a2c523-0704`（export:15155-15195）· `magent/01a2ae4b-3082`（export:6360-6445）· `magent/01a2ae04-df00`（export:16965-17055）
+
+- **怎么出现**：① 基于 `rstml 0.13.1` 实现 `rsx!` 过程宏时连撞三坑：无引号文本被 Rust 词法器破坏（`don't` 报生命周期/字符字面量错）、`Node::Custom(never) => match *never {}` 因 `rstml::node::Infallible` 为私有字段元组结构体报 `E0004`、JSX `attr={expr}` 展开为 `({20})` 触发 `-D unused_braces`；且单包 `ironside` 重导出 `ui!` 时未用 `$crate::__private` 卫生路径导致仓外工程 `E0433`；② Rust 2024 测试写 `let gen = Command::new(...)` 命中新保留关键字 `gen`；③ 测试 JSON 写 `br#"..."#` 含中文或 `#112233` 触发非 ASCII 字节串与提前闭合错；④ `objc2` `AnyClass` 盲写 `instances_respond_to` 报 `E0599`（实为 `responds_to`）。
+- **怎么修**：`rsx!` 文本改带引号插值串、改用 `unreachable!`、单表达式块脱壳、统一 `$crate::__private` 卫生导出并重命名 `gen`、改用 `r##"..."##.as_bytes()`。
+- **验证到哪一步**：`rsx!` 单测、`compile_fail` 诊断、全量示例迁移与多目标 `-D warnings` Clippy 全通。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → TOOL-12
+
+---
+
+<a id="tool-13"></a>
+
+### TOOL-13 · WASM/WASI 沙箱无宿主机目录致语料测试失败，且 Windows 软链与 Python `tomllib` 存在跨平台差异
+
+`batch` 2027-01-01 · `severity` 中 · `status` 已修 · `source` `agy/b8f07064-1178`（export:13908-13952,14510-14575）· `agy/1dcab603-2f7d`（export:13050-13082）· `magent/01a2b68d-a056`（export:5109-5125,5405-5420）
+
+- **怎么出现**：① `wasmtime` 运行 `wasm32-wasip2` 测试默认不挂载宿主机目录，导致 `File::open` 读取离线 Unicode `.txt.gz` 语料失败，同时 `TextureUploadQueue` 在 `wasm32-unknown-unknown` 暴露 `-D dead-code`；② `.agents/skills` → `../skills` 相对软链在 Windows 未开 `core.symlinks` 时退化为文本存根文件；③ 宿主机系统 `python3`（`< 3.11`）缺少 `tomllib` 中断离线依赖审计脚本。
+- **怎么修**：`wasm32` 测试分支改用 `include_bytes!` 内嵌语料并补齐 `#[cfg(any(not(target_arch = "wasm32"), test))]`；`skills_manifest_contract.rs` 同时兼容真实目录软链与 Windows 文本存根；离线 Python 脚本改用标准库逐行文本节区解析。
+- **验证到哪一步**：`wasm32-unknown-unknown` / `wasm32-wasip2` Clippy 与 `unicode_{bidi,grapheme}_conformance` 全通，`skills_manifest_contract` 通过。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → TOOL-13

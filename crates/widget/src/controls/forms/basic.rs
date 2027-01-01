@@ -46,9 +46,22 @@ fn checkmark_graphic(color: ironside_core::style::Color) -> Arc<VectorGraphicDat
     })
 }
 
+/// Visual emphasis variant for [`Button`] (WHATWG HTML §15.5.4 / W3C Widget Contract §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ButtonVariant {
+    /// Neutral control surface (`surface_control` + `border_normal` + `text_primary`).
+    #[default]
+    Default,
+    /// Accent fill reserved for primary actions (`accent_primary` + `text_on_accent`).
+    Primary,
+    /// Danger fill reserved for destructive actions (`status_danger` + `text_on_accent`).
+    Destructive,
+}
+
 /// Clickable button mapped to `SemanticRole::Button`.
 pub struct Button {
     label: String,
+    variant: ButtonVariant,
     disabled: bool,
     on_click: Option<ClickCallback>,
     style: Option<Style>,
@@ -59,11 +72,25 @@ impl Button {
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
+            variant: ButtonVariant::Default,
             disabled: false,
             on_click: None,
             style: None,
             semantic_key: None,
         }
+    }
+
+    pub fn primary(label: impl Into<String>) -> Self {
+        Self::new(label).variant(ButtonVariant::Primary)
+    }
+
+    pub fn destructive(label: impl Into<String>) -> Self {
+        Self::new(label).variant(ButtonVariant::Destructive)
+    }
+
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = variant;
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -118,14 +145,48 @@ impl Component for Button {
         let font_size = a11y.scale_font_size(14.0, Some(28.0));
         let pad_v = (6.0 * a11y.clamped_font_scale()).clamp(6.0, 14.0);
         let pad_h = (12.0 * a11y.clamped_font_scale()).clamp(10.0, 24.0);
-        let hc_border = (a11y.high_contrast || a11y.forced_colors.is_some()).then_some(Border {
-            width: a11y.focus_ring_width(),
-            color: tokens.border_focus,
-            style: BorderStyle::Solid,
-        });
+        let high_contrast = a11y.high_contrast || a11y.forced_colors.is_some();
+        let border_width = if high_contrast {
+            a11y.focus_ring_width()
+        } else {
+            1.0
+        };
+        let (default_bg, default_border_color, default_text, hover_bg, active_bg) =
+            match self.variant {
+                ButtonVariant::Default => (
+                    tokens.surface_control,
+                    tokens.border_normal,
+                    tokens.text_primary,
+                    tokens.surface_panel,
+                    tokens.surface_canvas,
+                ),
+                ButtonVariant::Primary => (
+                    tokens.accent_primary,
+                    tokens.accent_primary,
+                    tokens.text_on_accent,
+                    tokens.accent_hover,
+                    tokens.accent_active,
+                ),
+                ButtonVariant::Destructive => (
+                    tokens.status_danger,
+                    tokens.status_danger,
+                    tokens.text_on_accent,
+                    tokens.status_danger,
+                    tokens.status_danger,
+                ),
+            };
         let explicit_height = self.style.as_ref().is_some_and(|s| s.height.is_some());
         let elastic_min_h = (!explicit_height && a11y.clamped_font_scale() > 1.01)
             .then_some((font_size * 1.4 + pad_v * 2.0).ceil());
+        let custom_bg = self
+            .style
+            .as_ref()
+            .is_some_and(|s| s.background_color.is_some());
+        let effective_border_width = self
+            .style
+            .as_ref()
+            .and_then(|s| s.border)
+            .map_or(border_width, |b| b.width);
         let mut base = Style {
             padding_logical: Some(ironside_core::geometry::LogicalInsets::new(
                 Some(pad_v),
@@ -134,13 +195,22 @@ impl Component for Button {
                 Some(pad_h),
             )),
             min_height: elastic_min_h,
-            border: hc_border,
+            flex_shrink: Some(0.0),
+            border: Some(Border {
+                width: border_width,
+                color: if high_contrast {
+                    tokens.border_focus
+                } else {
+                    default_border_color
+                },
+                style: BorderStyle::Solid,
+            }),
             background_color: Some(if self.disabled {
                 tokens.disabled_bg
             } else {
-                tokens.accent_primary
+                default_bg
             }),
-            color: Some(tokens.text_on_accent),
+            color: Some(default_text),
             corner_radius: Some(6.0),
             cursor: Some(if self.disabled {
                 CursorShape::NotAllowed
@@ -149,16 +219,16 @@ impl Component for Button {
             }),
             states: Some(Box::new(StateStyle {
                 hovered: Style {
-                    background_color: Some(tokens.accent_hover),
+                    background_color: (!custom_bg).then_some(hover_bg),
                     ..Style::empty()
                 },
                 pressed: Style {
-                    background_color: Some(tokens.accent_active),
+                    background_color: (!custom_bg).then_some(active_bg),
                     ..Style::empty()
                 },
                 focused: Style {
                     border: Some(Border {
-                        width: a11y.focus_ring_width(),
+                        width: effective_border_width,
                         color: tokens.border_focus,
                         style: BorderStyle::Solid,
                     }),
@@ -172,7 +242,7 @@ impl Component for Button {
             base = base.merge(override_style);
         }
 
-        let label_color = base.color.unwrap_or(tokens.text_on_accent);
+        let label_color = base.color.unwrap_or(default_text);
         let label_font = base.font_size.unwrap_or(font_size);
         let mut node =
             WidgetNode::container(vec![WidgetNode::text(self.label.clone()).with_style(

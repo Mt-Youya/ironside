@@ -36,7 +36,7 @@ pub fn text(content: impl Into<String>) -> WidgetNode {
 /// Builds a primary theme-tokenized clickable button [`WidgetNode`].
 pub fn primary_button(label: impl Into<String>, handler: impl Fn() + 'static) -> WidgetNode {
     let tokens = theme_tokens();
-    WidgetNode::component(Button::new(label).on_click(handler))
+    WidgetNode::component(Button::primary(label).on_click(handler))
         .bg(tokens.accent_primary)
         .text_color(tokens.text_on_accent)
         .px(14.0)

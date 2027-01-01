@@ -7,7 +7,7 @@ use ironside_core::component::WidgetNode;
 use ironside_core::geometry::{Insets, Point};
 use ironside_core::rich_text::TextSpan;
 use ironside_core::style::{
-    CaretShape, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style,
+    CaretShape, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Position, Style,
 };
 use ironside_core::text::{
     DEFAULT_LINE_HEIGHT_RATIO, ParagraphSpec, ShapedParagraph, TextEditor, TextLayoutAffinity,
@@ -89,6 +89,7 @@ pub(super) fn build_code_rows(
     display: &str,
     cursor: usize,
     sel: Option<(usize, usize)>,
+    preedit_range: Option<(usize, usize)>,
     is_focused: bool,
     caret_visible: bool,
     language: CodeLanguage,
@@ -120,30 +121,40 @@ pub(super) fn build_code_rows(
             let e2 = e.max(line_start).min(line_end);
             (s2 < e2).then_some((s2 - line_start, e2 - line_start))
         });
+        let line_preedit = preedit_range.and_then(|(s, e)| {
+            let s2 = s.max(line_start).min(line_end);
+            let e2 = e.max(line_start).min(line_end);
+            (s2 < e2).then_some((s2 - line_start, e2 - line_start))
+        });
 
+        let spans = apply_range_style(
+            apply_selection(
+                render_highlighted_line(highlighter, language, idx, line, tokens),
+                0,
+                line_sel,
+                sel_bg,
+            ),
+            0,
+            line_preedit,
+            |style| style.underline = true,
+        );
         let code_cell = if on_line {
-            let col = cursor - line_start;
-            let mut parts = Vec::with_capacity(3);
-            if col > 0 {
-                let left = apply_selection(
-                    render_highlighted_line(highlighter, language, idx, &line[..col], tokens),
-                    0,
-                    line_sel,
-                    sel_bg,
-                );
-                parts.push(rich_code_node(left, font_size, tokens.text_primary));
-            }
-            parts.push(caret_bar(caret_visible, caret_height, tokens.text_primary));
-            if col < line.len() {
-                let right = apply_selection(
-                    render_highlighted_line(highlighter, language, idx, &line[col..], tokens),
-                    col,
-                    line_sel,
-                    sel_bg,
-                );
-                parts.push(rich_code_node(right, font_size, tokens.text_primary));
-            }
-            WidgetNode::container(parts).with_style(Style {
+            let col = cursor.saturating_sub(line_start).min(line.len());
+            let caret_x = if line.is_empty() {
+                0.0
+            } else {
+                shape_code_paragraph(line, font_size)
+                    .caret_rect(col, TextLayoutAffinity::Downstream)
+                    .rect
+                    .x
+            };
+            WidgetNode::container(vec![
+                rich_code_node(spans, font_size, tokens.text_primary),
+                caret_bar(caret_visible, caret_height, caret_x, tokens.text_primary),
+            ])
+            .with_style(Style {
+                position: Some(Position::Relative),
+                min_height: Some(caret_height),
                 layout: Some(LayoutMode::Flex(FlexLayout {
                     direction: FlexDirection::Row,
                     cross_align: FlexAlign::Stretch,
@@ -152,12 +163,6 @@ pub(super) fn build_code_rows(
                 ..Style::default()
             })
         } else {
-            let spans = apply_selection(
-                render_highlighted_line(highlighter, language, idx, line, tokens),
-                0,
-                line_sel,
-                sel_bg,
-            );
             rich_code_node(spans, font_size, tokens.text_primary)
         };
 
@@ -202,11 +207,18 @@ fn rich_code_node(spans: Vec<TextSpan>, font_size: f32, color: Color) -> WidgetN
     })
 }
 
-fn caret_bar(visible: bool, caret_height: f32, color: Color) -> WidgetNode {
+/// Out-of-flow absolute-positioned caret overlay aligned with W3C CSS UI 4 / WHATWG HTML.
+fn caret_bar(visible: bool, caret_height: f32, caret_x: f32, color: Color) -> WidgetNode {
     WidgetNode::container(vec![]).with_style(Style {
+        position: Some(Position::Absolute),
+        inset: Some(Insets::new(
+            Some(0.0),
+            None,
+            Some(0.0),
+            Some(caret_x.max(0.0)),
+        )),
         width: Some(CARET_WIDTH),
         min_height: Some(caret_height),
-        margin: Some(Insets::new(0.0, -CARET_WIDTH, 0.0, 0.0)),
         caret_shape: Some(CaretShape::Bar),
         background_color: Some(if visible { color } else { Color::transparent() }),
         ..Style::default()
@@ -219,7 +231,16 @@ fn apply_selection(
     sel: Option<(usize, usize)>,
     bg: Color,
 ) -> Vec<TextSpan> {
-    let Some((s, e)) = sel else { return spans };
+    apply_range_style(spans, base, sel, |style| style.background_color = Some(bg))
+}
+
+fn apply_range_style(
+    spans: Vec<TextSpan>,
+    base: usize,
+    range: Option<(usize, usize)>,
+    mutate: impl Fn(&mut ironside_core::rich_text::TextSpanStyle),
+) -> Vec<TextSpan> {
+    let Some((s, e)) = range else { return spans };
     let mut out = Vec::with_capacity(spans.len() + 2);
     let mut pos = base;
     for span in spans {
@@ -238,7 +259,7 @@ fn apply_selection(
             }
             if b > a {
                 let mut hi = span.style.clone();
-                hi.background_color = Some(bg);
+                mutate(&mut hi);
                 out.push(TextSpan {
                     text: span.text[a..b].to_string(),
                     style: hi,

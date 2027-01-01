@@ -209,6 +209,21 @@ impl WidgetNode {
         self
     }
 
+    /// Returns a reference to the inline [`Style`] attached to this node, if any.
+    pub fn style_ref(&self) -> Option<&Style> {
+        match self {
+            Self::Empty => None,
+            Self::Text { style, .. }
+            | Self::RichText { style, .. }
+            | Self::Container { style, .. }
+            | Self::Placeholder { style, .. }
+            | Self::Image { style, .. }
+            | Self::VectorGraphic { style, .. }
+            | Self::Component { style, .. }
+            | Self::Overlay { style, .. } => style.as_ref(),
+        }
+    }
+
     /// Attaches semantic metadata for `SemanticTree` projection (no-op for `WidgetNode::Empty`).
     pub fn semantics(mut self, semantics: WidgetSemantics) -> Self {
         match &mut self {

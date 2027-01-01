@@ -7,7 +7,8 @@ use ironside_core::component::WidgetNode;
 use ironside_core::geometry::{Insets, Point};
 use ironside_core::rich_text::{TextSpan, TextSpanStyle};
 use ironside_core::style::{
-    CaretShape, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Style, TextModifiers,
+    CaretShape, Color, FlexAlign, FlexDirection, FlexLayout, LayoutMode, Position, Style,
+    TextModifiers,
 };
 use ironside_core::text::{
     DEFAULT_LINE_HEIGHT_RATIO, ParagraphSpec, ShapedParagraph, TextEditor, TextLayoutAffinity,
@@ -336,11 +337,19 @@ struct Caret {
 }
 
 impl Caret {
-    fn bar(&self) -> WidgetNode {
+    /// Out-of-flow absolute-positioned caret overlay aligned with W3C CSS UI 4 / WHATWG HTML:
+    /// never splits the text run or shifts glyph layout when the caret moves or blinks.
+    fn bar(&self, caret_x: f32) -> WidgetNode {
         WidgetNode::container(vec![]).with_style(Style {
+            position: Some(Position::Absolute),
+            inset: Some(Insets::new(
+                Some(0.0),
+                None,
+                Some(0.0),
+                Some(caret_x.max(0.0)),
+            )),
             width: Some(CARET_WIDTH),
             min_height: Some(self.caret_height),
-            margin: Some(Insets::new(0.0, -CARET_WIDTH, 0.0, 0.0)),
             caret_shape: Some(CaretShape::Bar),
             background_color: Some(if self.visible {
                 self.color
@@ -424,17 +433,27 @@ impl Caret {
         if line_start > 0 {
             out.push(self.styled_segment(display, 0, line_start - 1, sel, preedit));
         }
+        let line_text = &display[line_start..line_end];
+        let local_cursor = cursor.saturating_sub(line_start).min(line_text.len());
+        let caret_x = if line_text.is_empty() {
+            0.0
+        } else {
+            shape_input_paragraph(line_text, self.font_size)
+                .caret_rect(local_cursor, TextLayoutAffinity::Downstream)
+                .rect
+                .x
+        };
+
         let mut row = Vec::new();
-        if cursor > line_start {
-            row.push(self.styled_segment(display, line_start, cursor, sel, preedit));
-        }
-        row.push(self.bar());
-        if line_end > cursor {
-            row.push(self.styled_segment(display, cursor, line_end, sel, preedit));
+        if line_end > line_start {
+            row.push(self.styled_segment(display, line_start, line_end, sel, preedit));
         } else if let Some(hint) = placeholder {
             row.push(text_node(hint, self.muted, self.font_size));
         }
+        row.push(self.bar(caret_x));
         out.push(WidgetNode::container(row).with_style(Style {
+            position: Some(Position::Relative),
+            min_height: Some(self.caret_height),
             layout: Some(LayoutMode::Flex(FlexLayout {
                 direction: FlexDirection::Row,
                 main_align: FlexAlign::Start,

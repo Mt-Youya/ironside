@@ -41,8 +41,8 @@ pub use feedback::{
     Spinner, ToastHost, ToastItem, ToastQueue, Tone,
 };
 pub use forms::{
-    Button, Checkbox, ComboBox, FormField, FormFieldState, FormState, NumberInput, RadioGroup,
-    RadioOption, Select, SelectOption, Slider, Switch, ValidationRule,
+    Button, ButtonVariant, Checkbox, ComboBox, FormField, FormFieldState, FormState, NumberInput,
+    RadioGroup, RadioOption, Select, SelectOption, Slider, Switch, ValidationRule,
 };
 pub use layout::{
     Accordion, AccordionSection, Form, FormRow, FormSection, LazyGrid, PagingAxis, PagingFeed,

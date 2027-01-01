@@ -9,7 +9,7 @@ pub mod select;
 pub mod slider;
 pub mod switch;
 
-pub use basic::{Button, Checkbox, RadioGroup, RadioOption};
+pub use basic::{Button, ButtonVariant, Checkbox, RadioGroup, RadioOption};
 pub use combobox::ComboBox;
 pub use field::{FormField, FormFieldState, FormState, ValidationRule};
 pub use numeric::{NumberInput, Slider};

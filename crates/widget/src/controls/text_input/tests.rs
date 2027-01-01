@@ -216,3 +216,55 @@ fn blur_stops_the_blink_timer() {
         "no wake-ups without a caret"
     );
 }
+
+#[test]
+fn caret_movement_never_splits_or_shifts_text_layout() {
+    let editor = Signal::new(TextEditor::with_text("/Users/cyrus/ADM"));
+    let mut h = mount_focused(&editor);
+
+    let capture = |h: &UiTestHarness| -> (Vec<String>, ironside_core::geometry::Rect<f32>, f32) {
+        let (caret_id, _) = caret(h).expect("caret");
+        let tree = h.runtime().widget_tree().expect("tree");
+        let row = tree
+            .get(caret_id)
+            .and_then(|w| w.parent())
+            .expect("caret row");
+        let mut texts = Vec::new();
+        let mut text_rect = None;
+        for &cid in tree.get(row).expect("row").children() {
+            if let Some(ironside_core::widget::WidgetKind::Text(t)) =
+                tree.get(cid).map(|w| w.kind())
+            {
+                texts.push(t.clone());
+                text_rect = h.layout().geometry(cid).map(|g| g.rect);
+            }
+        }
+        let caret_x = h.layout().geometry(caret_id).expect("caret geom").rect.x;
+        (texts, text_rect.expect("single text rect"), caret_x)
+    };
+
+    editor.update(|ed| ed.set_cursor_at_byte(0, false));
+    h.update();
+    let (texts_start, rect_start, x_start) = capture(&h);
+    assert_eq!(texts_start, ["/Users/cyrus/ADM"]);
+
+    editor.update(|ed| ed.set_cursor_at_byte(7, false));
+    h.update();
+    let (texts_mid, rect_mid, x_mid) = capture(&h);
+    assert_eq!(texts_mid, ["/Users/cyrus/ADM"]);
+    assert_eq!(
+        rect_mid, rect_start,
+        "moving caret must cause zero text layout shift"
+    );
+    assert!(x_mid > x_start, "caret overlay must advance horizontally");
+
+    editor.update(|ed| ed.set_cursor_at_byte(16, false));
+    h.update();
+    let (texts_end, rect_end, x_end) = capture(&h);
+    assert_eq!(texts_end, ["/Users/cyrus/ADM"]);
+    assert_eq!(
+        rect_end, rect_start,
+        "moving caret to end must cause zero text layout shift"
+    );
+    assert!(x_end > x_mid, "caret overlay must reach end of line");
+}

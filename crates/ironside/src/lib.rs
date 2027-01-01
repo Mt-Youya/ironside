@@ -101,10 +101,10 @@ pub mod prelude {
     };
     pub use ironside_widget::ergonomics::{grid, grid_cols};
     pub use ironside_widget::{
-        Badge, Button, Card, Checkbox, Divider, Interactive, IntoRsxChildren, KernelSurface,
-        KernelSurfaceSync, SemanticRenderMetrics, StyledNode, Switch, SystemColorScheme, TextInput,
-        ThemeMode, ViewOverrideRegistry, col, current_theme_tokens, on_click, on_event,
-        primary_button, row, set_system_color_scheme, set_theme_mode, spacer, spacer_px, stack,
-        text,
+        Badge, Button, ButtonVariant, Card, Checkbox, Divider, Interactive, IntoRsxChildren,
+        KernelSurface, KernelSurfaceSync, SemanticRenderMetrics, StyledNode, Switch,
+        SystemColorScheme, TextInput, ThemeMode, ViewOverrideRegistry, col, current_theme_tokens,
+        on_click, on_event, primary_button, row, set_system_color_scheme, set_theme_mode, spacer,
+        spacer_px, stack, text,
     };
 }

@@ -71,7 +71,19 @@ impl LazyGrid {
 impl Component for LazyGrid {
     fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
         let cols = self.column_count();
-        let children = std::mem::take(&mut *self.children.borrow_mut());
+        let children: Vec<WidgetNode> = std::mem::take(&mut *self.children.borrow_mut())
+            .into_iter()
+            .map(|child| {
+                if child.style_ref().and_then(|s| s.min_width).is_none() {
+                    child.merge_style(Style {
+                        min_width: Some(0.0),
+                        ..Style::empty()
+                    })
+                } else {
+                    child
+                }
+            })
+            .collect();
         let overflow_y = self.scroll_y.then_some(Overflow::Scroll);
 
         WidgetNode::container(children).with_style(Style {

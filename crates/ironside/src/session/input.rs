@@ -37,9 +37,11 @@ impl DesktopSession {
             .flatten();
         if kind == PointerEventKind::Down {
             let focus_target = hit.and_then(|id| self.runtime.nearest_focusable(id));
-            let _ = self
-                .runtime
-                .set_focus_with_layout(&self.layout, focus_target);
+            if focus_target.is_some() || !self.runtime.has_modal_overlay() {
+                let _ = self
+                    .runtime
+                    .set_focus_with_layout(&self.layout, focus_target);
+            }
         }
         let fallback_id = self
             .runtime

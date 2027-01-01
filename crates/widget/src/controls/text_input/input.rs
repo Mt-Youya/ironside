@@ -75,7 +75,7 @@ pub(super) fn handle_keyboard_event(
             EditCommand::DeleteWordBackward => ed.delete_word_backward(),
             EditCommand::DeleteWordForward => ed.delete_word_forward(),
             EditCommand::NewLine if mode == TextInputMode::MultiLine => ed.insert("\n"),
-            EditCommand::Submit => submitted = true,
+            EditCommand::Submit if ed.preedit.is_none() => submitted = true,
             _ => {}
         }
     } else {

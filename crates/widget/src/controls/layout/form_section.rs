@@ -6,8 +6,8 @@ use ironside_core::component::{BuildContext, Component, WidgetNode, WidgetSemant
 use ironside_core::geometry::Insets;
 use ironside_core::semantic::{SemanticKey, SemanticRole};
 use ironside_core::style::{
-    Border, BorderStyle, FlexAlign, FlexDirection, FlexLayout, FontWeight, LayoutMode, Overflow,
-    Style,
+    Border, BorderStyle, FlexAlign, FlexDirection, FlexLayout, FontWeight, GridLayout, GridTrack,
+    LayoutMode, Overflow, Style,
 };
 
 use crate::theme::current_theme_tokens;
@@ -136,6 +136,7 @@ pub struct FormSection {
     header: Option<String>,
     footer: Option<String>,
     rows: Vec<FormRow>,
+    responsive_min_col_width: Option<f32>,
     semantic_key: Option<SemanticKey>,
 }
 
@@ -151,6 +152,7 @@ impl FormSection {
             header: None,
             footer: None,
             rows: Vec::new(),
+            responsive_min_col_width: None,
             semantic_key: None,
         }
     }
@@ -180,6 +182,13 @@ impl FormSection {
         self
     }
 
+    /// Enables a CSS Grid `auto-fit` multi-column responsive layout (`repeat(auto-fit, minmax(min_col_width, 1fr))`)
+    /// with `min_width: 0` on child rows to prevent flex-row squeezing.
+    pub fn responsive_columns(mut self, min_col_width: f32) -> Self {
+        self.responsive_min_col_width = Some(min_col_width.max(1.0));
+        self
+    }
+
     fn build_node(&self, ctx: &mut BuildContext) -> WidgetNode {
         let tokens = current_theme_tokens();
         let mut children = Vec::new();
@@ -194,29 +203,55 @@ impl FormSection {
             }));
         }
 
-        let mut card_items = Vec::with_capacity(self.rows.len().saturating_mul(2));
-        for (idx, row) in self.rows.iter().enumerate() {
-            if idx > 0 {
-                card_items.push(
-                    WidgetNode::container(Vec::new()).with_style(
-                        Style::default()
-                            .height(1.0)
-                            .margin_start(14.0)
-                            .bg(tokens.border_normal)
-                            .opacity(0.35),
-                    ),
-                );
+        let (card_layout, card_items) = if let Some(min_px) = self.responsive_min_col_width {
+            let items = self
+                .rows
+                .iter()
+                .map(|row| {
+                    row.build_node(ctx).merge_style(Style {
+                        min_width: Some(0.0),
+                        ..Style::empty()
+                    })
+                })
+                .collect::<Vec<_>>();
+            (
+                LayoutMode::Grid(GridLayout {
+                    columns: vec![GridTrack::AutoFit { min_px }],
+                    rows: Vec::new(),
+                    column_gap: 12.0,
+                    row_gap: 8.0,
+                }),
+                items,
+            )
+        } else {
+            let mut items = Vec::with_capacity(self.rows.len().saturating_mul(2));
+            for (idx, row) in self.rows.iter().enumerate() {
+                if idx > 0 {
+                    items.push(
+                        WidgetNode::container(Vec::new()).with_style(
+                            Style::default()
+                                .height(1.0)
+                                .margin_start(14.0)
+                                .bg(tokens.border_normal)
+                                .opacity(0.35),
+                        ),
+                    );
+                }
+                items.push(row.build_node(ctx));
             }
-            card_items.push(row.build_node(ctx));
-        }
+            (
+                LayoutMode::Flex(FlexLayout {
+                    direction: FlexDirection::Column,
+                    main_align: FlexAlign::Start,
+                    cross_align: FlexAlign::Stretch,
+                    gap: 0.0,
+                }),
+                items,
+            )
+        };
 
         children.push(WidgetNode::container(card_items).with_style(Style {
-            layout: Some(LayoutMode::Flex(FlexLayout {
-                direction: FlexDirection::Column,
-                main_align: FlexAlign::Start,
-                cross_align: FlexAlign::Stretch,
-                gap: 0.0,
-            })),
+            layout: Some(card_layout),
             background_color: Some(tokens.surface_panel),
             border: Some(Border {
                 width: 1.0,

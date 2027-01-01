@@ -226,7 +226,7 @@ impl Component for PaletteSwatchButton {
             height: Some(22.0),
             background_color: Some(self.swatch),
             border: Some(Border {
-                width: if active || ctx.is_focused() { 2.0 } else { 1.0 },
+                width: 2.0,
                 color: if active || ctx.is_focused() {
                     tokens.border_focus
                 } else {

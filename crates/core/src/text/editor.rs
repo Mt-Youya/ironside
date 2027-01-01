@@ -348,8 +348,20 @@ impl TextEditor {
             self.preedit = None;
             self.preedit_cursor = None;
         } else {
+            let clamped = cursor.map(|(start, end)| {
+                let clamp = |idx: usize| -> usize {
+                    let mut i = idx.min(text.len());
+                    while i > 0 && !text.is_char_boundary(i) {
+                        i -= 1;
+                    }
+                    i
+                };
+                let s = clamp(start);
+                let e = clamp(end).max(s);
+                (s, e)
+            });
             self.preedit = Some(text);
-            self.preedit_cursor = cursor;
+            self.preedit_cursor = clamped;
         }
     }
 

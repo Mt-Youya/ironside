@@ -15,7 +15,9 @@ use ironside_core::text::{
     DEFAULT_LAYOUT_FONT_SIZE, DEFAULT_LINE_HEIGHT_RATIO, FixedCellTextLayoutEngine, ParagraphSpec,
     SelectionRect, ShapedParagraph, TextLayoutEngine, active_text_layout_engine,
 };
-use ironside_engine::runtime::{EditCommand, Keymap, MemoryClipboard};
+use ironside_engine::runtime::{
+    EditCommand, Keymap, MemoryClipboard, release_pointer_capture, request_pointer_capture,
+};
 use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
@@ -247,6 +249,7 @@ impl Component for SelectableText {
         let keymap = self.keymap.clone();
         let fixed_char_width = self.fixed_char_width;
 
+        let widget_id = ctx.widget_id();
         ctx.on_event(move |event| match event {
             Event::Pointer(p) => match p.kind {
                 PointerEventKind::Down if p.button == PointerButton::Left => {
@@ -277,6 +280,7 @@ impl Component for SelectableText {
                             head: offset,
                             dragging: true,
                         });
+                        request_pointer_capture(p.pointer_id, widget_id);
                     }
                     EventPropagation::Stop
                 }
@@ -300,6 +304,7 @@ impl Component for SelectableText {
                     if st.dragging {
                         st.dragging = false;
                         selection.set(st);
+                        release_pointer_capture(p.pointer_id);
                         EventPropagation::Stop
                     } else {
                         EventPropagation::Continue

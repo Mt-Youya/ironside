@@ -335,7 +335,7 @@ impl TextMeasurer for MonospaceTextMeasurer {
         let max_chars = max_width
             .filter(|w| w.is_finite())
             .filter(|_| char_width > 0.0)
-            .map(|w| ((w.max(0.0) / char_width).floor() as usize).max(1));
+            .map(|w| ((w.max(0.0) / char_width + 1e-4).floor() as usize).max(1));
 
         let mut total_lines: usize = 0;
         let mut max_line_chars: usize = 0;

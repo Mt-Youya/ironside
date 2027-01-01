@@ -2,7 +2,7 @@
 
 > 这一类坑的共同点：**Rust 编译和单元测试都过了，但跨边界的协议契约、并发顺序或安全不变量裂了一道口子**。Schema 元校验、跨线程 happens-before、权限检查顺序和状态机原子性，每一处都要靠专门的契约与负向测试才能拦住。
 
-`topic` kernel-contracts · `pitfalls` 7 · `batch` 2026-12-20
+`topic` kernel-contracts · `pitfalls` 13 · `batch` 2027-01-01
 
 ---
 
@@ -104,3 +104,76 @@
 - **方案与取舍**：框架侧由 `Runtime` 持有唯一焦点真源并通过 `BuildContext::is_focused()` 注入（提交 `3b9dae0`）；应用侧将需要保活的领域视图、抽屉和弹窗实现为 `Clone` 持久化结构体并由父级持有，把纯非响应缓存（如本地/远端位图请求去重表）放进 `RefCell` 而非 `Signal`，并补齐跨 1Hz 进度 tick 保留草稿的 `UiTestHarness` 回归测试。
 - **怎么修与验证到哪一步**：框架焦点注入（`3b9dae0`）与 ADM 侧状态保活改造（`5915f00`）均已通过对应 `UiTestHarness` 回归验证；后续编写自定义复合组件时须将此 Reconciler 不变量作为硬约束检查。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → DATA-07
+
+---
+
+<a id="data-08"></a>
+
+### DATA-08 · 桌面原生服务（`rfd` Tokio Reactor / Win32 通知自毁 / X11 GC / AppKit 线程）与 `CADisplayLink` 循环强引用泄漏
+
+`batch` 2027-01-01 · `severity` 高 · `status` 部分修复 · `source` `magent/01a2a912-296e`（export:25435-25496）· `magent/01a2a91c-698f-7fc2-aa10-0a6f8516a917`（export:11991-12030）· `magent/01a2a91c-698f-7fc2-aa10-0a7c67216d68`（export:11328-11359）
+
+- **怎么出现**：双轴审查在平台原生层集中检出多处运行期致命缺陷：① Linux `rfd 0.15` 开启 `tokio` 特性却在裸线程手写 `Condvar` 驱动必 Panic（`there is no reactor running`）；② Windows `Shell_NotifyIconW(NIM_ADD)` 后同函数末尾立刻 `NIM_DELETE` 瞬间自毁；③ macOS `msg_send!` 无 `autoreleasepool` 泄漏、非创建路径缺 `MainThreadMarker`、`blur` 误清他人焦点；④ Win32 `parent_subclass_proc` 持 `&*state_ptr` 借用期间重入 `WM_NCDESTROY` 构成悬垂引用 UB，Linux X11 `DestroyNotify` 漏 `free_gc`；⑤ iOS `CADisplayLink(target: self)` 形成循环强引用致 `deinit` 永不执行、永久泄漏 `IronsideAppHandle` 与 GPU 资源。
+- **怎么修**：接入 `tokio` current-thread runtime、Windows 唯一 `uID` + 延迟清理、macOS 全路径 `autoreleasepool` + `MainThreadMarker`、Win32 RAII 保活、X11 `free_gc`、iOS `IronsideDisplayLinkProxy` 弱引用代理与非 0 FFI `.release()`。
+- **验证到哪一步**：全部已过跨平台 Clippy 与单测（65/65 + 14/14）；WinRT Toast、通知点击回流与 iOS 真机 Instruments Leaks 释放复测仍待闭合。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → DATA-08
+
+---
+
+<a id="data-09"></a>
+
+### DATA-09 · 跨语言 IME 与字符串 ABI 错位：Android Modified UTF-8、HarmonyOS UTF-16、iOS `unmarkText` 语义与协议缺口
+
+`batch` 2027-01-01 · `severity` 高 · `status` 部分修复 · `source` `magent/01a2a912-296f`（export:20578-20592）· `magent/01a2a91c-698f-7fc2-aa10-0a7c67216d68`（export:11334-11359）· `agy/70db2f75-d8bf`（export:14790-14815,15055-15075,17590-17605,54395-54425）· `codex/01a2c3e8-ba19`（export:410-433）
+
+- **怎么出现**：① Android `ironside_jni.c` 用要求 Modified UTF-8（CESU-8）的 `NewStringUTF`/`GetStringUTFChars` 传递标准 UTF-8，含 4 字节 Emoji 时在 ART CheckJNI 下 Abort；② HarmonyOS 将 ArkTS UTF-16 索引透传给 UTF-8 偏移 API；③ `ImeTextContextDto` 截断文本却配全量偏移且 `ImeCollector` 用 `color != caret_c` 误删首字符；④ iOS 真机 `UITextInput` 五连坑（非输入控件误弹键盘、`SemanticTextInput` 吞 `Preedit`、误把 `unmarkText()` 当取消而非确认提交、`UIViewController` 直挂第一响应者致地球键隐身、`.native()` 聚焦致 `ime_cursor_area()` 为 `None` 失效键盘避让）；⑤ 静态审查另发现 `IronsideTextInputBridge.swift` `replace(_:withText:)` 忽略范围、`closestPosition` 恒返文末、`IronsideAccessibility.swift` 关闭 VoiceOver 清空元素。
+- **怎么修**：Android JNI 改 RFC-3629 UTF-8↔UTF-16 + `NewString`/`GetStringChars`；HarmonyOS 加代理对边界保护转换；`ImeTextContextDto` 增窗口局部偏移；iOS 补白名单、`Preedit`、`unmarkText()` 提交、`IronsideTextInputView` 与 `.native()` 底边避让。未闭合项：地球键二次真机确认及 `replace`/`closestPosition`/VoiceOver 三处静态缺口待真机/XCTest 闭环。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → DATA-09
+
+---
+
+<a id="data-10"></a>
+
+### DATA-10 · Live Preview `.native()` 绕过 `NativeControlGuard` 致永久锁死，且异步资产与三端 EOF 擦除错误横幅
+
+`batch` 2027-01-01 · `severity` 高 · `status` 已修 · `source` `magent/01a2c9cb-fd03`（export:41710-41768）· `magent/01a2c9d0-02f7`（export:14956-14972）· `agy/a39bde59-d7b5`（export:25280-25315,26898-26930）
+
+- **怎么出现**：① `MultiViewportPreviewRunner` 与 `PreviewIpcBridge` 直接导出裸 `collect_native_controls()`（`event_sequence = 0`），导致 iOS 首次本地编辑后 `hasUnackedLocalEdit` 永久为 `true` 丢弃后续所有远端/Agent 更新；iOS 异步资产水合不重绘导致按需渲染首帧空白；三端 `disconnect()`/EOF 立即擦除刚显示的 Fail-Loud 错误横幅；HarmonyOS `buildFocusEvent`/`buildSubmitEvent` 漏带 `mount_instance_id`/`event_sequence` 绕过校验；② 鸿蒙宿主与引擎双管线失步（`AppController::sync_if_dirty()` 跳过纯 Signal 应用、N-API 导出前未 sync、`setInterval(16)` 不对齐 VSync、跨 Tab 复用 `WidgetId` 串台）。
+- **怎么修**：挂接 `NativeControlGuard` 与 `NativeControlEventEnvelope`、iOS 缓存重绘最近帧、三端 `disconnect(reason)` 校验连接身份保留错误、HarmonyOS 切 `@ohos.graphics.displaySync` VSync 并升级 `ForEach` key 为 `${id}_${kind}_${returnKey}`。两轮对抗验证 `refuted: false` 及鸿蒙真机 120ms 狂切通过。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → DATA-10
+
+---
+
+<a id="data-11"></a>
+
+### DATA-11 · 渲染管线与排版四连坑：64px 桶化图层、GPU 字重/`letter_spacing` 失配、RTL/Software/终端单位错配、矢量缓存 100% miss
+
+`batch` 2027-01-01 · `severity` 高 · `status` 已修 · `source` `magent/01a2a8e7-4be2`（export:9593-9641）· `agy/c36bb296-1403`（export:10965-11005,13785-13805）· `magent/01a2ba86-153e`（export:15614-15650）· `magent/01a29ca1-0788`（export:7476-7502）
+
+- **怎么出现**：① GPU 64px 桶化离屏图层未设 `pass.set_viewport` 且 `fs_composite` 未按桶尺寸归一化采样，非 64 倍数视口右下象限错裁；② `CosmicTextMeasurer::measure` 把 `Medium`/`SemiBold` 退化按 `Weight(400)` 算宽且漏计 `letter_spacing`，实绘宽 1–3pt 致全屏短文本折行重叠；③ 每帧微变 `VectorGraphicData` 相位导致矢量缓存 100% miss 退化主线程 200–500ms CPU 软光栅，叠加 60fps 标脏根 `Signal` 与无背压雪崩；④ GPU RTL 负缩放开方丢符号且 `atan2(0, -1)=π` 误旋 180°、Software 把 `line_height` 倍率当像素、`semantic_surface` 硬编码像素下限吃掉终端 8 行/8 列。
+- **怎么修**：显式 `set_viewport` + `slot.width/height` 采样、统一字重/`letter_spacing` 测量、固定相位首帧缓存 + GPU `Transform` + `AtomicBool` 背压、GPU 拆解 `RectTransform`、Software 换算倍率、终端 `is_terminal()` 区分单位。均已补像素/单元格回归测试通过。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → DATA-11
+
+---
+
+<a id="data-12"></a>
+
+### DATA-12 · 引擎布局与动画不变量：`scroll_offsets` 不 clamp、Flex `min_height: auto`、`advance_time` 定时器断链与 `Down` 误跳转
+
+`batch` 2027-01-01 · `severity` 高 · `status` 已修 · `source` `agy/58298bce-8da0`（export:28320-28360,38430-38460）· `agy/70db2f75-d8bf`（export:28240-28290,48745-48795,60685-60730,60985-61045）· `agy/6a7a8c1b-07e2`（export:22878-22899）
+
+- **怎么出现**：① `Runtime::update()`/`LayoutTree::compute()` 后未 clamp `scroll_offsets`，切到更短 Tab 出现大片空白且轻触瞬移，且 `content_extent` 漏算 `padding.bottom`；② Flex 滚动容器缺 `min_height: Some(0.0)`（W3C Flexbox §4.5）撑破 `overflow-y: auto`，`SafeAreaInsets.bottom` 直裁根布局造 34pt 死白边；③ `Runtime::advance_time` 未包 `DeferredTimerScope` 致递归动画走 1 帧即断链；④ 移动端 `on_touch_at` 4px 阈值截胡横向手势，且业务控件将点击绑在 `PointerEventKind::Down` 致滑动瞬间误跳转。
+- **怎么修**：落地 `clamp_scroll_offsets` 与按 `semantic_key` 保留偏移、补 `min_height: Some(0.0)`、Edge-to-Edge、指针捕获放行、`advance_time` 包裹 `DeferredTimerScope` 并统一采用 `Up + 10pt Slop + Cancel` 门控。全部回归测试与真机验收通过。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → DATA-12
+
+---
+
+<a id="data-13"></a>
+
+### DATA-13 · 自研字素边界仅过 Unicode 18 官方测试 68.93%，`Style::merge`/`ToastHost` 与 CRDT 乱序交换律缺陷
+
+`batch` 2027-01-01 · `severity` 高 · `status` 部分修复 · `source` `codex/01a2c3e5-761c`（export:1262-1296）· `agy/a7cc1035-005b`（export:35185-35240,37305-37330）· `agy/00200aa8-e4e2`（export:5620-5642）· `magent/01a2ba99-57c1`（export:12615-12705）
+
+- **怎么出现**：① 自研字素边界在 Unicode 18 `GraphemeBreakTest.txt` 仅通过 588/853（68.93%），韩文/天城文/阿拉伯文退格拆分错误（`unicode-segmentation` 100% 通过）；② Spec 审查在全绿后检出 5 类 Bug：`ui!` `row` 合并 `Style::empty().gap()` 静默变 `Column`、`ToastHost` 误用 `pass_through: true` 无法点击关闭、后台线程调同步 `rfd` 在 macOS 崩溃、Windows Named Pipe 同步读致 `Drop` 死锁、无 `\n` 软折行漏对齐；③ `Signal: Copy` 触发 `disposed Signal` panic；④ 乱序属性测试抓出 HLC-LWW CRDT 交换律 2 个真 Bug（旧食材复活已删菜谱为 `"Untitled"` 僵尸壳、旧删除覆盖新修改）。
+- **怎么修**：除字素边界与 macOS 后台 `rfd` / X11 唤醒留待后续收口外，其余均已修复并补齐属性与回归测试。
+- 📎 excerpt: [evidence.gz](./evidence.gz) → DATA-13

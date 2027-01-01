@@ -23,7 +23,9 @@ use ironside_core::style::{
 use ironside_core::text::{
     CaretRect, SelectionRect, ShapedParagraph, TextEditor, TextLayoutAffinity,
 };
-use ironside_engine::runtime::{Keymap, MemoryClipboard};
+use ironside_engine::runtime::{
+    Keymap, MemoryClipboard, release_pointer_capture, request_pointer_capture,
+};
 use ironside_reactivity::{Signal, signal};
 
 use crate::ACTION_SET_VALUE;
@@ -199,6 +201,7 @@ impl Component for TextInput {
             return self.build_native_island(ctx);
         }
 
+        let widget_id = ctx.widget_id();
         let editor_sig = self.editor;
         let focused_sig = ctx.use_state("focused", || self.focused);
         let dragging_sig = ctx.use_state("dragging", || self.dragging);
@@ -239,6 +242,7 @@ impl Component for TextInput {
                         } else {
                             ed.set_cursor_at_byte(byte_pos, p.modifiers.shift);
                             dragging_sig.set(true);
+                            request_pointer_capture(p.pointer_id, widget_id);
                         }
                         render::sync_scroll_x(ed, mode, &scroll_x_sig, inner_width, font_size);
                     });
@@ -262,6 +266,7 @@ impl Component for TextInput {
                 }
                 PointerEventKind::Up | PointerEventKind::Cancel if dragging_sig.get() => {
                     dragging_sig.set(false);
+                    release_pointer_capture(p.pointer_id);
                     EventPropagation::Stop
                 }
                 _ => EventPropagation::Continue,

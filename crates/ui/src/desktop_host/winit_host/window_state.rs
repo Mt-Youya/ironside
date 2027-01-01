@@ -1,11 +1,12 @@
 //! Per-window GPU surface, `DesktopApp`, native view islands, and multi-window lifecycle table.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use ironside_core::component::Component;
 use ironside_core::geometry::Size;
+use ironside_core::text::set_active_text_layout_engine;
 use ironside_core::types::{Error, WidgetId};
 use ironside_engine::bitmap::BitmapTextureRegistry;
 #[cfg(feature = "a11y-accesskit")]
@@ -14,7 +15,7 @@ use ironside_platform::{
     DesktopNativeViewHost, NativeIslandCapability, NativeIslandManager, NativeTextInputState,
     WindowConfig, WindowController, WindowHandle, WinitWindowController,
 };
-use ironside_render_gpu::GpuRenderer;
+use ironside_render_gpu::{CosmicTextLayoutEngine, GpuRenderer};
 use ironside_widget::semantic_surface::KernelSurfaceSync;
 use ironside_widget::{ThemeMode, set_system_color_scheme, theme_signal};
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -256,6 +257,11 @@ impl HostWindow {
             (phys.width as f32) / sanitize_scale(scale),
             (phys.height as f32) / sanitize_scale(scale),
         );
+
+        static TEXT_ENGINE_INIT: Once = Once::new();
+        TEXT_ENGINE_INIT.call_once(|| {
+            set_active_text_layout_engine(CosmicTextLayoutEngine::shared());
+        });
 
         let gpu_renderer = GpuRenderer::new_with_surface(Arc::clone(&window), logical, scale)?;
 

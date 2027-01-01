@@ -13,6 +13,7 @@ use ironside_core::style::{
     Border, BorderStyle, CursorShape, FlexAlign, FlexDirection, FlexLayout, FontWeight, LayoutMode,
     Style,
 };
+use ironside_engine::runtime::{release_pointer_capture, request_pointer_capture};
 use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
@@ -69,6 +70,7 @@ impl SplitPane {
 impl Component for SplitPane {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
+        let widget_id = ctx.widget_id();
         let ratio_sig = self.ratio;
         let dragging_sig = self.dragging;
         let dir = self.direction;
@@ -87,6 +89,7 @@ impl Component for SplitPane {
                     PointerEventKind::Down if p.button == PointerButton::Left => {
                         if (axis_pos - cur_split).abs() <= 10.0 {
                             dragging_sig.set(true);
+                            request_pointer_capture(p.pointer_id, widget_id);
                             EventPropagation::Stop
                         } else {
                             EventPropagation::Continue
@@ -98,6 +101,7 @@ impl Component for SplitPane {
                     }
                     PointerEventKind::Up | PointerEventKind::Cancel if dragging_sig.get() => {
                         dragging_sig.set(false);
+                        release_pointer_capture(p.pointer_id);
                         EventPropagation::Stop
                     }
                     _ => EventPropagation::Continue,

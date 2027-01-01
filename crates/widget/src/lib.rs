@@ -15,12 +15,12 @@ pub mod theme;
 
 pub use controls::{
     Accordion, AccordionSection, AdaptiveDestination, AdaptiveNavForm, AdaptiveScaffold,
-    AdaptiveSheet, AdaptiveSheetMode, Badge, Breadcrumb, BreadcrumbItem, Button, Card, CheckState,
-    Checkbox, CircularProgress, ColorPicker, ColumnPin, ComboBox, CommandItem, CommandPalette,
-    ContextMenuItem, DEFAULT_COLOR_PALETTE, DataTable, DatePicker, Dialog, Divider, Drawer,
-    DrawerSide, DropdownMenu, DualAxisTableWindow, FlatTreeRow, Form, FormField, FormFieldState,
-    FormRow, FormSection, FormState, LazyGrid, LazyRoute, MediaKind, MediaPicker, MenuItem,
-    NavigationStack, NumberInput, Pagination, PagingAxis, PagingFeed, PinnedColumnDef,
+    AdaptiveSheet, AdaptiveSheetMode, Badge, Breadcrumb, BreadcrumbItem, Button, ButtonVariant,
+    Card, CheckState, Checkbox, CircularProgress, ColorPicker, ColumnPin, ComboBox, CommandItem,
+    CommandPalette, ContextMenuItem, DEFAULT_COLOR_PALETTE, DataTable, DatePicker, Dialog, Divider,
+    Drawer, DrawerSide, DropdownMenu, DualAxisTableWindow, FlatTreeRow, Form, FormField,
+    FormFieldState, FormRow, FormSection, FormState, LazyGrid, LazyRoute, MediaKind, MediaPicker,
+    MenuItem, NavigationStack, NumberInput, Pagination, PagingAxis, PagingFeed, PinnedColumnDef,
     PinnedVirtualTable, Popover, ProgressBar, ProgressSegment, RadioGroup, RadioOption, RouteEntry,
     RouterView, SearchBar, SegmentedProgressBar, Select, SelectOption, SelectableText,
     SelectionMode, SelectionModel, Sheet, SheetDetent, SimpleDate, Slider, SortDirection, Spinner,

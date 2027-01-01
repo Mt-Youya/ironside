@@ -2,7 +2,7 @@
 
 > 这一类坑的共同点：**静态构建全绿，但一进真实浏览器、SSR 刷新、双 Dev 进程或浅色标签页就露馅**。持久化水合时序、Vite 文件监听、热区叠加与图标底色，每一条都需要针对真实运行环境逐项验证。
 
-`topic` frontend-web-ui · `pitfalls` 5 · `batch` 2026-12-20
+`topic` frontend-web-ui · `pitfalls` 5 · `batch` 2027-01-01
 
 ---
 
@@ -71,4 +71,5 @@
 - **怎么定位**：逐项核查源码锁定根因：① 改版时未复用已有 `i18next` 接入点，且此前为绕开单文件 500 行上限硬拆出多份 `.ts` 与手写 `TranslationSchema`，未启用标准 `locales/<lang>/<module>.json` + `typeof resources["en"]` 自动推导；② `hero.tsx` 在初始 `opacity: 0` 的 WebGL `<canvas>` 下方保留了带 `fetchPriority="high"` 的旧图 `hero-3d-poster.svg`，且 `prefers-reduced-motion: reduce` 直接 `return` 跳过 WebGL 初始化；③ `catalog` 数据已写明 `lang: "rust"` / `"bash"`，但 `reader.tsx` 与首页组件既未透传 `lang` 也未引入高亮引擎。
 - **方案与取舍**：① 删掉 7 个冗余 `.ts` 词条与类型文件，重构为标准 `locales/{en,zh-CN}/{common,home,docs}.json` 多命名空间并补齐嵌套键对称测试；② 移除旧静态垫图改用与 WebGL `clearColor` 一致的深黑底色，为 `mesh-renderer.ts` 增加 `staticFrame` 选项在减少动态效果下渲染一帧静态 3D 画面；③ 选用 `shiki/core`（`createHighlighterCoreSync`）+ `shiki/engine/javascript` 纯 JS 正则引擎（无 Oniguruma WASM 体积与 Cloudflare Workers 限制），在 SSR 与客户端同步着色并直接渲染 React `<span>` 节点。
 - **怎么修与验证到哪一步**：四项改动均已合入（提交 `286ba8c`）并通过 `pnpm typecheck`、`vitest`（含 `highlight.test.ts` 与 JSON 键对称测试）、`oxlint`、`vite build` 及桌面/移动端浏览器实测验收。
+- **2026-12-25 ~ 12-31 补充（GSAP 行内 `opacity` 压死筛选类与 `i18n` Crate 计数断言脱节）**：① `magent/01a2a7d2` 新增第 17 个 Crate 并同步双语 JSON 后漏改 `apps/web/src/lib/i18n/index.test.ts` 的 `toHaveLength(16)` 硬编码断言导致 `pnpm test` 失败；② `agy/b8f07064` 发现官网 `gsap.to(batch, { autoAlpha: 1 })` 写入行内 `style="opacity: 1"` 优先级压死点击筛选添加的 Tailwind `opacity-25` 类致筛选按钮失效（通过 `clearProps` 修复，并同步 22-crate 七端数据）。
 - 📎 excerpt: [evidence.gz](./evidence.gz) → WEB-05

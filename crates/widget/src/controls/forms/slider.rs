@@ -9,6 +9,7 @@ use ironside_core::component::{
 use ironside_core::geometry::{Insets, LogicalInsets};
 use ironside_core::semantic::{SemanticKey, SemanticRole};
 use ironside_core::style::{Border, BorderStyle, CursorShape, LayoutDirection, Position, Style};
+use ironside_engine::runtime::{release_pointer_capture, request_pointer_capture};
 use ironside_reactivity::Signal;
 
 use crate::theme::current_theme_tokens;
@@ -96,6 +97,7 @@ impl Component for Slider {
     fn build(&self, ctx: &mut BuildContext) -> WidgetNode {
         ctx.set_focusable(true);
 
+        let widget_id = ctx.widget_id();
         let value_sig = self.value;
         let dragging_sig = self.dragging;
         let min = self.min;
@@ -121,6 +123,7 @@ impl Component for Slider {
                 Event::Pointer(p) => match p.kind {
                     PointerEventKind::Down if p.button == PointerButton::Left => {
                         dragging_sig.set(true);
+                        request_pointer_capture(p.pointer_id, widget_id);
                         apply_x(p.local_position().0);
                         EventPropagation::Stop
                     }
@@ -130,6 +133,7 @@ impl Component for Slider {
                     }
                     PointerEventKind::Up | PointerEventKind::Cancel if dragging_sig.get() => {
                         dragging_sig.set(false);
+                        release_pointer_capture(p.pointer_id);
                         EventPropagation::Stop
                     }
                     _ => EventPropagation::Continue,

@@ -8,7 +8,7 @@ mod extract;
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, Style as FontStyle, Wrap};
 use ironside_core::style::TextModifiers;
@@ -39,6 +39,12 @@ pub struct CosmicTextLayoutEngine {
 }
 
 impl CosmicTextLayoutEngine {
+    /// Returns the process-wide shared [`CosmicTextLayoutEngine`] backed by [`SharedFontRegistry::global`].
+    pub fn shared() -> Arc<Self> {
+        static SHARED: OnceLock<Arc<CosmicTextLayoutEngine>> = OnceLock::new();
+        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
+    }
+
     pub fn new() -> Self {
         Self::with_registry_and_capacity(SharedFontRegistry::global(), MAX_PARAGRAPH_CACHE_ENTRIES)
     }

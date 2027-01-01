@@ -74,3 +74,39 @@ fn desktop_session_exports_default_accesskit_tree_and_handles_at_click() {
         "incremental AccessKit update must reflect updated Count: 1 text"
     );
 }
+
+#[test]
+fn non_dismissible_modal_backdrop_click_preserves_inner_focus() {
+    use ironside_core::component::{DismissPolicy, OverlaySpec};
+
+    struct ModalHost;
+    impl Component for ModalHost {
+        fn build(&self, _ctx: &mut BuildContext) -> WidgetNode {
+            WidgetNode::container(vec![WidgetNode::overlay(
+                OverlaySpec::modal().with_dismiss(DismissPolicy {
+                    outside_pointer: false,
+                    escape: false,
+                }),
+                WidgetNode::container(vec![WidgetNode::component(Button::new("ModalAction"))])
+                    .with_style(Style::default().width(140.0).height(44.0)),
+            )])
+            .with_style(Style::default().width(400.0).height(300.0))
+        }
+    }
+
+    let mut session = DesktopSession::new(ModalHost, 400, 300);
+    session.focus_next();
+    let focused_before = session.runtime().focused_widget();
+    assert!(
+        focused_before.is_some(),
+        "modal auto-focus should focus ModalAction"
+    );
+
+    // Click outside the 140x44 modal content (on the backdrop) where outside_pointer == false.
+    session.click_logical(350.0, 260.0);
+    assert_eq!(
+        session.runtime().focused_widget(),
+        focused_before,
+        "clicking backdrop of non-dismissible modal must preserve focus inside modal"
+    );
+}

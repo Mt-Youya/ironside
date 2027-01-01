@@ -40,7 +40,7 @@ struct MeasureCacheKey {
 pub struct CosmicTextMeasurer {
     registry: SharedFontRegistry,
     state: Mutex<MeasurerState>,
-    layout_engine: OnceLock<CosmicTextLayoutEngine>,
+    layout_engine: OnceLock<Arc<CosmicTextLayoutEngine>>,
 }
 
 struct MeasurerState {
@@ -51,7 +51,9 @@ struct MeasurerState {
 
 impl CosmicTextMeasurer {
     pub fn new() -> Self {
-        Self::with_registry(SharedFontRegistry::global())
+        let measurer = Self::with_registry(SharedFontRegistry::global());
+        let _ = measurer.layout_engine.set(CosmicTextLayoutEngine::shared());
+        measurer
     }
 
     /// Creates a measurer backed by an explicit [`SharedFontRegistry`].
@@ -72,7 +74,7 @@ impl CosmicTextMeasurer {
 
     fn layout_engine(&self) -> &CosmicTextLayoutEngine {
         self.layout_engine
-            .get_or_init(|| CosmicTextLayoutEngine::with_registry(self.registry.clone()))
+            .get_or_init(|| Arc::new(CosmicTextLayoutEngine::with_registry(self.registry.clone())))
     }
 
     /// Returns a handle to the underlying shared font registry.
@@ -82,9 +84,7 @@ impl CosmicTextMeasurer {
 
     /// Returns `(hits, misses)` for the internal LRU paragraph layout cache.
     pub fn paragraph_cache_stats(&self) -> (u64, u64) {
-        self.layout_engine
-            .get()
-            .map_or((0, 0), CosmicTextLayoutEngine::cache_stats)
+        self.layout_engine.get().map_or((0, 0), |e| e.cache_stats())
     }
 
     /// Registers additional in-memory TTF/OTF font bytes into the shared registry.

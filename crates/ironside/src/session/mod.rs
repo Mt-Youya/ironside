@@ -17,7 +17,9 @@ use ironside_core::scene::RenderScene;
 use ironside_core::style::CursorShape;
 use ironside_core::types::{Error, WidgetId};
 use ironside_engine::layout::{LayoutTree, SceneBuilder};
-use ironside_engine::runtime::{ChangeSubscription, Runtime, RuntimeDirtyFlags, WidgetChanges};
+use ironside_engine::runtime::{
+    ChangeSubscription, Runtime, RuntimeDirtyFlags, UiProxy, UiTaskQueue, WidgetChanges, ui_channel,
+};
 use ironside_widget::semantic_surface::KernelSurfaceSync;
 
 use a11y::SessionA11yBridge;
@@ -65,6 +67,8 @@ pub struct DesktopSession {
     pub(super) runtime: Runtime,
     pub(super) layout: LayoutTree,
     measurer: SessionMeasurer,
+    ui_proxy: UiProxy,
+    ui_queue: UiTaskQueue,
     pending_changes: Rc<RefCell<WidgetChanges>>,
     _change_sub: ChangeSubscription,
     logical_size: Size<f32>,
@@ -121,11 +125,14 @@ impl DesktopSession {
         }
         let _ = runtime.take_motion_dirty_state();
         let _ = runtime.take_dirty_flags();
+        let (ui_proxy, ui_queue) = ui_channel();
 
         Self {
             runtime,
             layout,
             measurer,
+            ui_proxy,
+            ui_queue,
             pending_changes,
             _change_sub,
             logical_size,
@@ -145,6 +152,21 @@ impl DesktopSession {
         let mut session = Self::with_scale(root, logical_size, scale_factor);
         session.a11y = SessionA11yBridge::kernel(sync);
         session
+    }
+
+    /// Returns a thread-safe proxy for posting UI-thread closures onto this session.
+    pub fn ui_proxy(&self) -> UiProxy {
+        self.ui_proxy.clone()
+    }
+
+    /// Drains all queued UI tasks inside a reactive batch and flushes layout/scene state.
+    pub fn drain_ui_tasks(&mut self) -> bool {
+        let ran = self.ui_queue.drain_into(&mut self.runtime);
+        let flushed = self.flush();
+        if ran > 0 && !flushed {
+            self.needs_redraw = true;
+        }
+        ran > 0 || flushed
     }
 
     pub fn logical_size(&self) -> Size<f32> {

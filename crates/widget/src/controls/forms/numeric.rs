@@ -156,6 +156,7 @@ impl Component for SpinStepButton {
         })])
         .with_style(Style {
             padding: Some(Insets::new(2.0, 6.0, 2.0, 6.0)),
+            flex_shrink: Some(0.0),
             background_color: Some(tokens.surface_panel),
             border: Some(Border {
                 width: 1.0,
@@ -364,6 +365,8 @@ impl Component for NumberInput {
             dec,
             WidgetNode::text(formatted.clone()).with_style(Style {
                 color: Some(tokens.text_primary),
+                min_width: Some(36.0),
+                flex_shrink: Some(0.0),
                 ..Style::empty()
             }),
             inc,
@@ -376,6 +379,7 @@ impl Component for NumberInput {
                 gap: 6.0,
             })),
             padding: Some(Insets::new(4.0, 8.0, 4.0, 8.0)),
+            flex_shrink: Some(0.0),
             background_color: Some(tokens.surface_control),
             border: Some(Border {
                 width: 1.0,

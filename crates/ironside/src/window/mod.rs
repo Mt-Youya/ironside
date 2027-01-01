@@ -4,11 +4,12 @@ mod input;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::Instant;
 
 use ironside_core::component::Component;
 use ironside_core::geometry::Size;
+use ironside_core::text::set_active_text_layout_engine;
 use ironside_core::types::Error;
 use ironside_engine::runtime::{
     ImeEventKind, Modifiers as KeyModifiers, PointerButton, PointerEventKind, PointerType,
@@ -18,7 +19,7 @@ use ironside_kernel::KernelSubscription;
 use ironside_platform::{
     AccessKitAdapterEvent, WinitAccessKitAdapter, map_winit_modifiers, map_winit_mouse_button,
 };
-use ironside_render_gpu::GpuRenderer;
+use ironside_render_gpu::{CosmicTextLayoutEngine, GpuRenderer};
 use ironside_widget::semantic_surface::KernelSurfaceSync;
 use ironside_widget::{ThemeMode, set_system_color_scheme, theme_signal};
 use winit::application::ApplicationHandler;
@@ -34,6 +35,7 @@ use input::{map_cursor_icon, map_winit_key_event, map_winit_theme};
 #[derive(Debug)]
 enum WindowWakeEvent {
     KernelChanged,
+    UiTasksPending,
     AccessKit(ironside_platform::a11y::accesskit_winit::Event),
 }
 
@@ -157,12 +159,21 @@ impl ApplicationHandler<WindowWakeEvent> for SingleWindowRunner {
             }
         };
 
+        static TEXT_ENGINE_INIT: Once = Once::new();
+        TEXT_ENGINE_INIT.call_once(|| {
+            set_active_text_layout_engine(CosmicTextLayoutEngine::shared());
+        });
+
         let mut session = match self.sync.clone() {
             Some(sync) => {
                 DesktopSession::with_kernel_sync(BoxedComponent(root), sync, logical, scale)
             }
             None => DesktopSession::with_scale(BoxedComponent(root), logical, scale),
         };
+        let ui_wake_proxy = self.proxy.clone();
+        session.ui_proxy().set_wakeup(move || {
+            let _ = ui_wake_proxy.send_event(WindowWakeEvent::UiTasksPending);
+        });
         session.focus_next();
 
         let a11y = WinitAccessKitAdapter::new(event_loop, &window, self.proxy.clone());
@@ -192,6 +203,13 @@ impl ApplicationHandler<WindowWakeEvent> for SingleWindowRunner {
                     && win.session.flush()
                 {
                     win.window.request_redraw();
+                    win.sync_a11y();
+                }
+            }
+            WindowWakeEvent::UiTasksPending => {
+                if win.session.drain_ui_tasks() {
+                    win.window.request_redraw();
+                    win.sync_ime();
                     win.sync_a11y();
                 }
             }

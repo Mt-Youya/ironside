@@ -153,9 +153,13 @@ impl Component for CalendarDayCell {
             width: Some(32.0),
             height: Some(26.0),
             background_color: Some(bg),
-            border: self.is_focused.then_some(Border {
+            border: Some(Border {
                 width: 1.5,
-                color: tokens.border_focus,
+                color: if self.is_focused {
+                    tokens.border_focus
+                } else {
+                    Color::rgba(0, 0, 0, 0)
+                },
                 style: BorderStyle::Solid,
             }),
             corner_radius: Some(4.0),
