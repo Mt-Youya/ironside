@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires `is` on PATH (`cargo install --path crates/cli --locked`) and Rust 1.85+ (Edition 2024). Offline `sim://` virtual displays require zero physical hardware; physical ESP32 flashing optionally uses `espflash 4.7+`.
 metadata:
   author: yundu-ai
-  version: "0.7.1"
+  version: "0.8.0"
   spec: "https://agentskills.io/specification"
   standards-baseline: "COBS (IEEE/ACM 1999); IEEE Std 802.3-2022 / ISO/IEC 13239 / ITU-T V.42 CRC-32; IETF STD 5 (RFC 791) BE; MIPI DBI-2 / DCS v2.1 (2024); SSD1306; ITU-R BT.709-6 / IEC 61966-2-1:1999/COR1:2014; embedded-hal 1.0.0; embedded-io 0.7.1; embedded-graphics-core 0.4.1; mipidsi 0.10.0; ssd1306 0.10.0; esp-hal 1.3.0; esp-idf-svc 0.54.2; espflash 4.7.0; IEEE Std 1003.1-2024 (POSIX.1-2024) termios + Darwin IOSSIOSPEED; Win32 COM; USB HID Usage Tables 1.7; RFC 6763 (updated by RFC 8553) DNS-SD; JSON Schema Draft 2020-12"
 ---

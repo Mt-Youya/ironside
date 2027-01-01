@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires the `is` binary on PATH (`cargo install --path crates/cli --locked`). Offline & simulated hardware commands require no network or auth; live commands attach to local Debug Mode IPC or hardware serial/TCP endpoints.
 metadata:
   author: yundu-ai
-  version: "0.7.1"
+  version: "0.8.0"
   spec: "https://agentskills.io/specification"
 ---
 
