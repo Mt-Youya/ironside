@@ -190,8 +190,25 @@ fn run_wasm_and_workspace_tests(runner: &GateRunner) -> Result<(), String> {
         "--locked",
     ])?;
 
-    runner.step("crates", "全工作区测试");
-    runner.cargo(&["test", "--workspace", "--locked"])?;
+    runner.step(
+        "crates",
+        "全工作区测试（GPU 测试单线程串行以避免 Lavapipe 并发 SIGSEGV）",
+    );
+    runner.cargo(&[
+        "test",
+        "--workspace",
+        "--exclude",
+        "ironside-render-gpu",
+        "--locked",
+    ])?;
+    runner.cargo(&[
+        "test",
+        "-p",
+        "ironside-render-gpu",
+        "--locked",
+        "--",
+        "--test-threads=1",
+    ])?;
 
     runner.step("crates", "7 项可选特性测试集");
     let optional_suites: &[(&str, &str)] = &[

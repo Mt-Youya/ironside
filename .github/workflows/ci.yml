@@ -153,7 +153,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
 
       - name: Run test suite
-        run: cargo test --workspace --locked
+        run: |
+          cargo test --workspace --exclude ironside-render-gpu --locked
+          # Serialize headless GPU tests under Mesa Lavapipe to avoid concurrent VkDevice/LLVM JIT SIGSEGV.
+          cargo test -p ironside-render-gpu --locked -- --test-threads=1
 
       - name: Run optional-feature test suites (Debug / SQLite / HTTP / OTel / WASM Sandbox / AccessKit / Desktop Services)
         run: |
