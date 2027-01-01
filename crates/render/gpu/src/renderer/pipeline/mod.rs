@@ -143,7 +143,7 @@ impl ScissorRect {
     }
 }
 
-pub(super) const MAIN_WGSL_SOURCE: &str = include_str!("../../shader.wgsl");
+pub(super) const MAIN_WGSL_SOURCE: &str = crate::shader::MAIN_WGSL_SOURCE;
 
 pub(super) enum DrawBatch {
     Rects {

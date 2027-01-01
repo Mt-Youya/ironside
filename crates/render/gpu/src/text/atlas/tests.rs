@@ -52,7 +52,7 @@ fn create_shader_and_clip(
     use wgpu::util::DeviceExt;
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("atlas-test-shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("../../shader.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(crate::shader::MAIN_WGSL_SOURCE.into()),
     });
     let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("test-clip-bgl"),

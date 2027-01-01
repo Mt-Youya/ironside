@@ -5,6 +5,7 @@
 mod frame;
 mod image;
 mod renderer;
+pub(crate) mod shader;
 mod surface;
 mod text;
 mod thread;
