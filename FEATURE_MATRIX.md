@@ -1,4 +1,4 @@
-# Ironside Feature & Platform Capability Matrix (v0.8.0)
+# Ironside Feature & Platform Capability Matrix (v0.8.1)
 
 Version-specific evidence: [native release validation spec](.scratch/native-release-validation/spec.md). Historical capability labels do not certify a release candidate. Current Cargo workspace metadata: 22-member workspace with 19 publishable crates; quick-start single-crate public entry is `ironside` / `counter` (while `ironside-ui` remains the unpublished workspace showcase & dogfood facade).
 

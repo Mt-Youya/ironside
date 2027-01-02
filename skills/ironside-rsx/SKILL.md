@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: Requires `ironside` (or `ironside-widget` + `ironside-widget-macros`) 0.7.0+ with Rust 1.85+ (Edition 2024). Zero Web DOM/HTML runtime; compiles at build time directly into native widget trees.
 metadata:
   author: yundu-ai
-  version: "0.8.0"
+  version: "0.8.1"
   spec: "https://agentskills.io/specification"
 ---
 

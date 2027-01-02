@@ -16,7 +16,7 @@ export const DOC_PAGES_ZH_CORE: DocPage[] = [
           "Ironside 基于 Rust 1.85、Rust Edition 2024 与 Cargo Resolver 3。克隆工作区后可直接通过 Cargo 运行无头 Agent Kernel 或全端 UI 示例，无需 WebView 或前端打包环境。",
         ],
         bullets: [
-          "工作区版本：0.8.0（Apache-2.0 开源协议）",
+          "工作区版本：0.8.1（Apache-2.0 开源协议）",
           "最低 Rust 版本：1.85（在根 Cargo.toml 中通过 rust-version = \"1.85\" 声明，rust-toolchain.toml 跟踪 stable）",
           "无头 Agent CLI 与 MCP stdio 零图形、零窗口、零终端依赖即可直接运行",
           "桌面 GPU 后端需要支持 wgpu 的图形适配器（Metal、Vulkan 或 DirectX 12）",
