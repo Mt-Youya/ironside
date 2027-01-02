@@ -4,6 +4,7 @@ pub mod dev;
 pub mod hardware;
 pub mod live;
 pub mod offline;
+pub mod plugin;
 pub mod scaffold;
 
 pub use live::{apps, kernel, rpc};

@@ -70,7 +70,8 @@
 | `is trace <summary\|export\|replay> ...` | 汇总、导出 Perfetto Trace 或只读时间旅行回放 `Action Log` |
 | `is rpc <method> [--params '<json>'] [--pid <pid> \| --endpoint <path>]` | 原始 JSON-RPC 2.0 逃生舱 |
 | `is mcp [--transport stdio\|http] [--bind 127.0.0.1:7788]` | 启动开发者 MCP `2026-07-28` 服务端（14 个 `ironside_*` 工具） |
-| `is completions <bash\|zsh\|fish\|powershell>` | 生成覆盖全部 15 个子命令的 Shell 补全脚本 |
+| `is plugin <new\|check\|test\|pack\|audit\|list> ...` | 零核心依赖插件脚手架、Manifest 校验、CTK 合规测试、`.ispkg` + SPDX SBOM 打包、供应链审计与目录发现 |
+| `is completions <bash\|zsh\|fish\|powershell>` | 生成覆盖全部 16 个子命令的 Shell 补全脚本 |
 
 ---
 

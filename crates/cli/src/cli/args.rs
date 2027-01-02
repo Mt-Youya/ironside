@@ -6,6 +6,7 @@ pub use super::hardware_args::{
     HardwareBoardArg, HardwareBridgeTransportArg, HardwareCommand, HardwareDisplayPresetArg,
     HardwareFrameOpArg, HardwareInputKindArg, HardwareTransportArg, HardwareTransportFilterArg,
 };
+pub use super::plugin_args::{PluginCommand, PluginLangArg};
 
 /// Unified human- and AI-Agent-first CLI for Ironside (clig.dev + MCP 2026-07-28).
 #[derive(Debug, Clone, Parser)]
@@ -238,6 +239,11 @@ pub enum CliCommand {
         /// Target shell.
         #[arg(value_enum)]
         shell: ShellKind,
+    },
+    /// Scaffold, validate, conformance-test, pack, audit, and list standalone Ironside plugins.
+    Plugin {
+        #[command(subcommand)]
+        action: PluginCommand,
     },
 }
 

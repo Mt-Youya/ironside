@@ -176,6 +176,7 @@ fn main() -> ExitCode {
         CliCommand::Schema { action } => commands::schema::run(&mut ctx, action),
         CliCommand::Trace { action } => commands::trace::run(&mut ctx, action),
         CliCommand::Completions { shell } => commands::completions::run(&mut ctx, shell),
+        CliCommand::Plugin { action } => commands::plugin::run(&mut ctx, action),
     };
 
     ExitCode::from(code)

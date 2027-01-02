@@ -3,3 +3,4 @@
 pub mod args;
 pub mod hardware_args;
 pub mod output;
+pub mod plugin_args;

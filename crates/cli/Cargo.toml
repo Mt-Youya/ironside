@@ -25,6 +25,8 @@ http = { version = "1", optional = true }
 ironside-core.workspace = true
 ironside-devtools.workspace = true
 ironside-kernel.workspace = true
+ironside-plugin-spec.workspace = true
+ironside-plugins.workspace = true
 ironside-protocol.workspace = true
 ironside-render-embedded = { workspace = true, features = ["scene"] }
 serde.workspace = true
