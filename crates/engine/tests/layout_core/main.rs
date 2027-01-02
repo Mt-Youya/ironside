@@ -10,9 +10,9 @@ use ironside_engine::layout::{
     MonospaceTextMeasurer, Overflow, StackAlign, TextMeasurer,
 };
 
-mod part_1;
-mod part_2;
-mod part_3;
+mod flex_and_stack_alignment;
+mod overflow_mutations_and_edge_cases;
+mod stack_text_and_viewport;
 
 #[allow(dead_code)]
 mod common {

@@ -42,9 +42,9 @@ use ironside_protocol::telemetry::ProtocolTelemetry;
 use opentelemetry::trace::{SpanKind, Status};
 use serde_json::{Value, json};
 
-mod part_1;
-mod part_2;
-mod part_3;
+mod cli_approval_seam;
+mod mcp_trace_seam;
+mod redaction_and_degradation_seam;
 
 const EXT_TRACE_ID_A: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
 const EXT_SPAN_ID_A: &str = "00f067aa0ba902b7";

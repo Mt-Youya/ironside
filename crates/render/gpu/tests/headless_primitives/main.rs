@@ -3,9 +3,9 @@ use ironside_core::scene::{Clip, Color, DrawCall, ImageId, PathOp, RenderScene};
 use ironside_core::style::{Border, BorderStyle};
 use ironside_render_gpu::GpuRenderer;
 
-mod part_1;
-mod part_2;
-mod part_3;
+mod layers_and_blending;
+mod nested_rounded_clips;
+mod rects_borders_gradients;
 
 fn assert_rgba_near(actual: [u8; 4], expected: [u8; 4], tol: u8, label: &str) {
     for i in 0..4 {

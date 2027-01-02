@@ -16,9 +16,9 @@ use ironside_engine::runtime::{
 };
 use ironside_reactivity::{Signal, signal};
 
-mod part_1;
-mod part_2;
-mod part_3;
+mod boundaries_stack_and_clip_hits;
+mod end_to_end_interaction;
+mod full_and_incremental_sync;
 
 #[allow(dead_code)]
 mod common {

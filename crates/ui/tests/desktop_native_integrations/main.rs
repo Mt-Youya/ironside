@@ -32,7 +32,7 @@ use ironside_ui::DesktopApp;
 #[cfg(not(target_arch = "wasm32"))]
 use ironside_ui::WinitHost;
 
-mod part_1;
-mod part_2;
+mod gestures_links_and_hotkeys;
+mod services_and_host;
 
 use std::sync::{Arc, Mutex};

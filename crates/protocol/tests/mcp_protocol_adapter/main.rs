@@ -23,7 +23,7 @@ use ironside_protocol::schema::{
 };
 use serde_json::{Value, json};
 
-mod part_1;
+mod duplex_and_stateless;
 
 struct TaskBoardApp {
     tasks: Vec<(u64, String)>,

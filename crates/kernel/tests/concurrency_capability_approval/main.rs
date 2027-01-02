@@ -10,8 +10,8 @@ use ironside_core::semantic::{
 use ironside_kernel::{AgentKernel, KernelApp, KernelAppMetadata, KernelConfig};
 use serde_json::{Value, json};
 
-mod part_1;
-mod part_2;
+mod bypass_and_prefix_guards;
+mod leases_and_approval_flow;
 
 struct NotesApp {
     items: Vec<(u64, String)>,

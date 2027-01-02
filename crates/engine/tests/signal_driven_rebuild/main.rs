@@ -6,8 +6,8 @@ use ironside_core::widget::WidgetKind;
 use ironside_engine::runtime::Runtime;
 use ironside_reactivity::{ReadSignal, Signal, signal, split_signal};
 
-mod part_1;
-mod part_2;
+mod dependency_tracking;
+mod isolation_and_panic_recovery;
 
 #[derive(Clone, Default)]
 struct LifecycleCounters {

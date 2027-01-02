@@ -26,8 +26,8 @@ use ironside_widget::semantic_surface::{
 };
 use serde_json::json;
 
-mod part_1;
-mod part_2;
+mod action_replay;
+mod tree_and_focus;
 
 #[allow(dead_code)]
 mod common {

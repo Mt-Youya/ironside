@@ -16,8 +16,8 @@ use ironside_render_terminal::{
     TerminalApp, TerminalColorMode, TerminalInput, map_crossterm_event,
 };
 
-mod part_1;
-mod part_2;
+mod cursor_and_rich_text;
+mod input_and_events;
 
 fn key_event(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> CrosstermEvent {
     CrosstermEvent::Key(KeyEvent {

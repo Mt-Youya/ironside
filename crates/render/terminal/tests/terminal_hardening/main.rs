@@ -12,8 +12,8 @@ use ironside_render_terminal::{
     ANSI_BSU, ANSI_ESU, ANSI_RESET, TerminalColorMode, TerminalRenderer, TerminalTextMeasurer,
 };
 
-mod part_1;
-mod part_2;
+mod charts_and_transforms;
+mod diff_sgr_and_grapheme;
 
 fn strip_ansi_csi(input: &str) -> String {
     let mut out = String::with_capacity(input.len());

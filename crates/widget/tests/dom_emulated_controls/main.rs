@@ -27,9 +27,9 @@ use ironside_widget::{
 };
 use serde_json::{Value, json};
 
-mod part_1;
-mod part_2;
-mod part_3;
+mod content_and_navigation;
+mod forms_and_pickers;
+mod semantic_steppers;
 
 struct StepperSurfaceApp {
     volume: i32,

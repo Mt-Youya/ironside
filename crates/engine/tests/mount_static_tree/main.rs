@@ -7,7 +7,7 @@ use ironside_core::types::WidgetId;
 use ironside_core::widget::{WidgetKind, WidgetTree};
 use ironside_engine::runtime::Runtime;
 
-mod part_1;
+mod hierarchy_and_lifecycle;
 
 struct StaticText {
     text: &'static str,

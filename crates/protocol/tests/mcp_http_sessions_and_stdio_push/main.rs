@@ -27,8 +27,8 @@ use ironside_protocol::mcp::{McpActionCache, McpServerAdapter};
 use ironside_protocol::telemetry::NoopProtocolTelemetry;
 use serde_json::{Value, json};
 
-mod part_1;
-mod part_2;
+mod stdio_and_unix_push;
+mod streamable_http;
 
 struct CountedTaskApp {
     tasks: Vec<(u64, String)>,

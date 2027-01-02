@@ -23,7 +23,7 @@ use ironside_protocol::schema::{CoreSchemaName, export_core_schema, validate_ins
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 
-mod part_1;
+mod stream_lifecycle;
 
 async fn write_all_async(stream: &TcpStream, mut data: &[u8]) {
     while !data.is_empty() {

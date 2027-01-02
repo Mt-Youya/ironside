@@ -36,9 +36,9 @@ use ironside_kernel::{AgentKernel, KernelApp, KernelAppMetadata, KernelConfig};
 use ironside_widget::Button;
 use serde_json::{Value, json};
 
-mod part_1;
-mod part_2;
-mod part_3;
+mod frame_analyzer_and_mcp;
+mod live_attach_and_replay;
+mod trace_and_tree_doctor;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 

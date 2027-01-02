@@ -8,8 +8,8 @@ use ironside_core::widget::WidgetKind;
 use ironside_engine::runtime::{ChangeSubscription, Runtime, WidgetChanges};
 use ironside_reactivity::{Signal, signal};
 
-mod part_1;
-mod part_2;
+mod notifications_and_cleanup;
+mod reconciliation_and_cascade;
 
 #[derive(Clone, Default)]
 struct TrackedLifecycle {

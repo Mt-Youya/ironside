@@ -15,8 +15,8 @@ use ironside_render_terminal::{
     ANSI_RESET, TerminalColorMode, TerminalRenderer, TerminalTextMeasurer, encode_bg, encode_fg,
 };
 
-mod part_1;
-mod part_2;
+mod degradation_ansi_and_styles;
+mod primitives_and_clipping;
 
 struct ClippedCardPage {
     outer_bg: Color,

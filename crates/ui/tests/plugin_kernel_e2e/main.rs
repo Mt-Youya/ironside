@@ -13,8 +13,8 @@ use ironside_ui::KernelPluginBridge;
 use ironside_ui::todo_app::TodoKernelApp;
 use serde_json::json;
 
-mod part_1;
-mod part_2;
+mod static_plugin;
+mod wasm_sandbox;
 
 fn todo_plugin_policy(plugin_id: &str) -> CapabilityPolicy {
     let plugin = ActorSelector::Exact {

@@ -11,8 +11,8 @@ use ironside_engine::runtime::{
 };
 use ironside_reactivity::{ReadSignal, Signal, WriteSignal, signal, split_signal};
 
-mod part_1;
-mod part_2;
+mod dispatch_and_propagation;
+mod reactive_callbacks;
 
 fn pointer_click(widget_id: WidgetId) -> Event {
     Event::Pointer(PointerEvent::down(

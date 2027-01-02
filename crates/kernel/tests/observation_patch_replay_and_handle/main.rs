@@ -13,7 +13,7 @@ use ironside_kernel::{
 };
 use serde_json::{Value, json};
 
-mod part_1;
+mod summary_dispatch_and_store;
 
 struct InventoryApp {
     items: Vec<(u64, String)>,

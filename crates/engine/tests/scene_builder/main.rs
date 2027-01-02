@@ -14,8 +14,8 @@ use ironside_engine::runtime::{
 };
 use ironside_reactivity::{Signal, signal};
 
-mod part_1;
-mod part_2;
+mod painting_and_clipping;
+mod reactive_media_and_probes;
 
 struct PreorderPage;
 

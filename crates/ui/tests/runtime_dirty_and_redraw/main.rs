@@ -21,8 +21,8 @@ use ironside_widget::{
     SelectOption, SimpleDate, TextInput, TextInputMode, Tooltip,
 };
 
-mod part_1;
-mod part_2;
+mod keyboard_and_focus;
+mod pointer_and_overlays;
 
 struct HoverTransitionAndScrollHost;
 

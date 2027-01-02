@@ -23,8 +23,8 @@ use ironside_updater::{
     encode_block_delta, hex_encode, sha256_hex,
 };
 
-mod part_1;
-mod part_2;
+mod rollback_and_platforms;
+mod upgrade_and_security;
 
 use std::collections::BTreeMap;
 

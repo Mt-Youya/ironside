@@ -12,9 +12,9 @@ use ironside_engine::layout::{Constraints, LayoutTree, MonospaceTextMeasurer};
 use ironside_engine::runtime::Runtime;
 use ironside_reactivity::signal;
 
-mod part_1;
-mod part_2;
-mod part_3;
+mod box_model_overflow_and_margin;
+mod flex_grid_and_rtl;
+mod transforms_and_hit_testing;
 
 #[allow(dead_code)]
 mod common {

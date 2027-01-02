@@ -15,7 +15,7 @@ use ironside_engine::runtime::{
 };
 use ironside_reactivity::Signal;
 
-mod part_1;
+mod geometry_z_index_and_drag_drop;
 
 fn assert_rect_near(actual: Rect<f32>, expected: Rect<f32>, label: &str) {
     assert!(

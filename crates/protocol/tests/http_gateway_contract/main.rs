@@ -33,10 +33,10 @@ use ironside_protocol::schema::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-mod part_1;
-mod part_2;
-mod part_3;
+mod openapi_endpoints;
+mod rfc9457_matrix;
 mod schema_asserts;
+mod tracing_and_streamable_mcp;
 use schema_asserts::{
     assert_problem_response, offline_openapi_31_structure_schema, validate_against_openapi_response,
 };

@@ -10,10 +10,10 @@ use ironside_render_gpu::{
     YuvColorRange, YuvColorSpace, YuvFrameDescriptor,
 };
 
+mod compositing_and_fallback;
+mod decode_and_release;
 #[cfg(target_os = "macos")]
 mod metal_iosurface;
-mod part_1;
-mod part_2;
 
 fn srgb_u8_to_linear(v: u8) -> f32 {
     let c = f32::from(v) / 255.0;
