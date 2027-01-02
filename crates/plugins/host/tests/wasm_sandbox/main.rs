@@ -20,10 +20,10 @@ use ironside_plugins::manifest::{Contribution, PluginInfo, PluginManifest, Runti
 use ironside_plugins::runtime::{PluginRuntime, PluginState, SandboxLimits};
 use serde_json::json;
 
-mod part_1;
-mod part_2;
-mod part_3;
-mod part_4;
+mod capabilities_and_limits;
+mod fault_isolation;
+mod lifecycle;
+mod reclamation_and_conflicts;
 
 fn compile_component_from_wat(wat_source: &str) -> Vec<u8> {
     let mut core_wasm = wat::parse_str(wat_source).expect("WAT fixture must parse");

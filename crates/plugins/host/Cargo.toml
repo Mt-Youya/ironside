@@ -16,6 +16,7 @@ wasm-sandbox = ["dep:wasmtime"]
 
 [dependencies]
 ironside-core.workspace = true
+ironside-plugin-spec.workspace = true
 semver = "1.0"
 serde.workspace = true
 serde_json.workspace = true

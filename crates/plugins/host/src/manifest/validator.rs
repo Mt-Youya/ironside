@@ -93,7 +93,7 @@ pub fn validate_manifest(
         return Err(ManifestValidationError::EmptyPluginName);
     }
 
-    validate_entry_point(&manifest.plugin.entry)?;
+    validate_entry_point(&manifest.plugin.entry, manifest.plugin.runtime)?;
 
     let semver_version = Version::parse(&manifest.plugin.version).map_err(|err| {
         ManifestValidationError::InvalidVersion {
@@ -217,6 +217,14 @@ pub fn validate_activation_events(
                     });
                 }
             }
+            ActivationEvent::OnScheme(scheme) => {
+                if scheme.trim().is_empty() || scheme.chars().any(char::is_whitespace) {
+                    return Err(ManifestValidationError::InvalidActivationEvent {
+                        event: event.to_string(),
+                        reason: "scheme target must be non-empty without whitespace".into(),
+                    });
+                }
+            }
         }
     }
     Ok(())
@@ -242,10 +250,26 @@ fn validate_plugin_id(id: &str) -> Result<(), ManifestValidationError> {
     Ok(())
 }
 
-fn validate_entry_point(entry: &str) -> Result<(), ManifestValidationError> {
+fn validate_entry_point(
+    entry: &str,
+    runtime: super::RuntimeType,
+) -> Result<(), ManifestValidationError> {
     let trimmed = entry.trim();
     if trimmed.is_empty() {
         return Err(ManifestValidationError::EmptyEntryPoint);
+    }
+    if matches!(runtime, super::RuntimeType::McpHttp) {
+        if !(trimmed.starts_with("https://")
+            || trimmed.starts_with("http://127.0.0.1")
+            || trimmed.starts_with("http://localhost"))
+        {
+            return Err(ManifestValidationError::InvalidEntryPoint {
+                entry: entry.to_string(),
+                reason: "mcp-http entry must be an https:// URL or localhost/127.0.0.1 endpoint"
+                    .into(),
+            });
+        }
+        return Ok(());
     }
     if trimmed.starts_with('/') || trimmed.starts_with('\\') || trimmed.contains('\\') {
         return Err(ManifestValidationError::InvalidEntryPoint {
