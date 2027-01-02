@@ -1,0 +1,18 @@
+{
+  "name": "ironside-ts-plugin-template",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TypeScript WASI Component plugin template for Ironside (ironside:plugin@0.2.0)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:js": "tsc",
+    "build:wasm": "jco componentize dist/plugin.js --wit ../../../crates/extras/plugin-spec/wit --world-name ironside-plugin -o dist/plugin.wasm",
+    "build": "npm run build:js && npm run build:wasm"
+  },
+  "devDependencies": {
+    "@bytecodealliance/componentize-js": "^0.18.0",
+    "@bytecodealliance/jco": "^1.11.0",
+    "typescript": "^5.8.0"
+  }
+}

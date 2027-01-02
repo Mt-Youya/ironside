@@ -11,13 +11,14 @@ use std::sync::Arc;
 use ironside_core::a11y::{A11yActionRequestDto, A11ySnapshotDto, A11yTreeUpdateDto};
 use ironside_core::agent::{
     ActionDescriptor, ActionError, ActionLogEntry, ActionOutcome, ActionRequest, ApprovalRecord,
-    CapabilityPolicy, CatchUpResponse, DispatchOutcome, PluginManifest, RevisionPatch,
-    SemanticSubtree, SemanticSummary,
+    CapabilityPolicy, CatchUpResponse, DispatchOutcome, RevisionPatch, SemanticSubtree,
+    SemanticSummary,
 };
 use ironside_core::hardware::{
     DisplayTarget, HardwareBridgeStatus, HardwareDeviceDescriptor, HardwareInputEvent,
 };
 use ironside_core::semantic::{CustomNodeData, SemanticNode, SemanticTree};
+use ironside_plugin_spec::abi::PluginManifest;
 use schemars::schema_for;
 use serde_json::Value;
 

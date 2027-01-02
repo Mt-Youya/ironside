@@ -1,9 +1,8 @@
 //! Agent Kernel interaction protocol types: actors, actions, revisions, leases, capabilities,
-//! approvals, and plugin manifests.
+//! and approvals.
 
 mod governance;
 mod log;
-mod plugin_manifest;
 mod trace;
 #[cfg(test)]
 mod trace_tests;
@@ -23,9 +22,6 @@ pub use governance::{
 pub use log::{
     ActionLogEntry, ActionLogOutcome, CatchUpResponse, PaginationCursor, RevisionPatch,
     SemanticSubtree, SemanticSummary, SubtreeQuery, SummaryNode,
-};
-pub use plugin_manifest::{
-    PluginContribution, PluginDependency, PluginInfo, PluginManifest, PluginRuntimeType,
 };
 pub use trace::{
     MAX_TRACESTATE_BYTES, MAX_TRACESTATE_ENTRIES, ParsedTraceParent, ParsedTraceState,

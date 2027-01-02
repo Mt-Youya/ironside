@@ -10,7 +10,7 @@ members = [
     "crates/ironside",
     "crates/kernel",
     "crates/platform",
-    "crates/plugins",
+    "crates/plugins/*",
     "crates/protocol",
     "crates/reactivity",
     "crates/render/*",
@@ -52,7 +52,8 @@ ironside-render-software = { path = "crates/render/software", version = "0.8.1" 
 ironside-render-terminal = { path = "crates/render/terminal", version = "0.8.1" }
 ironside-widget = { path = "crates/widget", version = "0.8.1" }
 ironside-widget-macros = { path = "crates/widget-macros", version = "0.8.1" }
-ironside-plugins = { path = "crates/plugins", version = "0.8.1" }
+ironside-plugins = { path = "crates/plugins/host", version = "0.8.1" }
+ironside-plugin-spec = { path = "crates/plugins/spec", version = "0.8.1" }
 ironside-protocol = { path = "crates/protocol", version = "0.8.1" }
 ironside-updater = { path = "crates/extras/updater", version = "0.8.1" }
 

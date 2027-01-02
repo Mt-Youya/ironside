@@ -1,0 +1,18 @@
+[package]
+name = "ironside-plugin-pdk"
+description = "Zero-host, core-decoupled Plugin Development Kit (manifest builder, guest lifecycle trait, and mock host context) for Ironside"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["plugin", "pdk", "sdk", "wasm", "ironside"]
+categories = ["api-bindings", "development-tools", "wasm"]
+
+[dependencies]
+ironside-plugin-spec.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

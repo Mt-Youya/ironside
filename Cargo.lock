@@ -2488,6 +2488,8 @@ dependencies = [
  "ironside-core",
  "ironside-devtools",
  "ironside-kernel",
+ "ironside-plugin-spec",
+ "ironside-plugins",
  "ironside-protocol",
  "ironside-render-embedded",
  "serde",
@@ -2591,10 +2593,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironside-plugin-pdk"
+version = "0.8.1"
+dependencies = [
+ "ironside-plugin-spec",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ironside-plugin-spec"
+version = "0.8.1"
+dependencies = [
+ "schemars",
+ "semver",
+ "serde",
+ "serde_json",
+ "spdx",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
 name = "ironside-plugins"
 version = "0.8.1"
 dependencies = [
  "ironside-core",
+ "ironside-plugin-spec",
  "semver",
  "serde",
  "serde_json",
@@ -2617,6 +2641,7 @@ dependencies = [
  "http-body-util",
  "ironside-core",
  "ironside-kernel",
+ "ironside-plugin-spec",
  "jsonschema",
  "opentelemetry",
  "opentelemetry-otlp",

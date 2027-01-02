@@ -1,0 +1,34 @@
+id = "dev.ironside.ts-template"
+name = "Ironside TypeScript Plugin"
+version = "0.1.0"
+api_version = "0.2.0"
+runtime = "wasm-component"
+entrypoint = "dist/plugin.wasm"
+description = "Starter Ironside plugin written in TypeScript and compiled via componentize-js."
+
+capabilities = [
+    "semantic.read",
+    "extension.register",
+    "event.publish",
+    "config.read",
+    "storage.read",
+    "storage.write",
+]
+
+activation_events = [
+    { kind = "on_startup" },
+]
+
+[[contributes]]
+extension_point = "workbench.command_palette"
+data_json = '{"id":"ts_template.hello","title":"TS Template: Hello"}'
+
+[config_schema]
+type = "object"
+[config_schema.properties.greeting]
+type = "string"
+default = "Hello from TypeScript"
+
+[storage]
+quota_kb = 128
+persistent = true

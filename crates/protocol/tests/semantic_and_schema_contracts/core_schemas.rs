@@ -5,12 +5,12 @@ use ironside_core::a11y::{
     Role,
 };
 use ironside_core::agent::{
-    ActionDescriptor, ActionOutcome, ActionRequest, ActionRisk, Actor, PluginInfo, PluginManifest,
-    PluginRuntimeType, Revision,
+    ActionDescriptor, ActionOutcome, ActionRequest, ActionRisk, Actor, Revision,
 };
 use ironside_core::semantic::{
     MediaCapabilityMatrix, MediaRenderMode, SemanticFamily, SemanticKey, SemanticPayload,
 };
+use ironside_plugin_spec::abi::{PluginInfo, PluginManifest, PluginRuntimeType};
 use ironside_protocol::schema::{
     CoreSchemaName, export_core_schema, export_core_schemas, validate_action_output,
     validate_custom_node_payload, validate_instance, validate_meta_schema,

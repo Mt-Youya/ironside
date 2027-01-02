@@ -12,7 +12,7 @@ categories = ["api-bindings", "development-tools"]
 
 [features]
 default = ["schema", "mcp", "cli"]
-schema = ["ironside-core/schema", "dep:jsonschema", "dep:schemars"]
+schema = ["ironside-core/schema", "ironside-plugin-spec/schema", "dep:jsonschema", "dep:schemars"]
 mcp = ["schema", "ironside-kernel/async-handle"]
 cli = ["schema", "ironside-kernel/async-handle", "dep:clap"]
 http = [
@@ -35,6 +35,7 @@ futures-core = { version = "0.3", optional = true }
 http = { version = "1", optional = true }
 ironside-core.workspace = true
 ironside-kernel.workspace = true
+ironside-plugin-spec.workspace = true
 jsonschema = { workspace = true, optional = true }
 opentelemetry = { version = "0.31", default-features = false, features = ["trace", "metrics"], optional = true }
 opentelemetry-otlp = { version = "0.31", default-features = false, features = ["http-proto", "trace", "metrics", "reqwest-blocking-client", "reqwest-rustls-webpki-roots"], optional = true }

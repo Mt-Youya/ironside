@@ -1,0 +1,165 @@
+package ironside:plugin@0.2.0;
+
+/// Core value types shared across Ironside plugin host and guest interfaces.
+interface types {
+    /// Structured error returned by host and guest operations.
+    record plugin-error {
+        code: string,
+        message: string,
+        retryable: bool,
+    }
+
+    /// SemVer and identity metadata for a running plugin instance.
+    record plugin-identity {
+        id: string,
+        version: string,
+        api-version: string,
+    }
+
+    /// Read-only projection of a semantic node in the Ironside SemanticTree.
+    record semantic-node {
+        id: string,
+        role: string,
+        label: option<string>,
+        value: option<string>,
+        parent-id: option<string>,
+        children: list<string>,
+        attributes-json: string,
+    }
+
+    /// Structured action invocation payload.
+    record action-request {
+        action: string,
+        target-id: option<string>,
+        payload-json: string,
+    }
+
+    /// Structured action invocation result.
+    record action-response {
+        ok: bool,
+        output-json: string,
+        error: option<plugin-error>,
+    }
+
+    /// Extension contribution registered into a host extension point.
+    record extension-contribution {
+        extension-point: string,
+        contribution-id: string,
+        title: string,
+        config-json: string,
+    }
+
+    /// Diagnostic severity level.
+    enum log-level {
+        trace,
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    /// Native island mount geometry in logical pixels.
+    record island-bounds {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    }
+}
+
+/// Read-only queries against the host SemanticTree.
+interface semantic-read {
+    use types.{plugin-error, semantic-node};
+
+    get-root: func() -> result<semantic-node, plugin-error>;
+    get-node: func(node-id: string) -> result<option<semantic-node>, plugin-error>;
+    query-by-role: func(role: string) -> result<list<semantic-node>, plugin-error>;
+    snapshot-revision: func() -> u64;
+}
+
+/// Typed action dispatch into the host Agent Kernel.
+interface action-dispatch {
+    use types.{action-request, action-response, plugin-error};
+
+    dispatch: func(request: action-request) -> result<action-response, plugin-error>;
+    list-available: func() -> result<list<string>, plugin-error>;
+}
+
+/// Host extension point registration and querying.
+interface extension-registry {
+    use types.{extension-contribution, plugin-error};
+
+    register: func(contribution: extension-contribution) -> result<_, plugin-error>;
+    unregister: func(extension-point: string, contribution-id: string) -> result<_, plugin-error>;
+    list-contributions: func(extension-point: string) -> result<list<extension-contribution>, plugin-error>;
+}
+
+/// Typed inter-plugin and host-plugin service bus.
+interface service-bus {
+    use types.{plugin-error};
+
+    publish: func(topic: string, payload-json: string) -> result<_, plugin-error>;
+    call-service: func(service-name: string, method: string, payload-json: string) -> result<string, plugin-error>;
+    list-services: func() -> result<list<string>, plugin-error>;
+}
+
+/// Scoped plugin configuration access.
+interface config {
+    use types.{plugin-error};
+
+    get: func(key: string) -> result<option<string>, plugin-error>;
+    get-all-json: func() -> result<string, plugin-error>;
+}
+
+/// Quota-enforced key-value storage scoped to the plugin.
+interface storage {
+    use types.{plugin-error};
+
+    read: func(key: string) -> result<option<list<u8>>, plugin-error>;
+    write: func(key: string, value: list<u8>) -> result<_, plugin-error>;
+    delete: func(key: string) -> result<bool, plugin-error>;
+    list-keys: func(prefix: option<string>) -> result<list<string>, plugin-error>;
+    usage-bytes: func() -> result<u64, plugin-error>;
+}
+
+/// Opt-in native surface island lifecycle for platform-hosted UI views.
+interface native-island {
+    use types.{island-bounds, plugin-error};
+
+    mount: func(slot-id: string, kind: string, props-json: string) -> result<string, plugin-error>;
+    update-bounds: func(island-id: string, bounds: island-bounds) -> result<_, plugin-error>;
+    post-message: func(island-id: string, message-json: string) -> result<_, plugin-error>;
+    unmount: func(island-id: string) -> result<_, plugin-error>;
+}
+
+/// Structured host diagnostics and telemetry sink.
+interface diagnostics {
+    use types.{log-level};
+
+    log: func(level: log-level, target: string, message: string, fields-json: option<string>);
+    record-metric: func(name: string, value: f64, unit: option<string>);
+}
+
+/// Guest lifecycle callbacks exported by an Ironside plugin component.
+interface lifecycle {
+    use types.{action-request, action-response, plugin-error, plugin-identity};
+
+    activate: func(identity: plugin-identity) -> result<_, plugin-error>;
+    deactivate: func() -> result<_, plugin-error>;
+    on-action: func(request: action-request) -> result<action-response, plugin-error>;
+    on-service-call: func(service-name: string, method: string, payload-json: string) -> result<string, plugin-error>;
+}
+
+/// Canonical Ironside plugin component world.
+world ironside-plugin {
+    import semantic-read;
+    import action-dispatch;
+    import extension-registry;
+    import service-bus;
+    import config;
+    import storage;
+    import native-island;
+    import diagnostics;
+
+    export lifecycle;
+}
