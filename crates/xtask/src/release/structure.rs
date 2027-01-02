@@ -145,7 +145,10 @@ fn find_crate_src_dirs(crates_root: &Path) -> Result<Vec<PathBuf>, String> {
         let src = path.join("src");
         if src.is_dir() {
             dirs.push(src);
-        } else if path.file_name().and_then(|s| s.to_str()) == Some("render") {
+        } else if matches!(
+            path.file_name().and_then(|s| s.to_str()),
+            Some("render" | "extras" | "plugins")
+        ) {
             dirs.extend(find_crate_src_dirs(&path)?);
         }
     }

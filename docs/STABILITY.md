@@ -2,10 +2,10 @@
 
 This document defines the public API stability tiers, Semantic Versioning guarantees, and
 deprecation windows for every publishable crate in the Ironside workspace. It is single-source
-verified against Cargo workspace metadata (22-member workspace: 19 publishable crates and 3
+verified against Cargo workspace metadata (24-member workspace: 21 publishable crates and 3
 `publish = false` crates).
 
-## Publishable Workspace Crates (19 Crates across Tiers 1–3)
+## Publishable Workspace Crates (21 Crates across Tiers 1–3)
 
 ### Tier 1 — 1.0 Stabilization Priority (Strict SemVer)
 
@@ -15,6 +15,8 @@ Crates defining Ironside's foundational reactive, protocol, and Sans-I/O Agent K
 | :--- | :---: | :--- |
 | `ironside-reactivity` | Layer 1 | First wave to `1.0`; zero-dependency core signals/memos/scopes; breaking changes only on major bumps |
 | `ironside-debug` | Layer 1 | Zero-dependency debug event/sink primitives; wire-compatible across minor releases |
+| `ironside-plugin-spec` | Layer 1 | Zero-core-dependency plugin contract SSOT (`crates/plugins/spec`: WIT `0.2.0`/`ext@1.0.0`, Manifest v2, Compatibility Matrix, `.ispkg`/OCI/SPDX/SLSA, TUF/Registry/Governance) |
+| `ironside-plugin-pdk` | Layer 4 | Zero-core, zero-host Plugin Development Kit (`crates/plugins/pdk`) for authoring external plugins (depends only on `ironside-plugin-spec`) |
 | `ironside-core` | Layer 2 | Pure data types, `SemanticTree`, `RenderScene`, `Style`, `AccessibilityPreferences`, `OsCapabilityHost`, `TextLayoutEngine`, `ViewportClass` |
 | `ironside-kernel` | Layer 3 | Deterministic Sans-I/O `AgentKernel`, `KernelApp`, `Revision`/`EditLease`/`Capability`/`Approval`/`ActionLog` |
 | `ironside-protocol` | Layer 4 | JSON Schema Draft 2020-12 contracts, JSON-RPC 2.0 IPC, MCP `2026-07-28`, and CLI protocol envelopes |

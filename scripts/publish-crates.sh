@@ -3,6 +3,8 @@ set -euo pipefail
 
 ORDER=(
   ironside-debug
+  ironside-plugin-spec
+  ironside-plugin-pdk
   ironside-core
   ironside-widget-macros
   ironside-reactivity
@@ -33,7 +35,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/publish-crates.sh [--check|--publish]
 
-  --check    Package all 19 publishable crates without uploading (default)
+  --check    Package all 21 publishable crates without uploading (default)
   --publish  Publish crates to crates.io in topological order; abort on first failure
 EOF
 }
@@ -52,7 +54,7 @@ case "$mode" in
       echo "==> Publishing ${crate}"
       cargo publish -p "$crate" --locked
     done
-    echo "All 19 publishable crates published."
+    echo "All 21 publishable crates published."
     ;;
   -h|--help)
     usage

@@ -9,6 +9,7 @@ use std::path::Path;
 const LAYER_1_CRATES: &[(&str, &str)] = &[
     ("reactivity", "ironside-reactivity"),
     ("debug", "ironside-debug"),
+    ("plugins/spec", "ironside-plugin-spec"),
 ];
 
 const LAYER_2_CRATES: &[(&str, &str)] = &[("core", "ironside-core")];
@@ -25,7 +26,8 @@ const LAYER_4_CRATES: &[(&str, &str)] = &[
     ("render/terminal", "ironside-render-terminal"),
     ("widget", "ironside-widget"),
     ("widget-macros", "ironside-widget-macros"),
-    ("plugins", "ironside-plugins"),
+    ("plugins/host", "ironside-plugins"),
+    ("plugins/pdk", "ironside-plugin-pdk"),
     ("protocol", "ironside-protocol"),
     ("extras/updater", "ironside-updater"),
 ];
@@ -150,14 +152,29 @@ pub(crate) fn validate_crate_deps(crate_name: &str, deps: &[String]) -> Vec<Stri
                     "Layer 1 crate `ironside-debug` must remain zero-dependency, found `{dep}`"
                 ));
             }
+            "ironside-plugin-spec" if dep.starts_with("ironside-") => {
+                violations.push(format!(
+                    "Plugin contract crate `ironside-plugin-spec` must have zero `ironside-*` core dependencies, found `{dep}`"
+                ));
+            }
             "ironside-reactivity" if dep != "ironside-debug" => {
                 violations.push(format!(
                     "Layer 1 crate `ironside-reactivity` only allows optional `ironside-debug`, found `{dep}`"
                 ));
             }
-            "ironside-core" if FORBIDDEN_CORE_HEAVY_DEPS.contains(&dep.as_str()) => {
+            "ironside-core"
+                if FORBIDDEN_CORE_HEAVY_DEPS.contains(&dep.as_str())
+                    || dep.starts_with("ironside-plugin") =>
+            {
                 violations.push(format!(
-                    "Layer 2 crate `ironside-core` must not depend on heavy runtime `{dep}`"
+                    "Layer 2 crate `ironside-core` must not depend on heavy runtime or plugin crate `{dep}`"
+                ));
+            }
+            "ironside-plugin-pdk"
+                if dep.starts_with("ironside-") && dep != "ironside-plugin-spec" =>
+            {
+                violations.push(format!(
+                    "Plugin PDK crate `ironside-plugin-pdk` may only depend on `ironside-plugin-spec`, found `{dep}`"
                 ));
             }
             "ironside-kernel" if FORBIDDEN_KERNEL_UI_DEPS.contains(&dep.as_str()) => {
@@ -227,6 +244,11 @@ mod tests {
     #[test]
     fn full_five_layer_rules_enforce_boundaries() {
         assert!(!validate_crate_deps("ironside-debug", &["serde".into()]).is_empty());
+        assert!(validate_crate_deps("ironside-plugin-spec", &["serde".into()]).is_empty());
+        assert!(!validate_crate_deps("ironside-plugin-spec", &["ironside-core".into()]).is_empty());
+        assert!(
+            validate_crate_deps("ironside-plugins", &["ironside-plugin-spec".into()]).is_empty()
+        );
         assert!(validate_crate_deps("ironside-reactivity", &["ironside-debug".into()]).is_empty());
         assert!(!validate_crate_deps("ironside-reactivity", &["tokio".into()]).is_empty());
         assert!(!validate_crate_deps("ironside-core", &["wgpu".into()]).is_empty());
