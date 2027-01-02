@@ -285,7 +285,10 @@ impl Renderer for TerminalRenderer {
                     }
                     if let Some(clip) = active_clip {
                         let base_modifiers = scene.text_modifiers_for(call_idx).union(dim_mod);
-                        let box_width = scene.text_style_for(call_idx).and_then(|s| s.box_width);
+                        let box_width = scene
+                            .text_style_for(call_idx)
+                            .filter(|s| !s.no_wrap)
+                            .and_then(|s| s.box_width);
                         rich_text::render_rich_text(
                             &mut self.buffer,
                             translate_point(*position, draw_transform),

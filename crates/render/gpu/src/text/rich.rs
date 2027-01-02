@@ -88,10 +88,14 @@ impl TextPipelineState {
             .and_then(|s| s.letter_spacing)
             .filter(|v| v.is_finite())
             .unwrap_or(0.0);
-        let logical_wrap = max_width
-            .or_else(|| text_style.and_then(|s| s.box_width))
-            .filter(|w| w.is_finite() && *w > 0.0)
-            .map(|w| w.max(1.0));
+        let logical_wrap = if text_style.is_some_and(|s| s.no_wrap) {
+            None
+        } else {
+            max_width
+                .or_else(|| text_style.and_then(|s| s.box_width))
+                .filter(|w| w.is_finite() && *w > 0.0)
+                .map(|w| w.max(1.0))
+        };
         let text_align = text_style
             .and_then(|s| s.text_align)
             .unwrap_or(TextAlign::Left);

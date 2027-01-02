@@ -450,6 +450,7 @@ fn golden_multisize_multilingual_text_and_multipage_glyph_atlas() {
             letter_spacing: Some(1.0),
             text_align: Some(TextAlign::Center),
             box_width: Some(336.0),
+            no_wrap: false,
         },
     );
 

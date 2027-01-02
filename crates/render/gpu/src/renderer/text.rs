@@ -122,8 +122,11 @@ fn resolve_wrap_max(
     has_affine: bool,
     scale: f32,
 ) -> Option<f32> {
-    scene
-        .text_style_for(call_idx)
+    let text_style = scene.text_style_for(call_idx);
+    if text_style.is_some_and(|s| s.no_wrap) {
+        return None;
+    }
+    text_style
         .and_then(|s| s.box_width)
         .filter(|w| w.is_finite() && *w > 0.0)
         .or_else(|| {
@@ -228,5 +231,67 @@ impl GpuRenderer {
             gpu_affine.unwrap_or(TextAffine::IDENTITY),
         );
         emit_prepared_text(pending, clip, prepared, gpu_affine, viewport);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::clip::ClipUniform;
+    use crate::renderer::pipeline::ScissorRect;
+    use ironside_core::scene::SceneTextStyle;
+    use ironside_core::style::TextModifiers;
+
+    #[test]
+    fn resolve_wrap_max_skips_clip_fallback_when_no_wrap_is_set() {
+        let mut scene = RenderScene::new();
+        let idx = scene.add_rich_styled_text(
+            Point::new(10.0, 8.0),
+            "搜索文件名、链接、分类… (Ctrl/⌘+F)".to_string(),
+            Color::white(),
+            14.0,
+            TextModifiers::NONE,
+            SceneTextStyle {
+                no_wrap: true,
+                ..SceneTextStyle::default()
+            },
+        );
+        let clip = ClipEntry {
+            scissor: ScissorRect {
+                x: 0,
+                y: 0,
+                width: 145,
+                height: 36,
+            },
+            rounded_clips: ClipUniform::empty(),
+            clip_slot: 1,
+        };
+        assert_eq!(
+            resolve_wrap_max(&scene, idx, Point::new(10.0, 8.0), clip, 2, false, 1.0),
+            None,
+            "explicit no_wrap must bypass clip.scissor wrapping fallback even when clip_depth > 1"
+        );
+
+        let wrapped_idx = scene.add_rich_styled_text(
+            Point::new(10.0, 8.0),
+            "wrapping text".to_string(),
+            Color::white(),
+            14.0,
+            TextModifiers::NONE,
+            SceneTextStyle::default(),
+        );
+        assert_eq!(
+            resolve_wrap_max(
+                &scene,
+                wrapped_idx,
+                Point::new(10.0, 8.0),
+                clip,
+                2,
+                false,
+                1.0
+            ),
+            Some(135.0),
+            "default wrappable text inside a clip still falls back to remaining clip width"
+        );
     }
 }

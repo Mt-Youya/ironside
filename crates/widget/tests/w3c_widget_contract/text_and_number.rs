@@ -206,6 +206,27 @@ fn single_line_text_input_placeholder_uses_single_line_clipping() {
         single_line_h,
         "focused single-line TextInput placeholder must stay single-line height"
     );
+
+    let measurer = MonospaceTextMeasurer::default();
+    let scene = ironside_engine::layout::SceneBuilder::build_for_runtime_with_measurer(
+        h.runtime(),
+        h.layout(),
+        &measurer,
+    )
+    .expect("scene");
+    let placeholder_idx = scene
+        .draw_calls
+        .iter()
+        .position(|dc| matches!(dc, ironside_core::scene::DrawCall::Text { text, .. } if text == "Enter a very long placeholder description that overflows"))
+        .expect("placeholder draw call emitted");
+    let ts = scene
+        .text_style_for(placeholder_idx)
+        .expect("placeholder must carry explicit SceneTextStyle metadata");
+    assert!(
+        ts.no_wrap,
+        "single-line placeholder draw call must propagate SceneTextStyle.no_wrap = true"
+    );
+    assert_eq!(ts.box_width, None);
 }
 
 #[test]

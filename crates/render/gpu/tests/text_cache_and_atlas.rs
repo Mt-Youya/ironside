@@ -22,6 +22,7 @@ fn text_shaping_lru_cache_hits_on_steady_frames_and_renders_cjk_weights_and_spac
             letter_spacing: Some(1.5),
             text_align: Some(TextAlign::Center),
             box_width: Some(180.0),
+            no_wrap: false,
         },
     );
 

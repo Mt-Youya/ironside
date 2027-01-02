@@ -108,7 +108,8 @@ pub(super) fn resolve_scene_text_style(
             ..SceneTextStyle::default()
         };
     };
-    let effective_box_width = if style.is_single_line_text() {
+    let no_wrap = style.is_single_line_text();
+    let effective_box_width = if no_wrap {
         None
     } else {
         box_width.filter(|w| w.is_finite() && *w > 0.0)
@@ -120,6 +121,7 @@ pub(super) fn resolve_scene_text_style(
         letter_spacing: style.letter_spacing.filter(|v| v.is_finite()),
         text_align: style.explicit_resolved_text_align(direction),
         box_width: effective_box_width,
+        no_wrap,
     }
 }
 

@@ -33,6 +33,8 @@ pub struct SceneTextStyle {
     pub text_align: Option<TextAlign>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub box_width: Option<f32>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_wrap: bool,
 }
 
 impl SceneTextStyle {
@@ -43,6 +45,7 @@ impl SceneTextStyle {
             && self.letter_spacing.is_none()
             && self.text_align.is_none()
             && self.box_width.is_none()
+            && !self.no_wrap
     }
 }
 

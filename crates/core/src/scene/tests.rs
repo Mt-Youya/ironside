@@ -170,6 +170,7 @@ fn render_scene_json_roundtrip_preserves_all_fields_and_rich_text() {
             letter_spacing: Some(0.5),
             text_align: Some(TextAlign::Center),
             box_width: Some(180.0),
+            no_wrap: false,
         },
     );
     let rt_idx = scene.add_styled_rich_text(

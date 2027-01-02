@@ -169,7 +169,11 @@ pub(crate) fn rasterize_scene_filtered(
             } => {
                 let style = scene.text_style_for(idx);
                 let mods = scene.text_modifiers_for(idx);
-                let max_w = style.and_then(|s| s.box_width).unwrap_or(0.0);
+                let max_w = if style.is_some_and(|s| s.no_wrap) {
+                    0.0
+                } else {
+                    style.and_then(|s| s.box_width).unwrap_or(0.0)
+                };
                 let bounds = Rect::new(position.x, position.y, max_w, (*font_size) * 2.0);
                 text_engine.draw_text(
                     pixmap, text, bounds, *color, *font_size, style, mods, opacity, scale,
@@ -184,7 +188,11 @@ pub(crate) fn rasterize_scene_filtered(
             } => {
                 let style = scene.text_style_for(idx);
                 let mods = scene.text_modifiers_for(idx);
-                let max_w = style.and_then(|s| s.box_width).unwrap_or(0.0);
+                let max_w = if style.is_some_and(|s| s.no_wrap) {
+                    0.0
+                } else {
+                    style.and_then(|s| s.box_width).unwrap_or(0.0)
+                };
                 let bounds = Rect::new(position.x, position.y, max_w, (*font_size) * 2.0);
                 text_engine.draw_rich_text(
                     pixmap,
